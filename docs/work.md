@@ -1,0 +1,2033 @@
+# 📘 OCaml 电子书阅读器 · 详细实现步骤
+
+**基于设计文档**：[design.md](design.md)
+**最后更新**：2026-07-27
+
+---
+
+## 目录
+
+- [零、开发环境搭建](#零开发环境搭建)
+- [一、阶段一：核心骨架](#一阶段一核心骨架)
+  - [1.1 初始化项目结构](#11-初始化项目结构)
+  - [1.2 定义 PLUGIN 接口](#12-定义-plugin-接口)
+  - [1.3 实现 Context 上下文](#13-实现-context-上下文)
+  - [1.4 实现 EventBus 事件总线](#14-实现-eventbus-事件总线)
+  - [1.5 实现内核 Kernel](#15-实现内核-kernel)
+  - [1.6 实现存储层 Storage](#16-实现存储层-storage)
+  - [1.7 实现 Reader 插件](#17-实现-reader-插件)
+  - [1.8 实现 Notes 插件](#18-实现-notes-插件)
+  - [1.9 实现 GUI 层](#19-实现-gui-层)
+  - [1.10 实现主入口](#110-实现主入口)
+  - [1.11 阶段一验证清单](#111-阶段一验证清单)
+- [二、技术验证（PoC）](#二技术验证poc)
+- [三、阶段二：动态加载](#三阶段二动态加载)
+- [四、阶段三：插件市场与分发](#四阶段三插件市场与分发)
+- [五、阶段四：课堂生态](#五阶段四课堂生态)
+
+---
+
+## 零、开发环境搭建
+
+### 0.1 基础工具安装
+
+```bash
+# macOS
+brew install opam sdl2 sdl2_ttf sdl2_image sqlite3 pkg-config
+
+# Ubuntu/Debian
+sudo apt install opam libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libsqlite3-dev pkg-config
+
+# Windows (推荐使用 WSL2 或 opam for Windows)
+# 或使用 vcpkg: vcpkg install sdl2 sdl2-ttf sdl2-image sqlite3
+```
+
+### 0.2 OCaml 环境初始化
+
+```bash
+# 初始化 opam（首次使用）
+opam init
+
+# 创建项目专用 switch（锁定 OCaml 版本）
+opam switch create ebook-reader 5.2.0
+eval $(opam env)
+
+# 安装项目依赖
+opam install dune bogue tsdl sqlite3 cohttp-lwt-unix yojson \
+            ocaml_plugin findlib.dynload
+```
+
+### 0.3 验证安装
+
+```bash
+ocamlc --version    # 应显示 5.2.0
+dune --version      # 应显示 >= 3.0
+```
+
+---
+
+## 一、阶段一：核心骨架
+
+**目标**：一个可启动的桌面应用，能打开 EPUB 文件、渲染内容、做高亮和批注，并使用静态 Functor 组合插件。
+
+### 1.1 初始化项目结构
+
+#### 操作步骤
+
+```bash
+mkdir -p ebook-reader
+cd ebook-reader
+
+# 创建目录结构
+mkdir -p kernel loader plugins/reader plugins/notes plugins/quiz
+mkdir -p gui storage main assets/icons assets/fonts
+```
+
+#### 文件：`dune-project`
+
+```ocaml
+(lang dune 3.15)
+(name ebook_reader)
+(package
+  (name ebook_reader)
+  (synopsis "A textbook-as-a-platform ebook reader")
+  (depends
+    bogue
+    tsdl
+    sqlite3
+    cohttp-lwt-unix
+    yojson))
+```
+
+#### 文件：`dune-workspace`
+
+```ocaml
+(lang dune 3.15)
+```
+
+#### 文件：`kernel/dune`
+
+```ocaml
+(library
+  (name kernel)
+  (libraries bogue))
+```
+
+---
+
+### 1.2 定义 PLUGIN 接口
+
+#### 文件：`kernel/plugin_intf.mli`
+
+这是整个插件系统的基石，所有插件都必须实现此签名：
+
+```ocaml
+(** 书籍句柄 —— 代表当前打开的书籍 *)
+type book_handle = {
+  id : string;
+  title : string;
+  author : string;
+  file_path : string;
+  total_pages : int;
+}
+
+(** 页码类型 *)
+type page_number = int
+
+(** 全局上下文，内核维护、插件只读 *)
+type context = {
+  (* 当前书籍状态 *)
+  mutable current_book : book_handle option;
+  mutable current_page : page_number;
+
+  (* 用户选中文本 *)
+  mutable selected_text : string option;
+  mutable selection_range : (int * int) option;  (* 选中段落的起止字节偏移 *)
+
+  (* 用户设置 *)
+  mutable theme : [ `Light | `Dark ];
+  mutable font_size : int;
+  mutable sidebar_visible : bool;
+
+  (* 页面跳转请求（插件在 on_book_open 中设置，内核读取后跳转并清除） *)
+  mutable target_page : int option;
+
+  (* 事件总线引用（见 1.4） *)
+  event_bus : Event_bus.t;
+}
+
+(** 插件标识信息 *)
+module type PLUGIN_INFO = sig
+  val name : string
+  val version : string
+  val description : string
+end
+
+(** 完整的插件签名 —— 每个插件模块必须满足 *)
+module type PLUGIN = sig
+  include PLUGIN_INFO
+
+  (* ── 生命周期钩子 ── *)
+  val on_load   : context -> unit
+  val on_unload : unit -> unit
+  val on_book_open   : book_handle -> unit
+  val on_page_change : page_number -> unit
+  val on_text_select : string -> int -> int -> unit
+  val on_app_close   : unit -> unit  (* 退出时保存数据 *)
+
+  (* ── UI 贡献点 ── *)
+  val sidebar_widget  : context -> Bogue.Layout.t option
+  val toolbar_buttons : unit -> (string * (unit -> unit)) list
+  val menu_items      : unit -> (string * (unit -> unit)) list
+
+  (* ── 数据导出（供其他插件通过内核查询） ── *)
+  val handle_request  : string -> string option
+    (** 接受请求字符串如 "get_highlights:page=42"，返回 JSON 或 None *)
+end
+```
+
+#### 关键设计决策
+
+- `context` 中的 `mutable` 字段：由内核在合适的时机写入（如翻页时更新 `current_page`），插件通过钩子参数读取当前状态
+- `handle_request`：简单的字符串协议，用于插件间请求/响应，避免硬编码依赖
+- `on_text_select`：独立钩子，与 `on_page_change` 解耦，只有选中文本时才触发
+
+---
+
+### 1.3 实现 Context 上下文
+
+#### 文件：`kernel/context.ml`
+
+```ocaml
+open Plugin_intf
+
+(** 创建一个初始化好的 context 对象 *)
+let create (eb : Event_bus.t) : context =
+  {
+    current_book    = None;
+    current_page    = 1;
+    selected_text   = None;
+    selection_range = None;
+    theme           = `Light;
+    font_size       = 16;
+    sidebar_visible = true;
+    target_page     = None;
+    event_bus       = eb;
+  }
+
+(** 快捷更新方法 —— 由内核调用，确保原子性 *)
+let update_book (ctx : context) (book : book_handle) =
+  ctx.current_book <- Some book;
+  ctx.current_page <- 1
+
+let update_page (ctx : context) (page : page_number) =
+  ctx.current_page <- page
+
+let update_selection (ctx : context) (text : string) (start_off : int) (end_off : int) =
+  ctx.selected_text <- Some text;
+  ctx.selection_range <- Some (start_off, end_off)
+
+let clear_selection (ctx : context) =
+  ctx.selected_text <- None;
+  ctx.selection_range <- None
+
+let toggle_theme (ctx : context) =
+  ctx.theme <- (match ctx.theme with `Light -> `Dark | `Dark -> `Light)
+
+let set_target_page (ctx : context) (page : page_number) =
+  ctx.target_page <- Some page
+
+let take_target_page (ctx : context) : page_number option =
+  let p = ctx.target_page in
+  ctx.target_page <- None;
+  p
+```
+
+#### 文件：`kernel/context.mli`
+
+```ocaml
+open Plugin_intf
+
+val create : Event_bus.t -> context
+val update_book      : context -> book_handle -> unit
+val update_page      : context -> page_number -> unit
+val update_selection : context -> string -> int -> int -> unit
+val clear_selection  : context -> unit
+val toggle_theme     : context -> unit
+val set_target_page  : context -> page_number -> unit
+val take_target_page : context -> page_number option
+```
+
+---
+
+### 1.4 实现 EventBus 事件总线
+
+#### 文件：`kernel/event_bus.ml`
+
+使用 `Hashtbl` 替代设计文档中 O(n) 的关联列表，支持多订阅者：
+
+```ocaml
+(** 事件处理函数类型：接收 topic 和 payload（JSON 字符串） *)
+type handler = string -> string -> unit
+
+(** 事件总线内部状态 *)
+type t = (string, handler list) Hashtbl.t
+
+let create () : t =
+  Hashtbl.create 16
+
+let publish (bus : t) (topic : string) (payload : string) : unit =
+  match Hashtbl.find_opt bus topic with
+  | None -> ()
+  | Some handlers ->
+      List.iter (fun h ->
+        (* 每个 handler 用 try...with 包裹，单个插件异常不影响其他订阅者 *)
+        try h topic payload
+        with exn ->
+          Printf.eprintf "[EventBus] handler for '%s' raised: %s\n%!"
+            topic (Printexc.to_string exn)
+      ) handlers
+
+let subscribe (bus : t) (topic : string) (h : handler) : unit =
+  let existing = Option.value (Hashtbl.find_opt bus topic) ~default:[] in
+  Hashtbl.replace bus topic (h :: existing)
+
+let unsubscribe (bus : t) (topic : string) (h : handler) : unit =
+  match Hashtbl.find_opt bus topic with
+  | None -> ()
+  | Some handlers ->
+      let filtered = List.filter (fun f -> f != h) handlers in
+      if filtered = [] then
+        Hashtbl.remove bus topic
+      else
+        Hashtbl.replace bus topic filtered
+```
+
+#### 文件：`kernel/event_bus.mli`
+
+```ocaml
+type handler = string -> string -> unit
+type t
+
+val create      : unit -> t
+val publish     : t -> string -> string -> unit
+val subscribe   : t -> string -> handler -> unit
+val unsubscribe : t -> string -> handler -> unit
+```
+
+#### 设计要点
+
+- `try...with` 包裹每个 handler：这是**关键的安全措施**——一个插件的崩溃不会影响其他插件
+- `Hashtbl` 替代关联列表：subscribe/publish 均为 O(1) 摊销开销
+- payload 使用 JSON 字符串（`Yojson` 库编解码），约定 `{"key": "value", ...}` 格式
+
+---
+
+### 1.5 实现内核 Kernel
+
+内核负责：插件注册、生命周期调度、UI 组装。阶段一使用**静态 Functor**（编译时组合插件）。
+
+#### 文件：`kernel/kernel.ml`
+
+```ocaml
+open Plugin_intf
+
+(** 已注册的插件记录 *)
+type registered_plugin = {
+  info    : (module PLUGIN_INFO);
+  plugin  : (module PLUGIN);
+  enabled : bool ref;
+}
+
+(** 内核状态 *)
+type t = {
+  ctx      : context;
+  plugins  : (string, registered_plugin) Hashtbl.t;
+  order    : string list ref;  (* 按注册顺序排列的插件名列表 *)
+}
+
+(** 创建内核 *)
+let create () : t =
+  let eb = Event_bus.create () in
+  {
+    ctx     = Context.create eb;
+    plugins = Hashtbl.create 8;
+    order   = ref [];
+  }
+
+(** 注册插件（阶段一：编译时静态注册） *)
+let register (k : t) (module P : PLUGIN) : unit =
+  let entry = {
+    info   = (module P : PLUGIN_INFO);
+    plugin = (module P : PLUGIN);
+    enabled = ref true;
+  } in
+  Hashtbl.replace k.plugins P.name entry;
+  k.order := P.name :: !(k.order);
+  (* 立即调用 on_load *)
+  P.on_load k.ctx
+
+(** 启用 / 禁用插件 *)
+let set_enabled (k : t) (name : string) (flag : bool) : unit =
+  match Hashtbl.find_opt k.plugins name with
+  | None -> ()
+  | Some rp ->
+      rp.enabled := flag;
+      if flag then begin
+        let (module P : PLUGIN) = rp.plugin in
+        P.on_load k.ctx
+      end
+
+(** 生命周期分发 —— 遍历所有已启用插件，调用对应钩子 *)
+let dispatch_to_enabled (k : t) (f : (module PLUGIN) -> unit) : unit =
+  List.iter (fun name ->
+    match Hashtbl.find_opt k.plugins name with
+    | Some rp when !(rp.enabled) ->
+        let (module P : PLUGIN) = rp.plugin in
+        (try f (module P) with exn ->
+          Printf.eprintf "[Kernel] plugin '%s' hook raised: %s\n%!"
+            name (Printexc.to_string exn))
+    | _ -> ()
+  ) !(k.order)
+
+(** 打开书籍 *)
+let open_book (k : t) (book : book_handle) : unit =
+  Context.update_book k.ctx book;
+  dispatch_to_enabled k (fun (module P) -> P.on_book_open book);
+  (* 检查是否有插件请求跳转到特定页（如恢复上次阅读进度） *)
+  (match Context.take_target_page k.ctx with
+   | Some page -> go_to_page k page
+   | None -> ())
+
+(** 翻页 *)
+let go_to_page (k : t) (page : page_number) : unit =
+  Context.update_page k.ctx page;
+  dispatch_to_enabled k (fun (module P) -> P.on_page_change page)
+
+(** 选中文本 *)
+let select_text (k : t) (text : string) (start_off : int) (end_off : int) : unit =
+  Context.update_selection k.ctx text start_off end_off;
+  dispatch_to_enabled k (fun (module P) ->
+    P.on_text_select text start_off end_off)
+
+(** 清除选中 *)
+let clear_selection (k : t) : unit =
+  Context.clear_selection k.ctx
+
+(** 切换主题 *)
+let toggle_theme (k : t) : unit =
+  Context.toggle_theme k.ctx
+
+(** ── UI 组装（供 GUI 层调用）── *)
+
+(** 收集所有插件的侧边栏 widget *)
+let collect_sidebar_widgets (k : t) : (string * Bogue.Layout.t) list =
+  List.filter_map (fun name ->
+    match Hashtbl.find_opt k.plugins name with
+    | Some rp when !(rp.enabled) ->
+        let (module P : PLUGIN) = rp.plugin in
+        (try
+           match P.sidebar_widget k.ctx with
+           | Some layout -> Some (P.name, layout)
+           | None -> None
+         with exn ->
+           Printf.eprintf "[Kernel] plugin '%s' sidebar_widget raised: %s\n%!"
+             name (Printexc.to_string exn);
+           None)
+    | _ -> None
+  ) !(k.order)
+
+(** 收集所有插件的工具栏按钮 *)
+let collect_toolbar_buttons (k : t) : (string * (unit -> unit)) list =
+  List.concat_map (fun name ->
+    match Hashtbl.find_opt k.plugins name with
+    | Some rp when !(rp.enabled) ->
+        let (module P : PLUGIN) = rp.plugin in
+        (try P.toolbar_buttons () with exn ->
+          Printf.eprintf "[Kernel] plugin '%s' toolbar_buttons raised: %s\n%!"
+            name (Printexc.to_string exn);
+          [])
+    | _ -> []
+  ) !(k.order)
+
+(** 收集所有插件的菜单项 *)
+let collect_menu_items (k : t) : (string * (unit -> unit)) list =
+  List.concat_map (fun name ->
+    match Hashtbl.find_opt k.plugins name with
+    | Some rp when !(rp.enabled) ->
+        let (module P : PLUGIN) = rp.plugin in
+        (try P.menu_items () with exn ->
+          Printf.eprintf "[Kernel] plugin '%s' menu_items raised: %s\n%!"
+            name (Printexc.to_string exn);
+          [])
+    | _ -> []
+  ) !(k.order)
+
+(** 请求/响应：向指定插件发送请求 *)
+let request (k : t) (target_plugin : string) (req : string) : string option =
+  match Hashtbl.find_opt k.plugins target_plugin with
+  | Some rp when !(rp.enabled) ->
+      let (module P : PLUGIN) = rp.plugin in
+      (try P.handle_request req with exn ->
+        Printf.eprintf "[Kernel] plugin '%s' handle_request raised: %s\n%!"
+          target_plugin (Printexc.to_string exn);
+        None)
+  | _ -> None
+
+(** 获取内核上下文（只读访问，供 GUI 层读取状态） *)
+let get_ctx (k : t) : context = k.ctx
+
+(** 运行时发布事件（供插件通过 Context 调用） *)
+let publish_event (k : t) (topic : string) (payload : string) : unit =
+  Event_bus.publish k.ctx.event_bus topic payload
+
+(** 应用退出时的清理 *)
+let shutdown (k : t) : unit =
+  dispatch_to_enabled k (fun (module P) -> P.on_app_close ());
+  dispatch_to_enabled k (fun (module P) -> P.on_unload ())
+```
+
+#### 文件：`kernel/kernel.mli`
+
+```ocaml
+type t
+
+val create     : unit -> t
+val get_ctx    : t -> context
+val register   : t -> (module PLUGIN) -> unit
+val set_enabled : t -> string -> bool -> unit
+
+(* 生命周期入口 *)
+val open_book      : t -> book_handle -> unit
+val go_to_page     : t -> page_number -> unit
+val select_text    : t -> string -> int -> int -> unit
+val clear_selection : t -> unit
+val toggle_theme   : t -> unit
+val shutdown       : t -> unit
+
+(* UI 组装 *)
+val collect_sidebar_widgets : t -> (string * Bogue.Layout.t) list
+val collect_toolbar_buttons : t -> (string * (unit -> unit)) list
+val collect_menu_items      : t -> (string * (unit -> unit)) list
+
+(* 通信 *)
+val request        : t -> string -> string -> string option
+val publish_event  : t -> string -> string -> unit
+```
+
+---
+
+### 1.6 实现存储层 Storage
+
+使用 SQLite3 存储：书籍元信息、笔记/高亮、用户设置、阅读进度。
+
+#### 文件：`storage/db.ml`
+
+```ocaml
+(** 数据库句柄 *)
+type t = Sqlite3.db
+
+(** 初始化数据库及表结构 *)
+let init (db_path : string) : t =
+  let db = Sqlite3.db_open db_path in
+
+  (* 启用 WAL 模式提升并发读性能 *)
+  let _ = Sqlite3.exec db "PRAGMA journal_mode=WAL;" ~cb:(fun _ _ -> ()) in
+
+  (* 建表 *)
+  let schema = {sql|
+    CREATE TABLE IF NOT EXISTS books (
+      id          TEXT PRIMARY KEY,
+      title       TEXT NOT NULL,
+      author      TEXT DEFAULT '',
+      file_path   TEXT NOT NULL,
+      total_pages INTEGER DEFAULT 0,
+      last_page   INTEGER DEFAULT 1,
+      added_at    TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS highlights (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      page        INTEGER NOT NULL,
+      start_offset INTEGER NOT NULL,
+      end_offset   INTEGER NOT NULL,
+      text        TEXT NOT NULL,
+      color       TEXT DEFAULT '#FFFF00',   -- 高亮颜色
+      created_at  TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS notes (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      page        INTEGER NOT NULL,
+      highlight_id INTEGER REFERENCES highlights(id) ON DELETE SET NULL,
+      content     TEXT NOT NULL,
+      created_at  TEXT DEFAULT (datetime('now')),
+      updated_at  TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS bookmarks (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      page        INTEGER NOT NULL,
+      label       TEXT DEFAULT '',
+      created_at  TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_highlights_book_page
+      ON highlights(book_id, page);
+    CREATE INDEX IF NOT EXISTS idx_notes_book_page
+      ON notes(book_id, page);
+    CREATE INDEX IF NOT EXISTS idx_bookmarks_book
+      ON bookmarks(book_id);
+  |sql} in
+
+  let _ = Sqlite3.exec db schema ~cb:(fun _ _ -> ()) in
+  db
+
+(** 打开/保存书籍记录 *)
+let upsert_book (db : t) (book : Plugin_intf.book_handle) : unit =
+  let sql = {sql|
+    INSERT INTO books (id, title, author, file_path, total_pages)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title=excluded.title, author=excluded.author,
+      file_path=excluded.file_path, total_pages=excluded.total_pages
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT book.id);
+  Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT book.title);
+  Sqlite3.bind stmt 3 (Sqlite3.Data.TEXT book.author);
+  Sqlite3.bind stmt 4 (Sqlite3.Data.TEXT book.file_path);
+  Sqlite3.bind stmt 5 (Sqlite3.Data.INT (Int64.of_int book.total_pages));
+  let _ = Sqlite3.step stmt in
+  Sqlite3.finalize stmt
+
+(** 更新阅读进度 *)
+let save_progress (db : t) (book_id : string) (page : int) : unit =
+  let sql = "UPDATE books SET last_page = ? WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.INT (Int64.of_int page));
+  Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT book_id);
+  let _ = Sqlite3.step stmt in
+  Sqlite3.finalize stmt
+
+(** 获取上次阅读进度 *)
+let get_progress (db : t) (book_id : string) : int =
+  let sql = "SELECT last_page FROM books WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  let result = ref 1 in
+  (match Sqlite3.step stmt with
+   | Sqlite3.Rc.ROW ->
+       (match Sqlite3.column stmt 0 with
+        | Sqlite3.Data.INT n -> result := Int64.to_int n
+        | _ -> ())
+   | _ -> ());
+  Sqlite3.finalize stmt;
+  !result
+
+(** ── 高亮操作 ── *)
+
+type highlight = {
+  h_id : int;
+  h_book_id : string;
+  h_page : int;
+  h_start_offset : int;
+  h_end_offset : int;
+  h_text : string;
+  h_color : string;
+  h_created_at : string;
+}
+
+let add_highlight (db : t) (book_id : string) (page : int)
+                  (start_off : int) (end_off : int) (text : string) (color : string) : int =
+  let sql = {sql|
+    INSERT INTO highlights (book_id, page, start_offset, end_offset, text, color)
+    VALUES (?, ?, ?, ?, ?, ?)
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  Sqlite3.bind stmt 3 (Sqlite3.Data.INT (Int64.of_int start_off));
+  Sqlite3.bind stmt 4 (Sqlite3.Data.INT (Int64.of_int end_off));
+  Sqlite3.bind stmt 5 (Sqlite3.Data.TEXT text);
+  Sqlite3.bind stmt 6 (Sqlite3.Data.TEXT color);
+  let _ = Sqlite3.step stmt in
+  Sqlite3.finalize stmt;
+  Int64.to_int (Sqlite3.last_insert_rowid db)
+
+let get_highlights_for_page (db : t) (book_id : string) (page : int) : highlight list =
+  let sql = {sql|
+    SELECT id, book_id, page, start_offset, end_offset, text, color, created_at
+    FROM highlights
+    WHERE book_id = ? AND page = ?
+    ORDER BY start_offset
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        let h = {
+          h_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L);
+          h_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "";
+          h_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L);
+          h_start_offset = Int64.to_int (match Sqlite3.column stmt 3 with Sqlite3.Data.INT n -> n | _ -> 0L);
+          h_end_offset = Int64.to_int (match Sqlite3.column stmt 4 with Sqlite3.Data.INT n -> n | _ -> 0L);
+          h_text = match Sqlite3.column stmt 5 with Sqlite3.Data.TEXT s -> s | _ -> "";
+          h_color = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "#FFFF00";
+          h_created_at = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "";
+        } in
+        results := h :: !results;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  Sqlite3.finalize stmt;
+  List.rev !results
+
+let remove_highlight (db : t) (highlight_id : int) : unit =
+  let sql = "DELETE FROM highlights WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.INT (Int64.of_int highlight_id));
+  let _ = Sqlite3.step stmt in
+  Sqlite3.finalize stmt
+
+(** ── 笔记操作 ── *)
+
+type note = {
+  n_id : int;
+  n_book_id : string;
+  n_page : int;
+  n_highlight_id : int option;
+  n_content : string;
+  n_created_at : string;
+  n_updated_at : string;
+}
+
+let add_note (db : t) (book_id : string) (page : int)
+             (highlight_id : int option) (content : string) : int =
+  let sql = {sql|
+    INSERT INTO notes (book_id, page, highlight_id, content)
+    VALUES (?, ?, ?, ?)
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  (match highlight_id with
+   | Some hid -> Sqlite3.bind stmt 3 (Sqlite3.Data.INT (Int64.of_int hid))
+   | None -> Sqlite3.bind stmt 3 Sqlite3.Data.NULL);
+  Sqlite3.bind stmt 4 (Sqlite3.Data.TEXT content);
+  let _ = Sqlite3.step stmt in
+  Sqlite3.finalize stmt;
+  Int64.to_int (Sqlite3.last_insert_rowid db)
+
+let get_notes_for_page (db : t) (book_id : string) (page : int) : note list =
+  let sql = {sql|
+    SELECT id, book_id, page, highlight_id, content, created_at, updated_at
+    FROM notes
+    WHERE book_id = ? AND page = ?
+    ORDER BY created_at DESC
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        let n = {
+          n_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L);
+          n_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "";
+          n_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L);
+          n_highlight_id = (match Sqlite3.column stmt 3 with
+                            | Sqlite3.Data.INT n -> Some (Int64.to_int n)
+                            | _ -> None);
+          n_content = match Sqlite3.column stmt 4 with Sqlite3.Data.TEXT s -> s | _ -> "";
+          n_created_at = match Sqlite3.column stmt 5 with Sqlite3.Data.TEXT s -> s | _ -> "";
+          n_updated_at = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "";
+        } in
+        results := n :: !results;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  Sqlite3.finalize stmt;
+  List.rev !results
+
+let update_note (db : t) (note_id : int) (content : string) : unit =
+  let sql = "UPDATE notes SET content = ?, updated_at = datetime('now') WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT content);
+  Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int note_id));
+  let _ = Sqlite3.step stmt in
+  Sqlite3.finalize stmt
+
+(** ── 书签操作 ── *)
+
+let add_bookmark (db : t) (book_id : string) (page : int) (label : string) : unit =
+  let sql = "INSERT INTO bookmarks (book_id, page, label) VALUES (?, ?, ?)" in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  Sqlite3.bind stmt 3 (Sqlite3.Data.TEXT label);
+  let _ = Sqlite3.step stmt in
+  Sqlite3.finalize stmt
+
+let get_bookmarks (db : t) (book_id : string) : (int * string * string) list =
+  let sql = "SELECT page, label, created_at FROM bookmarks WHERE book_id = ? ORDER BY page" in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        let page = match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> Int64.to_int n | _ -> 1 in
+        let label = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        let created = match Sqlite3.column stmt 2 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        results := (page, label, created) :: !results;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  Sqlite3.finalize stmt;
+  List.rev !results
+
+(** ── 设置操作 ── *)
+
+let save_setting (db : t) (key : string) (value : string) : unit =
+  let sql = {sql|
+    INSERT INTO settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT key);
+  Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT value);
+  let _ = Sqlite3.step stmt in
+  Sqlite3.finalize stmt
+
+let load_setting (db : t) (key : string) : string option =
+  let sql = "SELECT value FROM settings WHERE key = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT key);
+  let result = ref None in
+  (match Sqlite3.step stmt with
+   | Sqlite3.Rc.ROW ->
+       (match Sqlite3.column stmt 0 with
+        | Sqlite3.Data.TEXT s -> result := Some s
+        | _ -> ())
+   | _ -> ());
+  Sqlite3.finalize stmt;
+  !result
+
+(** 关闭数据库 *)
+let close (db : t) : unit =
+  Sqlite3.db_close db
+```
+
+#### 文件：`storage/dune`
+
+```ocaml
+(library
+  (name storage)
+  (libraries sqlite3))
+```
+
+---
+
+### 1.7 实现 Reader 插件
+
+Reader 是核心插件，负责 EPUB 解析和页面渲染。EPUB 本质是一个 ZIP 包，内部是 XHTML + CSS。
+
+#### EPUB 解析策略
+
+EPUB 3 规范的核心解析流程：
+1. 解压 ZIP → 找到 `META-INF/container.xml` → 定位 `content.opf`
+2. 解析 `content.opf` → 提取元数据（书名、作者）和 spine（阅读顺序）
+3. 按 spine 顺序加载每个 XHTML 文件
+4. 渲染时将 HTML 内容按段落拆分 → 按当前字体大小和窗口宽度计算分页
+
+#### 文件：`plugins/reader/epub_parser.ml`
+
+```ocaml
+(** EPUB 解析结果 *)
+type epub_data = {
+  title       : string;
+  author      : string;
+  chapters    : chapter list;
+  total_chars : int;      (* 预估总字符数，用于进度计算 *)
+}
+
+and chapter = {
+  c_title   : string;
+  c_paragraphs : paragraph list;
+}
+
+and paragraph = {
+  p_text : string;
+  p_tag  : string;  (* "p", "h1", "h2", "h3", "blockquote" *)
+}
+
+(** 解析 EPUB 文件，返回结构化数据 *)
+val parse : string (* file_path *) -> (epub_data, string) result
+```
+
+#### 实现要点（伪代码级说明，实际需引入 `zip` 和 `markup` 库）
+
+```
+解压文件 → 读取 container.xml → 找到 .opf 路径
+→ 解析 OPF (XML) → 提取 <dc:title>, <dc:creator>, <spine>
+→ 按 spine 顺序逐个解析 XHTML → 提取纯文本段落
+→ 返回 epub_data 结构
+```
+
+具体实现中，建议使用 OCaml 的 `zip` 库解压，`markup` 库解析 HTML/XML。
+
+#### 文件：`plugins/reader/paginator.ml`
+
+将解析后的段落按屏幕尺寸分页：
+
+```ocaml
+type page = {
+  page_num : int;
+  paragraphs : paragraph list;  (* 本页包含的段落 *)
+  chapter_title : string;       (* 所属章节标题 *)
+}
+
+(** 根据窗口高度、字体大小，将全部段落切分为页 *)
+val paginate :
+  paragraphs:paragraph list ->
+  chapter_title:string ->
+  line_height:int ->          (* 每行像素高度 *)
+  lines_per_page:int ->       (* 每页最多行数 *)
+  page list
+```
+
+#### 分页算法
+
+```
+初始化 pages = [], current_page_lines = 0, current_page_paras = []
+for each paragraph:
+    para_lines = ceil(paragraph_width / window_width)  (* 段落所需行数 *)
+    if current_page_lines + para_lines > lines_per_page:
+        push current_page → pages
+        current_page_lines = para_lines
+        current_page_paras = [paragraph]
+    else:
+        current_page_lines += para_lines
+        add paragraph to current_page_paras
+```
+
+#### 文件：`plugins/reader/reader.ml`
+
+Reader 插件的核心逻辑——实现 `PLUGIN` 签名：
+
+```ocaml
+open Plugin_intf
+open Epub_parser
+open Paginator
+open Storage.Db
+
+(** 插件内部状态 *)
+type state = {
+  mutable db : Db.t option;
+  mutable epub : epub_data option;
+  mutable pages : page list;
+  mutable highlights : highlight list;
+  mutable current_color : string;  (* 当前选中的高亮颜色 *)
+  mutable book_id : string;        (* 当前打开的书籍 ID，用于 DB 查询 *)
+  mutable current_page : int;      (* 跟踪当前页码，供 handle_request 使用 *)
+}
+
+let st = {
+  db = None;
+  epub = None;
+  pages = [];
+  highlights = [];
+  current_color = "#FFFF00";  (* 默认黄色 *)
+  book_id = "";
+  current_page = 1;
+}
+
+(** 注入数据库句柄 —— 由 main.ml 在注册前调用 *)
+let set_db (db : Db.t) =
+  st.db <- Some db
+
+let name = "Reader"
+let version = "0.1.0"
+let description = "EPUB 电子书阅读器核心插件"
+
+(** ── 生命周期钩子 ── *)
+
+let on_load (ctx : context) =
+  (* Reader 插件加载时无需特殊操作 *)
+  ()
+
+let on_unload () =
+  st.epub <- None;
+  st.pages <- [];
+  st.highlights <- []
+
+let on_book_open (book : book_handle) =
+  st.book_id <- book.id;
+  (* 解析 EPUB 文件 *)
+  (match Epub_parser.parse book.file_path with
+   | Ok epub ->
+       st.epub <- Some epub;
+       (* 将所有章节的段落打平，然后分页 *)
+       let all_paragraphs = List.concat_map (fun ch ->
+         ch.c_paragraphs
+       ) epub.chapters in
+       let first_chapter_title =
+         match epub.chapters with
+         | [] -> ""
+         | ch :: _ -> ch.c_title
+       in
+       st.pages <- Paginator.paginate
+         ~paragraphs:all_paragraphs
+         ~chapter_title:first_chapter_title
+         ~line_height:20
+         ~lines_per_page:40;
+       (* 恢复上次阅读进度：设置 target_page 让内核在加载完后跳转 *)
+       (match st.db with
+        | Some db ->
+            let last_page = Db.get_progress db book.id in
+            if last_page > 1 then
+              (* 不能直接调用 go_to_page，通过 context 请求内核跳转 *)
+              (* 注意：这里拿不到 context，实际实现需要在内核 open_book
+                 结束后检查书的状态。详见 kernel.ml 的 open_book 实现 *)
+              ()
+        | None -> ())
+   | Error msg ->
+       Printf.eprintf "[Reader] failed to parse EPUB: %s\n%!" msg)
+
+let on_page_change (page : page_number) =
+  st.current_page <- page;
+  (* 翻页时：从 DB 加载当前页的高亮 *)
+  (match st.db with
+   | Some db ->
+       st.highlights <- Db.get_highlights_for_page db st.book_id page
+   | _ -> ());
+  (* 自动保存进度 *)
+  (match st.db with
+   | Some db ->
+       Db.save_progress db st.book_id page
+   | _ -> ())
+
+let on_text_select (text : string) (start_off : int) (end_off : int) =
+  (* 选中文本时不做持久化，由用户点击"高亮"按钮触发 *)
+  ()
+
+let on_app_close () =
+  (* 退出时保存最终进度 *)
+  (match st.db with
+   | Some db ->
+       Db.save_progress db st.book_id st.current_page
+   | _ -> ())
+
+(** ── UI 贡献点 ── *)
+
+let sidebar_widget (ctx : context) : Bogue.Layout.t option =
+  (* 返回目录列表作为侧边栏 widget *)
+  match st.epub with
+  | None -> None
+  | Some epub ->
+      (* 遍历 epub.chapters，为每章创建一个可点击的标签 *)
+      (* Bogue 伪代码：
+         let items = List.map (fun ch ->
+           let label = Bogue.Widget.label ch.c_title in
+           let button = Bogue.Widget.button label
+             ~action:(fun () ->
+               (* 跳转到该章节第一页 *)
+               (* 查找 ch 对应的起始页码... *)
+             ) in
+           button
+         ) epub.chapters in
+         Some (Bogue.Layout.flat ~name:"toc" items)
+      *)
+      (* 实际实现需要计算每个章节对应的起始页码 *)
+      None  (* 占位 *)
+
+let toolbar_buttons () : (string * (unit -> unit)) list =
+  [
+    ("书签", fun () ->
+       match st.epub, st.db with
+       | Some epub, Some db ->
+           (* 获取当前页号并保存书签 *)
+           ()
+       | _ -> ());
+    ("高亮", fun () ->
+       match st.db with
+       | Some db ->
+           (* 将当前选中文本保存为高亮 *)
+           ()
+       | _ -> ());
+  ]
+
+let menu_items () : (string * (unit -> unit)) list =
+  [
+    ("打开...", fun () ->
+       (* 触发文件选择对话框，打开 EPUB *)
+       ());
+    ("导出笔记...", fun () ->
+       (* 导出所有笔记为 Markdown *)
+       ());
+  ]
+
+(** ── 数据导出 ── *)
+
+let handle_request (req : string) : string option =
+  match String.split_on_char ':' req with
+  | ["get_current_page"] ->
+      (match st.epub with
+       | Some _ -> Some (string_of_int st.current_page)
+       | None -> None)
+  | ["get_toc"] ->
+      (match st.epub with
+       | Some epub ->
+           let toc = List.map (fun ch ->
+             Printf.sprintf {|{"title":"%s"}|} ch.c_title
+           ) epub.chapters in
+           Some ("[" ^ String.concat "," toc ^ "]")
+       | None -> None)
+  | _ -> None
+
+(** ── 将 Reader 包装为 PLUGIN 模块 ── *)
+(* 这个包装在 reader_plugin.ml 中完成 *)
+```
+
+#### 文件：`plugins/reader/reader_plugin.ml`
+
+薄包装层，导出满足 `PLUGIN` 签名的模块：
+
+```ocaml
+(** 阶段一：静态 Functor 组合用 *)
+(** 供 Dynlink 动态加载时查找的值 *)
+let plugin : (module Plugin_intf.PLUGIN) = (module Reader)
+
+(** 不加签名限定，暴露 Reader 的全部函数（含 set_db 等初始化钩子） *)
+module P = struct
+  include Reader
+end
+```
+
+**注意**：阶段一只需 `reader_plugin.ml` 导出模块签名。阶段二动态加载时，需要在此文件中额外导出 `(module PLUGIN)` 供 `Dynlink` 使用。
+
+#### 文件：`plugins/reader/dune`
+
+```ocaml
+(library
+  (name reader)
+  (libraries kernel storage zip markup))
+```
+
+---
+
+### 1.8 实现 Notes 插件
+
+#### 文件：`plugins/notes/notes.ml`
+
+```ocaml
+open Plugin_intf
+open Storage.Db
+
+type state = {
+  mutable db : Db.t option;
+  mutable notes : Db.note list;      (* 当前页的笔记 *)
+  mutable book_id : string;
+  mutable current_page : int;
+}
+
+let st = {
+  db = None;
+  notes = [];
+  book_id = "";
+  current_page = 1;
+}
+
+let name = "Notes"
+let version = "0.1.0"
+let description = "段落批注和高亮笔记插件"
+
+(** 注入数据库句柄 —— 由 main.ml 在注册前调用 *)
+let set_db (db : Db.t) =
+  st.db <- Some db
+
+(* ── 生命周期 ── *)
+
+let on_load (ctx : context) = ()
+
+let on_unload () =
+  st.notes <- []
+
+let on_book_open (book : book_handle) =
+  st.book_id <- book.id
+
+let on_page_change (page : page_number) =
+  st.current_page <- page;
+  (* 从 DB 加载当前页的笔记 *)
+  (match st.db with
+   | Some db ->
+       st.notes <- Db.get_notes_for_page db st.book_id page
+   | None -> ())
+
+let on_text_select (_text : string) (_start_off : int) (_end_off : int) =
+  (* 文本选中时不自动做任何事，等待用户点击"添加批注" *)
+  ()
+
+let on_app_close () = ()
+
+(* ── UI ── *)
+
+let sidebar_widget (ctx : context) : Bogue.Layout.t option =
+  (* 返回笔记列表作为侧边栏标签页 *)
+  if st.notes = [] then None
+  else
+    (* Bogue 伪代码：创建一个垂直排列的笔记卡片列表
+       let items = List.map (fun note ->
+         let text = Bogue.Widget.rich_text note.n_content in
+         let card = Bogue.Widget.frame ~style:`Raised text in
+         card
+       ) st.notes in
+       Some (Bogue.Layout.flat ~name:"notes_list" items)
+    *)
+    None  (* 占位 *)
+
+let toolbar_buttons () : (string * (unit -> unit)) list =
+  [
+    ("添加批注", fun () ->
+       match st.db with
+       | Some db ->
+           (* 弹出批注输入框，保存到 DB *)
+           ()
+       | None -> ());
+  ]
+
+let menu_items () : (string * (unit -> unit)) list =
+  [
+    ("导出笔记 (Markdown)", fun () ->
+       (* 导出当前书籍所有笔记为 Markdown 文件 *)
+       ());
+    ("导出笔记 (PDF)", fun () ->
+       ());
+  ]
+
+(* ── 数据导出 ── *)
+
+let handle_request (req : string) : string option =
+  match String.split_on_char ':' req with
+  | ["get_highlights"; page_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      (match st.db with
+       | Some db ->
+           let highlights = Db.get_highlights_for_page db st.book_id page in
+           let json_items = List.map (fun h ->
+             Printf.sprintf {|{"id":%d,"text":"%s","color":"%s"}|}
+               h.h_id h.h_text h.h_color
+           ) highlights in
+           Some ("[" ^ String.concat "," json_items ^ "]")
+       | None -> None)
+  | ["get_notes"; page_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      (match st.db with
+       | Some db ->
+           let notes = Db.get_notes_for_page db st.book_id page in
+           let json_items = List.map (fun n ->
+             Printf.sprintf {|{"id":%d,"content":"%s"}|}
+               n.n_id n.n_content
+           ) notes in
+           Some ("[" ^ String.concat "," json_items ^ "]")
+       | None -> None)
+  | _ -> None
+```
+
+#### 文件：`plugins/notes/notes_plugin.ml`
+
+```ocaml
+(** 供 Dynlink 动态加载时查找的值 *)
+let plugin : (module Plugin_intf.PLUGIN) = (module Notes)
+
+(** 不加签名限定，暴露 Notes 的全部函数（含 set_db 等初始化钩子） *)
+module P = struct
+  include Notes
+end
+```
+
+#### 文件：`plugins/notes/dune`
+
+```ocaml
+(library
+  (name notes)
+  (libraries kernel storage))
+```
+
+---
+
+### 1.9 实现 GUI 层
+
+GUI 层负责：创建 Bogue 窗口、组装三栏布局、响应键盘/鼠标事件、模式切换。
+
+#### 文件：`gui/styles.ml`
+
+```ocaml
+(** 主题定义 *)
+type theme = {
+  bg_color       : int * int * int;   (* RGB *)
+  text_color     : int * int * int;
+  accent_color   : int * int * int;
+  sidebar_bg     : int * int * int;
+  statusbar_bg   : int * int * int;
+  highlight_colors : string list;     (* 可选高亮颜色 *)
+}
+
+let light_theme = {
+  bg_color       = (255, 255, 255);
+  text_color     = (30, 30, 30);
+  accent_color   = (70, 130, 180);    (* 钢蓝色 *)
+  sidebar_bg     = (245, 245, 245);
+  statusbar_bg   = (240, 240, 240);
+  highlight_colors = ["#FFFF00"; "#FFB6C1"; "#90EE90"; "#87CEEB"];
+}
+
+let dark_theme = {
+  bg_color       = (30, 30, 30);
+  text_color     = (220, 220, 220);
+  accent_color   = (100, 160, 220);
+  sidebar_bg     = (40, 40, 40);
+  statusbar_bg   = (50, 50, 50);
+  highlight_colors = ["#B8860B"; "#CD5C5C"; "#228B22"; "#4682B4"];
+}
+
+let get_theme (mode : [`Light | `Dark]) : theme =
+  match mode with
+  | `Light -> light_theme
+  | `Dark  -> dark_theme
+
+(** 布局常量 *)
+let default_leftbar_width  = 200
+let default_rightbar_width = 250
+let toolbar_height         = 40
+let statusbar_height       = 30
+let min_sidebar_width      = 150
+let max_sidebar_width      = 400
+```
+
+#### 文件：`gui/main_window.ml`
+
+```ocaml
+open Styles
+
+(** 布局模式 *)
+type layout_mode =
+  | Reading       (* 模式一：沉浸阅读，三栏 *)
+  | NoteTaking    (* 模式二：笔记模式，双栏 *)
+  | Classroom     (* 模式三：课堂模式 *)
+
+(** 主窗口状态 *)
+type window_state = {
+  mutable mode : layout_mode;
+  mutable left_visible : bool;
+  mutable right_visible : bool;
+  mutable left_width : int;
+  mutable right_width : int;
+}
+
+(** 创建主窗口布局 *)
+let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
+  let ctx = Kernel.get_ctx kernel in
+  let theme = get_theme ctx.Plugin_intf.theme in
+
+  (* ── 菜单栏 ── *)
+  let menu_items = [
+    ("文件", [
+      ("打开...", fun () -> ());
+      ("关闭", fun () -> Kernel.shutdown kernel; exit 0);
+    ]);
+    ("视图", [
+      ("沉浸阅读", fun () -> state.mode <- Reading);
+      ("笔记模式", fun () -> state.mode <- NoteTaking);
+      ("课堂模式", fun () -> state.mode <- Classroom);
+    ]);
+    ("插件", Kernel.collect_menu_items kernel);
+  ] in
+  let menubar = (* Bogue.Menu.create menu_items *) () in
+
+  (* ── 工具栏 ── *)
+  let toolbar_buttons =
+    ("🌙", fun () -> Kernel.toggle_theme kernel) ::
+    Kernel.collect_toolbar_buttons kernel
+  in
+  let toolbar = (* Bogue.Layout.flat (List.map make_button toolbar_buttons) *) () in
+
+  (* ── 主体三栏 ── *)
+  let left_panel =
+    if not state.left_visible then None
+    else
+      let tabs = Kernel.collect_sidebar_widgets kernel in
+      (* Bogue.Layout.tabs tabs *)
+      None  (* 占位 *)
+  in
+
+  let center_reader =
+    (* 阅读区域 —— Reader 插件独占
+       Bogue.Layout 占满剩余空间 *)
+    None  (* 占位 *)
+  in
+
+  let right_panel =
+    if not state.right_visible then None
+    else
+      (* 笔记上下文面板 —— Notes 插件贡献
+         Bogue.Layout.split 上下分屏 *)
+      None  (* 占位 *)
+  in
+
+  (* ── 状态栏 ── *)
+  let statusbar =
+    let page_info = match ctx.Plugin_intf.current_book with
+      | Some book ->
+          Printf.sprintf "第 %d / %d 页   %s"
+            ctx.Plugin_intf.current_page book.total_pages book.title
+      | None -> "未打开书籍"
+    in
+    (* Bogue.Widget.label page_info *)
+    ()
+  in
+
+  (* 组合所有区域 *)
+  (* Bogue.Layout.split 嵌套：
+     Layout.tower [
+       menubar;
+       toolbar;
+       三栏主体;
+       statusbar;
+     ]
+  *)
+  failwith "TODO: Bogue layout assembly"
+```
+
+#### 实际 Bogue 实现参考
+
+Bogue 使用 immediate-mode 风格，典型的主循环结构：
+
+```ocaml
+(* 伪代码 —— Bogue 的主循环结构 *)
+let run_app (kernel : Kernel.t) =
+  (* 创建窗口 *)
+  let open Bogue in
+  let width, height = (1200, 800) in
+  let _ = Sdl.init [`Video] in  (* tsdl 的 SDL 初始化 *)
+  (* Bogue 的 mainloop:
+     let rec loop () =
+       let event = Bogue.poll_event () in
+       match event with
+       | `Quit -> Kernel.shutdown kernel
+       | `Key (`Page_down) -> (* 翻下一页 *)
+       | `Key (`Page_up)   -> (* 翻上一页 *)
+       | _ -> ();
+       (* 每帧重新构建布局（immediate mode） *)
+       let layout = build_layout kernel in
+       Bogue.refresh layout;
+       loop ()
+     in
+     loop ()
+  *)
+  ()
+```
+
+#### 文件：`gui/dune`
+
+```ocaml
+(library
+  (name gui)
+  (libraries bogue tsdl kernel))
+```
+
+---
+
+### 1.10 实现主入口
+
+#### 文件：`main/main.ml`
+
+阶段一使用静态 Functor 组合，直接在代码中 `register` 所有插件：
+
+```ocaml
+open Kernel
+open Reader_plugin
+open Notes_plugin
+
+(** 获取数据目录路径（跨平台） *)
+let get_data_dir () =
+  match Sys.getenv_opt "EBOOK_READER_DATA" with
+  | Some p -> p
+  | None ->
+      (* Windows: %APPDATA%/ebook-reader
+         macOS:   ~/Library/Application Support/ebook-reader
+         Linux:   ~/.local/share/ebook-reader *)
+      let home = Sys.getenv "HOME" in
+      Filename.concat home ".local/share/ebook-reader"
+
+let () =
+  (* 初始化数据库 *)
+  let data_dir = get_data_dir () in
+  (* Windows 上 mkdir_p 不可用时可改用 Sys.command "mkdir ..." *)
+  let _ = try Unix.mkdir_p data_dir 0o755
+          with _ -> Sys.command (Printf.sprintf "mkdir -p \"%s\"" data_dir) |> ignore
+  in
+  let db_path = Filename.concat data_dir "data.db" in
+  let db = Storage.Db.init db_path in
+
+  (* 关联数据库到各插件（set_db 必须在 register 之前调用） *)
+  Reader.P.set_db db;
+  Notes.P.set_db db;
+
+  (* 创建内核 *)
+  let kernel = Kernel.create () in
+
+  (* 静态注册插件 *)
+  Kernel.register kernel (module Reader.P);
+  Kernel.register kernel (module Notes.P);
+  (* 未来阶段一可继续添加 Quiz.P *)
+
+  (* 恢复上次设置 *)
+  (match Storage.Db.load_setting db "theme" with
+   | Some "dark" -> Kernel.toggle_theme kernel
+   | _ -> ());
+
+  (* 启动 GUI *)
+  Gui.Main_window.run_app kernel
+```
+
+#### 文件：`main/dune`
+
+```ocaml
+(executable
+  (name main)
+  (libraries kernel reader notes gui storage))
+```
+
+---
+
+### 1.11 阶段一验证清单
+
+完成以下所有项，阶段一才算结束：
+
+| # | 验证项 | 方法 |
+|---|--------|------|
+| 1 | `dune build` 编译无错误 | 终端运行 `dune build` |
+| 2 | 应用窗口能正常启动 | `dune exec main` |
+| 3 | 菜单栏和工具栏正常渲染 | 目视检查 |
+| 4 | 三栏布局正常显示（默认 200 + ~800 + 250） | 目视检查 |
+| 5 | 能通过"文件 → 打开"选择并打开 EPUB | 操作验证 |
+| 6 | EPUB 内容正确渲染在阅读区 | 目视检查 |
+| 7 | ← → / PageUp / PageDown / 滚轮能翻页 | 操作验证 |
+| 8 | 底部状态栏正确显示页码和总页数 | 目视检查 |
+| 9 | 鼠标拖选文本 → 弹出高亮/批注迷你工具栏 | 操作验证 |
+| 10 | 高亮后关闭应用再打开，高亮仍在 | 持久化验证 |
+| 11 | 批注保存后关闭应用再打开，批注仍在 | 持久化验证 |
+| 12 | 侧栏一键收起 / 展开功能正常 | 操作验证 |
+| 13 | 暗色模式切换正常（🌙 按钮） | 操作验证 |
+| 14 | 关闭应用不崩溃、数据不丢失 | 反复启动/关闭 |
+
+---
+
+## 二、技术验证（PoC）
+
+在投入阶段二之前，完成以下两项验证。**每项都应在一个独立的小项目中验证，不要混入主项目。**
+
+### 2.1 PoC-A：动态加载分发体积验证
+
+#### 目标
+
+实测 `ocaml_plugin` 分发方案的实际体积，决定走字节码还是原生代码路线。
+
+#### 步骤
+
+```bash
+# 1. 创建独立测试项目
+mkdir /tmp/plugin-poc && cd /tmp/plugin-poc
+
+# 2. 创建一个最小插件（10 行代码）
+cat > plugin.ml << 'EOF'
+let name = "test_plugin"
+let version = "0.1.0"
+let description = "poc"
+let on_load () = print_endline "loaded"
+let on_unload () = print_endline "unloaded"
+EOF
+
+# 同时创建 .mli 接口文件
+cat > plugin.mli << 'EOF'
+val name : string
+val version : string
+val description : string
+val on_load : unit -> unit
+val on_unload : unit -> unit
+EOF
+
+# 3. 编译为字节码，测量体积
+ocamlc -c plugin.mli plugin.ml
+# 记录 .cmo 文件大小
+
+# 4. 编译为原生码，测量体积
+ocamlopt -c plugin.mli plugin.ml
+# 记录 .cmx + .o 文件大小
+
+# 5. 模拟"用户机器"环境：只装 ocamlrun（~2MB）vs ocamlopt（~200MB+）
+# 在干净的 Docker 镜像中测试
+docker run -it --rm ocaml/opam:ubuntu-22.04-ocaml-5.2 bash
+# 在容器中测试两种加载方式
+```
+
+#### 通过标准
+
+- 字节码方案：运行时总依赖 < 10MB，能在仅有 `ocamlrun` 的机器上运行
+- 原生码方案：能在仅有 `ocamlrun` + `dynlink` 的机器上加载预编译的 `.cmxs`
+- **如果两者均不满足**（如必须完整编译器），则退回静态 Functor 方案
+
+### 2.2 PoC-B：PDF 渲染可行性验证
+
+#### 目标
+
+确认 OCaml 能否以可接受的成本渲染 PDF 页面。
+
+#### 步骤
+
+```
+方案 1 —— 绑定 Poppler：
+1. 写一个最小 CTypes 绑定：打开 PDF → 渲染第 N 页 → 返回 RGBA 像素数组
+2. 将像素数组喂给 Bogue 的 Image/Texture 组件显示
+3. 评估：绑定工作量、跨平台可用性
+
+方案 2 —— 调用系统 PDF 阅读器：
+1. macOS: open -a Preview file.pdf
+2. Linux: xdg-open file.pdf / evince file.pdf
+3. Windows: start file.pdf
+4. 评估：用户体验是否可接受
+
+方案 3 —— WebView + pdf.js：
+1. 调查 OCaml 是否有可用的 WebView 绑定
+2. 如果没有，评估自行绑定的工作量
+```
+
+#### 通过标准
+
+- 方案 1：能在屏幕上显示至少一页 PDF，且绑定代码量 < 500 行 OCaml
+- 方案 2：作为降级方案接受，但需文档明确说明
+- 方案 3：如果有现成绑定则优先
+
+---
+
+## 三、阶段二：动态加载
+
+**前置条件**：PoC-A 通过。
+
+### 3.1 为每个插件增加导出函数
+
+在已有的 `*_plugin.ml` 文件中，增加供 `Dynlink` 使用的导出：
+
+#### 修改：`plugins/reader/reader_plugin.ml`
+
+```ocaml
+(** 这个值供 Dynlink.loadfile 查找 *)
+let plugin : (module Plugin_intf.PLUGIN) = (module Reader.P)
+
+(* 保留原有模块供阶段一兼容 *)
+module P : Plugin_intf.PLUGIN = struct
+  include Reader
+end
+```
+
+`notes_plugin.ml` 同理。
+
+### 3.2 实现 Dynamic_loader 模块
+
+#### 文件：`loader/dynamic_loader.ml`
+
+```ocaml
+(** 扫描并加载 plugins/ 目录下的所有插件 *)
+val scan_and_load : plugin_dir:string -> kernel:Kernel.t -> unit
+
+(** 编译单个 .ml 源文件并动态加载 *)
+val compile_and_load : source_path:string -> kernel:Kernel.t ->
+                       (module Plugin_intf.PLUGIN, string) result
+
+(** 卸载指定插件 *)
+val unload_plugin : name:string -> kernel:Kernel.t -> unit
+
+(** 监听 plugins/ 目录的文件系统变化，自动热加载 *)
+val watch_directory : plugin_dir:string -> kernel:Kernel.t -> unit
+```
+
+#### 实现策略
+
+```ocaml
+let compile_and_load ~source_path ~kernel =
+  (* 1. 调用 ocaml_plugin 编译 .ml → .cmo / .cmxs *)
+  (* 2. 使用 Dynlink.loadfile 加载编译产物 *)
+  (* 3. 从加载的模块中提取 plugin 值（(module PLUGIN)）*)
+  (* 4. 调用 Kernel.register 注册 *)
+  (* 5. 刷新 UI *)
+
+let scan_and_load ~plugin_dir ~kernel =
+  (* 1. 列出 plugin_dir 下所有子目录 *)
+  (* 2. 每个子目录检查是否有 plugin.ml 或已编译的 plugin.cmxs *)
+  (* 3. 未编译的 → 调用 compile_and_load *)
+  (* 4. 已编译且未修改 → 直接 loadfile *)
+  (* 5. 已编译但源码有更新 → 重新编译 *)
+```
+
+#### 热加载实现
+
+```ocaml
+let watch_directory ~plugin_dir ~kernel =
+  (* 使用 inotify (Linux) / FSEvents (macOS) / ReadDirectoryChangesW (Windows)
+     监听 plugins/ 目录变化 *)
+  (* OCaml 生态中可用 irmin-watcher 或直接调用 OS API *)
+  (* 检测到新文件 → compile_and_load *)
+  (* 检测到文件修改 → 提示用户重启或自动重载 *)
+```
+
+#### 文件：`loader/dune`
+
+```ocaml
+(library
+  (name loader)
+  (libraries ocaml_plugin dynlink findlib.dynload kernel))
+```
+
+### 3.3 修改主入口支持双模式
+
+#### 修改：`main/main.ml`
+
+```ocaml
+(** 编译时通过环境变量控制模式 *)
+let mode =
+  match Sys.getenv_opt "EBOOK_READER_MODE" with
+  | Some "dynamic" -> `Dynamic
+  | _ -> `Static
+
+let () =
+  let data_dir = get_data_dir () in
+  let _ = try Unix.mkdir_p data_dir 0o755
+          with _ -> Sys.command (Printf.sprintf "mkdir -p \"%s\"" data_dir) |> ignore
+  in
+  let db = Storage.Db.init (Filename.concat data_dir "data.db") in
+  let kernel = Kernel.create () in
+
+  (match mode with
+   | `Static ->
+       Reader.P.set_db db;
+       Notes.P.set_db db;
+       Kernel.register kernel (module Reader.P);
+       Kernel.register kernel (module Notes.P);
+   | `Dynamic ->
+       let plugin_dir = Filename.concat data_dir "plugins" in
+       Dynamic_loader.scan_and_load ~plugin_dir ~kernel;
+       Dynamic_loader.watch_directory ~plugin_dir ~kernel);
+
+  Gui.Main_window.run_app kernel
+```
+
+### 3.4 阶段二验证清单
+
+| # | 验证项 |
+|---|--------|
+| 1 | 将 reader 插件编译为 `.cmxs` 放入 `plugins/`，启动应用后自动加载 |
+| 2 | 在应用运行时，将一个新插件 `.cmxs` 复制到 `plugins/`，UI 自动更新 |
+| 3 | 插件加载失败时（语法错误/依赖缺失），应用不崩溃，显示错误提示 |
+| 4 | 卸载插件后，其 UI 组件立即从界面移除 |
+
+---
+
+## 四、阶段三：插件市场与分发
+
+### 4.1 插件市场 UI
+
+#### 新建：`plugins/marketplace/` 目录
+
+```ocaml
+(** 作为内置插件实现，随应用分发 *)
+module Marketplace : Plugin_intf.PLUGIN = struct
+  let name = "Marketplace"
+  let version = "1.0.0"
+  let description = "浏览和安装社区插件"
+
+  (* ── 生命周期钩子 ── *)
+  let on_load _ctx = ()
+  let on_unload () = ()
+  let on_book_open _book = ()
+  let on_page_change _page = ()
+  let on_text_select _text _start _end_off = ()
+  let on_app_close () = ()
+
+  (* ── UI 贡献点 ── *)
+  let sidebar_widget _ctx = None
+  let toolbar_buttons () = []
+
+  let menu_items () = [
+    ("插件市场", fun () ->
+       (* 弹出模态窗口，显示插件列表 *)
+       ());
+  ]
+
+  (* ── 数据导出 ── *)
+  let handle_request _req = None
+end
+```
+
+#### 市场 UI 布局
+
+```
+┌─────────────────────────────────────────────┐
+│  插件市场                           [✕ 关闭] │
+├─────────────────────────────────────────────┤
+│  🔍 搜索插件...                              │
+├──────────────────┬──────────────────────────┤
+│  可用插件列表      │  插件详情                 │
+│                  │                          │
+│  📖 Reader       │  名称：AI Assistant       │
+│    已安装 v1.0   │  版本：0.2.0              │
+│                  │  作者：@someone           │
+│  📝 Notes        │                          │
+│    已安装 v1.0   │  在侧边栏嵌入 AI 问答面板   │
+│                  │  支持本地模型和云端 API     │
+│  🤖 AI Assistant │                          │
+│    [安装]        │  [安装]  [查看源码]        │
+│                  │                          │
+│  📊 Analytics    │                          │
+│    [安装]        │                          │
+└──────────────────┴──────────────────────────┘
+```
+
+### 4.2 插件下载器
+
+#### 文件：`loader/plugin_downloader.ml`
+
+```ocaml
+(** 从远程仓库下载插件源码包 *)
+val download_plugin : repo_url:string -> plugin_name:string -> version:string ->
+                      (string, string) result
+  (** 返回下载到本地的路径 *)
+
+(** 验证校验和 *)
+val verify_checksum : path:string -> expected_sha256:string -> bool
+
+(** 解压 tar.gz / zip *)
+val extract_package : archive_path:string -> dest_dir:string -> unit
+```
+
+实现依赖 `cohttp-lwt-unix` 进行 HTTP 下载，下载后验证 SHA256，防止篡改。
+
+### 4.3 插件缓存与版本管理
+
+#### 文件：`loader/plugin_cache.ml`
+
+```ocaml
+(** 插件元数据缓存 *)
+type cache_entry = {
+  name : string;
+  version : string;
+  installed_at : float;
+  source_hash : string;
+  compiled_path : string;
+  dependencies : (string * string) list;  (* (name, version_constraint) *)
+  enabled : bool;
+}
+
+(** 检查更新 *)
+val check_updates : repo_url:string -> installed:cache_entry list ->
+                    (string * string * string) list  (* (name, current_ver, latest_ver) *)
+
+(** 回滚到上一版本 *)
+val rollback : name:string -> unit
+```
+
+### 4.4 跨平台打包
+
+#### macOS `.app` Bundle
+
+```bash
+# 目录结构
+ebook-reader.app/
+└── Contents/
+    ├── Info.plist
+    ├── MacOS/
+    │   └── ebook_reader          # 主可执行文件
+    ├── Frameworks/
+    │   ├── libSDL2.dylib
+    │   ├── libSDL2_ttf.dylib
+    │   └── libsqlite3.dylib
+    └── Resources/
+        ├── assets/
+        └── plugins/               # 预装插件
+
+# Info.plist 关键项
+# NSHighResolutionCapable = true  （Retina 适配）
+```
+
+#### Windows 安装包
+
+使用 NSIS 或 WiX 打包：
+- `ebook_reader.exe`
+- `SDL2.dll`, `SDL2_ttf.dll`, `sqlite3.dll`
+- `plugins/` 目录
+
+#### Linux
+
+- AppImage（推荐，单文件分发）
+- 或 deb/rpm 包
+
+### 4.5 阶段三验证清单
+
+| # | 验证项 |
+|---|--------|
+| 1 | 插件市场窗口能打开并显示远程插件列表 |
+| 2 | 点击"安装"后自动下载、编译、加载插件 |
+| 3 | 已安装插件检测到新版本，提示更新 |
+| 4 | SHA256 校验失败时拒绝安装 |
+| 5 | 至少在一个平台（macOS 优先）成功打包并运行 |
+
+---
+
+## 五、阶段四：课堂生态
+
+### 5.1 Sync 同步插件
+
+```ocaml
+(** 通信协议：WebSocket（基于 cohttp + websocket 库的实时连接）*)
+
+(* 教师端：发布定位信标 *)
+type beacon = {
+  teacher_id : string;
+  book_id : string;
+  page : int;
+  highlight_ranges : (int * int * string) list;  (* (start, end, color) *)
+  timestamp : float;
+}
+
+(* 学生端：接收信标 → 自动跳转 + 渲染同步高亮 *)
+let on_beacon_received (b : beacon) =
+  Kernel.go_to_page kernel b.page;
+  (* 以浮层渲染教师的高亮 *)
+  render_overlay_highlights b.highlight_ranges
+```
+
+#### 实现要点
+
+- WebSocket 客户端使用 `websocket` 库（搭配 `cohttp` + `lwt`，通过 HTTP Upgrade 建立连接）
+- 教师端：每次翻页/高亮 → 自动广播 beacon
+- 学生端：收到 beacon → 检查 `book_id` 是否匹配 → 跳转 + 浮层渲染
+- 断线重连机制：指数退避，最多重试 5 次
+
+### 5.2 AI 助手插件
+
+```ocaml
+(** AI 问答插件架构 *)
+
+(* 支持两种后端 *)
+type ai_backend =
+  | Local of { model_path : string }      (* 本地 GGUF 模型 *)
+  | Cloud of { api_key : string; endpoint : string }
+
+(* 问答流程 *)
+let ask (ctx : context) (question : string) =
+  let context_text = get_paragraphs_around (ctx.current_book, ctx.current_page) in
+  let prompt = Printf.sprintf
+    "你是一个学习助手。以下是一本教材的段落：\n\n%s\n\n学生的问题：%s\n\n请基于教材内容回答。"
+    context_text question
+  in
+  send_to_ai_backend prompt
+```
+
+#### 右键菜单集成
+
+选中文本 → 右键 → "问 AI 这本书" → 触发 `ask(context, selected_text)`
+
+### 5.3 Quiz 测验插件（增强）
+
+```ocaml
+(** 题型支持 *)
+type question =
+  | SingleChoice of { options : string list; answer : int }
+  | MultiChoice  of { options : string list; answers : int list }
+  | TrueFalse    of { answer : bool }
+  | FillBlank    of { answer : string; tolerance : string option }
+
+(** 测验结果统计 *)
+type quiz_result = {
+  total : int;
+  correct : int;
+  time_spent : float;
+  incorrect_questions : (question * string) list;  (* (题目, 用户答案) *)
+}
+```
+
+#### 数据存储
+
+测验数据以 JSON 文件形式加载（教师分发），学生答案保存到 SQLite。
+
+### 5.4 WebSocket 服务器（可选）
+
+如果需要本地课堂通信：
+
+```ocaml
+(** 使用 Cohttp + Lwt 搭建轻量 WebSocket 服务器 *)
+(* 教师端启动服务器，学生端通过局域网 IP 连接 *)
+
+(* 协议：JSON over WebSocket *)
+type message =
+  | Beacon of beacon
+  | QuizStart of { quiz_id : string; questions : question list }
+  | QuizAnswer of { quiz_id : string; student_id : string; answers : int list }
+  | Discussion of { student_id : string; message : string; page : int }
+```
+
+---
+
+## 附录 A：常用命令速查
+
+```bash
+# 开发
+dune build                           # 编译全部
+dune build --watch                   # 监听模式，自动重编译
+dune exec main                       # 运行
+dune utop kernel                     # 在 REPL 中加载 kernel 模块
+
+# 测试
+dune runtest                         # 运行所有测试
+dune build @doc                      # 生成文档
+
+# 格式化
+opam install ocamlformat
+dune build @fmt --auto-promote       # 自动格式化所有代码
+
+# 打包
+dune build --profile=release         # 优化编译
+```
+
+## 附录 B：依赖库版本锁定
+
+```bash
+# 在 opam switch 中锁定依赖版本
+opam pin add bogue 0.2.0
+opam pin add tsdl 1.1.0
+opam pin add sqlite3 5.1.0
+```
+
+## 附录 C：常见坑
+
+1. **Bogue 窗口大小改变时**：需要重新计算分页（`Paginator.paginate` 中的 `lines_per_page` 会变化）
+2. **EPUB 编码**：部分 EPUB 使用 GB2312/Latin-1 编码，需要检测并转码为 UTF-8
+3. **SQLite3 线程安全**：OCaml 的 `sqlite3` 绑定通常是单线程模式。如果未来引入 Lwt 异步，需要用 `sqlite3` 的串行化模式或给每个线程独立连接
+4. **macOS 签名**：分发时需要 `codesign` + 公证（notarization），否则 Gatekeeper 会拦截
+5. **Windows 路径**：`/` 和 `\` 的混用问题，始终用 `Filename.concat` 拼接路径

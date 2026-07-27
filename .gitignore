@@ -1,0 +1,32 @@
+# Dune build artifacts
+_build/
+*.exe
+*.obj
+*.o
+*.cmo
+*.cmi
+*.cmx
+*.cmxs
+*.cmt
+*.cmti
+*.annot
+*.byte
+*.native
+
+# ocaml_plugin cache
+plugin_cache/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local data
+*.db
+*.db-wal
+*.db-shm
