@@ -1,0 +1,310 @@
+(** 数据库句柄 *)
+type t = Sqlite3.db
+
+(** 忽略 Sqlite3 返回码的辅助函数 *)
+let _exec db sql = Sqlite3.exec db sql ~cb:(fun _ _ -> ())
+let _bind stmt idx data = ignore (Sqlite3.bind stmt idx data)
+let _step stmt = ignore (Sqlite3.step stmt)
+let _finalize stmt = ignore (Sqlite3.finalize stmt)
+
+(** 初始化数据库及表结构 *)
+let init (db_path : string) : t =
+  let db = Sqlite3.db_open db_path in
+
+  (* 启用 WAL 模式提升并发读性能 *)
+  ignore (_exec db "PRAGMA journal_mode=WAL;");
+
+  (* 建表 *)
+  let schema = {sql|
+    CREATE TABLE IF NOT EXISTS books (
+      id          TEXT PRIMARY KEY,
+      title       TEXT NOT NULL,
+      author      TEXT DEFAULT '',
+      file_path   TEXT NOT NULL,
+      total_pages INTEGER DEFAULT 0,
+      last_page   INTEGER DEFAULT 1,
+      added_at    TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS highlights (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      page        INTEGER NOT NULL,
+      start_offset INTEGER NOT NULL,
+      end_offset   INTEGER NOT NULL,
+      text        TEXT NOT NULL,
+      color       TEXT DEFAULT '#FFFF00',
+      created_at  TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS notes (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      page        INTEGER NOT NULL,
+      highlight_id INTEGER REFERENCES highlights(id) ON DELETE SET NULL,
+      content     TEXT NOT NULL,
+      created_at  TEXT DEFAULT (datetime('now')),
+      updated_at  TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS bookmarks (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      page        INTEGER NOT NULL,
+      label       TEXT DEFAULT '',
+      created_at  TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_highlights_book_page
+      ON highlights(book_id, page);
+    CREATE INDEX IF NOT EXISTS idx_notes_book_page
+      ON notes(book_id, page);
+    CREATE INDEX IF NOT EXISTS idx_bookmarks_book
+      ON bookmarks(book_id);
+  |sql} in
+
+  ignore (_exec db schema);
+  db
+
+(** 打开/保存书籍记录 *)
+let upsert_book (db : t) (book : Plugin_intf.book_handle) : unit =
+  let sql = {sql|
+    INSERT INTO books (id, title, author, file_path, total_pages)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title=excluded.title, author=excluded.author,
+      file_path=excluded.file_path, total_pages=excluded.total_pages
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book.Plugin_intf.id);
+  _bind stmt 2 (Sqlite3.Data.TEXT book.title);
+  _bind stmt 3 (Sqlite3.Data.TEXT book.author);
+  _bind stmt 4 (Sqlite3.Data.TEXT book.file_path);
+  _bind stmt 5 (Sqlite3.Data.INT (Int64.of_int book.total_pages));
+  _step stmt;
+  _finalize stmt
+
+(** 更新阅读进度 *)
+let save_progress (db : t) (book_id : string) (page : int) : unit =
+  let sql = "UPDATE books SET last_page = ? WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int page));
+  _bind stmt 2 (Sqlite3.Data.TEXT book_id);
+  _step stmt;
+  _finalize stmt
+
+(** 获取上次阅读进度 *)
+let get_progress (db : t) (book_id : string) : int =
+  let sql = "SELECT last_page FROM books WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  let result = ref 1 in
+  (match Sqlite3.step stmt with
+   | Sqlite3.Rc.ROW ->
+       (match Sqlite3.column stmt 0 with
+        | Sqlite3.Data.INT n -> result := Int64.to_int n
+        | _ -> ())
+   | _ -> ());
+  _finalize stmt;
+  !result
+
+(** ── 高亮操作 ── *)
+
+type highlight = {
+  h_id : int;
+  h_book_id : string;
+  h_page : int;
+  h_start_offset : int;
+  h_end_offset : int;
+  h_text : string;
+  h_color : string;
+  h_created_at : string;
+}
+
+let add_highlight (db : t) (book_id : string) (page : int)
+                  (start_off : int) (end_off : int) (text : string) (color : string) : int =
+  let sql = {sql|
+    INSERT INTO highlights (book_id, page, start_offset, end_offset, text, color)
+    VALUES (?, ?, ?, ?, ?, ?)
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int start_off));
+  _bind stmt 4 (Sqlite3.Data.INT (Int64.of_int end_off));
+  _bind stmt 5 (Sqlite3.Data.TEXT text);
+  _bind stmt 6 (Sqlite3.Data.TEXT color);
+  _step stmt;
+  _finalize stmt;
+  Int64.to_int (Sqlite3.last_insert_rowid db)
+
+let get_highlights_for_page (db : t) (book_id : string) (page : int) : highlight list =
+  let sql = {sql|
+    SELECT id, book_id, page, start_offset, end_offset, text, color, created_at
+    FROM highlights
+    WHERE book_id = ? AND page = ?
+    ORDER BY start_offset
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        let h_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+        let h_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        let h_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+        let h_start_offset = Int64.to_int (match Sqlite3.column stmt 3 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+        let h_end_offset = Int64.to_int (match Sqlite3.column stmt 4 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+        let h_text = match Sqlite3.column stmt 5 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        let h_color = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "#FFFF00" in
+        let h_created_at = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        results := { h_id; h_book_id; h_page; h_start_offset; h_end_offset; h_text; h_color; h_created_at } :: !results;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  List.rev !results
+
+let remove_highlight (db : t) (highlight_id : int) : unit =
+  let sql = "DELETE FROM highlights WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int highlight_id));
+  _step stmt;
+  _finalize stmt
+
+(** ── 笔记操作 ── *)
+
+type note = {
+  n_id : int;
+  n_book_id : string;
+  n_page : int;
+  n_highlight_id : int option;
+  n_content : string;
+  n_created_at : string;
+  n_updated_at : string;
+}
+
+let add_note (db : t) (book_id : string) (page : int)
+             (highlight_id : int option) (content : string) : int =
+  let sql = {sql|
+    INSERT INTO notes (book_id, page, highlight_id, content)
+    VALUES (?, ?, ?, ?)
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  (match highlight_id with
+   | Some hid -> _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int hid))
+   | None -> _bind stmt 3 Sqlite3.Data.NULL);
+  _bind stmt 4 (Sqlite3.Data.TEXT content);
+  _step stmt;
+  _finalize stmt;
+  Int64.to_int (Sqlite3.last_insert_rowid db)
+
+let get_notes_for_page (db : t) (book_id : string) (page : int) : note list =
+  let sql = {sql|
+    SELECT id, book_id, page, highlight_id, content, created_at, updated_at
+    FROM notes
+    WHERE book_id = ? AND page = ?
+    ORDER BY created_at DESC
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        let n_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+        let n_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        let n_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+        let n_highlight_id = match Sqlite3.column stmt 3 with
+                             | Sqlite3.Data.INT n -> Some (Int64.to_int n)
+                             | _ -> None in
+        let n_content = match Sqlite3.column stmt 4 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        let n_created_at = match Sqlite3.column stmt 5 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        let n_updated_at = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        results := { n_id; n_book_id; n_page; n_highlight_id; n_content; n_created_at; n_updated_at } :: !results;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  List.rev !results
+
+let update_note (db : t) (note_id : int) (content : string) : unit =
+  let sql = "UPDATE notes SET content = ?, updated_at = datetime('now') WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT content);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int note_id));
+  _step stmt;
+  _finalize stmt
+
+(** ── 书签操作 ── *)
+
+let add_bookmark (db : t) (book_id : string) (page : int) (label : string) : unit =
+  let sql = "INSERT INTO bookmarks (book_id, page, label) VALUES (?, ?, ?)" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  _bind stmt 3 (Sqlite3.Data.TEXT label);
+  _step stmt;
+  _finalize stmt
+
+let get_bookmarks (db : t) (book_id : string) : (int * string * string) list =
+  let sql = "SELECT page, label, created_at FROM bookmarks WHERE book_id = ? ORDER BY page" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        let page = match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> Int64.to_int n | _ -> 1 in
+        let label = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        let created = match Sqlite3.column stmt 2 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+        results := (page, label, created) :: !results;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  List.rev !results
+
+(** ── 设置操作 ── *)
+
+let save_setting (db : t) (key : string) (value : string) : unit =
+  let sql = {sql|
+    INSERT INTO settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT key);
+  _bind stmt 2 (Sqlite3.Data.TEXT value);
+  _step stmt;
+  _finalize stmt
+
+let load_setting (db : t) (key : string) : string option =
+  let sql = "SELECT value FROM settings WHERE key = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT key);
+  let result = ref None in
+  (match Sqlite3.step stmt with
+   | Sqlite3.Rc.ROW ->
+       (match Sqlite3.column stmt 0 with
+        | Sqlite3.Data.TEXT s -> result := Some s
+        | _ -> ())
+   | _ -> ());
+  _finalize stmt;
+  !result
+
+(** 关闭数据库 *)
+let close (db : t) : unit =
+  ignore (Sqlite3.db_close db)
