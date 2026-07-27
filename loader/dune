@@ -1,0 +1,12 @@
+(library
+  (name loader)
+  (wrapped false)
+  (modules :standard \ reader_dyn notes_dyn)
+  (libraries dynlink kernel))
+
+;; 动态插件包装库 — 编译为 .cmo 用于字节码分发
+(library
+  (name plugins_dist)
+  (wrapped false)
+  (modules reader_dyn notes_dyn)
+  (libraries loader kernel reader notes storage))

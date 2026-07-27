@@ -1,0 +1,23 @@
+type t
+
+val create     : unit -> t
+val get_ctx    : t -> Plugin_intf.context
+val register   : t -> (module Plugin_intf.PLUGIN) -> unit
+val set_enabled : t -> string -> bool -> unit
+
+(* 生命周期入口 *)
+val open_book      : t -> Plugin_intf.book_handle -> unit
+val go_to_page     : t -> Plugin_intf.page_number -> unit
+val select_text    : t -> string -> int -> int -> unit
+val clear_selection : t -> unit
+val toggle_theme   : t -> unit
+val shutdown       : t -> unit
+
+(* UI 组装 *)
+val collect_sidebar_widgets : t -> (string * Bogue.Layout.t) list
+val collect_toolbar_buttons : t -> (string * (unit -> unit)) list
+val collect_menu_items      : t -> (string * (unit -> unit)) list
+
+(* 通信 *)
+val request        : t -> string -> string -> string option
+val publish_event  : t -> string -> string -> unit
