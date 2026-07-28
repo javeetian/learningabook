@@ -1,76 +1,98 @@
 open Plugin_intf
 open Epub_parser
-open Paginator
 
-(** 插件内部状态 *)
 type state = {
   mutable db : Db.t option;
   mutable epub : epub_data option;
-  mutable pages : page list;
   mutable highlights : Db.highlight list;
   mutable current_color : string;
   mutable book_id : string;
   mutable current_page : int;
   mutable ctx : context option;
+  mutable pages : string list;  (* 简单分页：每页一段文本 *)
 }
 
 let st = {
   db = None;
   epub = None;
-  pages = [];
   highlights = [];
   current_color = "#FFFF00";
   book_id = "";
   current_page = 1;
   ctx = None;
+  pages = [];
 }
 
-(** 注入数据库句柄 —— 由 main.ml 在注册前调用 *)
-let set_db (db : Db.t) =
-  st.db <- Some db
+(** 简单分页：每 ~50 段或 ~3000 字符切一页 *)
+let repaginate () =
+  match st.epub with
+  | None -> st.pages <- []
+  | Some epub ->
+      let all_paras = List.concat_map (fun ch -> ch.c_paragraphs) epub.chapters in
+      let pages = ref [] in
+      let buf = ref [] in
+      let chars = ref 0 in
+      let push () =
+        if !buf <> [] then
+          pages := String.concat "\n\n" (List.rev !buf) :: !pages;
+        buf := [];
+        chars := 0
+      in
+      List.iter (fun p ->
+        let text = p.p_text in
+        let len = String.length text in
+        if !chars + len > 8000 && !buf <> [] then push ();
+        buf := text :: !buf;
+        chars := !chars + len;
+        (* 每 ~100 段也切一下 *)
+        if List.length !buf >= 100 then push ()
+      ) all_paras;
+      push ();
+      st.pages <- List.rev !pages;
+      (match st.ctx with
+       | Some ctx ->
+           (match ctx.Plugin_intf.current_book with
+            | Some book ->
+                ctx.Plugin_intf.current_book <- Some
+                  { book with Plugin_intf.total_pages = List.length !pages }
+            | None -> ())
+       | None -> ());
+      st.current_page <- min st.current_page (max 1 (List.length !pages))
+
+let get_page_text page_num =
+  match List.nth_opt st.pages (page_num - 1) with
+  | Some t -> t
+  | None -> "(empty page)"
+
+let set_db (db : Db.t) = st.db <- Some db
 
 let name = "Reader"
 let version = "0.1.0"
 let description = "EPUB ebook reader core plugin"
 
-(** ── 生命周期钩子 ── *)
+(* ── Lifecycle ── *)
 
-let on_load (ctx : context) =
-  st.ctx <- Some ctx
+let on_load (ctx : context) = st.ctx <- Some ctx
 
 let on_unload () =
   st.epub <- None;
-  st.pages <- [];
   st.highlights <- [];
   st.ctx <- None
 
 let on_book_open (book : book_handle) =
   st.book_id <- book.id;
+  st.current_page <- 1;
   (match Epub_parser.parse book.file_path with
    | Ok epub ->
        st.epub <- Some epub;
-       let all_paragraphs = List.concat_map (fun ch ->
-         ch.c_paragraphs
-       ) epub.chapters in
-       let first_chapter_title =
-         match epub.chapters with
-         | [] -> ""
-         | ch :: _ -> ch.c_title
-       in
-       st.pages <- Paginator.paginate
-         ~paragraphs:all_paragraphs
-         ~chapter_title:first_chapter_title
-         ~line_height:20
-         ~lines_per_page:40;
-       (* 更新 context 中的 book_handle *)
+       repaginate ();
        (match st.ctx with
         | Some ctx ->
-            let total_pages = List.length st.pages in
             ctx.Plugin_intf.current_book <- Some {
               book with
               Plugin_intf.title = epub.Epub_parser.title;
               Plugin_intf.author = epub.Epub_parser.author;
-              Plugin_intf.total_pages = total_pages;
+              Plugin_intf.total_pages = 1
             }
         | None -> ());
        (match st.db with
@@ -89,69 +111,51 @@ let on_page_change (page : page_number) =
        st.highlights <- Db.get_highlights_for_page db st.book_id page
    | _ -> ());
   (match st.db with
-   | Some db ->
-       Db.save_progress db st.book_id page
+   | Some db -> Db.save_progress db st.book_id page
    | _ -> ())
 
-let on_text_select (_text : string) (_start_off : int) (_end_off : int) =
-  ()
-
+let on_text_select (_text : string) (_start_off : int) (_end_off : int) = ()
 let on_app_close () =
   (match st.db with
-   | Some db ->
-       Db.save_progress db st.book_id st.current_page
+   | Some db -> Db.save_progress db st.book_id st.current_page
    | _ -> ())
 
-(** ── UI 贡献点 ── *)
+(* ── UI ── *)
 
-let sidebar_widget (_ctx : context) : Bogue.Layout.t option =
-  (* TODO: 阶段二实现目录树 widget
-     match st.epub with
-     | None -> None
-     | Some epub ->
-         遍历 epub.chapters，为每章创建可点击标签，跳转到对应页码 *)
-  None
+let sidebar_widget (_ctx : context) : Bogue.Layout.t option = None
 
 let toolbar_buttons () : (string * (unit -> unit)) list =
-  [
-    ("Bookmark", fun () ->
+  [ ("Bookmark", fun () ->
        match st.db with
        | Some db -> Db.add_bookmark db st.book_id st.current_page ""
        | None -> ());
     ("Highlight", fun () ->
        match st.db with
        | Some db ->
-           (* TODO: 从 context 读取 selected_text 和 selection_range *)
            ignore (Db.add_highlight db st.book_id st.current_page 0 0 "" st.current_color)
-       | None -> ());
-  ]
+       | None -> ()); ]
 
 let menu_items () : (string * (unit -> unit)) list =
-  [
-    ("Open...", fun () ->
-       ());
-    ("Export Notes...", fun () ->
-       ());
-  ]
+  [ ("Open...", fun () -> ());
+    ("Export Notes...", fun () -> ()); ]
 
-(** ── 数据导出 ── *)
+(* ── Data ── *)
 
 let handle_request (req : string) : string option =
   match String.split_on_char ':' req with
-  | ["get_current_page"] ->
-      (match st.epub with
-       | Some _ -> Some (string_of_int st.current_page)
-       | None -> None)
-  | ["get_page_count"] ->
-      Some (string_of_int (List.length st.pages))
+  | ["get_current_page"] -> Some (string_of_int st.current_page)
+  | ["get_page_count"] -> Some (string_of_int (List.length st.pages))
   | ["get_page_content"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
-      (try
-         let p = List.find (fun p -> p.Paginator.page_num = page) st.pages in
-         let text = String.concat "\n\n"
-             (List.map (fun para -> para.Epub_parser.p_text) p.Paginator.paragraphs) in
-         Some text
-       with Not_found -> Some "(empty page)")
+      Some (get_page_text page)
+  | ["get_all_text"] ->
+      (match st.epub with
+       | None -> Some ""
+       | Some epub ->
+           let all = List.concat_map (fun ch ->
+             List.map (fun p -> p.p_text) ch.c_paragraphs
+           ) epub.chapters in
+           Some (String.concat "\n\n" all))
   | ["get_toc"] ->
       (match st.epub with
        | Some epub ->

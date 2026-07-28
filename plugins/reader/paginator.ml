@@ -6,27 +6,22 @@ type page = {
   chapter_title : string;
 }
 
-(** 估算段落行数。阶段一用简单字符计数估算，阶段二用实际像素测量 *)
+(** 估算段落行数 *)
 let estimate_para_lines (p : paragraph) (chars_per_line : int) : int =
   let len = String.length p.p_text in
   if len = 0 then 1
   else (len + chars_per_line - 1) / chars_per_line
 
-(** 根据窗口高度、字体大小，将全部段落切分为页
+(** 将段落按窗口尺寸切分为页。
 
-    算法：
-    遍历每个段落，估算其所需的行数。
-    如果当前页累积行数 + 新段落行数 > 每页行数上限，
-    则当前页已满，开始新页。 *)
+    @param chars_per_line 每行字符数 ≈ 窗口宽度 / 字体宽度
+    @param lines_per_page 每页行数  ≈ (窗口高度 - UI高度) / 行高 *)
 let paginate
     ~(paragraphs : paragraph list)
     ~(chapter_title : string)
-    ~(line_height : int)
+    ~(chars_per_line : int)
     ~(lines_per_page : int)
     : page list =
-
-  (* 估算每行字符数：假设等宽字体，chars_per_line ≈ window_width / (font_size * 0.6) *)
-  let chars_per_line = max 1 (80 * 16 / line_height) in
 
   let pages = ref [] in
   let current_page_paras = ref [] in
@@ -58,7 +53,5 @@ let paginate
     end
   ) paragraphs;
 
-  (* 最后一页 *)
   push_page ();
-
   List.rev !pages
