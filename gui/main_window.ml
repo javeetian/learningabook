@@ -74,7 +74,15 @@ let do_full_layout () =
 let render_cur () =
   match !engine_font, !engine_canvas with
   | Some font, Some canvas ->
-      let color = Tsdl.Sdl.Color.create ~r:30 ~g:30 ~b:30 ~a:255 in
+      let theme_mode = match !kernel_ref with
+        | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+        | None -> `Light
+      in
+      let theme = Styles.get_theme theme_mode in
+      let (tr, tg, tb) = theme.Styles.text_color in
+      let color = Tsdl.Sdl.Color.create ~r:tr ~g:tg ~b:tb ~a:255 in
+      let (br, bg, bb) = theme.Styles.bg_color in
+      (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
       (match List.nth_opt !engine_pages !engine_cur_page with
        | Some page -> Engine.render_page canvas font page color
        | None -> ())
@@ -139,9 +147,12 @@ let toc_collapsed : (int, bool) Hashtbl.t = Hashtbl.create 32
 
 (** 前向声明，稍后由 refresh_toc 填充 *)
 let do_refresh_toc : (unit -> unit) ref = ref (fun () -> ())
+let do_refresh_menubar : (unit -> unit) ref = ref (fun () -> ())
 
 (** TOC 布局引用 *)
 let toc_layout_ref : Bogue.Layout.t option ref = ref None
+let menubar_ref : Bogue.Layout.t option ref = ref None
+let topbar_ref : Bogue.Layout.t option ref = ref None
 
 (** 解析 TOC JSON 并构建带层级和折叠的目录 *)
 let build_toc () : Bogue.Layout.t =
@@ -302,18 +313,24 @@ let build_menubar (kernel : Kernel.t) : Bogue.Layout.t =
         { Menu.label = Menu.Text "English";
           Menu.content = Menu.Action (fun () ->
             Locale.set_lang En;
-            (match !db_ref with Some d -> Db.save_setting d "language" "en" | None -> ())) };
+            (match !db_ref with Some d -> Db.save_setting d "language" "en" | None -> ());
+            !do_refresh_menubar ();
+            refresh_statusbar ();
+            refresh_toc ()) };
         { Menu.label = Menu.Text "中文";
           Menu.content = Menu.Action (fun () ->
             Locale.set_lang Zh;
-            (match !db_ref with Some d -> Db.save_setting d "language" "zh" | None -> ())) };
+            (match !db_ref with Some d -> Db.save_setting d "language" "zh" | None -> ());
+            !do_refresh_menubar ();
+            refresh_statusbar ();
+            refresh_toc ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
       Menu.content = Menu.Flat [
         { Menu.label = Menu.Text (Locale.tr "toolbar.light");
-          Menu.content = Menu.Action (fun () -> Kernel.toggle_theme kernel) };
+          Menu.content = Menu.Action (fun () -> Kernel.toggle_theme kernel; render_cur ()) };
         { Menu.label = Menu.Text (Locale.tr "toolbar.dark");
-          Menu.content = Menu.Action (fun () -> Kernel.toggle_theme kernel) };
+          Menu.content = Menu.Action (fun () -> Kernel.toggle_theme kernel; render_cur ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.settings");
       Menu.content = Menu.Flat [] };
@@ -371,10 +388,12 @@ let build_body (_kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
 let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
   let menu = build_menubar kernel in
+  menubar_ref := Some menu;
   Layout.set_width menu 400;
   Layout.disable_resize menu;
   let filler = Space.hfill () in
   let top_bar = Layout.flat ~name:"top_bar" ~sep:0 [menu; filler] in
+  topbar_ref := Some top_bar;
   let layout = Layout.tower ~name:"root" ~sep:0 ~margins:0 [
     top_bar;
     (* build_toolbar kernel; *)
@@ -383,6 +402,20 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   ] in
   Layout.set_size ~keep_resize:true layout ~w:1200 ~h:650;
   layout
+
+(** 语言切换后刷新菜单栏 *)
+let refresh_menubar () =
+  let open Bogue in
+  match !kernel_ref, !menubar_ref with
+  | Some kernel, Some old_menu ->
+      let new_menu = build_menubar kernel in
+      Layout.set_width new_menu 400;
+      Layout.disable_resize new_menu;
+      let _ = Layout.replace_room ~by:new_menu old_menu in
+      menubar_ref := Some new_menu
+  | _ -> ()
+
+let () = do_refresh_menubar := refresh_menubar
 
 let run_app (kernel : Kernel.t) (db : Db.t) : unit =
   let open Bogue in
