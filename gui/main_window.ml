@@ -36,6 +36,8 @@ let get_book_text (kernel : Kernel.t) : string =
 let corrected_pages : int array ref = ref [||]
 
 let do_full_layout () =
+  let old_total = List.length !engine_pages in
+  let saved_ratio = if old_total > 0 then float !engine_cur_page /. float old_total else 0. in
   match !engine_font, !engine_canvas with
   | Some font, Some canvas ->
       let max_w = max 100 (canvas.Engine.width - 20) in
@@ -61,7 +63,8 @@ let do_full_layout () =
                        ) ch_texts;
                        engine_pages := !all_pages;
                        corrected_pages := Array.of_list (List.rev !ch_start_pages);
-                       engine_cur_page := 0
+                       let total = List.length !all_pages in
+                       engine_cur_page := min (int_of_float (saved_ratio *. float total)) (max 0 (total - 1))
                    | _ -> ()
                  with _ -> ())
             | None -> ())
@@ -151,6 +154,7 @@ let do_refresh_menubar : (unit -> unit) ref = ref (fun () -> ())
 
 (** TOC 布局引用 *)
 let toc_layout_ref : Bogue.Layout.t option ref = ref None
+let toc_clip_height : int ref = ref 530
 let menubar_ref : Bogue.Layout.t option ref = ref None
 let topbar_ref : Bogue.Layout.t option ref = ref None
 
@@ -249,7 +253,7 @@ let build_toc () : Bogue.Layout.t =
     Layout.resident ~name:"toc_placeholder" (Widget.label (Locale.tr "sidebar.toc"))
   else
     let toc_list = Layout.tower ~name:"toc_list" ~sep:1 items in
-    Layout.make_clip ~w:200 ~h:530 ~scrollbar:true toc_list
+   Layout.make_clip ~w:200 ~h:!toc_clip_height ~scrollbar:true toc_list
 
 (** 刷新目录栏（打开新书后调用） *)
 let refresh_toc () =
@@ -452,6 +456,27 @@ let run_app (kernel : Kernel.t) (db : Db.t) : unit =
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pageup (fun _ -> go_page (-1)) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ -> go_page 1) in
   let board = Main.of_layout ~shortcuts layout in
+  (* 窗口 resize 防抖：拖动结束后 300ms 再重排 *)
+  let resize_timeout : Timeout.t option ref = ref None in
+  (match !reader_room with
+   | Some room ->
+       Layout.on_resize room (fun () ->
+         let w = Layout.width room in
+         let h = Layout.height room in
+         (match !engine_canvas with
+          | Some canvas when w > 0 && h > 0 ->
+              canvas.Engine.width <- w;
+              canvas.Engine.height <- h;
+              toc_clip_height := h
+          | _ -> ());
+         (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
+         resize_timeout := Some (Timeout.add 300 (fun () ->
+           resize_timeout := None;
+           do_full_layout ();
+           render_cur ();
+           refresh_statusbar ();
+           refresh_toc ())))
+   | None -> ());
   if has_book then begin
     render_cur ();
     refresh_statusbar ();
