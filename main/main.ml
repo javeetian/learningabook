@@ -35,4 +35,4 @@ let () =
    | Some "dark" -> Kernel.toggle_theme kernel
    | _ -> ());
 
-  Main_window.run_app kernel
+  Main_window.run_app kernel db

@@ -16,6 +16,7 @@ let engine_canvas : Engine.canvas option ref = ref None
 let engine_pages : Engine.page list ref = ref []
 let engine_cur_page : int ref = ref 0
 let kernel_ref : Kernel.t option ref = ref None
+let db_ref : Db.t option ref = ref None
 let statusbar_room : Bogue.Layout.t option ref = ref None
 let reader_room : Bogue.Layout.t option ref = ref None
 
@@ -95,6 +96,7 @@ let build_menubar (kernel : Kernel.t) : Bogue.Layout.t =
             Plugin_intf.total_pages = 1;
           } in
           Kernel.open_book kernel book;
+          (match !db_ref with Some d -> Db.save_setting d "last_file" path | None -> ());
           do_full_layout ();
           render_cur ();
           refresh_statusbar ())) };
@@ -156,9 +158,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   Layout.set_size ~keep_resize:true layout ~w:1200 ~h:650;
   layout
 
-let run_app (kernel : Kernel.t) : unit =
+let run_app (kernel : Kernel.t) (db : Db.t) : unit =
   let open Bogue in
   kernel_ref := Some kernel;
+  db_ref := Some db;
   engine_font := Some (Engine.open_font ~size:18 Engine.default_font_path);
   let state = {
     mode = Reading;
@@ -172,5 +175,20 @@ let run_app (kernel : Kernel.t) : unit =
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pageup (fun _ -> go_page (-1)) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ -> go_page 1) in
   let board = Main.of_layout ~shortcuts layout in
+  (* 自动打开上次文件 *)
+  (match Db.load_setting db "last_file" with
+   | Some path when Sys.file_exists path ->
+       let book : Plugin_intf.book_handle = {
+         Plugin_intf.id = Digest.to_hex (Digest.string path);
+         Plugin_intf.title = Filename.basename path;
+         Plugin_intf.author = "Unknown";
+         Plugin_intf.file_path = path;
+         Plugin_intf.total_pages = 1;
+       } in
+       Kernel.open_book kernel book;
+       do_full_layout ();
+       render_cur ();
+       refresh_statusbar ()
+   | _ -> ());
   Main.run board;
   Kernel.shutdown kernel
