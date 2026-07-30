@@ -1,4 +1,4 @@
 (library
   (name gui)
   (wrapped false)
-  (libraries bogue tsdl tsdl-ttf kernel storage))
+  (libraries bogue tsdl tsdl-ttf yojson kernel storage))

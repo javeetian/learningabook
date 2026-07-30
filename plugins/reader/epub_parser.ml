@@ -11,6 +11,7 @@ type epub_data = {
 and chapter = {
   c_title   : string;
   c_paragraphs : paragraph list;
+  c_depth   : int;  (* 0 = 顶级, 1 = 子章节, ... *)
 }
 
 and paragraph = {
@@ -20,21 +21,179 @@ and paragraph = {
 
 (* ── XML 辅助 ── *)
 
-(** 从信号流中提取元素内容文本 *)
-let extract_text signals =
-  let buf = Buffer.create 64 in
-  let skip = ref 0 in
+(* ── NCX 解析（EPUB 2） ── *)
+
+type ncx_entry = {
+  ncx_title : string;
+  ncx_src   : string;
+  ncx_depth : int;  (* 嵌套深度：0=顶级 *)
+}
+
+(** 解析 NCX 文件的 navMap/navPoint 结构，保留嵌套层级 *)
+let parse_ncx (xml : string) : ncx_entry list =
+  (* 在 XML 字符串中追踪 navPoint 的开始/结束以计算深度 *)
+  let depth_map = Hashtbl.create 32 in
+  let depth = ref 0 in
+  let np_index = ref 0 in
+  let len = String.length xml in
+  let pos = ref 0 in
+  while !pos < len do
+    (if !pos + 9 <= len && String.sub xml !pos 9 = "<navPoint" then begin
+       Hashtbl.add depth_map !np_index !depth;
+       incr np_index;
+       incr depth
+     end);
+    (if !pos + 11 <= len && String.sub xml !pos 11 = "</navPoint>" then
+       decr depth);
+    incr pos
+  done;
+  (* 解析信号 *)
+  let signals = Markup.(parse_xml (string xml) |> signals |> to_list) in
+  let entries = ref [] in
+  let in_navlabel = ref false in
+  let in_text = ref false in
+  let cur_title = ref "" in
+  let cur_src = ref "" in
+  let in_content = ref false in
+  let entry_idx = ref 0 in
+  List.iter (fun signal ->
+    match signal with
+    | `Start_element ((_, "navPoint"), _) ->
+        cur_title := "";
+        cur_src := ""
+    | `Start_element ((_, "navLabel"), _) -> in_navlabel := true
+    | `End_element when !in_navlabel && not !in_text -> in_navlabel := false
+    | `Start_element ((_, "text"), _) when !in_navlabel -> in_text := true
+    | `End_element when !in_text -> in_text := false
+    | `Text texts when !in_text ->
+        cur_title := String.concat "" texts |> String.trim
+    | `Start_element ((_, "content"), attrs) ->
+        in_content := true;
+        List.iter (fun ((_, k), v) ->
+          if k = "src" then cur_src := v
+        ) attrs
+    | `End_element when !in_content ->
+        in_content := false;
+        if !cur_title <> "" || !cur_src <> "" then begin
+          let d = match Hashtbl.find_opt depth_map !entry_idx with
+            | Some d -> d | None -> 0 in
+          entries := { ncx_title = !cur_title; ncx_src = !cur_src; ncx_depth = d }
+                     :: !entries;
+          cur_title := "";
+          cur_src := "";
+          incr entry_idx
+        end
+    | _ -> ()
+  ) signals;
+  List.rev !entries
+
+(* ── NAV 解析（EPUB 3） ── *)
+
+(** 解析 NAV XHTML 文件中 <nav epub:type="toc"> 的 <a> 链接 *)
+let parse_nav (xml : string) : (string * string) list =
+  let signals = Markup.(parse_xml (string xml) |> signals |> to_list) in
+  let entries = ref [] in
+  let in_toc_nav = ref false in
+  let in_a = ref false in
+  let cur_href = ref "" in
+  let cur_title = ref "" in
+  List.iter (fun signal ->
+    match signal with
+    | `Start_element ((_, "nav"), attrs) ->
+        (* 如果已经在 toc nav 中，遇到新 nav 就停止 *)
+        if !in_toc_nav then in_toc_nav := false
+        else
+          List.iter (fun ((_, k), v) ->
+            if k = "type" && v = "toc" then in_toc_nav := true
+          ) attrs
+    | `Start_element ((_, "a"), attrs) when !in_toc_nav ->
+        in_a := true;
+        cur_href := "";
+        cur_title := "";
+        List.iter (fun ((_, k), v) ->
+          if k = "href" then cur_href := v
+        ) attrs
+    | `End_element when !in_a ->
+        in_a := false;
+        if !cur_title <> "" || !cur_href <> "" then begin
+          entries := (!cur_title, !cur_href) :: !entries;
+          cur_title := "";
+          cur_href := ""
+        end
+    | `Text texts when !in_a ->
+        let t = String.concat "" texts |> String.trim in
+        if t <> "" then cur_title := t
+    | _ -> ()
+  ) signals;
+  List.rev !entries
+
+(* ── 路径辅助 ── *)
+
+(** 去掉 URL fragment 部分 *)
+let strip_fragment (path : string) : string =
+  match String.split_on_char '#' path with
+  | [] -> path
+  | base :: _ -> base
+
+(** 解析相对路径（相对于 opf_dir） *)
+let resolve_path ~(opf_dir : string) (href : string) : string =
+  let href = strip_fragment href in
+  if opf_dir = "." then href
+  else Filename.concat opf_dir href
+
+(* ── 段落提取（从 XHTML） ── *)
+
+(** 从 XHTML 内容提取段落文本 *)
+let extract_paragraphs (xml : string) : paragraph list =
+  let signals = Markup.(parse_xml (string xml) |> signals |> to_list) in
+  let paragraphs = ref [] in
+  let in_p = ref false in
+  let p_buf = Buffer.create 256 in
+  let flush_p () =
+    let text = Buffer.contents p_buf |> String.trim in
+    if text <> "" then
+      paragraphs := { p_text = text; p_tag = "p" } :: !paragraphs;
+    Buffer.clear p_buf
+  in
+  let in_skip = ref 0 in
   List.iter (fun signal ->
     match signal with
     | `Start_element (("", tag), _) when tag = "script" || tag = "style" ->
-        incr skip
-    | `End_element when !skip > 0 ->
-        decr skip
-    | `Text texts when !skip = 0 ->
-        List.iter (Buffer.add_string buf) texts
+        incr in_skip
+    | `End_element when !in_skip > 0 ->
+        decr in_skip
+    | `Start_element (("", "p"), _) when !in_skip = 0 ->
+        flush_p ();
+        in_p := true
+    | `End_element when !in_p ->
+        flush_p ();
+        in_p := false
+    | `Text texts when !in_p && !in_skip = 0 ->
+        List.iter (Buffer.add_string p_buf) texts
     | _ -> ()
   ) signals;
-  Buffer.contents buf
+  flush_p ();
+  (* 如果没有提取到 <p> 标签段落，回退到提取全部文本 *)
+  if !paragraphs = [] then begin
+    let buf = Buffer.create 256 in
+    let skip = ref 0 in
+    List.iter (fun signal ->
+      match signal with
+      | `Start_element (("", tag), _) when tag = "script" || tag = "style" ->
+          incr skip
+      | `End_element when !skip > 0 ->
+          decr skip
+      | `Text texts when !skip = 0 ->
+          List.iter (Buffer.add_string buf) texts
+      | _ -> ()
+    ) signals;
+    let text = Buffer.contents buf |> String.trim in
+    if text <> "" then
+      paragraphs := [{ p_text = text; p_tag = "p" }]
+  end;
+  List.rev !paragraphs
+
+(* ── EPUB 解析 ── *)
 
 (** 解析 EPUB 文件 *)
 let parse (file_path : string) : (epub_data, string) result =
@@ -51,22 +210,19 @@ let parse (file_path : string) : (epub_data, string) result =
 
       (* 3. 提取 rootfile full-path *)
       let opf_path = ref None in
-      let in_rootfile = ref false in
       List.iter (fun signal ->
         match signal with
         | `Start_element ((_, "rootfile"), attrs) ->
-            in_rootfile := true;
             List.iter (fun ((_, k), v) ->
               if k = "full-path" then opf_path := Some v
             ) attrs
-        | `End_element -> in_rootfile := false
         | _ -> ()
       ) container_signals;
       let opf_path = match !opf_path with
         | Some p -> p
         | None -> failwith "Invalid EPUB: no rootfile found in container.xml" in
 
-      (* 4. 解析 .opf 获取元数据和 spine *)
+      (* 4. 解析 .opf 获取元数据、manifest、spine *)
       let opf_entry =
         try Zip.find_entry zip opf_path
         with Not_found -> failwith (sprintf "Invalid EPUB: missing %s" opf_path) in
@@ -79,8 +235,10 @@ let parse (file_path : string) : (epub_data, string) result =
       let in_metadata = ref false in
       let in_title = ref false in
       let in_creator = ref false in
-      let spine_items = ref [] in
-      let manifest = Hashtbl.create 32 in
+      let spine_items = ref [] in  (* idref 列表，按顺序 *)
+      let manifest = Hashtbl.create 32 in  (* id → href *)
+      let manifest_props = Hashtbl.create 32 in  (* id → properties *)
+      let ncx_id = ref None in  (* spine 的 toc 属性 *)
 
       List.iter (fun signal ->
         match signal with
@@ -92,91 +250,244 @@ let parse (file_path : string) : (epub_data, string) result =
         | `End_element when !in_title -> in_title := false
         | `Text texts when !in_title ->
             title := String.concat "" texts
-        | `Start_element ((_, "creator"), attrs) when !in_metadata ->
-            in_creator := true;
-            List.iter (fun ((_, k), v) ->
-              if k = "role" && v = "aut" then ()
-            ) attrs
+        | `Start_element ((_, "creator"), _) when !in_metadata ->
+            in_creator := true
         | `End_element when !in_creator -> in_creator := false
         | `Text texts when !in_creator ->
             author := String.concat "" texts
-        (* manifest: id → href 映射 *)
+        (* manifest: id → href + properties *)
         | `Start_element ((_, "item"), attrs) ->
             let id = ref None in
             let href = ref None in
+            let props = ref "" in
             List.iter (fun ((_, k), v) ->
               if k = "id" then id := Some v;
-              if k = "href" then href := Some v
+              if k = "href" then href := Some v;
+              if k = "properties" then props := v
             ) attrs;
             (match !id, !href with
-             | Some i, Some h -> Hashtbl.add manifest i h
+             | Some i, Some h ->
+                 Hashtbl.add manifest i h;
+                 if !props <> "" then Hashtbl.add manifest_props i !props
              | _ -> ())
         (* spine: 阅读顺序 *)
+        | `Start_element ((_, "spine"), attrs) ->
+            List.iter (fun ((_, k), v) ->
+              if k = "toc" then ncx_id := Some v
+            ) attrs
         | `Start_element ((_, "itemref"), attrs) ->
             List.iter (fun ((_, k), v) ->
-              if k = "idref" then
-                match Hashtbl.find_opt manifest v with
-                | Some href -> spine_items := href :: !spine_items
-                | None -> ()
+              if k = "idref" then spine_items := v :: !spine_items
             ) attrs
         | _ -> ()
       ) opf_signals;
 
       let spine_items = List.rev !spine_items in
 
-      (* 5. 按 spine 顺序解析各 XHTML 文件 *)
-      let total_chars = ref 0 in
-      let chapters = List.mapi (fun i href ->
-        let ch_title = ref (sprintf "Chapter %d" (i + 1)) in
-        let paragraphs = ref [] in
+      (* 5. 解析 NCX（EPUB 2）或 NAV（EPUB 3）获取真实章节目录 *)
+      let toc_entries : (string * string * int) list ref = ref [] in
+
+      (* 5a. 先尝试 NAV（EPUB 3） *)
+      (try
+         let nav_id = Hashtbl.fold (fun id props acc ->
+           if String.lowercase_ascii props |> fun s ->
+              try String.index s 'n' >= 0 with Not_found -> false then
+             Some id  (* properties contains "nav" *)
+           else acc
+         ) manifest_props None in
+         match nav_id with
+         | Some id ->
+             (match Hashtbl.find_opt manifest id with
+              | Some href ->
+                  let nav_path = resolve_path ~opf_dir href in
+                  let nav_dir = Filename.dirname nav_path in
+                  let nav_entry = Zip.find_entry zip nav_path in
+                  let nav_xml = Zip.read_entry zip nav_entry in
+                  let entries = parse_nav nav_xml in
+                  if entries <> [] then
+                    toc_entries := List.map (fun (t, h) ->
+                      (t, resolve_path ~opf_dir:nav_dir h, 0)
+                    ) entries
+              | None -> ())
+         | None -> ()
+       with _ -> ());
+
+      (* 5b. 如果没有 NAV，尝试 NCX（EPUB 2） *)
+      if !toc_entries = [] then
         (try
-           let ch_entry = Zip.find_entry zip
-               (if opf_dir = "." then href else Filename.concat opf_dir href) in
-           let ch_xml = Zip.read_entry zip ch_entry in
-           let ch_signals = Markup.(parse_xml (string ch_xml) |> signals |> to_list) in
+           let ncx_href = match !ncx_id with
+             | Some id -> Hashtbl.find_opt manifest id
+             | None ->
+                 (* 没找到 toc 属性，直接在 manifest 里搜 .ncx 文件 *)
+                 Hashtbl.fold (fun _ href acc ->
+                   match acc with
+                   | Some _ -> acc
+                   | None ->
+                       if Filename.check_suffix (String.lowercase_ascii href) ".ncx" then
+                         Some href
+                       else None
+                 ) manifest None
+           in
+           match ncx_href with
+           | Some href ->
+               let ncx_path = resolve_path ~opf_dir href in
+               let ncx_dir = Filename.dirname ncx_path in
+               let ncx_entry = Zip.find_entry zip ncx_path in
+               let ncx_xml = Zip.read_entry zip ncx_entry in
+               let entries = parse_ncx ncx_xml in
+               toc_entries := List.map (fun e ->
+                 (e.ncx_title, resolve_path ~opf_dir:ncx_dir e.ncx_src, e.ncx_depth)
+               ) entries
+           | None -> ()
+         with _ -> ());
 
-           (* 提取标题和段落 *)
-           let in_h = ref None in
-           let in_p = ref false in
-           List.iter (fun signal ->
-             match signal with
-             | `Start_element ((_, tag), _) when tag = "h1" || tag = "h2" || tag = "h3" ->
-                 in_h := Some tag
-             | `End_element when !in_h <> None ->
-                 in_h := None
-             | `Text texts when !in_h <> None ->
-                 let t = String.concat "" texts |> String.trim in
-                 if t <> "" then ch_title := t
-             | `Start_element ((_, "p"), _) -> in_p := true
-             | `End_element when !in_p -> in_p := false
-             | `Text texts when !in_p ->
-                 let t = String.concat "" texts |> String.trim in
-                 if t <> "" then begin
-                   total_chars := !total_chars + String.length t;
-                   paragraphs := { p_text = t; p_tag = "p" } :: !paragraphs
-                 end
-             | _ -> ()
-           ) ch_signals;
-           paragraphs := List.rev !paragraphs;
-
-           (* 如果该章没有提取到段落，尝试全文提取 *)
-           (if !paragraphs = [] then
-              let full_text = extract_text ch_signals in
-              let text = String.trim full_text in
-              if text <> "" then begin
-                total_chars := !total_chars + String.length text;
-                paragraphs := [{ p_text = text; p_tag = "p" }]
-              end);
-         with Not_found ->
-           eprintf "[EPUB] Warning: spine item not found: %s\n%!" href);
-        { c_title = !ch_title; c_paragraphs = !paragraphs }
+      (* 6. 构建 spine 文件路径列表 *)
+      let spine_paths = List.map (fun idref ->
+        match Hashtbl.find_opt manifest idref with
+        | Some href -> (idref, resolve_path ~opf_dir href)
+        | None -> (idref, idref)  (* fallback *)
       ) spine_items in
+
+      (* 7. 按 NCX/NAV 章节组织段落 *)
+      let chapters, total_chars =
+        match !toc_entries with
+        | [] ->
+            (* 无 NCX/NAV，回退到 spine 逐文件提取标题 *)
+            let total_chars = ref 0 in
+            let chapters = List.mapi (fun i (_, spath) ->
+              let ch_title = ref (sprintf "Chapter %d" (i + 1)) in
+              let paragraphs = ref [] in
+              (try
+                 let ch_entry = Zip.find_entry zip spath in
+                 let ch_xml = Zip.read_entry zip ch_entry in
+                 let signals = Markup.(parse_xml (string ch_xml) |> signals |> to_list) in
+                 (* 找第一个 h1/h2/h3 当标题 *)
+                 let in_h = ref None in
+                 List.iter (fun signal ->
+                   match signal with
+                   | `Start_element ((_, tag), _) when tag = "h1" || tag = "h2" || tag = "h3" ->
+                       in_h := Some tag
+                   | `End_element when !in_h <> None -> in_h := None
+                   | `Text texts when !in_h <> None ->
+                       let t = String.concat "" texts |> String.trim in
+                       if t <> "" && !ch_title = sprintf "Chapter %d" (i + 1) then
+                         ch_title := t
+                   | _ -> ()
+                 ) signals;
+                 paragraphs := extract_paragraphs ch_xml;
+                 List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) !paragraphs
+               with Not_found ->
+                 eprintf "[EPUB] Warning: spine item not found: %s\n%!" spath);
+              { c_title = !ch_title; c_paragraphs = !paragraphs; c_depth = 0 }
+            ) spine_paths in
+            chapters, !total_chars
+        | toc_entries ->
+            (* 有 NCX/NAV：按章节组织段落 *)
+            let toc_with_pos = List.filter_map (fun (title, tpath, depth) ->
+              let rec find_pos i = function
+                | [] ->
+                    let tbase = Filename.basename tpath in
+                    let rec find_by_name j = function
+                      | [] -> None
+                      | (_, spath) :: rest ->
+                          if Filename.basename spath = tbase then Some (j, title, depth)
+                          else find_by_name (j + 1) rest
+                    in
+                    find_by_name 0 spine_paths
+                | (_, spath) :: rest ->
+                    if tpath = spath then Some (i, title, depth)
+                    else if String.length spath > String.length tpath
+                         && String.sub spath 0 (String.length tpath) = tpath then
+                      Some (i, title, depth)
+                    else find_pos (i + 1) rest
+              in
+              find_pos 0 spine_paths
+            ) toc_entries in
+            let toc_sorted = List.sort (fun (a, _, _) (b, _, _) -> compare a b) toc_with_pos in
+            (* 去重：多个 TOC 条目对应同一 spine 位置时，保留最后一个（最具体的/叶子节点） *)
+            let rec dedup = function
+              | [] -> []
+              | [x] -> [x]
+              | ((p1, _, _)) :: ((p2, _, _) as x2) :: rest when p1 = p2 ->
+                  dedup (x2 :: rest)
+              | x :: rest -> x :: dedup rest
+            in
+            let toc_sorted = dedup toc_sorted in
+            (* 如果 TOC 条目无法匹配到 spine，回退到 spine 逐文件提取 *)
+            if toc_sorted = [] then begin
+              let total_chars = ref 0 in
+              let chapters = List.mapi (fun i (_, spath) ->
+                let ch_title = ref (sprintf "Chapter %d" (i + 1)) in
+                let paragraphs = ref [] in
+                (try
+                   let ch_entry = Zip.find_entry zip spath in
+                   let ch_xml = Zip.read_entry zip ch_entry in
+                   let signals = Markup.(parse_xml (string ch_xml) |> signals |> to_list) in
+                   let in_h = ref None in
+                   List.iter (fun signal ->
+                     match signal with
+                     | `Start_element ((_, tag), _) when tag = "h1" || tag = "h2" || tag = "h3" ->
+                         in_h := Some tag
+                     | `End_element when !in_h <> None -> in_h := None
+                     | `Text texts when !in_h <> None ->
+                         let t = String.concat "" texts |> String.trim in
+                         if t <> "" && !ch_title = sprintf "Chapter %d" (i + 1) then
+                           ch_title := t
+                     | _ -> ()
+                   ) signals;
+                   paragraphs := extract_paragraphs ch_xml;
+                   List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) !paragraphs
+                 with Not_found ->
+                   eprintf "[EPUB] Warning: spine item not found: %s\n%!" spath);
+                { c_title = !ch_title; c_paragraphs = !paragraphs; c_depth = 0 }
+              ) spine_paths in
+              chapters, !total_chars
+            end else begin
+            let total_chars = ref 0 in
+            let chapters = ref [] in
+            let pending = ref [] in
+            let cur_title = ref "" in
+            let cur_depth = ref 0 in
+            let toc_arr = Array.of_list toc_sorted in
+            let toc_idx = ref 0 in
+            let started = ref false in
+            List.iteri (fun spine_idx (_, spath) ->
+              (if !toc_idx < Array.length toc_arr then
+                 let (toc_spine_idx, next_title, next_depth) = toc_arr.(!toc_idx) in
+                 if spine_idx = toc_spine_idx then begin
+                   (if !pending <> [] then
+                      chapters := { c_title = !cur_title; c_paragraphs = List.rev !pending;
+                                    c_depth = !cur_depth }
+                        :: !chapters);
+                   pending := [];
+                   cur_title := next_title;
+                   cur_depth := next_depth;
+                   started := true;
+                   incr toc_idx
+                 end
+              );
+              if !started then
+                (try
+                   let ch_entry = Zip.find_entry zip spath in
+                   let ch_xml = Zip.read_entry zip ch_entry in
+                   let paras = extract_paragraphs ch_xml in
+                   List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) paras;
+                   pending := List.rev_append paras !pending
+                 with Not_found -> ())
+            ) spine_paths;
+            (if !pending <> [] then
+               chapters := { c_title = !cur_title; c_paragraphs = List.rev !pending;
+                             c_depth = !cur_depth } :: !chapters
+            );
+            List.rev !chapters, !total_chars
+            end
+      in
 
       let data = {
         title = !title;
         author = !author;
         chapters;
-        total_chars = !total_chars;
+        total_chars;
       } in
       Ok data)
   with

@@ -1,5 +1,6 @@
 # Dune build artifacts
 _build/
+*.epub
 *.exe
 *.obj
 *.o

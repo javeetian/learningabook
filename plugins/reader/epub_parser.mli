@@ -9,6 +9,7 @@ type epub_data = {
 and chapter = {
   c_title   : string;
   c_paragraphs : paragraph list;
+  c_depth   : int;       (* NCX/NAV 嵌套深度: 0=顶级, 1+=子章节 *)
 }
 
 and paragraph = {

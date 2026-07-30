@@ -57,27 +57,110 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
     cur_width := 0
   in
 
+  (* 将一个 token 追加到当前行，必要时先换行 *)
+  let add_token (token : string) =
+    let w = measure_width f token in
+    if !cur_width = 0 then begin
+      Buffer.add_string cur_buf token;
+      cur_width := w
+    end else if !cur_width + space_w + w <= max_width then begin
+      Buffer.add_char cur_buf ' ';
+      Buffer.add_string cur_buf token;
+      cur_width := !cur_width + space_w + w
+    end else begin
+      flush ();
+      Buffer.add_string cur_buf token;
+      cur_width := w
+    end
+  in
+
+  (* 找到 UTF-8 字符边界后的下一个位置 *)
+  let next_utf8_pos (s : string) (pos : int) =
+    if pos >= String.length s then pos
+    else
+      let c = Char.code (String.get s pos) in
+      pos + (if c < 0x80 then 1
+             else if c < 0xE0 then 2
+             else if c < 0xF0 then 3
+             else 4)
+  in
+
+  (* 向前找到最近的 UTF-8 字符边界 *)
+  let rec prev_utf8_pos (s : string) (pos : int) =
+    if pos <= 0 then 0
+    else begin
+      let maybe = pos - 1 in
+      if Char.code (String.get s maybe) < 0x80 || Char.code (String.get s maybe) >= 0xC0 then
+        maybe  (* 单字节 ASCII 或多字节起始字节 *)
+      else
+        prev_utf8_pos s maybe
+    end
+  in
+
+  (* 对过长 token 折行：指数搜索 + 二分查找最大可放入前缀（UTF-8 安全） *)
+  let rec break_long (token : string) =
+    let len = String.length token in
+    if measure_width f token <= max_width then
+      add_token token
+    else begin
+      (* 指数搜索：找到第一个超出宽度的位置 *)
+      let rec expo pos =
+        if pos >= len then len
+        else
+          let prefix = String.sub token 0 pos in
+          if measure_width f prefix <= max_width then
+            expo (min (pos * 2) len)
+          else
+            pos
+      in
+      let over = expo 8 in  (* 从 8 字节开始，避免切在 UTF-8 字符中间 *)
+      (* 二分查找精确断点（UTF-8 安全） *)
+      let rec bsearch lo hi =
+        if hi - lo <= 3 then begin
+          (* 线性扫描最后几个字符边界 *)
+          let rec linear p best =
+            if p > hi then best
+            else
+              let prefix = String.sub token 0 p in
+              if measure_width f prefix <= max_width then
+                linear (next_utf8_pos token p) p
+              else
+                best
+          in
+          linear (next_utf8_pos token lo) lo
+        end else
+          let mid = (lo + hi) / 2 in
+          let mid = prev_utf8_pos token mid in
+          if mid <= lo then lo
+          else
+            let prefix = String.sub token 0 mid in
+            if measure_width f prefix <= max_width then
+              bsearch mid hi
+            else
+              bsearch lo mid
+      in
+      let break_at = bsearch 0 over in
+      if break_at = 0 then begin
+        flush ();
+        break_long token
+      end else begin
+        let prefix = String.sub token 0 break_at in
+        add_token prefix;
+        let rest = String.sub token break_at (len - break_at) in
+        break_long rest
+      end
+    end
+  in
+
   let paragraphs = String.split_on_char '\n' text in
   List.iter (fun para ->
     let tokens = String.split_on_char ' ' para in
     List.iter (fun token ->
-      let w = measure_width f token in
       if token = "" then ()
-      else if !cur_width + w <= max_width then begin
-        if !cur_width > 0 then begin
-          Buffer.add_char cur_buf ' ';
-          cur_width := !cur_width + space_w
-        end;
-        Buffer.add_string cur_buf token;
-        cur_width := !cur_width + w
-      end else if !cur_width = 0 then begin
-        Buffer.add_string cur_buf token;
-        cur_width := w
-      end else begin
-        flush ();
-        Buffer.add_string cur_buf token;
-        cur_width := w
-      end
+      else if measure_width f token > max_width then
+        break_long token
+      else
+        add_token token
     ) tokens;
     flush ();
   ) paragraphs;
