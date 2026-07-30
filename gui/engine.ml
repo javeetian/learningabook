@@ -191,20 +191,29 @@ type canvas = {
   area : Bogue.Sdl_area.t;
   mutable width : int;
   mutable height : int;
+  mutable bg_color : int * int * int;
 }
 
 let create_canvas ~(width : int) ~(height : int) () : canvas =
   let bg = Bogue.Style.of_bg (Bogue.Style.opaque_bg (255, 255, 255)) in
   let w = Bogue.Widget.sdl_area ~w:width ~h:height ~style:bg () in
   let area = Bogue.Widget.get_sdl_area w in
-  { widget = w; area; width; height }
+  { widget = w; area; width; height; bg_color = (255, 255, 255) }
+
+let set_canvas_bg (c : canvas) (r : int) (g : int) (b : int) =
+  c.bg_color <- (r, g, b)
 
 (** 销毁并重建 canvas *)
 let resize_canvas ~(width : int) ~(height : int) () : canvas =
   create_canvas ~width ~height ()
 
 let render_page (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
+  let (br, bg, bb) = c.bg_color in
   Bogue.Sdl_area.clear c.area;
+  (* 用背景色填充 *)
+  Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
+    ignore (Tsdl.Sdl.set_render_draw_color renderer (br) (bg) (bb) 255);
+    ignore (Tsdl.Sdl.render_clear renderer));
   let y = ref 0 in
   let margin = 10 in
   List.iter (fun l ->
