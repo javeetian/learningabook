@@ -10,6 +10,7 @@ type state = {
   mutable current_page : int;
   mutable ctx : context option;
   mutable pages : string list;  (* 简单分页：每页一段文本 *)
+  mutable chapter_pages : (string * int * int) list;  (* (章节标题, 起始页码, 深度) *)
 }
 
 let st = {
@@ -21,34 +22,42 @@ let st = {
   current_page = 1;
   ctx = None;
   pages = [];
+  chapter_pages = [];
 }
 
-(** 简单分页：每 ~50 段或 ~3000 字符切一页 *)
+(** 简单分页：每 ~8000 字符或 ~100 段切一页，同时记录章节起始页码 *)
 let repaginate () =
   match st.epub with
-  | None -> st.pages <- []
+  | None ->
+      st.pages <- [];
+      st.chapter_pages <- []
   | Some epub ->
-      let all_paras = List.concat_map (fun ch -> ch.c_paragraphs) epub.chapters in
       let pages = ref [] in
       let buf = ref [] in
       let chars = ref 0 in
+      let chapter_pages = ref [] in
       let push () =
-        if !buf <> [] then
+        if !buf <> [] then begin
           pages := String.concat "\n\n" (List.rev !buf) :: !pages;
-        buf := [];
-        chars := 0
+          buf := [];
+          chars := 0
+        end
       in
-      List.iter (fun p ->
-        let text = p.p_text in
-        let len = String.length text in
-        if !chars + len > 8000 && !buf <> [] then push ();
-        buf := text :: !buf;
-        chars := !chars + len;
-        (* 每 ~100 段也切一下 *)
-        if List.length !buf >= 100 then push ()
-      ) all_paras;
+      List.iter (fun ch ->
+        chapter_pages := (ch.c_title, List.length !pages + 1, ch.c_depth) :: !chapter_pages;
+        List.iter (fun p ->
+          let text = p.p_text in
+          let len = String.length text in
+          if !chars + len > 8000 && !buf <> [] then push ();
+          buf := text :: !buf;
+          chars := !chars + len;
+          if List.length !buf >= 100 then push ()
+        ) ch.c_paragraphs;
+        push ()  (* 章节之间强制分页 *)
+      ) epub.chapters;
       push ();
       st.pages <- List.rev !pages;
+      st.chapter_pages <- List.rev !chapter_pages;
       (match st.ctx with
        | Some ctx ->
            (match ctx.Plugin_intf.current_book with
@@ -148,20 +157,42 @@ let handle_request (req : string) : string option =
   | ["get_page_content"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       Some (get_page_text page)
+  | ["get_chapter_texts"] ->
+      (match st.epub with
+       | None -> Some "[]"
+       | Some epub ->
+           let json_escape s =
+             let buf = Buffer.create (String.length s + 16) in
+             String.iter (fun c ->
+               match c with
+               | '"' -> Buffer.add_string buf "\\\""
+               | '\\' -> Buffer.add_string buf "\\\\"
+               | '\n' -> Buffer.add_string buf "\\n"
+               | '\r' -> Buffer.add_string buf "\\r"
+               | '\t' -> Buffer.add_string buf "\\t"
+               | _ -> Buffer.add_char buf c
+             ) s;
+             Buffer.contents buf
+           in
+           let texts = List.map (fun ch ->
+             let body = String.concat "\n\n" (List.map (fun p -> p.p_text) ch.c_paragraphs) in
+             "\"" ^ json_escape body ^ "\""
+           ) epub.chapters in
+           Some ("[" ^ String.concat "," texts ^ "]"))
   | ["get_all_text"] ->
       (match st.epub with
        | None -> Some ""
        | Some epub ->
-           let all = List.concat_map (fun ch ->
-             List.map (fun p -> p.p_text) ch.c_paragraphs
+           let parts = List.map (fun ch ->
+             let paras = List.map (fun p -> p.p_text) ch.c_paragraphs in
+             paras
            ) epub.chapters in
-           Some (String.concat "\n\n" all))
+           Some (String.concat "\n\n" (List.concat parts)))
   | ["get_toc"] ->
-      (match st.epub with
-       | Some epub ->
-           let toc = List.map (fun ch ->
-             Printf.sprintf {|{"title":"%s"}|} ch.c_title
-           ) epub.chapters in
-           Some ("[" ^ String.concat "," toc ^ "]")
-       | None -> None)
+      let toc = List.map (fun (title, page, depth) ->
+        Printf.sprintf {|{"title":"%s","page":%d,"depth":%d}|}
+          (String.concat "\\\"" (String.split_on_char '"' title))
+          page depth
+      ) st.chapter_pages in
+      Some ("[" ^ String.concat "," toc ^ "]")
   | _ -> None
