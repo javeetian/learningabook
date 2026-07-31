@@ -35,41 +35,108 @@ let get_book_text (kernel : Kernel.t) : string =
 (** 排版全书 *)
 let corrected_pages : int array ref = ref [||]
 
+(* 懒加载排版缓存 *)
+let ch_texts_cache : string array ref = ref [||]
+let ch_pages_cache : (Engine.page list) option array ref = ref [||]
+let ch_page_offset : int array ref = ref [||]  (* 每章在 engine_pages 中的起始 0-based 索引 *)
+
+(** 排版单章，更新全局状态 *)
+let layout_chapter (i : int) : unit =
+  if i >= 0 && i < Array.length !ch_texts_cache then begin
+    match !engine_font, !engine_canvas with
+    | Some font, Some canvas ->
+        let max_w = max 100 (canvas.Engine.width - 20) in
+        let vp_h = canvas.Engine.height in
+        let text = !ch_texts_cache.(i) in
+        let lines = Engine.layout_text font ~max_width:max_w text in
+        let pages = Engine.paginate ~lines ~viewport_height:vp_h in
+        let insert_at = ref 0 in
+        for j = 0 to i - 1 do
+          match !ch_pages_cache.(j) with
+          | Some prev_pages -> insert_at := !insert_at + List.length prev_pages
+          | None -> ()
+        done;
+        let old_len = match !ch_pages_cache.(i) with Some p -> List.length p | None -> 0 in
+        let before = List.filteri (fun idx _ -> idx < !insert_at) !engine_pages in
+        let after = List.filteri (fun idx _ -> idx >= !insert_at + old_len) !engine_pages in
+        engine_pages := before @ pages @ after;
+        !ch_pages_cache.(i) <- Some pages;
+        let offset = ref 0 in
+        let new_offsets = Array.make (Array.length !ch_texts_cache) 0 in
+        let new_corrected = Array.make (Array.length !ch_texts_cache) 0 in
+        for j = 0 to Array.length !ch_texts_cache - 1 do
+          new_offsets.(j) <- !offset;
+          new_corrected.(j) <- !offset + 1;
+          (match !ch_pages_cache.(j) with
+           | Some p -> offset := !offset + List.length p
+           | None -> offset := !offset + 2)
+        done;
+        ch_page_offset := new_offsets;
+        corrected_pages := new_corrected
+    | _ -> ()
+  end
+
+(* 后台 UI 刷新函数引用 *)
+let bg_update_ref : (unit -> unit) ref = ref (fun () -> ())
+
+(** 全书排版：加载文本缓存，排版第一章，启动后台排版 *)
 let do_full_layout () =
   let old_total = List.length !engine_pages in
-  let saved_ratio = if old_total > 0 then float !engine_cur_page /. float old_total else 0. in
-  match !engine_font, !engine_canvas with
-  | Some font, Some canvas ->
-      let max_w = max 100 (canvas.Engine.width - 20) in
-      let vp_h = canvas.Engine.height in
-      (match !kernel_ref with
-       | Some kernel ->
-           (match Kernel.request kernel "Reader" "get_chapter_texts" with
-            | Some json ->
-                (try
-                   let ch_texts = Yojson.Basic.from_string json in
-                   match ch_texts with
-                   | `List chapters ->
-                       let ch_texts = List.filter_map (fun ch ->
-                         match ch with `String s -> Some s | _ -> None
-                       ) chapters in
-                       let all_pages = ref [] in
-                       let ch_start_pages = ref [] in
-                       List.iter (fun ch_text ->
-                         ch_start_pages := (List.length !all_pages + 1) :: !ch_start_pages;
-                         let lines = Engine.layout_text font ~max_width:max_w ch_text in
-                         let pages = Engine.paginate ~lines ~viewport_height:vp_h in
-                         all_pages := !all_pages @ pages
-                       ) ch_texts;
-                       engine_pages := !all_pages;
-                       corrected_pages := Array.of_list (List.rev !ch_start_pages);
-                       let total = List.length !all_pages in
-                       engine_cur_page := min (int_of_float (saved_ratio *. float total)) (max 0 (total - 1))
-                   | _ -> ()
-                 with _ -> ())
-            | None -> ())
+  let saved_page = if old_total > 0 then !engine_cur_page
+    else match !db_ref, !kernel_ref with
+      | Some d, Some k ->
+          let ctx = Kernel.get_ctx k in
+          let book_id = match ctx.Plugin_intf.current_book with
+            | Some b -> b.Plugin_intf.id | None -> "" in
+          if book_id <> "" then
+            match Db.load_setting d ("page_" ^ book_id) with
+            | Some s -> (try int_of_string s with _ -> 0) | None -> 0
+          else 0
+      | _ -> 0 in
+  match !kernel_ref with
+  | Some kernel ->
+      (match Kernel.request kernel "Reader" "get_chapter_texts" with
+       | Some json ->
+           (try
+              let toc = Yojson.Basic.from_string json in
+              match toc with
+              | `List chapters ->
+                  let texts = List.filter_map (fun ch ->
+                    match ch with `String s -> Some s | _ -> None
+                  ) chapters in
+                  let n = List.length texts in
+                  ch_texts_cache := Array.of_list texts;
+                  ch_pages_cache := Array.make n None;
+                  ch_page_offset := Array.make n 0;
+                  engine_pages := [];
+                  corrected_pages := Array.make n 0;
+                  if n > 0 then begin
+                    layout_chapter 0;
+                    let target_ch = if saved_page > 0 && (match !ch_pages_cache.(0) with Some p -> List.length p > 0 | None -> false) then
+                      let ch0_pages = match !ch_pages_cache.(0) with Some p -> List.length p | None -> 1 in
+                      min (saved_page / (max 1 ch0_pages)) (n - 1)
+                    else 0 in
+                    let rec bg_layout j =
+                      if j < n then begin
+                        layout_chapter j;
+                        !bg_update_ref ();
+                        ignore (Bogue.Timeout.add 30 (fun () -> bg_layout (j + 1)))
+                      end
+                    in
+                    if target_ch > 1 then begin
+                      layout_chapter target_ch;
+                      !bg_update_ref ();
+                      ignore (Bogue.Timeout.add 10 (fun () -> bg_layout 1))
+                    end else
+                      ignore (Bogue.Timeout.add 100 (fun () -> bg_layout 1))
+                  end;
+                  let total = List.length !engine_pages in
+                  if total > 0 then
+                    engine_cur_page := min saved_page (max 0 (total - 1))
+              | _ -> ()
+           with _ -> ())
        | None -> ())
-  | _ -> ()
+  | None -> ()
 
 
 
@@ -116,20 +183,43 @@ let go_page delta =
     engine_cur_page := new_page;
     render_cur ();
     refresh_statusbar ();
+    (match !db_ref, !kernel_ref with
+     | Some d, Some k ->
+         let ctx = Kernel.get_ctx k in
+         let book_id = match ctx.Plugin_intf.current_book with
+           | Some b -> b.Plugin_intf.id | None -> "" in
+         if book_id <> "" then Db.save_setting d ("page_" ^ book_id) (string_of_int new_page)
+     | _ -> ());
     (match !kernel_ref with
      | Some kernel -> Kernel.go_to_page kernel (new_page + 1)
      | None -> ())
   end
 
-(** 跳转到指定页 *)
+(** 跳转到指定页，如果目标章节未排版则立即排版 *)
 let go_page_abs page =
   let total = List.length !engine_pages in
   if total = 0 then () else
   let new_page = page - 1 in
   if new_page >= 0 && new_page < total then begin
+    (* 找到目标页属于哪个章节，未排版则立即排版 *)
+    let ch_idx = ref (-1) in
+    for i = Array.length !ch_page_offset - 1 downto 0 do
+      if !ch_page_offset.(i) <= new_page then (ch_idx := i; ())
+    done;
+    (match !ch_idx with
+     | i when i >= 0 && i < Array.length !ch_pages_cache ->
+         if !ch_pages_cache.(i) = None then layout_chapter i
+     | _ -> ());
     engine_cur_page := new_page;
     render_cur ();
     refresh_statusbar ();
+    (match !db_ref, !kernel_ref with
+     | Some d, Some k ->
+         let ctx = Kernel.get_ctx k in
+         let book_id = match ctx.Plugin_intf.current_book with
+           | Some b -> b.Plugin_intf.id | None -> "" in
+         if book_id <> "" then Db.save_setting d ("page_" ^ book_id) (string_of_int new_page)
+     | _ -> ());
     (match !kernel_ref with
      | Some kernel -> Kernel.go_to_page kernel (new_page + 1)
      | None -> ())
@@ -420,6 +510,7 @@ let refresh_menubar () =
   | _ -> ()
 
 let () = do_refresh_menubar := refresh_menubar
+let () = bg_update_ref := (fun () -> render_cur (); refresh_statusbar (); refresh_toc ())
 
 let run_app (kernel : Kernel.t) (db : Db.t) : unit =
   let open Bogue in
