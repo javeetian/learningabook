@@ -20,7 +20,27 @@ let init_ttf =
       ignore (Tsdl_ttf.Ttf.init ())
     end
 
-let default_font_path = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"
+let default_font_path =
+  match Sys.getenv_opt "EBOOK_READER_FONT" with
+  | Some p -> p
+  | None ->
+      let candidates = [
+        (* macOS: prefer .ttf over .ttc for better SDL_ttf compatibility *)
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf";
+        (* macOS CJK fallbacks *)
+        "/System/Library/Fonts/STHeiti Light.ttc";
+        "/System/Library/Fonts/STHeiti Medium.ttc";
+        "/System/Library/Fonts/Supplemental/Songti.ttc";
+        (* Linux CJK fonts *)
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc";
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc";
+      ] in
+      match List.find_opt Sys.file_exists candidates with
+      | Some p -> p
+      | None -> "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"
+      (* last resort: let open_font fail with a clear error *)
 
 let open_font ?(size = 18) path : font =
   init_ttf ();
