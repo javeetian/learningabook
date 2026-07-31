@@ -516,6 +516,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) : unit =
   let open Bogue in
   kernel_ref := Some kernel;
   db_ref := Some db;
+  (* 设置 Bogue 界面字体为支持中文的字体 *)
+  Theme.set_label_font Engine.default_font_path;
+  Theme.set_text_font Engine.default_font_path;
   engine_font := Some (Engine.open_font ~size:18 Engine.default_font_path);
   (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据 *)
   let has_book = match Db.load_setting db "last_file" with
