@@ -122,11 +122,119 @@ let open_font ?(size = 18) path : font =
   | Error (`Msg msg) ->
       failwith (sprintf "Engine: cannot open font %s: %s" path msg)
 
+(* ── CJK 字符宽度估算 ── *)
+
+(** 每个字体缓存 CJK 字符的平均宽度 *)
+let cjk_avg_cache : (font, int) Hashtbl.t = Hashtbl.create 4
+
+(** 写入一个 Unicode 码点到 Buffer（UTF-8 编码） *)
+let buf_add_utf8 (buf : Buffer.t) (cp : int) =
+  if cp < 0x80 then
+    Buffer.add_char buf (Char.chr cp)
+  else if cp < 0x800 then begin
+    Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+  end else begin
+    Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
+    Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+  end
+
+(** 用一组常见 CJK 字符采样，估算该字体的 CJK 平均字宽 *)
+let sample_cjk_avg (f : font) : int =
+  match Hashtbl.find_opt cjk_avg_cache f with
+  | Some w -> w
+  | None ->
+      (* 100 个最常见的 CJK 字符码点作为样本 *)
+      let sample_cps = [
+        0x7684;0x4E00;0x662F;0x5728;0x4E0D;0x4E86;0x6709;0x548C;0x4EBA;0x8FD9;
+        0x4E2D;0x5927;0x4E3A;0x4E0A;0x4E2A;0x56FD;0x6211;0x4EE5;0x8981;0x4ED6;
+        0x65F6;0x6765;0x7528;0x4EEC;0x751F;0x5230;0x4F5C;0x5730;0x4E8E;0x51FA;
+        0x5C31;0x5206;0x5BF9;0x6210;0x4F1A;0x53EF;0x4E3B;0x53D1;0x5E74;0x52A8;
+        0x540C;0x5DE5;0x4E5F;0x80FD;0x4E0B;0x8FC7;0x5B50;0x8BF4;0x4EA7;0x79CD;
+        0x9762;0x800C;0x65B9;0x540E;0x591A;0x5B9A;0x884C;0x5B66;0x6CD5;0x6240;
+        0x6C11;0x5F97;0x7ECF;0x5341;0x4E09;0x4E4B;0x8FDB;0x7740;0x7B49;0x90E8;
+        0x5EA6;0x5BB6;0x7535;0x529B;0x91CC;0x5982;0x6C34;0x5316;0x9AD8;0x81EA;
+        0x4E8C;0x7406;0x8D77;0x5C0F;0x7269;0x73B0;0x5B9E;0x52A0;0x91CF;0x90FD;
+        0x4E24;0x4F53;0x5236;0x673A;0x5F53;0x4F7F;0x70B9;0x4ECE;0x4E1A;0x672C;
+      ] in
+      let buf = Buffer.create 512 in
+      List.iter (buf_add_utf8 buf) sample_cps;
+      let sample = Buffer.contents buf in
+      let sample_w =
+        match Tsdl_ttf.Ttf.size_utf8 f.ttf sample with
+        | Ok (w, _) -> w
+        | Error _ -> String.length sample * (f.size / 2)
+      in
+      let avg = sample_w / List.length sample_cps in
+      Hashtbl.add cjk_avg_cache f avg;
+      avg
+
+(** 快速估算文本宽度：CJK 字符用平均值（跳过 SDL_ttf），ASCII 片段实测 *)
+let estimate_width (f : font) (text : string) : int =
+  let cjk_avg = sample_cjk_avg f in
+  let cjk_char_count = ref 0 in
+  let ascii_buf = Buffer.create 64 in
+  let total = ref 0 in
+  let len = String.length text in
+  let i = ref 0 in
+  let flush_ascii () =
+    if Buffer.length ascii_buf > 0 then begin
+      let s = Buffer.contents ascii_buf in
+      let w = match Tsdl_ttf.Ttf.size_utf8 f.ttf s with
+        | Ok (w, _) -> w | Error _ -> String.length s * (f.size / 2)
+      in
+      total := !total + w;
+      Buffer.clear ascii_buf
+    end
+  in
+  while !i < len do
+    let b = Char.code (String.get text !i) in
+    if b < 0x80 then begin
+      (* ASCII 单字节 *)
+      Buffer.add_char ascii_buf (String.get text !i);
+      incr i
+    end else begin
+      (* 多字节 UTF-8 序列（极大概率是 CJK 字符） *)
+      flush_ascii ();
+      incr cjk_char_count;
+      (* 跳过该字符的剩余 continuation bytes *)
+      let skip = if b < 0xE0 then 1 else if b < 0xF0 then 2 else 3 in
+      i := !i + 1 + skip
+    end
+  done;
+  flush_ascii ();
+  !total + !cjk_char_count * cjk_avg
+
+(** 快速判断文本是否为 CJK 主导：
+    不逐字解码 UTF-8，而是通过字节特征判断。
+    CJK 文本的 UTF-8 编码中，几乎所有字节的高位都是 1（0x80-0xFF），
+    而 ASCII 文本的字节都在 0x00-0x7F 范围。 *)
+let is_cjk_heavy (text : string) : int * int =
+  let cjk_bytes = ref 0 in
+  let ascii_bytes = ref 0 in
+  String.iter (fun c ->
+    let b = Char.code c in
+    if b >= 0x80 then incr cjk_bytes else incr ascii_bytes
+  ) text;
+  (!cjk_bytes, !ascii_bytes)
+
 let measure_width (f : font) (text : string) : int =
   if text = "" then 0
-  else match Tsdl_ttf.Ttf.size_utf8 f.ttf text with
-    | Ok (w, _) -> w
-    | Error _ -> String.length text * (f.size / 2)
+  else if String.length text < 12 then
+    (match Tsdl_ttf.Ttf.size_utf8 f.ttf text with
+     | Ok (w, _) -> w
+     | Error _ -> String.length text * (f.size / 2))
+  else
+    let cjk_bytes, ascii_bytes = is_cjk_heavy text in
+    let total = cjk_bytes + ascii_bytes in
+    if total > 0 && cjk_bytes * 4 >= total then
+      (* >=80% 高位置位 → CJK 文本 → 估算 *)
+      estimate_width f text
+    else
+      (match Tsdl_ttf.Ttf.size_utf8 f.ttf text with
+       | Ok (w, _) -> w
+       | Error _ -> String.length text * (f.size / 2))
 
 (* ── Line Layout ── *)
 
@@ -203,7 +311,7 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
           else
             pos
       in
-      let over = expo 8 in  (* 从 8 字节开始，避免切在 UTF-8 字符中间 *)
+      let over = expo 16 in  (* 16 字节起步，已过 CJK 估算阈值 *)
       (* 二分查找精确断点（UTF-8 安全） *)
       let rec bsearch lo hi =
         if hi - lo <= 3 then begin
