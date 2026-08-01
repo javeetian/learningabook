@@ -357,6 +357,107 @@ let refresh_toc () =
 
 let () = do_refresh_toc := refresh_toc
 
+(* ── 字体选择器 ── *)
+
+let font_popup_ref : Bogue.Layout.t option ref = ref None
+let font_popup_screen_ref : Bogue.Layout.t option ref = ref None
+
+(** 应用字体：仅更新阅读区 engine 字体，不影响 UI 字体 *)
+let apply_font path =
+  match !kernel_ref, !db_ref with
+  | Some _kernel, Some db ->
+      let new_font = Engine.open_font ~size:18 path in
+      engine_font := Some new_font;
+      Db.save_setting db "font_path" path;
+      do_full_layout ();
+      render_cur ();
+      refresh_statusbar ();
+      refresh_toc ()
+  | _ -> ()
+
+(** 关闭字体选择弹窗 *)
+let close_font_popup () =
+  let open Bogue in
+  (match !font_popup_ref with
+   | Some popup ->
+       Layout.hide popup;
+       Layout.fade_out ~hide:true popup
+   | _ -> ());
+  (match !font_popup_screen_ref with
+   | Some screen ->
+       Layout.hide screen;
+       Layout.fade_out ~hide:true screen
+   | _ -> ())
+
+(** 显示字体选择弹窗 *)
+let show_font_chooser () =
+  let open Bogue in
+  let raw_fonts = Engine.list_system_fonts () in
+  (* 内置字体加入列表最前面，方便切回 *)
+  let raw_fonts =
+    match Engine.find_bundled_font () with
+    | Some bundled_path ->
+        (* 避免重复：如果内置字体已在系统字体中，不重复添加 *)
+        let already_in_list = List.exists (fun (_, p) -> p = bundled_path) raw_fonts in
+        if already_in_list then raw_fonts
+        else ("内置字体 (默认)", bundled_path) :: raw_fonts
+    | None -> ("默认识别 (" ^ Engine.default_font_path ^ ")", Engine.default_font_path) :: raw_fonts
+  in
+  if raw_fonts = [] then (
+    File.select_file "C:/Windows/Fonts" (fun path ->
+      apply_font path)
+  ) else
+    (* 将系统字体文件名映射为更友好的显示名（尤其是中文字体） *)
+    let display_name (filename, _path) =
+      let lower = String.lowercase_ascii filename in
+      (* 常见中文字体的文件名 → 显示名映射 *)
+      if lower = "msyh" || lower = "msyhbd" then "微软雅黑 (" ^ filename ^ ")"
+      else if lower = "simsun" then "宋体 (" ^ filename ^ ")"
+      else if lower = "simhei" then "黑体 (" ^ filename ^ ")"
+      else if lower = "simkai" then "楷体 (" ^ filename ^ ")"
+      else if lower = "simfang" then "仿宋 (" ^ filename ^ ")"
+      else if lower = "mingliu" || lower = "mingliub" then "细明体 (" ^ filename ^ ")"
+      else if lower = "msgothic" then "MS Gothic (" ^ filename ^ ")"
+      else if lower = "msmincho" then "MS Mincho (" ^ filename ^ ")"
+      else if lower = "malgun" || lower = "malgunbd" then "Malgun Gothic (" ^ filename ^ ")"
+      else filename
+    in
+    let fonts = List.map (fun (name, path) -> (display_name (name, path), path)) raw_fonts in
+    let font_buttons = List.map (fun (name, path) ->
+      let btn = Widget.button ~kind:Button.Trigger name
+        ~action:(fun _ ->
+          close_font_popup ();
+          apply_font path) in
+      Layout.resident btn
+    ) fonts in
+    let content = Layout.tower ~sep:1 font_buttons in
+    let clip = Layout.make_clip ~w:370 ~h:400 ~scrollbar:true content in
+    let cancel_btn = Widget.button ~kind:Button.Trigger (Locale.tr "font.cancel")
+      ~action:(fun _ -> close_font_popup ()) in
+    (* 弹窗背景色跟随当前主题，与菜单栏一致 *)
+    let popup_bg =
+      let theme_mode = match !kernel_ref with
+        | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+        | None -> `Light
+      in
+      let theme = Styles.get_theme theme_mode in
+      let (r, g, b) = theme.Styles.sidebar_bg in
+      Layout.opaque_bg (r, g, b)
+    in
+    let popup = Layout.tower ~sep:8 ~margins:8 ~name:"font_popup"
+        ~background:popup_bg [
+      Layout.resident (Widget.label ~size:16 (Locale.tr "font.select"));
+      clip;
+      Layout.resident cancel_btn
+    ] in
+    (match !topbar_ref with
+     | Some topbar ->
+         let house = Layout.top_house topbar in
+         let screen = Popup.attach house popup in
+         font_popup_ref := Some popup;
+         font_popup_screen_ref := Some screen
+     | None -> ())
+
 (* ── 菜单栏 ── *)
 let build_menubar (kernel : Kernel.t) : Bogue.Layout.t =
   let open Bogue in
@@ -427,7 +528,10 @@ let build_menubar (kernel : Kernel.t) : Bogue.Layout.t =
           Menu.content = Menu.Action (fun () -> Kernel.toggle_theme kernel; render_cur ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.settings");
-      Menu.content = Menu.Flat [] };
+      Menu.content = Menu.Flat [
+        { Menu.label = Menu.Text (Locale.tr "menu.font");
+          Menu.content = Menu.Action (fun () -> show_font_chooser ()) };
+      ] };
     { Menu.label = Menu.Text (Locale.tr "menu.help");
       Menu.content = Menu.Flat [
         { Menu.label = Menu.Text (Locale.tr "menu.about");
@@ -516,10 +620,17 @@ let run_app (kernel : Kernel.t) (db : Db.t) : unit =
   let open Bogue in
   kernel_ref := Some kernel;
   db_ref := Some db;
-  (* 设置 Bogue 界面字体为支持中文的字体 *)
-  Theme.set_label_font Engine.default_font_path;
-  Theme.set_text_font Engine.default_font_path;
-  engine_font := Some (Engine.open_font ~size:18 Engine.default_font_path);
+  (* Bogue UI 字体优先使用 assets/fonts/ 内置字体，保证跨系统中文一致 *)
+  (try Theme.set_label_font Engine.ui_font_path with _ -> ());
+  (try Theme.set_text_font Engine.ui_font_path with _ -> ());
+  (* 阅读区字体使用持久化的选择（或回退到默认字体） *)
+  let font_path =
+    match Db.load_setting db "font_path" with
+    | Some p when Sys.file_exists p -> p
+    | _ -> Engine.default_font_path
+  in
+  (try engine_font := Some (Engine.open_font ~size:18 font_path) with _ ->
+    engine_font := Some (Engine.open_font ~size:18 Engine.default_font_path));
   (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据 *)
   let has_book = match Db.load_setting db "last_file" with
     | Some path when Sys.file_exists path ->

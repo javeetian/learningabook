@@ -20,6 +20,66 @@ let init_ttf =
       ignore (Tsdl_ttf.Ttf.init ())
     end
 
+(** 枚举系统字体，返回 (显示名称, 完整路径) 列表 *)
+let list_system_fonts () : (string * string) list =
+  let font_dirs =
+    if Sys.win32 then ["C:/Windows/Fonts"]
+    else [
+      "/System/Library/Fonts";
+      "/System/Library/Fonts/Supplemental";
+      "/usr/share/fonts";
+      "/usr/local/share/fonts";
+      (try Sys.getenv "HOME" ^ "/.fonts" with Not_found -> "/usr/share/fonts");
+    ]
+  in
+  let is_font_file f =
+    let lower = String.lowercase_ascii f in
+    Filename.check_suffix lower ".ttf"
+    || Filename.check_suffix lower ".ttc"
+    || Filename.check_suffix lower ".otf"
+  in
+  let fonts = ref [] in
+  let seen = Hashtbl.create 64 in
+  List.iter (fun dir ->
+    if Sys.file_exists dir && Sys.is_directory dir then
+      try
+        let files = Sys.readdir dir in
+        Array.iter (fun f ->
+          if is_font_file f then
+            let name = Filename.chop_extension f in
+            let path = Filename.concat dir f in
+            if not (Hashtbl.mem seen name) then begin
+              Hashtbl.add seen name ();
+              fonts := (name, path) :: !fonts
+            end
+        ) files
+      with Sys_error _ -> ()
+  ) font_dirs;
+  List.sort compare !fonts
+
+(** 查找 assets/fonts/ 下的内置字体（跨系统统一 UI 外观） *)
+let find_bundled_font () : string option =
+  let dirs = ["assets/fonts"; Filename.concat (Filename.dirname Sys.executable_name) "assets/fonts"] in
+  let is_font_file f =
+    let lower = String.lowercase_ascii f in
+    Filename.check_suffix lower ".ttf"
+    || Filename.check_suffix lower ".ttc"
+    || Filename.check_suffix lower ".otf"
+  in
+  let rec try_dirs = function
+    | [] -> None
+    | dir :: rest ->
+        if Sys.file_exists dir && Sys.is_directory dir then
+          try
+            let files = Array.to_list (Sys.readdir dir) in
+            match List.find_opt is_font_file files with
+            | Some f -> Some (Filename.concat dir f)
+            | None -> try_dirs rest
+          with Sys_error _ -> try_dirs rest
+        else try_dirs rest
+  in
+  try_dirs dirs
+
 let default_font_path =
   match Sys.getenv_opt "EBOOK_READER_FONT" with
   | Some p -> p
@@ -45,6 +105,12 @@ let default_font_path =
       match List.find_opt Sys.file_exists candidates with
       | Some p -> p
       | None -> "C:/Windows/Fonts/msyh.ttc"
+
+(** UI 字体路径：优先用 assets/fonts/ 内置字体，保证跨系统中文显示一致 *)
+let ui_font_path =
+  match find_bundled_font () with
+  | Some p -> p
+  | None -> default_font_path
 
 let open_font ?(size = 18) path : font =
   init_ttf ();

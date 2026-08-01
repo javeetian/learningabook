@@ -1,0 +1,5 @@
+(library
+  (name preload)
+  (wrapped false)
+  (modules preload)
+  (libraries dynlink))

@@ -1,4 +1,4 @@
 (executable
   (name main)
   (modes exe)
-  (libraries dynlink kernel reader notes gui storage loader))
+  (libraries preload dynlink kernel reader notes gui storage loader))

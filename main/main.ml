@@ -1,4 +1,6 @@
 (** 递归创建目录（跨平台，替代 Sys.command "mkdir -p"） *)
+let _ = Preload.touch ()  (* 强制链接 Preload 模块，确保 DLL 在 tsdl 之前加载 *)
+
 let rec mkdir_p dir =
   if Sys.file_exists dir then
     if Sys.is_directory dir then () else failwith (dir ^ " exists but is not a directory")
@@ -39,7 +41,7 @@ let copy_file src dst =
 let init_i18n (data_dir : string) (db : Db.t) =
   let i18n_dir = Filename.concat data_dir "i18n" in
   mkdir_p i18n_dir;
-  (* 从源码 assets 目录复制翻译文件到数据目录 *)
+  (* 从源码 assets 目录复制翻译文件到数据目录，始终覆盖确保最新 *)
   let src_dir = "assets/i18n" in
   (try
      let files = Sys.readdir src_dir in
@@ -47,7 +49,7 @@ let init_i18n (data_dir : string) (db : Db.t) =
        if Filename.check_suffix f ".json" then
          let src = Filename.concat src_dir f in
          let dst = Filename.concat i18n_dir f in
-         if Sys.file_exists src && not (Sys.file_exists dst) then
+         if Sys.file_exists src then
            copy_file src dst
      ) files
    with Sys_error _ ->
