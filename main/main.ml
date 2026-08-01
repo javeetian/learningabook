@@ -1,18 +1,57 @@
+(** 递归创建目录（跨平台，替代 Sys.command "mkdir -p"） *)
+let rec mkdir_p dir =
+  if Sys.file_exists dir then
+    if Sys.is_directory dir then () else failwith (dir ^ " exists but is not a directory")
+  else begin
+    mkdir_p (Filename.dirname dir);
+    Unix.mkdir dir 0o755
+  end
+
 (** 获取数据目录路径（跨平台） *)
 let get_data_dir () =
   match Sys.getenv_opt "EBOOK_READER_DATA" with
   | Some p -> p
   | None ->
-      let home = Sys.getenv "HOME" in
+      let home =
+        match Sys.getenv_opt "USERPROFILE" with
+        | Some p -> p
+        | None ->
+            (try Sys.getenv "HOME" with Not_found ->
+             try Sys.getenv "HOMEPATH" with Not_found -> ".")
+      in
       Filename.concat home ".local/share/learningabook"
+
+(** 复制文件（跨平台，替代 Sys.command "cp"） *)
+let copy_file src dst =
+  let ic = open_in_bin src in
+  let oc = open_out_bin dst in
+  let buf = Bytes.create 4096 in
+  let rec loop () =
+    match input ic buf 0 4096 with
+    | 0 -> ()
+    | n -> output oc buf 0 n; loop ()
+  in
+  (try loop () with e -> close_in ic; close_out oc; raise e);
+  close_in ic;
+  close_out oc
 
 (** 初始化 i18n 翻译文件 *)
 let init_i18n (data_dir : string) (db : Db.t) =
   let i18n_dir = Filename.concat data_dir "i18n" in
-  let _ = Sys.command (Printf.sprintf "mkdir -p \"%s\"" i18n_dir) |> ignore in
+  mkdir_p i18n_dir;
   (* 从源码 assets 目录复制翻译文件到数据目录 *)
   let src_dir = "assets/i18n" in
-  let _ = Sys.command (Printf.sprintf "cp \"%s\"/*.json \"%s/\" 2>/dev/null" src_dir i18n_dir) |> ignore in
+  (try
+     let files = Sys.readdir src_dir in
+     Array.iter (fun f ->
+       if Filename.check_suffix f ".json" then
+         let src = Filename.concat src_dir f in
+         let dst = Filename.concat i18n_dir f in
+         if Sys.file_exists src && not (Sys.file_exists dst) then
+           copy_file src dst
+     ) files
+   with Sys_error _ ->
+     Printf.eprintf "[main] Warning: cannot read i18n source dir %s\n%!" src_dir);
   Locale.load_from_dir i18n_dir;
   (match Db.load_setting db "language" with
    | Some lang_str -> Locale.set_lang (Locale.lang_from_string lang_str)
@@ -25,7 +64,7 @@ let mode = if Dynlink.is_native then `Static else `Dynamic
 
 let () =
   let data_dir = get_data_dir () in
-  let _ = Sys.command (Printf.sprintf "mkdir -p \"%s\"" data_dir) |> ignore in
+  mkdir_p data_dir;
   let db_path = Filename.concat data_dir "data.db" in
   let db = Db.init db_path in
 
@@ -42,7 +81,7 @@ let () =
    | `Dynamic ->
        Dynamic_loader.set_kernel kernel;
        let plugin_dir = Filename.concat data_dir "plugins" in
-       let _ = Sys.command (Printf.sprintf "mkdir -p \"%s\"" plugin_dir) |> ignore in
+       mkdir_p plugin_dir;
        Dynamic_loader.scan_and_load plugin_dir);
 
   (match Db.load_setting db "theme" with

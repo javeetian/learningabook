@@ -25,12 +25,17 @@ let default_font_path =
   | Some p -> p
   | None ->
       let candidates = [
-        (* macOS: prefer .ttf over .ttc for better SDL_ttf compatibility *)
+        (* macOS *)
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf";
-        (* macOS CJK fallbacks *)
         "/System/Library/Fonts/STHeiti Light.ttc";
         "/System/Library/Fonts/STHeiti Medium.ttc";
         "/System/Library/Fonts/Supplemental/Songti.ttc";
+        (* Windows CJK fonts *)
+        "C:/Windows/Fonts/msyh.ttc";
+        "C:/Windows/Fonts/msyhbd.ttc";
+        "C:/Windows/Fonts/simsun.ttc";
+        "C:/Windows/Fonts/mingliu.ttc";
+        "C:/Windows/Fonts/msgothic.ttc";
         (* Linux CJK fonts *)
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc";
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc";
@@ -39,8 +44,7 @@ let default_font_path =
       ] in
       match List.find_opt Sys.file_exists candidates with
       | Some p -> p
-      | None -> "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"
-      (* last resort: let open_font fail with a clear error *)
+      | None -> "C:/Windows/Fonts/msyh.ttc"
 
 let open_font ?(size = 18) path : font =
   init_ttf ();
