@@ -21,6 +21,7 @@ let db_ref : Db.t option ref = ref None
 let statusbar_room : Bogue.Layout.t option ref = ref None
 let reader_room : Bogue.Layout.t option ref = ref None
 let toc_room : Bogue.Layout.t option ref = ref None
+let top_bg_room_ref : Bogue.Layout.t option ref = ref None
 
 (** 获取全书文本 *)
 let get_book_text (kernel : Kernel.t) : string =
@@ -576,6 +577,13 @@ let build_statusbar (_kernel : Kernel.t) : Bogue.Layout.t =
   room
 
 (* ── 主体 ── *)
+(** 侧边栏分隔竖线 *)
+let separator_line ~h () =
+  let open Bogue in
+  let sep = Widget.box ~w:1 ~h
+      ~style:(Style.of_bg (Style.opaque_bg (200, 200, 200))) () in
+  Layout.resident ~name:"separator" sep
+
 let build_body (_kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
   let left_panel =
@@ -586,31 +594,41 @@ let build_body (_kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       toc_layout_ref := Some toc;
       Some toc
   in
-  let canvas = Engine.create_canvas ~width:800 ~height:560 () in
-  engine_canvas := Some canvas;
-  let room = Layout.resident ~name:"reader_area" (Engine.widget canvas) in
-  reader_room := Some room;
   let right_panel =
     if not state.right_visible then None
     else Some (Layout.resident ~name:"right_sidebar" ~w:200 ~h:560 (Widget.label (Locale.tr "sidebar.notes")))
   in
-  let rooms = List.filter_map (fun x -> x) [left_panel; Some room; right_panel] in
-  Layout.flat ~name:"main_body" ~sep:2 rooms
+  (* 阅读区宽度 = 窗口宽度 - 侧边栏 - 分隔线 *)
+  let left_w = if state.left_visible then state.left_width + 1 else 0 in
+  let right_w = if state.right_visible then state.right_width + 1 else 0 in
+  let canvas_w = max 400 (1200 - left_w - right_w) in
+  let canvas = Engine.create_canvas ~width:canvas_w ~height:560 () in
+  engine_canvas := Some canvas;
+  let room = Layout.resident ~name:"reader_area" (Engine.widget canvas) in
+  reader_room := Some room;
+  (* 用分隔竖线分隔面板 *)
+  let sep () = separator_line ~h:560 () in
+  let rooms = match left_panel, right_panel with
+    | Some l, Some r -> [l; sep (); room; sep (); r]
+    | Some l, None   -> [l; sep (); room]
+    | None, Some r   -> [room; sep (); r]
+    | None, None     -> [room]
+  in
+  Layout.flat ~name:"main_body" ~sep:0 rooms
 
 let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
   let menu = build_menubar kernel in
   menubar_ref := Some menu;
   Layout.disable_resize menu;
-  (* 菜单栏灰色背景条：高度与菜单一致，铺满窗口宽度 *)
-  let menu_h = Layout.height menu in
+  let menu_h = Layout.height menu + 12 in
+  (* 灰色背景 box + 菜单+fill 叠加 *)
   let top_bg = Widget.box ~w:1200 ~h:menu_h
       ~style:(Style.of_bg (Style.opaque_bg (190, 190, 190))) () in
   let top_bg_room = Layout.resident ~name:"top_bg" top_bg in
-  (* 菜单 + hfill 填充 *)
+  top_bg_room_ref := Some top_bg_room;
   let filler = Space.hfill () in
   let top_bar = Layout.flat ~name:"top_bar" ~sep:0 [menu; filler] in
-  (* 叠加：背景在下，菜单在前 *)
   let top_together = Layout.superpose ~name:"top_with_bg" [top_bg_room; top_bar] in
   topbar_ref := Some top_together;
   let layout = Layout.tower ~name:"root" ~sep:0 ~margins:0 [
@@ -620,6 +638,12 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     build_statusbar kernel;
   ] in
   Layout.set_size ~keep_resize:true layout ~w:1200 ~h:650;
+  (* 固定菜单栏高度，背景宽度跟随窗口 *)
+  Layout.on_resize top_together (fun () ->
+      Layout.set_height ~keep_resize:true top_together menu_h;
+      (match !top_bg_room_ref, !topbar_ref with
+       | Some bg_room, Some top -> Layout.set_width bg_room (Layout.width top)
+       | _ -> ()));
   layout
 
 (** 语言切换后刷新菜单栏 *)
