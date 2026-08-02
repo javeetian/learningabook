@@ -601,13 +601,20 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
   let menu = build_menubar kernel in
   menubar_ref := Some menu;
-  Layout.set_width menu 400;
   Layout.disable_resize menu;
+  (* 菜单栏灰色背景条：高度与菜单一致，铺满窗口宽度 *)
+  let menu_h = Layout.height menu in
+  let top_bg = Widget.box ~w:1200 ~h:menu_h
+      ~style:(Style.of_bg (Style.opaque_bg (190, 190, 190))) () in
+  let top_bg_room = Layout.resident ~name:"top_bg" top_bg in
+  (* 菜单 + hfill 填充 *)
   let filler = Space.hfill () in
   let top_bar = Layout.flat ~name:"top_bar" ~sep:0 [menu; filler] in
-  topbar_ref := Some top_bar;
+  (* 叠加：背景在下，菜单在前 *)
+  let top_together = Layout.superpose ~name:"top_with_bg" [top_bg_room; top_bar] in
+  topbar_ref := Some top_together;
   let layout = Layout.tower ~name:"root" ~sep:0 ~margins:0 [
-    top_bar;
+    top_together;
     (* build_toolbar kernel; *)
     build_body kernel state;
     build_statusbar kernel;
@@ -621,7 +628,6 @@ let refresh_menubar () =
   match !kernel_ref, !menubar_ref with
   | Some kernel, Some old_menu ->
       let new_menu = build_menubar kernel in
-      Layout.set_width new_menu 400;
       Layout.disable_resize new_menu;
       let _ = Layout.replace_room ~by:new_menu old_menu in
       menubar_ref := Some new_menu
