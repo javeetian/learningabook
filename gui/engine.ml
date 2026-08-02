@@ -57,9 +57,42 @@ let list_system_fonts () : (string * string) list =
   ) font_dirs;
   List.sort compare !fonts
 
-(** 查找 assets/fonts/ 下的内置字体（跨系统统一 UI 外观） *)
+(** 获取数据目录（与 main.ml 的 get_data_dir 保持一致） *)
+let get_data_dir () =
+  match Sys.getenv_opt "EBOOK_READER_DATA" with
+  | Some p -> p
+  | None ->
+      let home =
+        match Sys.getenv_opt "USERPROFILE" with
+        | Some p -> p
+        | None ->
+            (try Sys.getenv "HOME" with Not_found ->
+             try Sys.getenv "HOMEPATH" with Not_found -> ".")
+      in
+      Filename.concat home ".local/share/learningabook"
+
+(** 查找 assets/fonts/ 下的内置字体（跨系统统一 UI 外观）
+    返回绝对路径。搜索顺序：数据目录 fonts/ > 可执行文件向上搜索 > 当前目录 *)
 let find_bundled_font () : string option =
-  let dirs = ["assets/fonts"; Filename.concat (Filename.dirname Sys.executable_name) "assets/fonts"] in
+  (* 从可执行文件/当前目录向上搜索 assets/fonts *)
+  let rec find_assets_up start =
+    let dir = if Sys.is_directory start then start else Filename.dirname start in
+    let candidate = Filename.concat dir "assets/fonts" in
+    if Sys.file_exists candidate && Sys.is_directory candidate then Some candidate
+    else
+      let parent = Filename.dirname dir in
+      if parent = dir || parent = "" then None
+      else find_assets_up parent
+  in
+  (* 首选：数据目录（安装时复制，绝对路径最可靠） *)
+  let data_fonts_dir = Filename.concat (get_data_dir ()) "fonts" in
+  let search_dirs =
+    (if Sys.file_exists data_fonts_dir && Sys.is_directory data_fonts_dir
+     then [data_fonts_dir] else [])
+    @ (match find_assets_up Sys.executable_name with Some d -> [d] | None -> [])
+    @ (match find_assets_up (Sys.getcwd ()) with Some d -> [d] | None -> [])
+    @ ["assets/fonts"]
+  in
   let is_font_file f =
     let lower = String.lowercase_ascii f in
     Filename.check_suffix lower ".ttf"
@@ -72,13 +105,19 @@ let find_bundled_font () : string option =
         if Sys.file_exists dir && Sys.is_directory dir then
           try
             let files = Array.to_list (Sys.readdir dir) in
-            match List.find_opt is_font_file files with
-            | Some f -> Some (Filename.concat dir f)
-            | None -> try_dirs rest
-          with Sys_error _ -> try_dirs rest
+            let font_files = List.filter is_font_file files in
+            let font_files = List.sort (fun a b ->
+              let sa = (try (Unix.stat (Filename.concat dir a)).Unix.st_size with _ -> 0) in
+              let sb = (try (Unix.stat (Filename.concat dir b)).Unix.st_size with _ -> 0) in
+              compare sa sb
+            ) font_files in
+            match font_files with
+            | f :: _ -> Some (Filename.concat dir f)
+            | [] -> try_dirs rest
+          with Sys_error _ | Unix.Unix_error _ -> try_dirs rest
         else try_dirs rest
   in
-  try_dirs dirs
+  try_dirs search_dirs
 
 let default_font_path =
   match Sys.getenv_opt "EBOOK_READER_FONT" with
