@@ -1,5 +1,4 @@
 open Styles
-open Locale
 
 type layout_mode = Reading | NoteTaking | Classroom
 
@@ -19,9 +18,9 @@ let engine_cur_page : int ref = ref 0
 let kernel_ref : Kernel.t option ref = ref None
 let db_ref : Db.t option ref = ref None
 let statusbar_room : Bogue.Layout.t option ref = ref None
+let status_label_ref : Bogue.Widget.t option ref = ref None
 let reader_room : Bogue.Layout.t option ref = ref None
 let toc_room : Bogue.Layout.t option ref = ref None
-let top_bg_room_ref : Bogue.Layout.t option ref = ref None
 
 (** 获取全书文本 *)
 let get_book_text (kernel : Kernel.t) : string =
@@ -161,8 +160,8 @@ let render_cur () =
 
 let refresh_statusbar () =
   let open Bogue in
-  match !kernel_ref, !statusbar_room with
-  | Some kernel, Some room ->
+  match !kernel_ref, !status_label_ref with
+  | Some kernel, Some label ->
       let ctx = Kernel.get_ctx kernel in
       let total = List.length !engine_pages in
       let cur = if total = 0 then 0 else !engine_cur_page + 1 in
@@ -172,8 +171,8 @@ let refresh_statusbar () =
             Printf.sprintf fmt
               cur total book.Plugin_intf.title book.Plugin_intf.author
         | None -> Locale.tr "status.no_book" in
-      Widget.set_text (Layout.widget room) info;
-      Widget.update (Layout.widget room)
+      Widget.set_text label info;
+      Widget.update label
   | _ -> ()
 
 let go_page delta =
@@ -242,6 +241,7 @@ let toc_collapsed : (int, bool) Hashtbl.t = Hashtbl.create 32
 (** 前向声明，稍后由 refresh_toc 填充 *)
 let do_refresh_toc : (unit -> unit) ref = ref (fun () -> ())
 let do_refresh_menubar : (unit -> unit) ref = ref (fun () -> ())
+let menu_cbs_ref : Menubar.menu_callbacks option ref = ref None
 
 (** TOC 布局引用 *)
 let toc_layout_ref : Bogue.Layout.t option ref = ref None
@@ -473,101 +473,6 @@ let show_font_chooser () =
          font_popup_screen_ref := Some screen
      | None -> ())
 
-(* ── 菜单栏 ── *)
-let build_menubar (kernel : Kernel.t) : Bogue.Layout.t =
-  let open Bogue in
-  let file_menu : Menu.entry list = [
-    { Menu.label = Menu.Text (Locale.tr "menu.open");
-      Menu.content = Menu.Action (fun () ->
-        let default_dir = match !db_ref with
-          | Some db ->
-              (match Db.load_setting db "last_dir" with
-               | Some d when Sys.file_exists d && Sys.is_directory d -> d
-               | _ -> (try Sys.getenv "HOME" with Not_found -> "/"))
-          | None -> (try Sys.getenv "HOME" with Not_found -> "/")
-        in
-        File.select_file default_dir (fun path ->
-          let book : Plugin_intf.book_handle = {
-            Plugin_intf.id = Digest.to_hex (Digest.string path);
-            Plugin_intf.title = Filename.basename path;
-            Plugin_intf.author = Locale.tr "default.author";
-            Plugin_intf.file_path = path;
-            Plugin_intf.total_pages = 1;
-          } in
-          Kernel.open_book kernel book;
-          (match !db_ref with
-           | Some d ->
-               Db.save_setting d "last_file" path;
-               Db.save_setting d "last_dir" (Filename.dirname path)
-           | None -> ());
-          do_full_layout ();
-          render_cur ();
-          refresh_statusbar ();
-          refresh_toc ())) };
-    { Menu.label = Menu.Text (Locale.tr "menu.close");
-      Menu.content = Menu.Action (fun () -> Kernel.shutdown kernel; exit 0) };
-  ] in
-  let entries : Menu.entry list = [
-    { Menu.label = Menu.Text (Locale.tr "menu.file"); Menu.content = Menu.Flat file_menu };
-    { Menu.label = Menu.Text (Locale.tr "menu.mode");
-      Menu.content = Menu.Flat [
-        { Menu.label = Menu.Text (Locale.tr "mode.reading");
-          Menu.content = Menu.Action (fun () -> ()) };
-        { Menu.label = Menu.Text (Locale.tr "mode.notetaking");
-          Menu.content = Menu.Action (fun () -> ()) };
-        { Menu.label = Menu.Text (Locale.tr "mode.classroom");
-          Menu.content = Menu.Action (fun () -> ()) };
-      ] };
-    { Menu.label = Menu.Text (Locale.tr "menu.language");
-      Menu.content = Menu.Flat [
-        { Menu.label = Menu.Text "English";
-          Menu.content = Menu.Action (fun () ->
-            Locale.set_lang En;
-            (match !db_ref with Some d -> Db.save_setting d "language" "en" | None -> ());
-            !do_refresh_menubar ();
-            refresh_statusbar ();
-            refresh_toc ()) };
-        { Menu.label = Menu.Text "中文";
-          Menu.content = Menu.Action (fun () ->
-            Locale.set_lang Zh;
-            (match !db_ref with Some d -> Db.save_setting d "language" "zh" | None -> ());
-            !do_refresh_menubar ();
-            refresh_statusbar ();
-            refresh_toc ()) };
-      ] };
-    { Menu.label = Menu.Text (Locale.tr "menu.theme");
-      Menu.content = Menu.Flat [
-        { Menu.label = Menu.Text (Locale.tr "toolbar.light");
-          Menu.content = Menu.Action (fun () -> Kernel.toggle_theme kernel; render_cur ()) };
-        { Menu.label = Menu.Text (Locale.tr "toolbar.dark");
-          Menu.content = Menu.Action (fun () -> Kernel.toggle_theme kernel; render_cur ()) };
-      ] };
-    { Menu.label = Menu.Text (Locale.tr "menu.settings");
-      Menu.content = Menu.Flat [
-        { Menu.label = Menu.Text (Locale.tr "menu.font");
-          Menu.content = Menu.Action (fun () -> show_font_chooser ()) };
-      ] };
-    { Menu.label = Menu.Text (Locale.tr "menu.help");
-      Menu.content = Menu.Flat [
-        { Menu.label = Menu.Text (Locale.tr "menu.about");
-          Menu.content = Menu.Action (fun () -> ()) };
-      ] };
-  ] in
-  Menu.bar entries
-
-(* ── 工具栏 ── *)
-let build_toolbar (kernel : Kernel.t) : Bogue.Layout.t =
-  let open Bogue in
-  let prev_btn = Widget.button ~kind:Button.Trigger (Locale.tr "toolbar.prev")
-      ~action:(fun _ -> go_page (-1)) in
-  let next_btn = Widget.button ~kind:Button.Trigger (Locale.tr "toolbar.next")
-      ~action:(fun _ -> go_page 1) in
-  let reflow_btn = Widget.button ~kind:Button.Trigger (Locale.tr "toolbar.reflow")
-      ~action:(fun _ -> do_full_layout (); render_cur ()) in
-  let theme_btn = Widget.button ~kind:Button.Switch (Locale.tr "toolbar.dark")
-      ~action:(fun _ -> Kernel.toggle_theme kernel) in
-  Layout.flat_of_w ~name:"toolbar" ~sep:4 ~h:toolbar_height
-    [prev_btn; next_btn; reflow_btn; theme_btn]
 
 (* ── 状态栏 ── *)
 let build_statusbar (_kernel : Kernel.t) : Bogue.Layout.t =
@@ -576,7 +481,8 @@ let build_statusbar (_kernel : Kernel.t) : Bogue.Layout.t =
   statusbar_room := Some room;
   room
 
-(* ── 主体 ── *)
+(* ── 主体内容区 ── *)
+
 (** 侧边栏分隔竖线 *)
 let separator_line ~h () =
   let open Bogue in
@@ -616,43 +522,145 @@ let build_body (_kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   Layout.flat ~name:"main_body" ~sep:0 rooms
 
+(** 整体窗口布局：
+    tower [
+      menu                              (* 第一行，Bogue Menu.bar 自身管理 *)
+      toolbar_bar                       (* 第二行 *)
+      flat [ left_toc | reader | right_notes ]  (* 第三行 *)
+      statusbar                         (* 第四行 *)
+    ] *)
 let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
-  let menu = build_menubar kernel in
+  (* ── 菜单回调 ── *)
+  let menu_cbs : Menubar.menu_callbacks = {
+    on_open_book = (fun path ->
+        let book : Plugin_intf.book_handle = {
+          Plugin_intf.id = Digest.to_hex (Digest.string path);
+          Plugin_intf.title = Filename.basename path;
+          Plugin_intf.author = Locale.tr "default.author";
+          Plugin_intf.file_path = path;
+          Plugin_intf.total_pages = 1;
+        } in
+        Kernel.open_book kernel book;
+        (match !db_ref with
+         | Some d ->
+             Db.save_setting d "last_file" path;
+             Db.save_setting d "last_dir" (Filename.dirname path)
+         | None -> ());
+        do_full_layout ();
+        render_cur ();
+        refresh_statusbar ();
+        refresh_toc ());
+    on_close = (fun () -> Kernel.shutdown kernel; exit 0);
+    on_switch_lang = (fun lang ->
+        Locale.set_lang lang;
+        (match !db_ref with Some d ->
+           Db.save_setting d "language" (Locale.lang_to_string lang)
+         | None -> ());
+        !do_refresh_menubar ();
+        refresh_statusbar ();
+        refresh_toc ());
+    on_toggle_theme = (fun () -> Kernel.toggle_theme kernel; render_cur ());
+    on_show_font_chooser = (fun () -> show_font_chooser ());
+    load_setting = (fun key -> match !db_ref with Some d -> Db.load_setting d key | None -> None);
+    get_last_dir = (fun () ->
+        match !db_ref with
+        | Some db -> (match Db.load_setting db "last_dir" with
+            | Some d when Sys.file_exists d && Sys.is_directory d -> d
+            | _ -> (try Sys.getenv "HOME" with Not_found -> "/"))
+        | None -> (try Sys.getenv "HOME" with Not_found -> "/"));
+    get_home = (fun () -> try Sys.getenv "HOME" with Not_found -> "/");
+  } in
+  menu_cbs_ref := Some menu_cbs;
+
+  (* ── 第一行：菜单 ── *)
+  let menu = Menubar.build_menubar menu_cbs in
   menubar_ref := Some menu;
-  Layout.disable_resize menu;
-  let menu_h = Layout.height menu + 12 in
-  (* 灰色背景 box + 菜单+fill 叠加 *)
-  let top_bg = Widget.box ~w:1200 ~h:menu_h
-      ~style:(Style.of_bg (Style.opaque_bg (190, 190, 190))) () in
-  let top_bg_room = Layout.resident ~name:"top_bg" top_bg in
-  top_bg_room_ref := Some top_bg_room;
-  let filler = Space.hfill () in
-  let top_bar = Layout.flat ~name:"top_bar" ~sep:0 [menu; filler] in
-  let top_together = Layout.superpose ~name:"top_with_bg" [top_bg_room; top_bar] in
-  topbar_ref := Some top_together;
+  topbar_ref := Some menu;
+
+  (* ── 第二行：工具栏 ── *)
+  let toolbar = Menubar.build_top_toolbar () in
+  let toolbar_fill = Space.hfill () in
+  let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2
+      ~background:(Layout.opaque_bg (215, 215, 215))
+      [toolbar; toolbar_fill] in
+
+  (* ── 第三行：左栏目录 | 阅读区 | 右栏笔记 ── *)
+  let left_toc =
+    if state.left_visible then
+      let toc = build_toc () in
+      toc_room := Some toc;
+      toc_layout_ref := Some toc;
+      toc
+    else Layout.empty ~name:"left_toc" ~w:0 ~h:0 ()
+  in
+  let right_notes =
+    if state.right_visible then
+      Layout.resident ~name:"right_notes" ~w:state.right_width
+        (Widget.label (Locale.tr "sidebar.notes"))
+    else Layout.empty ~name:"right_notes" ~w:0 ~h:0 ()
+  in
+  let left_w = if state.left_visible then state.left_width + 1 else 0 in
+  let right_w = if state.right_visible then state.right_width + 1 else 0 in
+  let canvas_w = max 400 (1200 - left_w - right_w) in
+  let canvas = Engine.create_canvas ~width:canvas_w ~height:560 () in
+  engine_canvas := Some canvas;
+  let reader_area = Layout.resident ~name:"reader" (Engine.widget canvas) in
+  reader_room := Some reader_area;
+  (* 分隔竖线 *)
+  let vsep () =
+    Layout.resident ~name:"vsep"
+      (Widget.box ~w:1 ~h:560
+         ~style:(Style.of_bg (Style.opaque_bg (200, 200, 200))) ()) in
+  let body_row = match state.left_visible, state.right_visible with
+    | true,  true  -> Layout.flat ~name:"body_row" ~sep:0
+                        [left_toc; vsep (); reader_area; vsep (); right_notes]
+    | true,  false -> Layout.flat ~name:"body_row" ~sep:0
+                        [left_toc; vsep (); reader_area]
+    | false, true  -> Layout.flat ~name:"body_row" ~sep:0
+                        [reader_area; vsep (); right_notes]
+    | false, false -> Layout.flat ~name:"body_row" ~sep:0 [reader_area]
+  in
+
+  (* ── 第四行：状态栏，flat 铺满宽度 ── *)
+  let status_label = Widget.label (Locale.tr "status.no_book") in
+  status_label_ref := Some status_label;
+  let status_fill = Space.hfill () in
+  let statusbar = Layout.flat ~name:"statusbar" ~sep:0
+      [Layout.resident ~h:statusbar_height status_label; status_fill] in
+  statusbar_room := Some statusbar;
+
+  (* ── 根布局 ── *)
   let layout = Layout.tower ~name:"root" ~sep:0 ~margins:0 [
-    top_together;
-    (* build_toolbar kernel; *)
-    build_body kernel state;
-    build_statusbar kernel;
+    menu;
+    toolbar_bar;
+    body_row;
+    statusbar;
   ] in
   Layout.set_size ~keep_resize:true layout ~w:1200 ~h:650;
-  (* 固定菜单栏高度，背景宽度跟随窗口 *)
-  Layout.on_resize top_together (fun () ->
-      Layout.set_height ~keep_resize:true top_together menu_h;
-      (match !top_bg_room_ref, !topbar_ref with
-       | Some bg_room, Some top -> Layout.set_width bg_room (Layout.width top)
-       | _ -> ()));
+  (* resize 时同步 toolbar 宽度和阅读区尺寸 *)
+  Layout.on_resize layout (fun () ->
+      let w = Layout.width layout in
+      Layout.set_width ~keep_resize:true toolbar_bar w;
+      (match !reader_room with
+       | Some room ->
+           let rw = Layout.width room in
+           let rh = Layout.height room in
+           (match !engine_canvas with
+            | Some c when rw > 0 && rh > 0 ->
+                c.Engine.width <- rw;
+                c.Engine.height <- rh;
+                toc_clip_height := rh
+            | _ -> ())
+       | None -> ()));
   layout
 
 (** 语言切换后刷新菜单栏 *)
 let refresh_menubar () =
   let open Bogue in
-  match !kernel_ref, !menubar_ref with
-  | Some kernel, Some old_menu ->
-      let new_menu = build_menubar kernel in
-      Layout.disable_resize new_menu;
+  match !kernel_ref, !menubar_ref, !menu_cbs_ref with
+  | Some _kernel, Some old_menu, Some cbs ->
+      let new_menu = Menubar.build_menubar cbs in
       let _ = Layout.replace_room ~by:new_menu old_menu in
       menubar_ref := Some new_menu
   | _ -> ()
