@@ -59,6 +59,41 @@ let init_i18n (data_dir : string) (db : Db.t) =
    | Some lang_str -> Locale.set_lang (Locale.lang_from_string lang_str)
    | None -> ())
 
+(** 初始化内置字体：复制到数据目录，返回首选字体绝对路径 *)
+let init_fonts (data_dir : string) : string option =
+  let fonts_dir = Filename.concat data_dir "fonts" in
+  mkdir_p fonts_dir;
+  let src_dirs = ["assets/fonts"] in
+  let copied = ref [] in
+  List.iter (fun src_dir ->
+    if Sys.file_exists src_dir && Sys.is_directory src_dir then
+      try
+        let files = Sys.readdir src_dir in
+        Array.iter (fun f ->
+          let lower = String.lowercase_ascii f in
+          if Filename.check_suffix lower ".ttf"
+             || Filename.check_suffix lower ".ttc"
+             || Filename.check_suffix lower ".otf" then
+            let src = Filename.concat src_dir f in
+            let dst = Filename.concat fonts_dir f in
+            if Sys.file_exists src then begin
+              copy_file src dst;
+              copied := dst :: !copied
+            end
+        ) files
+      with Sys_error _ -> ()
+  ) src_dirs;
+  (* 优先选择较小的字体文件（加载更快） *)
+  match !copied with
+  | [] -> None
+  | fonts ->
+      let sorted = List.sort (fun a b ->
+        let sa = (try (Unix.stat a).Unix.st_size with _ -> 0) in
+        let sb = (try (Unix.stat b).Unix.st_size with _ -> 0) in
+        compare sa sb
+      ) fonts in
+      Some (List.hd sorted)
+
 (** 自动判断模式：
     - main.exe（native）→ Dynlink.is_native = true  → 静态编译
     - main.bc （bytecode）→ Dynlink.is_native = false → 动态加载 .cmo *)
@@ -90,4 +125,6 @@ let () =
    | Some "dark" -> Kernel.toggle_theme kernel
    | _ -> ());
 
-  Main_window.run_app kernel db
+  (* 复制内置字体到数据目录，供字体选择器和阅读区使用 *)
+  let _ = init_fonts data_dir in
+  Main_window.run_app kernel db None

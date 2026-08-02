@@ -366,13 +366,16 @@ let font_popup_screen_ref : Bogue.Layout.t option ref = ref None
 let apply_font path =
   match !kernel_ref, !db_ref with
   | Some _kernel, Some db ->
-      let new_font = Engine.open_font ~size:18 path in
-      engine_font := Some new_font;
-      Db.save_setting db "font_path" path;
-      do_full_layout ();
-      render_cur ();
-      refresh_statusbar ();
-      refresh_toc ()
+      (try
+         let new_font = Engine.open_font ~size:18 path in
+         engine_font := Some new_font;
+         Db.save_setting db "font_path" path;
+         do_full_layout ();
+         render_cur ();
+         refresh_statusbar ();
+         refresh_toc ()
+       with e ->
+         Printf.eprintf "[font] Failed to apply font %s: %s\n%!" path (Printexc.to_string e))
   | _ -> ()
 
 (** 关闭字体选择弹窗 *)
@@ -393,15 +396,26 @@ let close_font_popup () =
 let show_font_chooser () =
   let open Bogue in
   let raw_fonts = Engine.list_system_fonts () in
-  (* 内置字体加入列表最前面，方便切回 *)
+  (* 顶部加入系统默认和内置字体 *)
+  let raw_fonts = ("系统默认", Engine.default_font_path) :: raw_fonts in
+  (* 添加 assets/fonts/ 中已复制到数据目录的内置字体（跨平台统一外观） *)
   let raw_fonts =
-    match Engine.find_bundled_font () with
-    | Some bundled_path ->
-        (* 避免重复：如果内置字体已在系统字体中，不重复添加 *)
-        let already_in_list = List.exists (fun (_, p) -> p = bundled_path) raw_fonts in
-        if already_in_list then raw_fonts
-        else ("内置字体 (默认)", bundled_path) :: raw_fonts
-    | None -> ("默认识别 (" ^ Engine.default_font_path ^ ")", Engine.default_font_path) :: raw_fonts
+    let fonts_dir = Filename.concat (Engine.get_data_dir ()) "fonts" in
+    if Sys.file_exists fonts_dir && Sys.is_directory fonts_dir then
+      try
+        let files = Array.to_list (Sys.readdir fonts_dir) in
+        let font_files = List.filter (fun f ->
+          let lower = String.lowercase_ascii f in
+          Filename.check_suffix lower ".ttf"
+          || Filename.check_suffix lower ".ttc"
+          || Filename.check_suffix lower ".otf"
+        ) files in
+        let bundled = List.map (fun f ->
+          (f, Filename.concat fonts_dir f)
+        ) font_files in
+        raw_fonts @ bundled
+      with Sys_error _ -> raw_fonts
+    else raw_fonts
   in
   if raw_fonts = [] then (
     File.select_file "C:/Windows/Fonts" (fun path ->
@@ -616,20 +630,23 @@ let refresh_menubar () =
 let () = do_refresh_menubar := refresh_menubar
 let () = bg_update_ref := (fun () -> render_cur (); refresh_statusbar (); refresh_toc ())
 
-let run_app (kernel : Kernel.t) (db : Db.t) : unit =
+let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
   kernel_ref := Some kernel;
   db_ref := Some db;
-  (* Bogue UI 字体优先使用 assets/fonts/ 内置字体，保证跨系统中文一致 *)
-  (try Theme.set_label_font Engine.ui_font_path with _ -> ());
-  (try Theme.set_text_font Engine.ui_font_path with _ -> ());
+  (* Bogue UI 字体使用系统字体（跨平台可靠），assets/fonts/ 内置字体仅供阅读区使用 *)
+  Theme.set_label_font Engine.default_font_path;
+  Theme.set_text_font Engine.default_font_path;
   (* 阅读区字体使用持久化的选择（或回退到默认字体） *)
   let font_path =
     match Db.load_setting db "font_path" with
     | Some p when Sys.file_exists p -> p
     | _ -> Engine.default_font_path
   in
-  (try engine_font := Some (Engine.open_font ~size:18 font_path) with _ ->
+  Printf.eprintf "[init] Reader font: %s\n%!" font_path;
+  (try engine_font := Some (Engine.open_font ~size:18 font_path) with e ->
+    Printf.eprintf "[init] Warning: reader font open failed (%s), fallback\n%!"
+      (Printexc.to_string e);
     engine_font := Some (Engine.open_font ~size:18 Engine.default_font_path));
   (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据 *)
   let has_book = match Db.load_setting db "last_file" with
