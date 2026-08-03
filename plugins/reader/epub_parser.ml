@@ -198,9 +198,12 @@ let extract_paragraphs (xml : string) : paragraph list =
 (** 解析 EPUB 文件 *)
 let parse (file_path : string) : (epub_data, string) result =
   try
+    let t0 = Unix.gettimeofday () in
     (* 1. 打开 ZIP *)
     let zip = Zip.open_in file_path in
     Fun.protect ~finally:(fun () -> Zip.close_in zip) (fun () ->
+      let t1 = Unix.gettimeofday () in
+      Printf.eprintf "[EPUB] open zip: %.3fs\n%!" (t1 -. t0);
       (* 2. 读取 META-INF/container.xml *)
       let container_entry =
         try Zip.find_entry zip "META-INF/container.xml"
@@ -222,6 +225,8 @@ let parse (file_path : string) : (epub_data, string) result =
         | Some p -> p
         | None -> failwith "Invalid EPUB: no rootfile found in container.xml" in
 
+      let t2 = Unix.gettimeofday () in
+      Printf.eprintf "[EPUB] container: %.3fs (total %.3fs)\n%!" (t2 -. t1) (t2 -. t0);
       (* 4. 解析 .opf 获取元数据、manifest、spine *)
       let opf_entry =
         try Zip.find_entry zip opf_path
@@ -284,6 +289,8 @@ let parse (file_path : string) : (epub_data, string) result =
 
       let spine_items = List.rev !spine_items in
 
+      let t3 = Unix.gettimeofday () in
+      Printf.eprintf "[EPUB] opf parse: %.3fs (total %.3fs)\n%!" (t3 -. t2) (t3 -. t0);
       (* 5. 解析 NCX（EPUB 2）或 NAV（EPUB 3）获取真实章节目录 *)
       let toc_entries : (string * string * int) list ref = ref [] in
 
@@ -341,6 +348,8 @@ let parse (file_path : string) : (epub_data, string) result =
            | None -> ()
          with _ -> ());
 
+      let t4 = Unix.gettimeofday () in
+      Printf.eprintf "[EPUB] toc (NCX/NAV): %.3fs (total %.3fs)\n%!" (t4 -. t3) (t4 -. t0);
       (* 6. 构建 spine 文件路径列表 *)
       let spine_paths = List.map (fun idref ->
         match Hashtbl.find_opt manifest idref with
@@ -348,6 +357,7 @@ let parse (file_path : string) : (epub_data, string) result =
         | None -> (idref, idref)  (* fallback *)
       ) spine_items in
 
+      let t5 = Unix.gettimeofday () in
       (* 7. 按 NCX/NAV 章节组织段落 *)
       let chapters, total_chars =
         match !toc_entries with
@@ -482,6 +492,9 @@ let parse (file_path : string) : (epub_data, string) result =
             List.rev !chapters, !total_chars
             end
       in
+
+      let t6 = Unix.gettimeofday () in
+      Printf.eprintf "[EPUB] extract chapters: %.3fs (total %.3fs)\n%!" (t6 -. t5) (t6 -. t0);
 
       let data = {
         title = !title;

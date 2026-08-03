@@ -447,6 +447,7 @@ let resize_canvas ~(width : int) ~(height : int) () : canvas =
   c
 
 let render_page (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
+  let t0 = Unix.gettimeofday () in
   let (br, bg, bb) = c.bg_color in
   Bogue.Sdl_area.clear c.area;
   (* 用背景色填充 *)
@@ -477,6 +478,9 @@ let render_page (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) :
           eprintf "[Engine] render fail: %s\n%!" e);
     y := !y + line_h
   ) page.lines;
-  Bogue.Sdl_area.update c.area
+  Bogue.Sdl_area.update c.area;
+  let t1 = Unix.gettimeofday () in
+  if t1 -. t0 > 0.03 then
+    eprintf "[Engine] render_page: %.3fs lines:%d\n%!" (t1 -. t0) (List.length page.lines)
 
 let widget (c : canvas) = c.widget

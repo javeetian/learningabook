@@ -91,10 +91,15 @@ let on_unload () =
 let on_book_open (book : book_handle) =
   st.book_id <- book.id;
   st.current_page <- 1;
+  let t0 = Unix.gettimeofday () in
   (match Epub_parser.parse book.file_path with
    | Ok epub ->
+       let t1 = Unix.gettimeofday () in
+       Printf.eprintf "[Reader] Epub_parser.parse: %.3fs\n%!" (t1 -. t0);
        st.epub <- Some epub;
        repaginate ();
+       let t2 = Unix.gettimeofday () in
+       Printf.eprintf "[Reader] repaginate: %.3fs (total %.3fs)\n%!" (t2 -. t1) (t2 -. t0);
        (match st.ctx with
         | Some ctx ->
             ctx.Plugin_intf.current_book <- Some {
@@ -159,26 +164,17 @@ let handle_request (req : string) : string option =
       Some (get_page_text page)
   | ["get_chapter_texts"] ->
       (match st.epub with
-       | None -> Some "[]"
+       | None -> Some ""
        | Some epub ->
-           let json_escape s =
-             let buf = Buffer.create (String.length s + 16) in
-             String.iter (fun c ->
-               match c with
-               | '"' -> Buffer.add_string buf "\\\""
-               | '\\' -> Buffer.add_string buf "\\\\"
-               | '\n' -> Buffer.add_string buf "\\n"
-               | '\r' -> Buffer.add_string buf "\\r"
-               | '\t' -> Buffer.add_string buf "\\t"
-               | _ -> Buffer.add_char buf c
-             ) s;
-             Buffer.contents buf
-           in
+           let t0 = Unix.gettimeofday () in
            let texts = List.map (fun ch ->
-             let body = String.concat "\n\n" (List.map (fun p -> p.p_text) ch.c_paragraphs) in
-             "\"" ^ json_escape body ^ "\""
+             String.concat "\n\n" (List.map (fun p -> p.p_text) ch.c_paragraphs)
            ) epub.chapters in
-           Some ("[" ^ String.concat "," texts ^ "]"))
+           let result = String.concat "\x00" texts in
+           let t1 = Unix.gettimeofday () in
+           Printf.eprintf "[Reader] get_chapter_texts raw: %.3fs (len=%d, ch=%d)\n%!"
+             (t1 -. t0) (String.length result) (List.length texts);
+           Some result)
   | ["get_all_text"] ->
       (match st.epub with
        | None -> Some ""
