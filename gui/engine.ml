@@ -440,9 +440,11 @@ let create_canvas ~(width : int) ~(height : int) () : canvas =
 let set_canvas_bg (c : canvas) (r : int) (g : int) (b : int) =
   c.bg_color <- (r, g, b)
 
-(** 销毁并重建 canvas *)
+(** 销毁并重建 canvas，清空旧纹理确保重建正确尺寸 *)
 let resize_canvas ~(width : int) ~(height : int) () : canvas =
-  create_canvas ~width ~height ()
+  let c = create_canvas ~width ~height () in
+  Bogue.Sdl_area.clear c.area;
+  c
 
 let render_page (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
   let (br, bg, bb) = c.bg_color in

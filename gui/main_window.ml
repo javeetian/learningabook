@@ -343,7 +343,7 @@ let build_toc () : Bogue.Layout.t =
   if items = [] then
     Layout.resident ~name:"toc_placeholder" (Widget.label (Locale.tr "sidebar.toc"))
   else
-    let toc_list = Layout.tower ~name:"toc_list" ~sep:1 items in
+    let toc_list = Layout.tower ~name:"toc_list" ~sep:1 ~background:(Layout.opaque_bg (240,240,240)) items in
    Layout.make_clip ~w:200 ~h:!toc_clip_height ~scrollbar:true toc_list
 
 (** 刷新目录栏（打开新书后调用） *)
@@ -584,11 +584,15 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2
       ~background:(Layout.opaque_bg (215, 215, 215))
       [toolbar; toolbar_fill] in
+  Layout.set_width toolbar_bar 1200;
+  Layout.disable_resize toolbar_bar;
 
   (* ── 第三行：左栏目录 | 阅读区 | 右栏笔记 ── *)
   let left_toc =
     if state.left_visible then
       let toc = build_toc () in
+      Layout.set_width toc (state.left_width + 10);
+      Layout.disable_resize toc;
       toc_room := Some toc;
       toc_layout_ref := Some toc;
       toc
@@ -621,6 +625,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                         [reader_area; vsep (); right_notes]
     | false, false -> Layout.flat ~name:"body_row" ~sep:0 [reader_area]
   in
+  Layout.set_width body_row 1200;
 
   (* ── 第四行：状态栏，flat 铺满宽度 ── *)
   let status_label = Widget.label (Locale.tr "status.no_book") in
@@ -638,21 +643,37 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     statusbar;
   ] in
   Layout.set_size ~keep_resize:true layout ~w:1200 ~h:650;
-  (* resize 时同步 toolbar 宽度和阅读区尺寸 *)
+  (* 窗口 resize：同步 toolbar + 重建 SDL 纹理 + 防抖重排 *)
+  let resize_timeout : Timeout.t option ref = ref None in
+  let rec install_resize room =
+    let w = Layout.width room in
+    let h = Layout.height room in
+    if w > 0 && h > 0 then begin
+      let new_canvas = Engine.resize_canvas ~width:w ~height:h () in
+      let new_room = Layout.resident ~name:"reader" (Engine.widget new_canvas) in
+      let (_ : bool) = Layout.replace_room ~by:new_room room in
+      engine_canvas := Some new_canvas;
+      reader_room := Some new_room;
+      toc_clip_height := h;
+      Layout.on_resize new_room (fun () -> resize_and_reflow new_room)
+    end
+  and resize_and_reflow room =
+    install_resize room;
+    (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
+    resize_timeout := Some (Timeout.add 300 (fun () ->
+      resize_timeout := None;
+      do_full_layout ();
+      render_cur ();
+      refresh_statusbar ();
+      refresh_toc ()))
+  in
+  (* 顶层 resize：同步 toolbar 宽度 *)
   Layout.on_resize layout (fun () ->
-      let w = Layout.width layout in
-      Layout.set_width ~keep_resize:true toolbar_bar w;
-      (match !reader_room with
-       | Some room ->
-           let rw = Layout.width room in
-           let rh = Layout.height room in
-           (match !engine_canvas with
-            | Some c when rw > 0 && rh > 0 ->
-                c.Engine.width <- rw;
-                c.Engine.height <- rh;
-                toc_clip_height := rh
-            | _ -> ())
-       | None -> ()));
+    Layout.set_width ~keep_resize:true toolbar_bar (Layout.width layout));
+  (* reader 区域 resize：重建纹理 + 防抖重排 *)
+  (match !reader_room with
+   | Some room -> Layout.on_resize room (fun () -> resize_and_reflow room)
+   | None -> ());
   layout
 
 (** 语言切换后刷新菜单栏 *)
@@ -681,10 +702,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     | Some p when Sys.file_exists p -> p
     | _ -> Engine.default_font_path
   in
-  Printf.eprintf "[init] Reader font: %s\n%!" font_path;
-  (try engine_font := Some (Engine.open_font ~size:18 font_path) with e ->
-    Printf.eprintf "[init] Warning: reader font open failed (%s), fallback\n%!"
-      (Printexc.to_string e);
+  (try engine_font := Some (Engine.open_font ~size:18 font_path) with _ ->
     engine_font := Some (Engine.open_font ~size:18 Engine.default_font_path));
   (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据 *)
   let has_book = match Db.load_setting db "last_file" with
@@ -716,27 +734,6 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pageup (fun _ -> go_page (-1)) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ -> go_page 1) in
   let board = Main.of_layout ~shortcuts layout in
-  (* 窗口 resize 防抖：拖动结束后 300ms 再重排 *)
-  let resize_timeout : Timeout.t option ref = ref None in
-  (match !reader_room with
-   | Some room ->
-       Layout.on_resize room (fun () ->
-         let w = Layout.width room in
-         let h = Layout.height room in
-         (match !engine_canvas with
-          | Some canvas when w > 0 && h > 0 ->
-              canvas.Engine.width <- w;
-              canvas.Engine.height <- h;
-              toc_clip_height := h
-          | _ -> ());
-         (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
-         resize_timeout := Some (Timeout.add 300 (fun () ->
-           resize_timeout := None;
-           do_full_layout ();
-           render_cur ();
-           refresh_statusbar ();
-           refresh_toc ())))
-   | None -> ());
   if has_book then begin
     render_cur ();
     refresh_statusbar ();
