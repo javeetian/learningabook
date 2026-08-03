@@ -45,11 +45,16 @@ let layout_chapter (i : int) : unit =
   if i >= 0 && i < Array.length !ch_texts_cache then begin
     match !engine_font, !engine_canvas with
     | Some font, Some canvas ->
+        let t0 = Unix.gettimeofday () in
         let max_w = max 100 (canvas.Engine.width - 20) in
         let vp_h = canvas.Engine.height in
         let text = !ch_texts_cache.(i) in
         let lines = Engine.layout_text font ~max_width:max_w text in
+        let t1 = Unix.gettimeofday () in
         let pages = Engine.paginate ~lines ~viewport_height:vp_h in
+        let t2 = Unix.gettimeofday () in
+        Printf.eprintf "[Layout] ch%d layout_text:%.3fs paginate:%.3fs lines:%d pages:%d text_len:%d\n%!"
+          i (t1 -. t0) (t2 -. t1) (List.length lines) (List.length pages) (String.length text);
         let insert_at = ref 0 in
         for j = 0 to i - 1 do
           match !ch_pages_cache.(j) with
@@ -81,6 +86,7 @@ let bg_update_ref : (unit -> unit) ref = ref (fun () -> ())
 
 (** 全书排版：加载文本缓存，排版第一章，启动后台排版 *)
 let do_full_layout () =
+  let t_total0 = Unix.gettimeofday () in
   let old_total = List.length !engine_pages in
   let saved_page = if old_total > 0 then !engine_cur_page
     else match !db_ref, !kernel_ref with
@@ -96,45 +102,44 @@ let do_full_layout () =
   match !kernel_ref with
   | Some kernel ->
       (match Kernel.request kernel "Reader" "get_chapter_texts" with
-       | Some json ->
+       | Some raw ->
            (try
-              let toc = Yojson.Basic.from_string json in
-              match toc with
-              | `List chapters ->
-                  let texts = List.filter_map (fun ch ->
-                    match ch with `String s -> Some s | _ -> None
-                  ) chapters in
-                  let n = List.length texts in
-                  ch_texts_cache := Array.of_list texts;
-                  ch_pages_cache := Array.make n None;
-                  ch_page_offset := Array.make n 0;
-                  engine_pages := [];
-                  corrected_pages := Array.make n 0;
-                  if n > 0 then begin
-                    layout_chapter 0;
-                    let target_ch = if saved_page > 0 && (match !ch_pages_cache.(0) with Some p -> List.length p > 0 | None -> false) then
-                      let ch0_pages = match !ch_pages_cache.(0) with Some p -> List.length p | None -> 1 in
-                      min (saved_page / (max 1 ch0_pages)) (n - 1)
-                    else 0 in
-                    let rec bg_layout j =
-                      if j < n then begin
-                        layout_chapter j;
-                        !bg_update_ref ();
-                        ignore (Bogue.Timeout.add 30 (fun () -> bg_layout (j + 1)))
-                      end
-                    in
-                    if target_ch > 1 then begin
-                      layout_chapter target_ch;
-                      !bg_update_ref ();
-                      ignore (Bogue.Timeout.add 10 (fun () -> bg_layout 1))
-                    end else
-                      ignore (Bogue.Timeout.add 100 (fun () -> bg_layout 1))
-                  end;
-                  let total = List.length !engine_pages in
-                  if total > 0 then
-                    engine_cur_page := min saved_page (max 0 (total - 1))
-              | _ -> ()
-           with _ -> ())
+              let t_raw = Unix.gettimeofday () in
+              let texts = if raw = "" then [] else String.split_on_char '\x00' raw in
+              let n = List.length texts in
+              Printf.eprintf "[Layout] split raw:%.3fs raw_len:%d chapters:%d\n%!"
+                (Unix.gettimeofday () -. t_raw) (String.length raw) n;
+              ch_texts_cache := Array.of_list texts;
+              ch_pages_cache := Array.make n None;
+              ch_page_offset := Array.make n 0;
+              engine_pages := [];
+              corrected_pages := Array.make n 0;
+              if n > 0 then begin
+                layout_chapter 0;
+                let target_ch = if saved_page > 0 && (match !ch_pages_cache.(0) with Some p -> List.length p > 0 | None -> false) then
+                  let ch0_pages = match !ch_pages_cache.(0) with Some p -> List.length p | None -> 1 in
+                  min (saved_page / (max 1 ch0_pages)) (n - 1)
+                else 0 in
+                (* 同步排版所有章节，无后台延迟 *)
+                let rec bg_layout j =
+                  if j < n then begin
+                    layout_chapter j;
+                    bg_layout (j + 1)
+                  end
+                in
+                if target_ch > 1 then begin
+                  layout_chapter target_ch;
+                  bg_layout 1
+                end else
+                  bg_layout 1
+              end;
+              let total = List.length !engine_pages in
+              Printf.eprintf "[Layout] do_full_layout total:%.3fs chapters:%d pages:%d\n%!"
+                (Unix.gettimeofday () -. t_total0) n total;
+              if total > 0 then
+                engine_cur_page := min saved_page (max 0 (total - 1))
+           with e ->
+             Printf.eprintf "[Layout] do_full_layout ERROR: %s\n%!" (Printexc.to_string e))
        | None -> ())
   | None -> ()
 
@@ -144,6 +149,7 @@ let do_full_layout () =
 let render_cur () =
   match !engine_font, !engine_canvas with
   | Some font, Some canvas ->
+      let t0 = Unix.gettimeofday () in
       let theme_mode = match !kernel_ref with
         | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
         | None -> `Light
@@ -155,7 +161,10 @@ let render_cur () =
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
       (match List.nth_opt !engine_pages !engine_cur_page with
        | Some page -> Engine.render_page canvas font page color
-       | None -> ())
+       | None -> ());
+      let t1 = Unix.gettimeofday () in
+      if t1 -. t0 > 0.05 then
+        Printf.eprintf "[Render] render_cur: %.3fs page:%d\n%!" (t1 -. t0) !engine_cur_page
   | _ -> ()
 
 let refresh_statusbar () =
@@ -649,23 +658,33 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let w = Layout.width room in
     let h = Layout.height room in
     if w > 0 && h > 0 then begin
-      let new_canvas = Engine.resize_canvas ~width:w ~height:h () in
-      let new_room = Layout.resident ~name:"reader" (Engine.widget new_canvas) in
-      let (_ : bool) = Layout.replace_room ~by:new_room room in
-      engine_canvas := Some new_canvas;
-      reader_room := Some new_room;
-      toc_clip_height := h;
-      Layout.on_resize new_room (fun () -> resize_and_reflow new_room)
+      match !engine_canvas with
+      | Some c when c.Engine.width = w && c.Engine.height = h -> ()
+      | _ ->
+          let new_canvas = Engine.resize_canvas ~width:w ~height:h () in
+          let new_room = Layout.resident ~name:"reader" (Engine.widget new_canvas) in
+          let (_ : bool) = Layout.replace_room ~by:new_room room in
+          engine_canvas := Some new_canvas;
+          reader_room := Some new_room;
+          toc_clip_height := h;
+          Layout.on_resize new_room (fun () -> resize_and_reflow new_room)
     end
   and resize_and_reflow room =
+    let old_w = match !engine_canvas with Some c -> c.Engine.width | None -> 0 in
+    let old_h = match !engine_canvas with Some c -> c.Engine.height | None -> 0 in
     install_resize room;
-    (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
-    resize_timeout := Some (Timeout.add 300 (fun () ->
-      resize_timeout := None;
-      do_full_layout ();
-      render_cur ();
-      refresh_statusbar ();
-      refresh_toc ()))
+    let new_w = match !engine_canvas with Some c -> c.Engine.width | None -> 0 in
+    let new_h = match !engine_canvas with Some c -> c.Engine.height | None -> 0 in
+    if old_w = new_w && old_h = new_h then ()
+    else begin
+      (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
+      resize_timeout := Some (Timeout.add 300 (fun () ->
+        resize_timeout := None;
+        do_full_layout ();
+        render_cur ();
+        refresh_statusbar ();
+        refresh_toc ()))
+    end
   in
   (* 顶层 resize：同步 toolbar 宽度 *)
   Layout.on_resize layout (fun () ->
