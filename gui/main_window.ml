@@ -641,7 +641,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   status_label_ref := Some status_label;
   let status_fill = Space.hfill () in
   let statusbar = Layout.flat ~name:"statusbar" ~sep:0
-      [Layout.resident ~h:statusbar_height status_label; status_fill] in
+      [Layout.resident ~w:1200  ~h:statusbar_height status_label; status_fill] in
   statusbar_room := Some statusbar;
 
   (* ── 根布局 ── *)
