@@ -85,63 +85,63 @@ let layout_chapter (i : int) : unit =
 let bg_update_ref : (unit -> unit) ref = ref (fun () -> ())
 
 (** 全书排版：加载文本缓存，排版第一章，启动后台排版 *)
-let do_full_layout () =
-  let t_total0 = Unix.gettimeofday () in
-  let old_total = List.length !engine_pages in
-  let saved_page = if old_total > 0 then !engine_cur_page
-    else match !db_ref, !kernel_ref with
-      | Some d, Some k ->
-          let ctx = Kernel.get_ctx k in
-          let book_id = match ctx.Plugin_intf.current_book with
-            | Some b -> b.Plugin_intf.id | None -> "" in
-          if book_id <> "" then
-            match Db.load_setting d ("page_" ^ book_id) with
-            | Some s -> (try int_of_string s with _ -> 0) | None -> 0
-          else 0
-      | _ -> 0 in
-  match !kernel_ref with
-  | Some kernel ->
-      (match Kernel.request kernel "Reader" "get_chapter_texts" with
-       | Some raw ->
-           (try
-              let t_raw = Unix.gettimeofday () in
-              let texts = if raw = "" then [] else String.split_on_char '\x00' raw in
-              let n = List.length texts in
-              Printf.eprintf "[Layout] split raw:%.3fs raw_len:%d chapters:%d\n%!"
-                (Unix.gettimeofday () -. t_raw) (String.length raw) n;
-              ch_texts_cache := Array.of_list texts;
-              ch_pages_cache := Array.make n None;
-              ch_page_offset := Array.make n 0;
-              engine_pages := [];
-              corrected_pages := Array.make n 0;
-              if n > 0 then begin
-                layout_chapter 0;
-                let target_ch = if saved_page > 0 && (match !ch_pages_cache.(0) with Some p -> List.length p > 0 | None -> false) then
-                  let ch0_pages = match !ch_pages_cache.(0) with Some p -> List.length p | None -> 1 in
-                  min (saved_page / (max 1 ch0_pages)) (n - 1)
-                else 0 in
+let do_full_layout () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
+  let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
+  let old_total = List.length !engine_pages in (* 排版前已有的页面总数 *)
+  let saved_page = if old_total > 0 then !engine_cur_page (* 如果已有页面，直接记住当前页码 *)
+    else match !db_ref, !kernel_ref with (* 否则尝试从数据库恢复上次阅读位置 *)
+      | Some d, Some k -> (* 数据库和内核都可用时 *)
+          let ctx = Kernel.get_ctx k in (* 获取内核上下文 *)
+          let book_id = match ctx.Plugin_intf.current_book with (* 获取当前打开的书籍 ID *)
+            | Some b -> b.Plugin_intf.id | None -> "" in (* 有书则取 ID，无书则为空字符串 *)
+          if book_id <> "" then (* 如果存在有效的书籍 ID *)
+            match Db.load_setting d ("page_" ^ book_id) with (* 从数据库加载该书的上次阅读页码 *)
+            | Some s -> (try int_of_string s with _ -> 0) | None -> 0 (* 解析为整数，失败则默认 0 *)
+          else 0 (* 无书籍 ID 则页码为 0 *)
+      | _ -> 0 in (* 数据库或内核不可用时页码为 0 *)
+  match !kernel_ref with (* 检查内核引用是否可用 *)
+  | Some kernel -> (* 内核可用 *)
+      (match Kernel.request kernel "Reader" "get_chapter_texts" with (* 向 Reader 插件请求所有章节的文本 *)
+       | Some raw -> (* 成功获取到原始文本数据 *)
+           (try (* 捕获排版过程中可能出现的任何异常 *)
+              let t_raw = Unix.gettimeofday () in (* 记录接收到原始文本的时间 *)
+              let texts = if raw = "" then [] else String.split_on_char '\x00' raw in (* 按 null 字符分割原始文本得到各章节文本列表，空字符串则返回空列表 *)
+              let n = List.length texts in (* 章节总数 *)
+              Printf.eprintf "[Layout] split raw:%.3fs raw_len:%d chapters:%d\n%!" (* 输出分割阶段的耗时日志 *)
+                (Unix.gettimeofday () -. t_raw) (String.length raw) n; (* 计算分割耗时、原始文本长度、章节数 *)
+              ch_texts_cache := Array.of_list texts; (* 将章节文本列表转为数组缓存，方便按索引快速访问 *)
+              ch_pages_cache := Array.make n None; (* 初始化每章排版结果缓存数组，初始值为 None 表示尚未排版 *)
+              ch_page_offset := Array.make n 0; (* 初始化每章在全局页面列表中的起始偏移量数组，全部为 0 *)
+              engine_pages := []; (* 清空全局页面列表，layout_chapter 会逐步追加新页面 *)
+              corrected_pages := Array.make n 0; (* 初始化每章校正后的页面数数组，全部为 0 *)
+              if n > 0 then begin (* 如果存在至少一个章节 *)
+                layout_chapter 0; (* 首先排版第 0 章（第一章），确保首页尽快可用 *)
+                let target_ch = if saved_page > 0 && (match !ch_pages_cache.(0) with Some p -> List.length p > 0 | None -> false) then (* 如果保存的页码有效且第 0 章已排版出页面 *)
+                  let ch0_pages = match !ch_pages_cache.(0) with Some p -> List.length p | None -> 1 in (* 获取第 0 章的页面数，None 时默认 1 防止除零 *)
+                  min (saved_page / (max 1 ch0_pages)) (n - 1) (* 用保存页码除以每章页数估算目标章节，并限制在有效范围内 *)
+                else 0 in (* 无法估算时目标章节为 0 *)
                 (* 同步排版所有章节，无后台延迟 *)
-                let rec bg_layout j =
-                  if j < n then begin
-                    layout_chapter j;
-                    bg_layout (j + 1)
+                let rec bg_layout j = (* 定义递归函数，从章节 j 开始依次排版剩余所有章节 *)
+                  if j < n then begin (* 如果章节索引未超出范围 *)
+                    layout_chapter j; (* 排版第 j 章，结果追加到 engine_pages *)
+                    bg_layout (j + 1) (* 递归排版下一章 *)
                   end
                 in
-                if target_ch > 1 then begin
-                  layout_chapter target_ch;
-                  bg_layout 1
+                if target_ch > 1 then begin (* 如果目标章节在更后面（大于第 1 章） *)
+                  layout_chapter target_ch; (* 优先排版目标章节，让用户能更快跳转到上次阅读位置 *)
+                  bg_layout 1 (* 然后从第 1 章开始排版其余章节 *)
                 end else
-                  bg_layout 1
+                  bg_layout 1 (* 目标章节靠前时直接从第 1 章顺序排版 *)
               end;
-              let total = List.length !engine_pages in
-              Printf.eprintf "[Layout] do_full_layout total:%.3fs chapters:%d pages:%d\n%!"
-                (Unix.gettimeofday () -. t_total0) n total;
-              if total > 0 then
-                engine_cur_page := min saved_page (max 0 (total - 1))
-           with e ->
-             Printf.eprintf "[Layout] do_full_layout ERROR: %s\n%!" (Printexc.to_string e))
-       | None -> ())
-  | None -> ()
+              let total = List.length !engine_pages in (* 排版完成后的总页数 *)
+              Printf.eprintf "[Layout] do_full_layout total:%.3fs chapters:%d pages:%d\n%!" (* 输出完整排版的总耗时日志 *)
+                (Unix.gettimeofday () -. t_total0) n total; (* 计算总耗时、章节数、总页数 *)
+              if total > 0 then (* 如果排版出至少一页 *)
+                engine_cur_page := min saved_page (max 0 (total - 1)) (* 将当前页设为保存页码，但限制在 [0, total-1] 范围内 *)
+           with e -> (* 捕获排版过程中的任何异常 *)
+             Printf.eprintf "[Layout] do_full_layout ERROR: %s\n%!" (Printexc.to_string e)) (* 将异常信息输出到 stderr *)
+       | None -> ()) (* Kernel.request 返回 None 表示获取章节文本失败，静默跳过 *)
+  | None -> () (* kernel_ref 为 None 表示内核未初始化，静默跳过 *)
 
 
 
