@@ -750,8 +750,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let margin = Theme.room_margin in
   let resize_timeout : Timeout.t option ref = ref None in
   let last_live_reflow = ref 0.0 in
-  (* 拖动左侧分隔线期间置位：只做当前章节的即时重排（与窗口缩放同一流程），
-     不触发全书重排；松开后再防抖重排一次。 *)
+  (* 拖动左侧分隔线期间置位：保持现有排版，只改变各栏尺寸，
+     不做任何重排；松开后再防抖执行一次全书重排。 *)
   let splitter_dragging = ref false in
   (* 拖动过程中即时重排当前章节（单章排版只需几毫秒），
      让正文宽高立即跟随窗口；全书重排仍需防抖，避免拖拽时卡顿。 *)
@@ -869,10 +869,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         c.Engine.width <- rw;
         c.Engine.height <- rh;
         toc_clip_height := content_h;
-        if !engine_pages <> [] then begin
+        (* 拖动分隔线时保持现有排版，只改变各栏尺寸；松开后再统一重排 *)
+        if !engine_pages <> [] && not !splitter_dragging then begin
           live_reflow_current_chapter ();
-          (* 拖动分隔线时不做全书重排，等松开后再统一重排一次 *)
-          if not !splitter_dragging then schedule_reflow ()
+          schedule_reflow ()
         end
     | None -> ()
   in
@@ -887,9 +887,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   (* ── 拖动左侧分隔线调整目录栏宽度 ──
      拖动开始后 Bogue 会把后续事件都发给按下时的部件；但松开鼠标时若指针
      已离开分隔线，button_up 不会送达该部件。因此用 30ms 定时器轮询全局
-     鼠标位置和左键状态，松开即结束。拖动期间走和窗口缩放相同的流程：
-     立即套用正文布局、只即时重排当前章节（节流 50ms），不做全书重排；
-     松开后再防抖执行一次全书重排，更新页码/总页数。 *)
+     鼠标位置和左键状态，松开即结束。拖动期间保持现有排版，只即时改变
+     各栏尺寸（正文按现有分页显示，新增/裁掉的部分自然露出或裁切）；
+     松开后再防抖执行一次全书重排，更新正文换行、页码和总页数。 *)
   let drag_start_x = ref 0 in
   let drag_start_w = ref 0 in
   let drag_timer : Timeout.t option ref = ref None in
@@ -909,7 +909,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                 (min Styles.max_sidebar_width w) in
       if w <> state.left_width then begin
         state.left_width <- w;
-        !relayout_ref ()
+        !relayout_ref ();
+        (* 布局几何已更新，但 Bogue 不会自动重绘；请求重绘让各栏
+           在拖动过程中立即跟随（正文仍保持现有分页，不重排） *)
+        Widget.update splitter_widget
       end;
       drag_timer := Some (Timeout.add 30 drag_tick)
     end else begin

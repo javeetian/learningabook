@@ -1,0 +1,47 @@
+#!/bin/bash
+# Build learningabook on Windows (Git Bash) and copy the runtime DLLs
+# into the build directory.
+#
+# Verified on Windows 10 Pro with OCaml 4.14.2, dune 3.19.1,
+# opam switch `default` and Cygwin64 at C:\cygwin64.
+#
+# Usage (from anywhere):
+#   ./tools/build-windows.sh
+#   ./_build/default/main/main.exe
+
+set -e
+cd "$(dirname "$0")/.."
+
+# opam's bin must come first, then Cygwin; otherwise dune picks up
+# Git/MSYS2 gcc or Cygwin's ocamlc and linking fails.
+# Prefer the Windows user profile: $HOME may be redirected elsewhere
+# while opam lives under C:\Users\<user>\AppData.
+if [ -z "${WINHOME:-}" ]; then
+    if [ -n "${USERPROFILE:-}" ]; then
+        WINHOME="$(cygpath -u "$USERPROFILE")"
+    else
+        WINHOME="$HOME"
+    fi
+fi
+export PATH="$WINHOME/AppData/Local/opam/default/bin:/c/cygwin64/bin:$PATH"
+
+echo "=== Building... ==="
+dune build
+
+BUILD="$PWD/_build/default/main"
+MINGW="$WINHOME/AppData/Local/opam/.cygwin/root/usr/x86_64-w64-mingw32/sys-root/mingw/bin"
+CACHE="$WINHOME/.cache/learningabook"
+
+echo "=== Copying DLLs... ==="
+
+for dll in SDL2.dll libsqlite3-0.dll zlib1.dll \
+           libpng16-16.dll libfreetype-6.dll libjpeg-8.dll; do
+    cp "$MINGW/$dll" "$BUILD/"
+done
+
+for dll in SDL2_image.dll SDL2_ttf.dll libavif-16.dll \
+           libtiff-5.dll libwebp-7.dll libwebpdemux-2.dll; do
+    cp "$CACHE/$dll" "$BUILD/"
+done
+
+echo "OK: $BUILD/main.exe (DLLs: $(ls "$BUILD"/*.dll | wc -l))"
