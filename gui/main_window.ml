@@ -1,5 +1,3 @@
-open Styles
-
 type layout_mode = Reading | NoteTaking | Classroom
 
 type window_state = {
@@ -18,9 +16,26 @@ let engine_cur_page : int ref = ref 0
 let kernel_ref : Kernel.t option ref = ref None
 let db_ref : Db.t option ref = ref None
 let statusbar_room : Bogue.Layout.t option ref = ref None
-let status_label_ref : Bogue.Widget.t option ref = ref None
+let status_canvas_ref : Engine.canvas option ref = ref None
+let status_font_ref : Engine.font option ref = ref None
+let status_text_ref : string ref = ref ""
+let status_width_ref : int ref = ref 1200
+let status_height_ref : int ref = ref Styles.statusbar_height
+
+(** 前向声明：状态栏/目录行数变化后按当前窗口尺寸重新套用布局 *)
+let relayout_ref : (unit -> unit) ref = ref (fun () -> ())
 let reader_room : Bogue.Layout.t option ref = ref None
 let toc_room : Bogue.Layout.t option ref = ref None
+
+(** 阅读区字体路径：优先用户在设置里选择的字体，否则用系统默认中文字体。
+    状态栏也用同一字体（内置 UI 字体资源可能缺字/损坏，不能保证渲染出字形）。 *)
+let reader_font_path () =
+  match !db_ref with
+  | Some db ->
+      (match Db.load_setting db "font_path" with
+       | Some p when Sys.file_exists p -> p
+       | _ -> Engine.default_font_path)
+  | None -> Engine.default_font_path
 
 (** 获取全书文本 *)
 let get_book_text (kernel : Kernel.t) : string =
@@ -41,7 +56,7 @@ let ch_pages_cache : (Engine.page list) option array ref = ref [||]
 let ch_page_offset : int array ref = ref [||]  (* 每章在 engine_pages 中的起始 0-based 索引 *)
 
 (** 排版单章，更新全局状态 *)
-let layout_chapter (i : int) : unit =
+let layout_chapter ?(log = true) (i : int) : unit =
   if i >= 0 && i < Array.length !ch_texts_cache then begin
     match !engine_font, !engine_canvas with
     | Some font, Some canvas ->
@@ -53,8 +68,9 @@ let layout_chapter (i : int) : unit =
         let t1 = Unix.gettimeofday () in
         let pages = Engine.paginate ~lines ~viewport_height:vp_h in
         let t2 = Unix.gettimeofday () in
-        Printf.eprintf "[Layout] ch%d layout_text:%.3fs paginate:%.3fs lines:%d pages:%d text_len:%d\n%!"
-          i (t1 -. t0) (t2 -. t1) (List.length lines) (List.length pages) (String.length text);
+        if log then
+          Printf.eprintf "[Layout] ch%d layout_text:%.3fs paginate:%.3fs lines:%d pages:%d text_len:%d\n%!"
+            i (t1 -. t0) (t2 -. t1) (List.length lines) (List.length pages) (String.length text);
         let insert_at = ref 0 in
         for j = 0 to i - 1 do
           match !ch_pages_cache.(j) with
@@ -167,10 +183,41 @@ let render_cur () =
         Printf.eprintf "[Render] render_cur: %.3fs page:%d\n%!" (t1 -. t0) !engine_cur_page
   | _ -> ()
 
+(** 按当前窗口宽度重新排版并绘制状态栏文本，返回状态栏所需高度。
+    状态栏用阅读引擎排版，CJK 长标题也能逐字换行，而不是在右边缘被裁掉。 *)
+let update_status_canvas () =
+  match !status_canvas_ref, !status_font_ref with
+  | Some canvas, Some font ->
+      let w = max 100 !status_width_ref in
+      canvas.Engine.width <- w;
+      let lines =
+        Engine.layout_text font ~max_width:(max 80 (w - 20)) !status_text_ref
+      in
+      let lines =
+        match lines with
+        | [] -> [{ Engine.text = ""; width = 0; height = font.Engine.line_skip }]
+        | l -> l
+      in
+      let content_h = List.length lines * font.Engine.line_skip in
+      let h = max Styles.statusbar_height (content_h + 4) in
+      canvas.Engine.height <- h;
+      let theme_mode = match !kernel_ref with
+        | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+        | None -> `Light
+      in
+      let theme = Styles.get_theme theme_mode in
+      let (tr, tg, tb) = theme.Styles.text_color in
+      let (br, bg, bb) = theme.Styles.bg_color in
+      Engine.set_canvas_bg canvas br bg bb;
+      Engine.render_page ~y0:(max 0 ((h - content_h) / 2)) canvas font
+        { Engine.lines = lines; total_height = content_h }
+        (Tsdl.Sdl.Color.create ~r:tr ~g:tg ~b:tb ~a:255);
+      h
+  | _ -> !status_height_ref
+
 let refresh_statusbar () =
-  let open Bogue in
-  match !kernel_ref, !status_label_ref with
-  | Some kernel, Some label ->
+  match !kernel_ref with
+  | Some kernel ->
       let ctx = Kernel.get_ctx kernel in
       let total = List.length !engine_pages in
       let cur = if total = 0 then 0 else !engine_cur_page + 1 in
@@ -180,9 +227,16 @@ let refresh_statusbar () =
             Printf.sprintf fmt
               cur total book.Plugin_intf.title book.Plugin_intf.author
         | None -> Locale.tr "status.no_book" in
-      Widget.set_text label info;
-      Widget.update label
-  | _ -> ()
+      status_text_ref := info;
+      (match !status_canvas_ref with
+       | Some _ ->
+           let h = update_status_canvas () in
+           if h <> !status_height_ref then begin
+             status_height_ref := h;
+             !relayout_ref ()
+           end
+       | None -> ())
+  | None -> ()
 
 let go_page delta =
   let total = List.length !engine_pages in
@@ -333,6 +387,11 @@ let build_toc () : Bogue.Layout.t =
                       else indent_str in
                       let label = prefix ^ e.toc_title in
                       let btn = Widget.button ~kind:Button.Trigger label
+                        (* 目录条目：去掉按钮底色，文字用淡蓝色 *)
+                        ~fg:(Draw.opaque (91, 155, 213))
+                        ~bg_on:(Style.color_bg Draw.none)
+                        ~bg_off:(Style.color_bg Draw.none)
+                        ~bg_over:None
                         ~action:(fun _ ->
                           if e.toc_has_children then begin
                             Hashtbl.replace toc_collapsed vi
@@ -362,7 +421,10 @@ let refresh_toc () =
   | Some old_toc ->
       let new_toc = build_toc () in
       let _ = Layout.replace_room ~by:new_toc old_toc in
-      toc_layout_ref := Some new_toc
+      toc_layout_ref := Some new_toc;
+      (* replace_room 不会复制旧房间的尺寸，新目录按 build_toc 的默认宽高创建；
+         立即按当前窗口布局重新套用一次，避免目录停留在旧尺寸/旧位置。 *)
+      !relayout_ref ()
   | None -> ()
 
 let () = do_refresh_toc := refresh_toc
@@ -483,13 +545,6 @@ let show_font_chooser () =
      | None -> ())
 
 
-(* ── 状态栏 ── *)
-let build_statusbar (_kernel : Kernel.t) : Bogue.Layout.t =
-  let open Bogue in
-  let room = Layout.resident ~h:statusbar_height (Widget.label (Locale.tr "status.no_book")) in
-  statusbar_room := Some room;
-  room
-
 (* ── 主体内容区 ── *)
 
 (** 侧边栏分隔竖线 *)
@@ -569,7 +624,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         !do_refresh_menubar ();
         refresh_statusbar ();
         refresh_toc ());
-    on_toggle_theme = (fun () -> Kernel.toggle_theme kernel; render_cur ());
+    on_toggle_theme = (fun () -> Kernel.toggle_theme kernel; render_cur (); refresh_statusbar ());
     on_show_font_chooser = (fun () -> show_font_chooser ());
     load_setting = (fun key -> match !db_ref with Some d -> Db.load_setting d key | None -> None);
     get_last_dir = (fun () ->
@@ -587,14 +642,23 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   menubar_ref := Some menu;
   topbar_ref := Some menu;
 
-  (* ── 第二行：工具栏 ── *)
+  (* ── 第二行：工具栏（Windows 风格，控件紧凑左对齐） ── *)
   let toolbar = Menubar.build_top_toolbar () in
-  let toolbar_fill = Space.hfill () in
-  let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2
-      ~background:(Layout.opaque_bg (215, 215, 215))
-      [toolbar; toolbar_fill] in
-  Layout.set_width toolbar_bar 1200;
+  let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2 ~align:Draw.Min
+      ~background:(Layout.opaque_bg (243, 243, 243))
+      [toolbar] in
+  (* 先禁用拉伸再设宽度，否则 flat 会按比例把工具栏控件拉宽；
+     外层 toolbar_bar 也是 flat，创建时会重置子房间的 resize，故再禁用一次 *)
+  Layout.disable_resize toolbar;
   Layout.disable_resize toolbar_bar;
+  Layout.set_width toolbar_bar 1200;
+
+  (* ── 菜单栏与工具栏之间的 1px 分隔线 ── *)
+  let menu_toolbar_line =
+    Layout.resident ~name:"menu_toolbar_line" ~w:1200 ~h:1
+      (Widget.box ~w:1200 ~h:1
+         ~style:(Style.of_bg (Style.opaque_bg (150, 150, 150))) ())
+  in
 
   (* ── 第三行：左栏目录 | 阅读区 | 右栏笔记 ── *)
   let left_toc =
@@ -613,86 +677,294 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         (Widget.label (Locale.tr "sidebar.notes"))
     else Layout.empty ~name:"right_notes" ~w:0 ~h:0 ()
   in
-  let left_w = if state.left_visible then state.left_width + 1 else 0 in
+  (* 左侧分隔线加宽为可拖动的手柄，用来调整目录栏宽度 *)
+  let splitter_w = 5 in
+  let splitter_widget =
+    Widget.box ~w:splitter_w ~h:560
+      ~style:(Style.of_bg (Style.opaque_bg (220, 220, 220))) () in
+  let left_w = if state.left_visible then state.left_width + splitter_w else 0 in
   let right_w = if state.right_visible then state.right_width + 1 else 0 in
   let canvas_w = max 400 (1200 - left_w - right_w) in
   let canvas = Engine.create_canvas ~width:canvas_w ~height:560 () in
   engine_canvas := Some canvas;
   let reader_area = Layout.resident ~name:"reader" (Engine.widget canvas) in
   reader_room := Some reader_area;
-  (* 分隔竖线 *)
-  let vsep () =
+  (* 分隔竖线：左侧为可拖动手柄，右侧仍为 1px *)
+  let sep1 = Layout.resident ~name:"left_splitter" splitter_widget in
+  let sep2 =
     Layout.resident ~name:"vsep"
       (Widget.box ~w:1 ~h:560
          ~style:(Style.of_bg (Style.opaque_bg (200, 200, 200))) ()) in
-  let body_row = match state.left_visible, state.right_visible with
-    | true,  true  -> Layout.flat ~name:"body_row" ~sep:0
-                        [left_toc; vsep (); reader_area; vsep (); right_notes]
-    | true,  false -> Layout.flat ~name:"body_row" ~sep:0
-                        [left_toc; vsep (); reader_area]
-    | false, true  -> Layout.flat ~name:"body_row" ~sep:0
-                        [reader_area; vsep (); right_notes]
-    | false, false -> Layout.flat ~name:"body_row" ~sep:0 [reader_area]
+  (* 记录正文行的横向部件及顺序，窗口缩放时按标签重新计算宽度和位置 *)
+  let body_parts : (string * Layout.t) list =
+    match state.left_visible, state.right_visible with
+    | true,  true  -> [("left", left_toc); ("handle", sep1); ("reader", reader_area);
+                       ("sep", sep2); ("right", right_notes)]
+    | true,  false -> [("left", left_toc); ("handle", sep1); ("reader", reader_area)]
+    | false, true  -> [("reader", reader_area); ("sep", sep2); ("right", right_notes)]
+    | false, false -> [("reader", reader_area)]
   in
+  let body_row = Layout.flat ~name:"body_row" ~sep:0
+      (List.map snd body_parts) in
+  let body_tags = List.map fst body_parts in
   Layout.set_width body_row 1200;
+  (* 正文区部件由 apply_window_layout 手动定位，关闭 Bogue 的比例缩放，
+     避免每次窗口事件先按失效比例缩放一遍再被覆盖。 *)
+  List.iter (fun (_, room) -> Layout.disable_resize room) body_parts;
 
-  (* ── 第四行：状态栏，flat 铺满宽度 ── *)
-  let status_label = Widget.label (Locale.tr "status.no_book") in
-  status_label_ref := Some status_label;
-  let status_fill = Space.hfill () in
-  let statusbar = Layout.flat ~name:"statusbar" ~sep:0
-      [Layout.resident ~w:1200  ~h:statusbar_height status_label; status_fill] in
+  (* ── 第四行：状态栏，铺满宽度 ──
+     不再用单行 Label（长书名会被右边缘裁掉），改用阅读引擎排版：
+     按状态栏宽度逐字换行，行数变化时状态栏高度跟着变。 *)
+  let status_font =
+    try Engine.open_font ~size:14 (reader_font_path ())
+    with _ -> Engine.open_font ~size:14 Engine.default_font_path in
+  status_font_ref := Some status_font;
+  let status_canvas =
+    Engine.create_canvas ~width:1200 ~height:!status_height_ref () in
+  status_canvas_ref := Some status_canvas;
+  let status_widget = Engine.widget status_canvas in
+  let status_label_room =
+    Layout.resident ~w:1200 ~h:!status_height_ref status_widget in
+  Layout.disable_resize status_label_room;
+  let statusbar = Layout.flat ~name:"statusbar" ~sep:0 [status_label_room] in
   statusbar_room := Some statusbar;
 
   (* ── 根布局 ── *)
   let layout = Layout.tower ~name:"root" ~sep:0 ~margins:0 [
     menu;
+    menu_toolbar_line;
     toolbar_bar;
     body_row;
     statusbar;
   ] in
   Layout.set_size ~keep_resize:true layout ~w:1200 ~h:650;
-  (* 窗口 resize：同步 toolbar + 重建 SDL 纹理 + 防抖重排 *)
+
+  (* ── 窗口缩放 ──
+     Bogue 的 tower/flat 按初始比例缩放子房间，多级嵌套时比例会失效
+     （菜单栏、工具栏、正文行都会停在初始尺寸）。这里不再依赖它：
+     记录各固定行的高度，窗口尺寸变化时按实际像素重新计算每一行、
+     正文区内每个部件的尺寸和位置。 *)
+  let menu_h = Layout.height menu in
+  let menu_toolbar_line_h = Layout.height menu_toolbar_line in
+  let toolbar_h = Layout.height toolbar_bar in
+  let margin = Theme.room_margin in
   let resize_timeout : Timeout.t option ref = ref None in
-  let rec install_resize room =
-    let w = Layout.width room in
-    let h = Layout.height room in
-    if w > 0 && h > 0 then begin
-      match !engine_canvas with
-      | Some c when c.Engine.width = w && c.Engine.height = h -> ()
-      | _ ->
-          let new_canvas = Engine.resize_canvas ~width:w ~height:h () in
-          let new_room = Layout.resident ~name:"reader" (Engine.widget new_canvas) in
-          let (_ : bool) = Layout.replace_room ~by:new_room room in
-          engine_canvas := Some new_canvas;
-          reader_room := Some new_room;
-          toc_clip_height := h;
-          Layout.on_resize new_room (fun () -> resize_and_reflow new_room)
-    end
-  and resize_and_reflow room =
-    let old_w = match !engine_canvas with Some c -> c.Engine.width | None -> 0 in
-    let old_h = match !engine_canvas with Some c -> c.Engine.height | None -> 0 in
-    install_resize room;
-    let new_w = match !engine_canvas with Some c -> c.Engine.width | None -> 0 in
-    let new_h = match !engine_canvas with Some c -> c.Engine.height | None -> 0 in
-    if old_w = new_w && old_h = new_h then ()
-    else begin
-      (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
-      resize_timeout := Some (Timeout.add 300 (fun () ->
-        resize_timeout := None;
-        do_full_layout ();
-        render_cur ();
-        refresh_statusbar ();
-        refresh_toc ()))
+  let last_live_reflow = ref 0.0 in
+  (* 拖动左侧分隔线期间置位：只做当前章节的即时重排（与窗口缩放同一流程），
+     不触发全书重排；松开后再防抖重排一次。 *)
+  let splitter_dragging = ref false in
+  (* 拖动过程中即时重排当前章节（单章排版只需几毫秒），
+     让正文宽高立即跟随窗口；全书重排仍需防抖，避免拖拽时卡顿。 *)
+  let live_reflow_current_chapter () =
+    let now = Unix.gettimeofday () in
+    if now -. !last_live_reflow >= 0.05 && Array.length !ch_page_offset > 0 then begin
+      last_live_reflow := now;
+      let cur = !engine_cur_page in
+      let ch = ref 0 in
+      for i = 0 to Array.length !ch_page_offset - 1 do
+        if !ch_page_offset.(i) <= cur then ch := i
+      done;
+      let ch = !ch in
+      let rel = max 0 (cur - !ch_page_offset.(ch)) in
+      layout_chapter ~log:false ch;
+      let len = match !ch_pages_cache.(ch) with
+        | Some p -> max 1 (List.length p)
+        | None -> 1 in
+      let total = List.length !engine_pages in
+      if total > 0 then begin
+        engine_cur_page :=
+          min (total - 1) (!ch_page_offset.(ch) + min rel (len - 1));
+        render_cur ()
+      end
     end
   in
-  (* 顶层 resize：同步 toolbar 宽度 *)
-  Layout.on_resize layout (fun () ->
-    Layout.set_width ~keep_resize:true toolbar_bar (Layout.width layout));
-  (* reader 区域 resize：重建纹理 + 防抖重排 *)
-  (match !reader_room with
-   | Some room -> Layout.on_resize room (fun () -> resize_and_reflow room)
-   | None -> ());
+  let schedule_reflow () =
+    (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
+    resize_timeout := Some (Timeout.add 250 (fun () ->
+      resize_timeout := None;
+      do_full_layout ();
+      render_cur ();
+      refresh_statusbar ();
+      refresh_toc ()))
+  in
+  let apply_window_layout root_w root_h =
+    let root_w = max 320 root_w in
+    let root_h = max 160 root_h in
+    (* 状态栏先按窗口宽度重新分行；行数决定状态栏高度，再决定正文行高度 *)
+    status_width_ref := root_w;
+    let status_content_h = update_status_canvas () in
+    status_height_ref := status_content_h;
+    let body_h = max 80 (root_h - menu_h - menu_toolbar_line_h - toolbar_h - status_content_h) in
+    (* 固定行：菜单 / 分隔线 / 工具栏 / 状态栏 *)
+    Layout.set_size ~keep_resize:true ~check_window:false
+      menu ~w:root_w ~h:menu_h;
+    Layout.setx ~keep_resize:true menu 0;
+    Layout.sety ~keep_resize:true menu 0;
+    Layout.set_size ~keep_resize:true ~check_window:false
+      menu_toolbar_line ~w:root_w ~h:menu_toolbar_line_h;
+    Layout.setx ~keep_resize:true menu_toolbar_line 0;
+    Layout.sety ~keep_resize:true menu_toolbar_line menu_h;
+    Layout.set_size ~keep_resize:true ~check_window:false
+      toolbar_bar ~w:root_w ~h:toolbar_h;
+    (* Bogue 的布局背景纹理在窗口缩放后可能失效，重新设置以强制重绘 *)
+    Layout.set_background toolbar_bar (Some (Layout.opaque_bg (243, 243, 243)));
+    (match !menubar_ref with
+     | Some m -> Layout.unload_background m
+     | None -> ());
+    Layout.setx ~keep_resize:true toolbar_bar 0;
+    Layout.sety ~keep_resize:true toolbar_bar (menu_h + menu_toolbar_line_h);
+    Layout.set_size ~keep_resize:true ~check_window:false
+      statusbar ~w:root_w ~h:status_content_h;
+    Layout.setx ~keep_resize:true statusbar 0;
+    Layout.sety ~keep_resize:true statusbar (root_h - status_content_h);
+    Layout.set_size ~keep_resize:true ~check_window:false
+      status_label_room ~w:root_w ~h:status_content_h;
+    Layout.setx ~keep_resize:true status_label_room 0;
+    Layout.sety ~keep_resize:true status_label_room 0;
+    (* 正文行 *)
+    Layout.set_size ~keep_resize:true ~check_window:false
+      body_row ~w:root_w ~h:body_h;
+    Layout.setx ~keep_resize:true body_row 0;
+    Layout.sety ~keep_resize:true body_row (menu_h + menu_toolbar_line_h + toolbar_h);
+    (* 正文区横向布局：目录 | 分隔线 | 阅读区 | 分隔线 | 笔记 *)
+    let content_h = max 20 (body_h - 2 * margin) in
+    let part_width = function
+      | "left"  -> if state.left_visible then state.left_width + 10 else 0
+      | "right" -> if state.right_visible then state.right_width else 0
+      | "handle" -> splitter_w
+      | "sep"   -> 1
+      | _       -> 0
+    in
+    (* 目录栏会被 refresh_toc 用 replace_room 换成新房间，
+       body_parts 里保存的旧引用会失效；每次布局都从 body_row
+       当前子房间按顺序重新取，保证操作的是正在显示的房间。 *)
+    let parts =
+      try
+        let rooms = Layout.get_rooms body_row in
+        if List.length rooms = List.length body_tags
+        then List.combine body_tags rooms
+        else body_parts
+      with _ -> body_parts
+    in
+    let fixed_w =
+      List.fold_left (fun acc (tag, _) -> acc + part_width tag) 0 parts in
+    let reader_w = max 120 (root_w - 2 * margin - fixed_w) in
+    let x = ref margin in
+    List.iter (fun (tag, room) ->
+      let w = if tag = "reader" then reader_w else part_width tag in
+      if w > 0 then begin
+        Layout.set_size ~keep_resize:true ~check_window:false
+          room ~w ~h:content_h;
+        Layout.setx ~keep_resize:true room !x;
+        Layout.sety ~keep_resize:true room margin
+      end;
+      x := !x + w
+    ) parts;
+    (* 同步阅读引擎的逻辑尺寸，尺寸变化后防抖重排当前书 *)
+    let rw = Layout.width reader_area in
+    let rh = Layout.height reader_area in
+    match !engine_canvas with
+    | Some c when c.Engine.width = rw && c.Engine.height = rh -> ()
+    | Some c ->
+        c.Engine.width <- rw;
+        c.Engine.height <- rh;
+        toc_clip_height := content_h;
+        if !engine_pages <> [] then begin
+          live_reflow_current_chapter ();
+          (* 拖动分隔线时不做全书重排，等松开后再统一重排一次 *)
+          if not !splitter_dragging then schedule_reflow ()
+        end
+    | None -> ()
+  in
+  (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
+     因此把重排挂在正文行上：根布局每次缩放都会先调用它的 resize。 *)
+  Layout.on_resize body_row (fun () ->
+    apply_window_layout (Layout.width layout) (Layout.height layout));
+  (* refresh_toc 替换目录房间后，按当前窗口尺寸重新定位所有正文部件 *)
+  relayout_ref := (fun () ->
+    apply_window_layout (Layout.width layout) (Layout.height layout));
+
+  (* ── 拖动左侧分隔线调整目录栏宽度 ──
+     拖动开始后 Bogue 会把后续事件都发给按下时的部件；但松开鼠标时若指针
+     已离开分隔线，button_up 不会送达该部件。因此用 30ms 定时器轮询全局
+     鼠标位置和左键状态，松开即结束。拖动期间走和窗口缩放相同的流程：
+     立即套用正文布局、只即时重排当前章节（节流 50ms），不做全书重排；
+     松开后再防抖执行一次全书重排，更新页码/总页数。 *)
+  let drag_start_x = ref 0 in
+  let drag_start_w = ref 0 in
+  let drag_timer : Timeout.t option ref = ref None in
+  let stop_drag () =
+    (match !drag_timer with Some t -> Timeout.cancel t | None -> ());
+    drag_timer := None
+  in
+  let left_button_pressed () =
+    let m, _ = Tsdl.Sdl.get_mouse_state () in
+    Int32.logand m Tsdl.Sdl.Button.lmask = Tsdl.Sdl.Button.lmask
+  in
+  let rec drag_tick () =
+    if left_button_pressed () then begin
+      let x, _ = Mouse.pos () in
+      let w = !drag_start_w + (x - !drag_start_x) in
+      let w = max Styles.min_sidebar_width
+                (min Styles.max_sidebar_width w) in
+      if w <> state.left_width then begin
+        state.left_width <- w;
+        !relayout_ref ()
+      end;
+      drag_timer := Some (Timeout.add 30 drag_tick)
+    end else begin
+      stop_drag ();
+      splitter_dragging := false;
+      (* 松开后做一次全书重排，保证页码/总页数与新宽度一致 *)
+      schedule_reflow ()
+    end
+  in
+  Widget.add_connection splitter_widget
+    (Widget.connect_main splitter_widget splitter_widget
+       (fun _ _ _ ->
+         let x, _ = Mouse.pos () in
+         splitter_dragging := true;
+         (* 取消拖动前已经排队、尚未执行的全书重排 *)
+         (match !resize_timeout with
+          | Some t -> Timeout.cancel t; resize_timeout := None
+          | None -> ());
+         drag_start_x := x;
+         drag_start_w := state.left_width;
+         stop_drag ();
+         drag_timer := Some (Timeout.add 30 drag_tick))
+       Trigger.buttons_down);
+  (* 悬停时显示左右调整光标，并加深分隔线以提示可拖动 *)
+  (match Tsdl.Sdl.create_system_cursor Tsdl.Sdl.System_cursor.size_we with
+   | Ok c -> Widget.set_cursor splitter_widget (Some c)
+   | Error _ -> ());
+  let splitter_box = Widget.get_box splitter_widget in
+  let set_splitter_color rgb =
+    Box.set_style splitter_box (Style.of_bg (Style.opaque_bg rgb));
+    Widget.update splitter_widget
+  in
+  Widget.add_connection splitter_widget
+    (Widget.connect_main splitter_widget splitter_widget
+       (fun _ _ _ -> set_splitter_color (200, 200, 200))
+       [Trigger.mouse_enter]);
+  Widget.add_connection splitter_widget
+    (Widget.connect_main splitter_widget splitter_widget
+       (fun _ _ _ -> set_splitter_color (220, 220, 220))
+       [Trigger.mouse_leave]);
+
+  (* 状态栏在正文行之后才被 Bogue 缩放，回调在其内置缩放之后执行 *)
+  Layout.on_resize statusbar (fun () ->
+    let w = Layout.width layout in
+    let h = !status_height_ref in
+    Layout.set_size ~keep_resize:true ~check_window:false
+      statusbar ~w ~h;
+    Layout.setx ~keep_resize:true statusbar 0;
+    Layout.sety ~keep_resize:true statusbar (Layout.height layout - h);
+    Layout.set_size ~keep_resize:true ~check_window:false
+      status_label_room ~w ~h;
+    Layout.setx ~keep_resize:true status_label_room 0;
+    Layout.sety ~keep_resize:true status_label_room 0);
+  (* 启动时先按当前窗口尺寸套用一次，保证 engine 画布与阅读区一致 *)
+  apply_window_layout (Layout.width layout) (Layout.height layout);
   layout
 
 (** 语言切换后刷新菜单栏 *)
@@ -716,11 +988,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   Theme.set_label_font Engine.default_font_path;
   Theme.set_text_font Engine.default_font_path;
   (* 阅读区字体使用持久化的选择（或回退到默认字体） *)
-  let font_path =
-    match Db.load_setting db "font_path" with
-    | Some p when Sys.file_exists p -> p
-    | _ -> Engine.default_font_path
-  in
+  let font_path = reader_font_path () in
   (try engine_font := Some (Engine.open_font ~size:18 font_path) with _ ->
     engine_font := Some (Engine.open_font ~size:18 Engine.default_font_path));
   (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据 *)

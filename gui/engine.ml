@@ -446,7 +446,7 @@ let resize_canvas ~(width : int) ~(height : int) () : canvas =
   Bogue.Sdl_area.clear c.area;
   c
 
-let render_page (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
+let render_page ?(y0 = 0) (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
   let t0 = Unix.gettimeofday () in
   let (br, bg, bb) = c.bg_color in
   Bogue.Sdl_area.clear c.area;
@@ -454,7 +454,7 @@ let render_page (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) :
   Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
     ignore (Tsdl.Sdl.set_render_draw_color renderer (br) (bg) (bb) 255);
     ignore (Tsdl.Sdl.render_clear renderer));
-  let y = ref 0 in
+  let y = ref y0 in
   let margin = 10 in
   List.iter (fun l ->
     let x = margin in

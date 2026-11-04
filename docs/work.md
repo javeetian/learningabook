@@ -1,12 +1,13 @@
 # 📘 OCaml 电子书阅读器 · 详细实现步骤
 
 **基于设计文档**：[design.md](design.md)
-**最后更新**：2026-07-27
+**最后更新**：2026-11-04
 
 ---
 
 ## 目录
 
+- [当前实现状态（2026-11-04）](#当前实现状态2026-11-04)
 - [零、开发环境搭建](#零开发环境搭建)
 - [一、阶段一：核心骨架](#一阶段一核心骨架)
   - [1.1 初始化项目结构](#11-初始化项目结构)
@@ -27,6 +28,78 @@
 
 ---
 
+## 当前实现状态（2026-11-04）
+
+> 最后代码提交：2026-08-10（`42f6552 explain`）。项目已闲置约 3 个月。
+
+**总体结论**：阶段一的主线（打开 EPUB → 排版 → 阅读 → 翻页 → 目录跳转 → 保存进度）已经可运行；阶段二只搭了动态加载脚手架；阶段三、阶段四尚未开始。项目目前停在“能读书”，但“做笔记/课堂”的核心功能未完成。
+
+### 已完成
+
+| 模块 | 实现 |
+|------|------|
+| 构建与运行 | Windows 原生 exe 可编译运行；步骤见 [build-windows.md](build-windows.md) |
+| Kernel | 插件接口、Context、EventBus、生命周期、请求/响应 |
+| Storage | SQLite 表结构与 CRUD（书籍、高亮、笔记、书签、设置、进度） |
+| Reader | EPUB 解包、OPF/NCX/NAV 目录、章节正文提取、阅读进度恢复 |
+| 排版引擎 | SDL_ttf 测量、CJK 宽度估算、中英混排换行、分页、Sdl_area 渲染 |
+| 主界面 | 菜单栏、工具栏、目录树（可折叠/跳转）、阅读区、状态栏、字体选择、明暗主题、中英 i18n、PageUp/PageDown、窗口缩放跟随（正文区实时重排 + 全书防抖重排） |
+| Windows 打包辅助 | DLL 预加载、DLL 复制流程 |
+
+### 未完成 / 占位
+
+| # | 项目 | 现状 | 位置 |
+|---|------|------|------|
+| 1 | 笔记 UI | `sidebar_widget` 返回 `None`；“Add Note”写入空内容；导出 Markdown/PDF 为空函数 | [plugins/notes/notes.ml](../plugins/notes/notes.ml) |
+| 2 | 划词/高亮 | `on_text_select` 空实现；阅读区没有鼠标选区到文本偏移的映射，无法创建高亮 | [plugins/reader/reader.ml](../plugins/reader/reader.ml)、[gui/main_window.ml](../gui/main_window.ml) |
+| 3 | 工具栏参数 | 上/下/左/右/间距/字号 6 个滑块只更新自身数值标签，排版引擎从不读取 | [gui/menubar.ml](../gui/menubar.ml) |
+| 4 | 模式切换 | 阅读/笔记/课堂三个菜单项回调为空；`layout_mode` 字段未参与布局；右栏是占位 label | [gui/main_window.ml](../gui/main_window.ml) |
+| 5 | Reader 插件 UI 贡献点 | `sidebar_widget` / `toolbar_buttons` / `menu_items` 都是占位，真实 UI 在主窗口硬编码 | [plugins/reader/reader.ml](../plugins/reader/reader.ml) |
+| 6 | 书签/高亮管理 | 数据库 CRUD 已有，界面无书签列表、高亮列表、删除/编辑入口 | [storage/db.ml](../storage/db.ml) |
+| 7 | 动态加载 | 只扫描预编译 `.cmo`；没有运行时编译、热重载、错误提示 UI；native `main.exe` 固定静态注册 | [loader/dynamic_loader.ml](../loader/dynamic_loader.ml)、[main/main.ml](../main/main.ml) |
+| 8 | 翻页输入 | 只有 PageUp/PageDown；方向键和滚轮未绑定 | [gui/main_window.ml](../gui/main_window.ml) |
+| 9 | 侧栏收起/展开 | 状态字段存在，但没有切换按钮/快捷键 | [gui/main_window.ml](../gui/main_window.ml) |
+| 10 | 测试 | 无单元测试、集成测试 | — |
+
+### 未开始
+
+- PDF 支持（阶段二 PoC-B 尚未做）
+- 插件市场、插件下载、SHA256 校验、版本管理（阶段三）
+- 课堂同步（WebSocket）、AI 助手、Quiz（阶段四）
+- 安装包制作（NSIS/WiX）
+- 跨平台打包（macOS `.app`、Linux AppImage）
+
+### 阶段一验证清单当前结果
+
+对照 [1.11 阶段一验证清单](#111-阶段一验证清单)：
+
+| 项 | 结果 | 说明 |
+|---|---|---|
+| 1 | ✅ | `dune build` 通过（需按 [build-windows.md](build-windows.md) 设置 PATH） |
+| 2 | ✅ | `main.exe` 可启动 |
+| 3 | ✅ | 菜单栏、工具栏可渲染（滑块功能见未完成 #3） |
+| 4 | ⚠️ | 左目录 + 阅读区可显示；右笔记栏默认隐藏且为占位，不是完整三栏 |
+| 5 | ✅ | 文件 → 打开可加载 EPUB |
+| 6 | ✅ | 正文可渲染 |
+| 7 | ⚠️ | 仅 PageUp/PageDown；方向键/滚轮未接 |
+| 8 | ✅ | 状态栏显示页码/总页数/书名 |
+| 9 | ❌ | 划词迷你工具栏未实现 |
+| 10 | ❌ | 高亮持久化 UI 未接通 |
+| 11 | ❌ | 批注持久化 UI 未接通 |
+| 12 | ❌ | 侧栏收起/展开按钮未实现 |
+| 13 | ✅ | 暗色主题切换可用（阅读区） |
+| 14 | ⚠️ | 退出会调用 `Kernel.shutdown` 保存阅读进度；笔记链路未完成 |
+
+### 建议的下一步
+
+1. **打通笔记/高亮链路**（最高优先级，也是项目定位的核心）：阅读区鼠标选区 → 字符偏移 → 高亮渲染 → Notes 侧栏列表 → 持久化。
+2. 把工具栏 6 个滑块接到 `Engine.layout_text` / `render_page`（字号、边距、字间距），让已有控件生效。
+3. 实现模式切换与右栏：至少让 `Reading` / `NoteTaking` 切换左右栏可见性。
+4. 把 `tools/build.sh` 改成 Windows 可用（或采用 [build-windows.md](build-windows.md) 的脚本），避免每次手动拷 DLL。
+5. 再进入阶段二动态加载 / 阶段三插件市场。
+
+---
+
 ## 零、开发环境搭建
 
 ### 0.1 基础工具安装
@@ -38,11 +111,13 @@ brew install opam sdl2 sdl2_ttf sdl2_image sqlite3 pkg-config
 # Ubuntu/Debian
 sudo apt install opam libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libsqlite3-dev pkg-config
 
-# Windows (推荐使用 WSL2 或 opam for Windows)
-# 或使用 vcpkg: vcpkg install sdl2 sdl2-ttf sdl2-image sqlite3
+# Windows：本机实测为 Windows 10 + opam 原生 switch + Cygwin64（不是 WSL）
+# 完整构建/运行步骤见 [build-windows.md](build-windows.md)
 ```
 
 ### 0.2 OCaml 环境初始化
+
+> **Windows 实测**：本机使用 OCaml 4.14.2 + dune 3.19.1。下面的 5.2.0 是原设计目标，未在 Windows 上验证；Windows 请直接按 [build-windows.md](build-windows.md) 操作。
 
 ```bash
 # 初始化 opam（首次使用）
@@ -60,8 +135,8 @@ opam install dune bogue tsdl sqlite3 cohttp-lwt-unix yojson \
 ### 0.3 验证安装
 
 ```bash
-ocamlc --version    # 应显示 5.2.0
-dune --version      # 应显示 >= 3.0
+ocamlc --version    # Windows 实测 4.14.2；macOS/Linux 可用 5.2.0
+dune --version      # Windows 实测 3.19.1；要求 >= 3.0
 ```
 
 ---
@@ -2000,7 +2075,7 @@ type message =
 # 开发
 dune build                           # 编译全部
 dune build --watch                   # 监听模式，自动重编译
-dune exec main                       # 运行
+./_build/default/main/main.exe       # Windows 运行（构建后先按 build-windows.md 拷 DLL）
 dune utop kernel                     # 在 REPL 中加载 kernel 模块
 
 # 测试
@@ -2026,8 +2101,10 @@ opam pin add sqlite3 5.1.0
 
 ## 附录 C：常见坑
 
-1. **Bogue 窗口大小改变时**：需要重新计算分页（`Paginator.paginate` 中的 `lines_per_page` 会变化）
-2. **EPUB 编码**：部分 EPUB 使用 GB2312/Latin-1 编码，需要检测并转码为 UTF-8
-3. **SQLite3 线程安全**：OCaml 的 `sqlite3` 绑定通常是单线程模式。如果未来引入 Lwt 异步，需要用 `sqlite3` 的串行化模式或给每个线程独立连接
-4. **macOS 签名**：分发时需要 `codesign` + 公证（notarization），否则 Gatekeeper 会拦截
-5. **Windows 路径**：`/` 和 `\` 的混用问题，始终用 `Filename.concat` 拼接路径
+1. **Bogue 窗口大小改变时**：不能依赖 Bogue 的 tower/flat 比例缩放（多级嵌套后子房间会停在初始尺寸，`resize` 比例失效）。当前实现（`gui/main_window.ml` 的 `build_layout`）手动计算菜单栏、工具栏、正文行、状态栏及正文区各部件的像素尺寸/位置，挂在 `body_row` 的 `on_resize` 上；拖动时每 50ms 即时重排当前章节，停止 250ms 后全书防抖重排。`refresh_toc` 会通过 `Layout.replace_room` 换掉目录房间，而 `replace_room` 不复制旧房间尺寸：替换后要再次调用 `apply_window_layout`，且布局时必须用 `Layout.get_rooms body_row` 取当前子房间，不能缓存替换前的目录引用。不要按旧方案在 resize 回调里 `Layout.replace_room` 替换阅读区（会丢失位置和回调链，正文空白），也不要换掉 `body_row` 的 resize 回调。
+2. **状态栏（窗口最底行）**：不用 `Widget.label`（单行，长书名会被右边缘裁掉），改用阅读引擎画布（`Engine.create_canvas` + `Engine.render_page`）。`apply_window_layout` 先按窗口宽度让 `Engine.layout_text` 逐字换行，状态栏高度 = 行数 × `line_skip`（最小 30），再据此计算正文行高度；`refresh_statusbar` 发现高度变化时调用 `relayout_ref` 重新布局。状态栏字体用阅读区字体（`reader_font_path ()`），不要用 `Engine.ui_font_path`：`assets/fonts/NotoSansSC-Regular.ttf` 是截断文件（表目录里 `glyf`/`gvar` 偏移超过文件末尾），SDL_ttf 能加载并返回正确尺寸的 surface，但字形全是透明的，状态栏会显示为空白。换字体文件后可以再考虑用内置 UI 字体。
+3. **工具栏（Bogue `flat` 嵌套）**：`Layout.flat` 创建时会把它子房间的 `resize` 换成比例缩放，`Layout.disable_resize` 必须在外层 flat 包装完成之后再调用一次，否则窗口缩放时工具栏控件会被拉宽。组间分隔线用 `Widget.label "|"` 而不是 `Widget.box`：Box 的纹理在窗口缩放后可能不重绘，Label 会正常重绘。`toolbar_row` 的布局背景在缩放后也可能失效，`apply_window_layout` 里用 `Layout.set_background` 重新设置一次以强制重绘。
+4. **EPUB 编码**：部分 EPUB 使用 GB2312/Latin-1 编码，需要检测并转码为 UTF-8
+5. **SQLite3 线程安全**：OCaml 的 `sqlite3` 绑定通常是单线程模式。如果未来引入 Lwt 异步，需要用 `sqlite3` 的串行化模式或给每个线程独立连接
+6. **macOS 签名**：分发时需要 `codesign` + 公证（notarization），否则 Gatekeeper 会拦截
+7. **Windows 路径**：`/` 和 `\` 的混用问题，始终用 `Filename.concat` 拼接路径

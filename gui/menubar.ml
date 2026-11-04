@@ -13,24 +13,36 @@ let font_size_ref     : int ref = ref 18
 
 (* ── 工具栏 ── *)
 
-(** 构建右侧工具栏，使用 Bogue 内置 Slider *)
+(** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
 let build_top_toolbar () : Bogue.Layout.t =
   let open Bogue in
-  let make_control label_text value_ref _min_v max_v =
-    let lbl = Widget.label ~size:11 label_text in
-    let val_lbl = Widget.label ~size:11 (string_of_int !value_ref) in
-    let slider = Widget.slider_with_action ~step:1 ~kind:Slider.Horizontal
-        ~value:!value_ref ~length:80 ~thickness:18 ~tick_size:10
-        ~action:(fun v ->
-          value_ref := v;
-          Widget.set_text val_lbl (string_of_int v))
-        max_v in
-    Layout.flat ~sep:4 ~align:Draw.Center
-      [Layout.resident ~w:18 ~h:24 lbl;
-       Layout.resident slider;
-       Layout.resident ~w:28 ~h:24 val_lbl]
+  (* Windows 风格的组间竖线（用 Label 绘制，窗口缩放后仍会重绘） *)
+  let vsep () =
+    Layout.resident ~name:"toolbar_sep" ~w:6 ~h:20
+      (Widget.label ~size:14 ~fg:(Draw.opaque (150, 150, 150)) "|")
   in
-  let items = [
+  let make_control label_text value_ref min_v max_v =
+    let lbl = Widget.label ~size:11 label_text in
+    let input = Widget.text_input ~size:12
+        ~filter:Text_input.uint_filter ~max_size:4
+        ~text:(string_of_int !value_ref)
+        ~prompt:(string_of_int !value_ref) () in
+    (* 输入时实时写回引用；空值或超出范围的输入忽略 *)
+    Widget.add_connection input
+      (Widget.connect input input
+         (fun _ _ _ ->
+           match int_of_string_opt (String.trim (Widget.get_text input)) with
+           | Some v when v >= min_v && v <= max_v -> value_ref := v
+           | _ -> ())
+         [Trigger.text_input; Trigger.key_down]);
+    let group = Layout.flat ~sep:4 ~hmargin:2 ~vmargin:0 ~align:Draw.Center
+        [Layout.resident ~w:24 ~h:22 lbl;
+         Layout.resident ~w:44 ~h:22 input] in
+    (* 控件组保持自然宽度，不随工具栏/窗口拉伸 *)
+    Layout.disable_resize group;
+    group
+  in
+  let controls = [
     make_control "上" margin_top_ref    0 100;
     make_control "下" margin_bottom_ref 0 100;
     make_control "左" margin_left_ref   0 100;
@@ -38,7 +50,16 @@ let build_top_toolbar () : Bogue.Layout.t =
     make_control "间距" char_spacing_ref  0 20;
     make_control "字号" font_size_ref     8 72;
   ] in
-  Layout.flat ~sep:6 items
+  (* 控件组之间插入 1px 竖线 *)
+  let rec with_seps = function
+    | [] -> []
+    | [c] -> [c]
+    | c :: rest -> c :: vsep () :: with_seps rest
+  in
+  let bar = Layout.flat ~sep:8 ~hmargin:6 ~vmargin:2 ~align:Draw.Center
+      (with_seps controls) in
+  Layout.disable_resize bar;
+  bar
 
 (* ── 菜单栏回调记录 ── *)
 
