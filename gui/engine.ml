@@ -479,6 +479,9 @@ let render_page ?(y0 = 0) (c : canvas) (f : font) (page : page) (color : Tsdl.Sd
     y := !y + line_h
   ) page.lines;
   Bogue.Sdl_area.update c.area;
+  (* Sdl_area.update 只把绘制表标记为待执行，不会请求窗口重绘；
+     必须再调用 Widget.update 才会把窗口标脏，下一次 flip 才会显示新内容。 *)
+  Bogue.Widget.update c.widget;
   let t1 = Unix.gettimeofday () in
   if t1 -. t0 > 0.03 then
     eprintf "[Engine] render_page: %.3fs lines:%d\n%!" (t1 -. t0) (List.length page.lines)

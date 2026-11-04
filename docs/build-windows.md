@@ -5,7 +5,7 @@
 
 > 本文只针对 **Windows 原生 exe**。不要用 WSL 编译，也不要让 MSYS2/Git 自带的 gcc 参与链接。
 > macOS/Linux 步骤见 [work.md](work.md#零开发环境搭建)。
-> 当前 `tools/build.sh` 里的部分路径是按另一台机器写的，本文命令已在本机逐条验证通过。
+> 当前 `tools/build.sh` 里的部分路径是按另一台机器写的；本文命令和 `tools/build-windows.sh` 已在本机逐条验证通过。
 
 ## 1. 环境要求
 
@@ -112,14 +112,21 @@ EBOOK_READER_DATA="/c/temp/learningabook-data" ./_build/default/main/main.exe
 
 ## 5. 一条命令完成编译 + 部署
 
-可以把下面保存为 `tools/build-windows.sh`（或直接粘贴执行）：
+脚本已在 `tools/build-windows.sh`，内容如下（`WINHOME` 未设置时自动取 Windows 用户目录，避免 `$HOME` 被重定向到别处）：
 
 ```bash
 #!/bin/bash
 set -e
 cd "$(dirname "$0")/.."
 
-WINHOME="/c/Users/<用户名>"
+# opam 的 bin 必须放在最前，其次才是 Cygwin
+if [ -z "${WINHOME:-}" ]; then
+    if [ -n "${USERPROFILE:-}" ]; then
+        WINHOME="$(cygpath -u "$USERPROFILE")"
+    else
+        WINHOME="$HOME"
+    fi
+fi
 export PATH="$WINHOME/AppData/Local/opam/default/bin:/c/cygwin64/bin:$PATH"
 
 dune build
