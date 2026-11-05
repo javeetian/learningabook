@@ -89,9 +89,9 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       Menu.content = Menu.Action (fun () -> callbacks.on_close ()) };
   ] in
   let entries : Menu.entry list = [
-    { Menu.label = Menu.Text (Locale.tr "menu.file"); Menu.content = Menu.Flat file_menu };
+    { Menu.label = Menu.Text (Locale.tr "menu.file"); Menu.content = Menu.Tower file_menu };
     { Menu.label = Menu.Text (Locale.tr "menu.mode");
-      Menu.content = Menu.Flat [
+      Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "mode.reading");
           Menu.content = Menu.Action (fun () -> ()) };
         { Menu.label = Menu.Text (Locale.tr "mode.notetaking");
@@ -100,28 +100,32 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
           Menu.content = Menu.Action (fun () -> ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.language");
-      Menu.content = Menu.Flat [
+      Menu.content = Menu.Tower [
         { Menu.label = Menu.Text "English";
           Menu.content = Menu.Action (fun () -> callbacks.on_switch_lang En) };
         { Menu.label = Menu.Text "中文";
           Menu.content = Menu.Action (fun () -> callbacks.on_switch_lang Zh) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
-      Menu.content = Menu.Flat [
+      Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "toolbar.light");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_theme ()) };
         { Menu.label = Menu.Text (Locale.tr "toolbar.dark");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_theme ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.settings");
-      Menu.content = Menu.Flat [
+      Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "menu.font");
           Menu.content = Menu.Action (fun () -> callbacks.on_show_font_chooser ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.help");
-      Menu.content = Menu.Flat [
+      Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "menu.about");
           Menu.content = Menu.Action (fun () -> ()) };
       ] };
   ] in
-  Menu.bar entries
+  let bar = Menu.bar entries in
+  (* 菜单项保持文字的自然宽度并左对齐，窗口变宽时右侧留白；
+     否则 Bogue 会把各菜单项按比例拉伸到整个窗口宽度 *)
+  List.iter Layout.disable_resize (Layout.get_rooms bar);
+  bar
