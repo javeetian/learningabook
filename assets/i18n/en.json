@@ -23,6 +23,13 @@
   "status.page": "Page %d / %d   %s — %s",
   "sidebar.toc": "TOC",
   "sidebar.notes": "Notes",
+  "notes.title": "Notes",
+  "notes.page": "Page %d",
+  "notes.count": "%d notes",
+  "notes.empty": "No notes on this page",
+  "notes.placeholder": "Write a note...",
+  "notes.add": "Add",
+  "notes.no_book": "Open a book to add notes",
   "welcome": "Welcome to Learning A Book\n\nOpen an EPUB file via File -> Open...",
   "default.author": "Unknown",
   "loading": "(loading...)"

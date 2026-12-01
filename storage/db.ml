@@ -248,6 +248,13 @@ let update_note (db : t) (note_id : int) (content : string) : unit =
   _step stmt;
   _finalize stmt
 
+let delete_note (db : t) (note_id : int) : unit =
+  let sql = "DELETE FROM notes WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int note_id));
+  _step stmt;
+  _finalize stmt
+
 (** ── 书签操作 ── *)
 
 let add_bookmark (db : t) (book_id : string) (page : int) (label : string) : unit =

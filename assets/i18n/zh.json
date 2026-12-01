@@ -23,6 +23,13 @@
   "status.page": "第 %d / %d 页   %s — %s",
   "sidebar.toc": "目录",
   "sidebar.notes": "笔记",
+  "notes.title": "笔记",
+  "notes.page": "第 %d 页",
+  "notes.count": "%d 条",
+  "notes.empty": "本页暂无笔记",
+  "notes.placeholder": "写一条笔记…",
+  "notes.add": "添加",
+  "notes.no_book": "打开一本书后可添加笔记",
   "welcome": "欢迎使用 Learning A Book\n\n请通过 文件 -> 打开... 打开 EPUB 文件",
   "default.author": "未知",
   "loading": "(加载中...)"

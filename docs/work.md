@@ -1,13 +1,13 @@
 # 📘 OCaml 电子书阅读器 · 详细实现步骤
 
 **基于设计文档**：[design.md](design.md)
-**最后更新**：2026-11-04
+**最后更新**：2026-11-30
 
 ---
 
 ## 目录
 
-- [当前实现状态（2026-11-04）](#当前实现状态2026-11-04)
+- [当前实现状态（2026-11-30）](#当前实现状态2026-11-30)
 - [零、开发环境搭建](#零开发环境搭建)
 - [一、阶段一：核心骨架](#一阶段一核心骨架)
   - [1.1 初始化项目结构](#11-初始化项目结构)
@@ -28,11 +28,11 @@
 
 ---
 
-## 当前实现状态（2026-11-04）
+## 当前实现状态（2026-11-30）
 
-> 最后代码提交：2026-08-10（`42f6552 explain`）。项目已闲置约 3 个月。
+> 最后代码提交：2026-11-05（`02722e1 menubar`）；本次“笔记 UI”改动仍在工作区，尚未提交。
 
-**总体结论**：阶段一的主线（打开 EPUB → 排版 → 阅读 → 翻页 → 目录跳转 → 保存进度）已经可运行；阶段二只搭了动态加载脚手架；阶段三、阶段四尚未开始。项目目前停在“能读书”，但“做笔记/课堂”的核心功能未完成。
+**总体结论**：阶段一的主线（打开 EPUB → 排版 → 阅读 → 翻页 → 目录跳转 → 保存进度）已经可运行；右侧笔记栏已从占位 label 升级为可用的当前页笔记列表（添加/删除/持久化/随翻页刷新）。仍未完成的是“从选中文本创建高亮/批注”的链路、笔记编辑与导出、模式切换，以及动态加载 / 插件市场 / 课堂生态。
 
 ### 已完成
 
@@ -40,22 +40,24 @@
 |------|------|
 | 构建与运行 | Windows 原生 exe 可编译运行；步骤见 [build-windows.md](build-windows.md) |
 | Kernel | 插件接口、Context、EventBus、生命周期、请求/响应 |
-| Storage | SQLite 表结构与 CRUD（书籍、高亮、笔记、书签、设置、进度） |
+| Storage | SQLite 表结构与 CRUD（书籍、高亮、笔记、书签、设置、进度）；本次新增 `delete_note` |
 | Reader | EPUB 解包、OPF/NCX/NAV 目录、章节正文提取、阅读进度恢复 |
 | 排版引擎 | SDL_ttf 测量、CJK 宽度估算、中英混排换行、分页、Sdl_area 渲染 |
 | 主界面 | 菜单栏、工具栏、目录树（可折叠/跳转）、阅读区、状态栏、字体选择、明暗主题、中英 i18n、PageUp/PageDown、窗口缩放跟随（正文区实时重排 + 全书防抖重排） |
-| Windows 打包辅助 | DLL 预加载、DLL 复制流程 |
+| 笔记 UI | 右侧笔记栏默认显示（可拖动分隔线调宽）；当前页笔记卡片列表（页码/正文/删除按钮）；底部输入框 + 添加按钮；写入 SQLite 并在重启后保留；翻页、换书、切换语言/主题时自动刷新；明暗主题分别着色 |
+| 界面细节 | 窗口标题改为 “Learning A Book”；Bogue `Text_input` 初始化前指定含中文字形的 UI 字体，修复输入框中文与工具栏数字不显示 |
+| Windows 打包辅助 | DLL 预加载、DLL 复制流程；`tools/build-windows.sh` 可用 |
 
 ### 未完成 / 占位
 
 | # | 项目 | 现状 | 位置 |
 |---|------|------|------|
-| 1 | 笔记 UI | `sidebar_widget` 返回 `None`；“Add Note”写入空内容；导出 Markdown/PDF 为空函数 | [plugins/notes/notes.ml](../plugins/notes/notes.ml) |
+| 1 | 笔记 UI 剩余项 | 当前页笔记可添加/删除并持久化；但已有笔记不能编辑，导出 Markdown/PDF 仍为空函数；Notes 插件的 `sidebar_widget` / `toolbar_buttons` 仍是占位，真实 UI 在 GUI 层硬编码 | [gui/main_window.ml](../gui/main_window.ml)、[plugins/notes/notes.ml](../plugins/notes/notes.ml) |
 | 2 | 划词/高亮 | `on_text_select` 空实现；阅读区没有鼠标选区到文本偏移的映射，无法创建高亮 | [plugins/reader/reader.ml](../plugins/reader/reader.ml)、[gui/main_window.ml](../gui/main_window.ml) |
 | 3 | 工具栏参数 | 上/下/左/右/间距/字号 6 个滑块只更新自身数值标签，排版引擎从不读取 | [gui/menubar.ml](../gui/menubar.ml) |
-| 4 | 模式切换 | 阅读/笔记/课堂三个菜单项回调为空；`layout_mode` 字段未参与布局；右栏是占位 label | [gui/main_window.ml](../gui/main_window.ml) |
+| 4 | 模式切换 | 右栏已是真实笔记面板，但阅读/笔记/课堂三个菜单项回调仍为空；`layout_mode` 未参与布局 | [gui/main_window.ml](../gui/main_window.ml) |
 | 5 | Reader 插件 UI 贡献点 | `sidebar_widget` / `toolbar_buttons` / `menu_items` 都是占位，真实 UI 在主窗口硬编码 | [plugins/reader/reader.ml](../plugins/reader/reader.ml) |
-| 6 | 书签/高亮管理 | 数据库 CRUD 已有，界面无书签列表、高亮列表、删除/编辑入口 | [storage/db.ml](../storage/db.ml) |
+| 6 | 书签/高亮管理 | 笔记已有列表和删除入口；书签、高亮仍无界面，数据库 CRUD 已有 | [storage/db.ml](../storage/db.ml)、[gui/main_window.ml](../gui/main_window.ml) |
 | 7 | 动态加载 | 只扫描预编译 `.cmo`；没有运行时编译、热重载、错误提示 UI；native `main.exe` 固定静态注册 | [loader/dynamic_loader.ml](../loader/dynamic_loader.ml)、[main/main.ml](../main/main.ml) |
 | 8 | 翻页输入 | 只有 PageUp/PageDown；方向键和滚轮未绑定 | [gui/main_window.ml](../gui/main_window.ml) |
 | 9 | 侧栏收起/展开 | 状态字段存在，但没有切换按钮/快捷键 | [gui/main_window.ml](../gui/main_window.ml) |
@@ -78,25 +80,25 @@
 | 1 | ✅ | `dune build` 通过（需按 [build-windows.md](build-windows.md) 设置 PATH） |
 | 2 | ✅ | `main.exe` 可启动 |
 | 3 | ✅ | 菜单栏、工具栏可渲染（滑块功能见未完成 #3） |
-| 4 | ⚠️ | 左目录 + 阅读区可显示；右笔记栏默认隐藏且为占位，不是完整三栏 |
+| 4 | ✅ | 左目录 + 阅读区 + 右笔记栏三栏可显示；右栏默认显示当前页笔记列表 |
 | 5 | ✅ | 文件 → 打开可加载 EPUB |
 | 6 | ✅ | 正文可渲染 |
 | 7 | ⚠️ | 仅 PageUp/PageDown；方向键/滚轮未接 |
 | 8 | ✅ | 状态栏显示页码/总页数/书名 |
 | 9 | ❌ | 划词迷你工具栏未实现 |
 | 10 | ❌ | 高亮持久化 UI 未接通 |
-| 11 | ❌ | 批注持久化 UI 未接通 |
+| 11 | ⚠️ | 可在当前页添加/删除批注并持久化；尚不能从选中文本创建批注 |
 | 12 | ❌ | 侧栏收起/展开按钮未实现 |
-| 13 | ✅ | 暗色主题切换可用（阅读区） |
-| 14 | ⚠️ | 退出会调用 `Kernel.shutdown` 保存阅读进度；笔记链路未完成 |
+| 13 | ✅ | 暗色主题切换可用（阅读区 + 笔记栏） |
+| 14 | ⚠️ | 退出会调用 `Kernel.shutdown` 保存阅读进度；笔记已持久化；高亮链路未完成 |
 
 ### 建议的下一步
 
-1. **打通笔记/高亮链路**（最高优先级，也是项目定位的核心）：阅读区鼠标选区 → 字符偏移 → 高亮渲染 → Notes 侧栏列表 → 持久化。
-2. 把工具栏 6 个滑块接到 `Engine.layout_text` / `render_page`（字号、边距、字间距），让已有控件生效。
-3. 实现模式切换与右栏：至少让 `Reading` / `NoteTaking` 切换左右栏可见性。
-4. 把 `tools/build.sh` 改成 Windows 可用（或采用 [build-windows.md](build-windows.md) 的脚本），避免每次手动拷 DLL。
-5. 再进入阶段二动态加载 / 阶段三插件市场。
+1. **打通划词/高亮链路**（当前最高优先级，笔记侧栏和持久化已就绪）：阅读区鼠标选区 → 字符偏移 → 高亮渲染 → 与右侧笔记卡片关联。
+2. **补齐笔记功能**：编辑已有笔记、按书导出 Markdown/PDF；再把笔记面板改为 Notes 插件通过 `sidebar_widget` 贡献，消除 GUI 硬编码。
+3. 把工具栏 6 个滑块接到 `Engine.layout_text` / `render_page`（字号、边距、字间距），让已有控件生效。
+4. 实现模式切换（`Reading` / `NoteTaking` / `Classroom`），至少让左右栏可见性和宽度随模式变化。
+5. Windows 构建脚本已由 [tools/build-windows.sh](../tools/build-windows.sh) 覆盖；下一步做安装包，再进入阶段二动态加载 / 阶段三插件市场。
 
 ---
 
