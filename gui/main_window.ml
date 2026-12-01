@@ -109,11 +109,96 @@ let layout_chapter ?(log = true) (i : int) : unit =
 (* 后台 UI 刷新函数引用 *)
 let bg_update_ref : (unit -> unit) ref = ref (fun () -> ())
 
+(** ── 分页 ↔ 章节字符偏移 ──
+    页码会随窗口尺寸/字号变化，不能作为持久化锚点。
+    用 (章节索引, 章节内字节偏移) 记录位置，再按当前排版换算成页码。 *)
+
+let chapter_of_page (page : int) : int =
+  let ch = ref 0 in
+  if Array.length !ch_page_offset > 0 then
+    for i = 0 to Array.length !ch_page_offset - 1 do
+      if !ch_page_offset.(i) <= page then ch := i
+    done;
+  !ch
+
+let page_in_chapter (ch : int) (page : int) : int =
+  max 0 (page - !ch_page_offset.(ch))
+
+(** 全局页 -> (章节索引, 页首字符偏移) *)
+let anchor_of_page (page : int) : (int * int) option =
+  if Array.length !ch_page_offset = 0
+     || page < 0 || page >= List.length !engine_pages
+  then None
+  else begin
+    let ch = chapter_of_page page in
+    match !ch_pages_cache.(ch) with
+    | Some pages ->
+        let local = page_in_chapter ch page in
+        (match List.nth_opt pages local with
+         | Some p ->
+             let (start_off, _) = Engine.page_source_range p in
+             Some (ch, start_off)
+         | None -> None)
+    | None -> None
+  end
+
+(** (章节索引, 字符偏移) -> 当前排版下的全局页 *)
+let page_of_anchor (ch : int) (off : int) : int option =
+  if ch < 0 || ch >= Array.length !ch_pages_cache then None
+  else
+    match !ch_pages_cache.(ch) with
+    | None | Some [] -> None
+    | Some pages ->
+        let rec find idx = function
+          | [] -> None
+          | p :: rest ->
+              let (_, e) = Engine.page_source_range p in
+              if off < e then Some idx else find (idx + 1) rest
+        in
+        (match find 0 pages with
+         | Some local -> Some (!ch_page_offset.(ch) + local)
+         | None -> Some (!ch_page_offset.(ch) + List.length pages - 1))
+
+let anchor_setting_key (book_id : string) = "anchor_" ^ book_id
+
+let parse_anchor (s : string) : (int * int) option =
+  match String.split_on_char ':' s with
+  | [a; b] ->
+      (match int_of_string_opt a, int_of_string_opt b with
+       | Some ch, Some off when ch >= 0 && off >= 0 -> Some (ch, off)
+       | _ -> None)
+  | _ -> None
+
+let load_saved_anchor () : (int * int) option =
+  match !db_ref, !kernel_ref with
+  | Some db, Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | Some book ->
+           Option.bind
+             (Db.load_setting db (anchor_setting_key book.Plugin_intf.id))
+             parse_anchor
+       | None -> None)
+  | _ -> None
+
+(** 把当前页锚点写回设置；分页变化后仍能回到同一段文字 *)
+let save_current_anchor () =
+  match !db_ref, !kernel_ref with
+  | Some db, Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | Some book ->
+           (match anchor_of_page !engine_cur_page with
+            | Some (ch, off) ->
+                Db.save_setting db (anchor_setting_key book.Plugin_intf.id)
+                  (Printf.sprintf "%d:%d" ch off)
+            | None -> ())
+       | None -> ())
+  | _ -> ()
+
 (** 全书排版：加载文本缓存，排版第一章，启动后台排版 *)
-let do_full_layout () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
+let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
   let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
   let old_total = List.length !engine_pages in (* 排版前已有的页面总数 *)
-  let saved_page = if old_total > 0 then !engine_cur_page (* 如果已有页面，直接记住当前页码 *)
+  let saved_page = if old_total > 0 && not book_changed then !engine_cur_page (* 如果已有页面，直接记住当前页码 *)
     else match !db_ref, !kernel_ref with (* 否则尝试从数据库恢复上次阅读位置 *)
       | Some d, Some k -> (* 数据库和内核都可用时 *)
           let ctx = Kernel.get_ctx k in (* 获取内核上下文 *)
@@ -124,6 +209,15 @@ let do_full_layout () = (* 执行完整的重新排版：读取所有章节文�
             | Some s -> (try int_of_string s with _ -> 0) | None -> 0 (* 解析为整数，失败则默认 0 *)
           else 0 (* 无书籍 ID 则页码为 0 *)
       | _ -> 0 in (* 数据库或内核不可用时页码为 0 *)
+  (* 重排前先记住当前页对应的稳定锚点；换书时不能使用旧书的当前页 *)
+  let restore_anchor =
+    let live_anchor =
+      if (not book_changed) && old_total > 0
+      then anchor_of_page !engine_cur_page
+      else None in
+    match live_anchor with
+    | Some _ -> live_anchor
+    | None -> load_saved_anchor () in
   match !kernel_ref with (* 检查内核引用是否可用 *)
   | Some kernel -> (* 内核可用 *)
       (match Kernel.request kernel "Reader" "get_chapter_texts" with (* 向 Reader 插件请求所有章节的文本 *)
@@ -161,8 +255,18 @@ let do_full_layout () = (* 执行完整的重新排版：读取所有章节文�
               let total = List.length !engine_pages in (* 排版完成后的总页数 *)
               Printf.eprintf "[Layout] do_full_layout total:%.3fs chapters:%d pages:%d\n%!" (* 输出完整排版的总耗时日志 *)
                 (Unix.gettimeofday () -. t_total0) n total; (* 计算总耗时、章节数、总页数 *)
-              if total > 0 then (* 如果排版出至少一页 *)
-                engine_cur_page := min saved_page (max 0 (total - 1)) (* 将当前页设为保存页码，但限制在 [0, total-1] 范围内 *)
+              if total > 0 then begin (* 如果排版出至少一页 *)
+                let target =
+                  match restore_anchor with
+                  | Some (ch, off) ->
+                      (match page_of_anchor ch off with
+                       | Some p -> p
+                       | None -> saved_page)
+                  | None -> saved_page
+                in
+                engine_cur_page := min target (max 0 (total - 1)); (* 限制在 [0, total-1] 范围内 *)
+                save_current_anchor ()
+              end
            with e -> (* 捕获排版过程中的任何异常 *)
              Printf.eprintf "[Layout] do_full_layout ERROR: %s\n%!" (Printexc.to_string e)) (* 将异常信息输出到 stderr *)
        | None -> ()) (* Kernel.request 返回 None 表示获取章节文本失败，静默跳过 *)
@@ -204,7 +308,8 @@ let update_status_canvas () =
       in
       let lines =
         match lines with
-        | [] -> [{ Engine.text = ""; width = 0; height = font.Engine.line_skip }]
+        | [] -> [{ Engine.text = ""; width = 0; height = font.Engine.line_skip;
+                   start_off = 0; end_off = 0 }]
         | l -> l
       in
       let content_h = List.length lines * font.Engine.line_skip in
@@ -256,6 +361,7 @@ let go_page delta =
     render_cur ();
     refresh_statusbar ();
     !refresh_notes_ref ();
+    save_current_anchor ();
     (match !db_ref, !kernel_ref with
      | Some d, Some k ->
          let ctx = Kernel.get_ctx k in
@@ -287,6 +393,7 @@ let go_page_abs page =
     render_cur ();
     refresh_statusbar ();
     !refresh_notes_ref ();
+    save_current_anchor ();
     (match !db_ref, !kernel_ref with
      | Some d, Some k ->
          let ctx = Kernel.get_ctx k in
@@ -456,14 +563,59 @@ let current_book_id () =
 (** 阅读区显示的 1-based 页码 *)
 let current_page_1 () = !engine_cur_page + 1
 
+(** 旧笔记没有稳定锚点：按当前排版把它当时的页号换算成章节+偏移写回。
+    这是尽力而为的一次性迁移；之后窗口再变化就不会继续漂移。 *)
+let backfill_legacy_notes () =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      (try
+         let notes = Db.get_notes_for_book db (current_book_id ()) in
+         List.iter (fun (n : Db.note) ->
+           if n.Db.n_chapter_index < 0 then begin
+             let page0 = max 0 (n.Db.n_page - 1) in
+             match anchor_of_page page0 with
+             | Some (ch, off) -> Db.update_note_anchor db n.Db.n_id ch off
+             | None -> ()
+           end
+         ) notes
+       with e ->
+         Printf.eprintf "[Notes] backfill failed: %s\n%!" (Printexc.to_string e))
+  | _ -> ()
+
+(** 当前页笔记：按 (章节, 字符偏移) 筛选，旧笔记回退到 page 字段 *)
 let notes_for_current_page () =
   match !db_ref with
   | Some db when current_book_id () <> "" ->
-      (try Db.get_notes_for_page db (current_book_id ()) (current_page_1 ())
+      (try
+         backfill_legacy_notes ();
+         let page0 = !engine_cur_page in
+         let (pstart, pend) =
+           match List.nth_opt !engine_pages page0 with
+           | Some p -> Engine.page_source_range p
+           | None -> (0, 0)
+         in
+         let ch = chapter_of_page page0 in
+         let page1 = page0 + 1 in
+         Db.get_notes_for_book db (current_book_id ())
+         |> List.filter (fun (n : Db.note) ->
+              if n.Db.n_chapter_index >= 0 then
+                n.Db.n_chapter_index = ch
+                && n.Db.n_char_offset >= pstart
+                && (n.Db.n_char_offset < pend
+                    || (pstart = pend && n.Db.n_char_offset = pstart))
+              else n.Db.n_page = page1)
        with e ->
          Printf.eprintf "[Notes] load failed: %s\n%!" (Printexc.to_string e);
          [])
   | _ -> []
+
+(** 笔记锚点对应的当前页（1-based）；旧数据回退到原 page 字段 *)
+let note_display_page (note : Db.note) : int =
+  if note.Db.n_chapter_index >= 0 then
+    match page_of_anchor note.Db.n_chapter_index note.Db.n_char_offset with
+    | Some p -> p + 1
+    | None -> max 1 note.Db.n_page
+  else max 1 note.Db.n_page
 
 (** 把 "第 %d 页" 这类本地化格式串应用到页码；
     格式串损坏时退回简单的 "P<page>"。 *)
@@ -480,15 +632,21 @@ let delete_note_by_id (note_id : int) =
    | None -> ());
   !refresh_notes_ref ()
 
-(** 把输入框内容保存为当前页笔记 *)
+(** 把输入框内容保存为当前页笔记（带稳定锚点） *)
 let add_note_from_text (text : string) =
   let text = String.trim text in
   let book_id = current_book_id () in
   if text <> "" && book_id <> "" then
     match !db_ref with
     | Some db ->
+        let chapter_index, char_offset =
+          match anchor_of_page !engine_cur_page with
+          | Some (ch, off) -> (ch, off)
+          | None -> (-1, -1)
+        in
         (try
-           ignore (Db.add_note db book_id (current_page_1 ()) None text)
+           ignore (Db.add_note ~chapter_index ~char_offset
+                     db book_id (current_page_1 ()) None text)
          with e ->
            Printf.eprintf "[Notes] add failed: %s\n%!" (Printexc.to_string e));
         !refresh_notes_ref ()
@@ -570,15 +728,16 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
     ~(text_rgb : int * int * int) ~(accent_rgb : int * int * int)
     (note : Db.note) : Bogue.Layout.t =
   let open Bogue in
+  let display_page = note_display_page note in
   let accent = Draw.opaque accent_rgb in
   let page_label =
-    Widget.label ~size:11 ~fg:accent (note_page_label note.Db.n_page) in
+    Widget.label ~size:11 ~fg:accent (note_page_label display_page) in
   let page_btn = Widget.button ~kind:Button.Trigger
       ~label:(Widget.get_label page_label)
       ~bg_on:(Style.color_bg Draw.none)
       ~bg_off:(Style.color_bg Draw.none)
       ~bg_over:None
-      ~action:(fun _ -> !go_page_abs_ref note.Db.n_page) "" in
+      ~action:(fun _ -> !go_page_abs_ref display_page) "" in
   let delete_label =
     Widget.label ~size:12 ~fg:(Draw.opaque (190, 90, 90)) "×" in
   let delete_btn = Widget.button ~kind:Button.Trigger
@@ -599,7 +758,7 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
   (* 点击正文跳到笔记所在页 *)
   Widget.add_connection content
     (Widget.connect_main content content
-       (fun _ _ _ -> !go_page_abs_ref note.Db.n_page)
+       (fun _ _ _ -> !go_page_abs_ref display_page)
        Trigger.buttons_down);
   (match Lazy.force hand_cursor with
    | Some c -> Widget.set_cursor content (Some c)
@@ -864,7 +1023,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
              Db.save_setting d "last_file" path;
              Db.save_setting d "last_dir" (Filename.dirname path)
          | None -> ());
-        do_full_layout ();
+        do_full_layout ~book_changed:true ();
         render_cur ();
         refresh_statusbar ();
         refresh_toc ();
@@ -1136,12 +1295,23 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     match !engine_canvas with
     | Some c when c.Engine.width = rw && c.Engine.height = rh -> ()
     | Some c ->
+        (* 尺寸变化会改变分页；先记住旧页的稳定锚点，重排后再回到同一段文字 *)
+        let old_anchor = anchor_of_page !engine_cur_page in
         c.Engine.width <- rw;
         c.Engine.height <- rh;
         toc_clip_height := content_h;
         (* 拖动分隔线时保持现有排版，只改变各栏尺寸；松开后再统一重排 *)
         if !engine_pages <> [] && not !splitter_dragging then begin
           live_reflow_current_chapter ();
+          (match old_anchor with
+           | Some (ch, off) ->
+               (match page_of_anchor ch off with
+                | Some p when p <> !engine_cur_page ->
+                    engine_cur_page := p;
+                    render_cur ()
+                | _ -> ())
+           | None -> ());
+          save_current_anchor ();
           schedule_reflow ()
         end
     | None -> ()
