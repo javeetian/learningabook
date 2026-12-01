@@ -530,6 +530,7 @@ let resize_canvas ~(width : int) ~(height : int) () : canvas =
 
 let render_page ?(y0 = 0)
     ?(marks : (int * int * (int * int * int)) list = [])
+    ?(underlines : (int * int * (int * int * int)) list = [])
     (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
   let t0 = Unix.gettimeofday () in
   let (br, bg, bb) = c.bg_color in
@@ -590,6 +591,35 @@ let render_page ?(y0 = 0)
       | Error (`Msg e) ->
           eprintf "[Engine] render fail: %s\n%!" e)
   ) geoms;
+  (* 点状下划线：标示已高亮/已有备注的文字，画在正文之上 *)
+  if underlines <> [] then
+    Bogue.Sdl_area.add c.area ~name:"underlines" (fun renderer ->
+      ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_none);
+      List.iter (fun (start_off, end_off, (cr, cg, cb)) ->
+        List.iter (fun (l, line_y) ->
+          let a = max start_off l.start_off in
+          let b = min end_off l.end_off in
+          if b > a then begin
+            let la = clamp_utf8_boundary l.text (a - l.start_off) in
+            let lb = clamp_utf8_boundary l.text (b - l.start_off) in
+            if lb > la then begin
+              let x0 = margin + measure_width f (String.sub l.text 0 la) in
+              let x1 = margin + measure_width f (String.sub l.text 0 lb) in
+              if x1 > x0 then begin
+                ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 255);
+                let yline = line_y + max 1 (l.height - 2) in
+                let x = ref x0 in
+                while !x < x1 do
+                  let w = min 2 (x1 - !x) in
+                  let rect = Tsdl.Sdl.Rect.create ~x:!x ~y:yline ~w ~h:1 in
+                  ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
+                  x := !x + 4
+                done
+              end
+            end
+          end
+        ) geoms
+      ) underlines);
   Bogue.Sdl_area.update c.area;
   (* Sdl_area.update 只把绘制表标记为待执行，不会请求窗口重绘；
      必须再调用 Widget.update 才会把窗口标脏，下一次 flip 才会显示新内容。 *)

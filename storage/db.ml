@@ -65,6 +65,7 @@ let init (db_path : string) : t =
       page        INTEGER NOT NULL,
       chapter_index INTEGER NOT NULL DEFAULT -1,
       char_offset   INTEGER NOT NULL DEFAULT -1,
+      char_end_offset INTEGER NOT NULL DEFAULT -1,
       highlight_id INTEGER REFERENCES highlights(id) ON DELETE SET NULL,
       content     TEXT NOT NULL,
       created_at  TEXT DEFAULT (datetime('now')),
@@ -97,6 +98,7 @@ let init (db_path : string) : t =
   (* 轻量迁移：旧版 notes 表没有稳定锚点列，补上默认值 -1 *)
   ensure_column db "notes" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "notes" "char_offset" "INTEGER NOT NULL DEFAULT -1";
+  ensure_column db "notes" "char_end_offset" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "highlights" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
 
   db
@@ -245,28 +247,31 @@ type note = {
   n_page : int;
   n_chapter_index : int;  (* stable anchor: chapter index; -1 = legacy *)
   n_char_offset : int;    (* stable anchor: byte offset in chapter; -1 = legacy *)
+  n_char_end_offset : int; (* selected text end; -1 = page-level note *)
   n_highlight_id : int option;
   n_content : string;
   n_created_at : string;
   n_updated_at : string;
 }
 
-let add_note ?(chapter_index = -1) ?(char_offset = -1)
+let add_note ?(chapter_index = -1) ?(char_offset = -1) ?(char_end_offset = -1)
              (db : t) (book_id : string) (page : int)
              (highlight_id : int option) (content : string) : int =
   let sql = {sql|
-    INSERT INTO notes (book_id, page, chapter_index, char_offset, highlight_id, content)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO notes
+      (book_id, page, chapter_index, char_offset, char_end_offset, highlight_id, content)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   |sql} in
   let stmt = Sqlite3.prepare db sql in
   _bind stmt 1 (Sqlite3.Data.TEXT book_id);
   _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
   _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int chapter_index));
   _bind stmt 4 (Sqlite3.Data.INT (Int64.of_int char_offset));
+  _bind stmt 5 (Sqlite3.Data.INT (Int64.of_int char_end_offset));
   (match highlight_id with
-   | Some hid -> _bind stmt 5 (Sqlite3.Data.INT (Int64.of_int hid))
-   | None -> _bind stmt 5 Sqlite3.Data.NULL);
-  _bind stmt 6 (Sqlite3.Data.TEXT content);
+   | Some hid -> _bind stmt 6 (Sqlite3.Data.INT (Int64.of_int hid))
+   | None -> _bind stmt 6 Sqlite3.Data.NULL);
+  _bind stmt 7 (Sqlite3.Data.TEXT content);
   _step stmt;
   _finalize stmt;
   Int64.to_int (Sqlite3.last_insert_rowid db)
@@ -277,18 +282,19 @@ let read_note_row (stmt : Sqlite3.stmt) : note =
   let n_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L) in
   let n_chapter_index = Int64.to_int (match Sqlite3.column stmt 3 with Sqlite3.Data.INT n -> n | _ -> -1L) in
   let n_char_offset = Int64.to_int (match Sqlite3.column stmt 4 with Sqlite3.Data.INT n -> n | _ -> -1L) in
-  let n_highlight_id = match Sqlite3.column stmt 5 with
+  let n_char_end_offset = Int64.to_int (match Sqlite3.column stmt 5 with Sqlite3.Data.INT n -> n | _ -> -1L) in
+  let n_highlight_id = match Sqlite3.column stmt 6 with
                        | Sqlite3.Data.INT n -> Some (Int64.to_int n)
                        | _ -> None in
-  let n_content = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-  let n_created_at = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-  let n_updated_at = match Sqlite3.column stmt 8 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let n_content = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let n_created_at = match Sqlite3.column stmt 8 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let n_updated_at = match Sqlite3.column stmt 9 with Sqlite3.Data.TEXT s -> s | _ -> "" in
   { n_id; n_book_id; n_page; n_chapter_index; n_char_offset;
-    n_highlight_id; n_content; n_created_at; n_updated_at }
+    n_char_end_offset; n_highlight_id; n_content; n_created_at; n_updated_at }
 
 let note_select_columns =
-  "id, book_id, page, chapter_index, char_offset, highlight_id, \
-   content, created_at, updated_at"
+  "id, book_id, page, chapter_index, char_offset, char_end_offset, \
+   highlight_id, content, created_at, updated_at"
 
 let get_notes_for_page (db : t) (book_id : string) (page : int) : note list =
   let sql = Printf.sprintf
