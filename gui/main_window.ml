@@ -41,6 +41,20 @@ let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *
 let sel_cursor : (int * int) option ref = ref None
 let sel_dragging = ref false
 let sel_last_render = ref 0.0
+(* 当前页的高亮缓存（按锚点筛选，供渲染和笔记栏复用） *)
+let page_highlights : Db.highlight list ref = ref []
+
+(** 当前书籍 ID；没有打开书籍时返回空串 *)
+let current_book_id () =
+  match !kernel_ref with
+  | Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | Some b -> b.Plugin_intf.id
+       | None -> "")
+  | None -> ""
+
+(** 阅读区显示的 1-based 页码 *)
+let current_page_1 () = !engine_cur_page + 1
 
 (** 阅读区字体路径：优先用户在设置里选择的字体，否则用系统默认中文字体。
     状态栏也用同一字体（内置 UI 字体资源可能缺字/损坏，不能保证渲染出字形）。 *)
@@ -241,6 +255,59 @@ let mouse_left_pressed () =
   let m, _ = Tsdl.Sdl.get_mouse_state () in
   Int32.logand m Tsdl.Sdl.Button.lmask = Tsdl.Sdl.Button.lmask
 
+let current_page_source_range () : int * int =
+  match List.nth_opt !engine_pages !engine_cur_page with
+  | Some p -> Engine.page_source_range p
+  | None -> (0, 0)
+
+(** 刷新当前页高亮缓存：新数据按锚点筛，旧数据回退到 page 字段 *)
+let refresh_page_highlights () =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      (try
+         let ch = chapter_of_page !engine_cur_page in
+         let (pstart, pend) = current_page_source_range () in
+         let page1 = current_page_1 () in
+         page_highlights :=
+           Db.get_highlights_for_book db (current_book_id ())
+           |> List.filter (fun (h : Db.highlight) ->
+                if h.Db.h_chapter_index >= 0 then
+                  h.Db.h_chapter_index = ch
+                  && h.Db.h_start_offset < pend
+                  && h.Db.h_end_offset > pstart
+                else
+                  h.Db.h_page = page1
+                  && h.Db.h_end_offset > h.Db.h_start_offset)
+       with e ->
+         Printf.eprintf "[Highlight] load failed: %s\n%!" (Printexc.to_string e);
+         page_highlights := [])
+  | _ -> page_highlights := []
+
+let hex_to_rgb (s : string) : int * int * int =
+  let hex =
+    if String.length s = 7 && s.[0] = '#' then String.sub s 1 6
+    else "FFFF00"
+  in
+  let component i =
+    try int_of_string ("0x" ^ String.sub hex i 2)
+    with _ -> 255
+  in
+  (component 0, component 2, component 4)
+
+let highlight_marks () : (int * int * (int * int * int)) list =
+  List.filter_map (fun (h : Db.highlight) ->
+    if h.Db.h_end_offset > h.Db.h_start_offset then
+      Some (h.Db.h_start_offset, h.Db.h_end_offset,
+            hex_to_rgb h.Db.h_color)
+    else None) !page_highlights
+
+let highlight_display_page (h : Db.highlight) : int =
+  if h.Db.h_chapter_index >= 0 then
+    match page_of_anchor h.Db.h_chapter_index h.Db.h_start_offset with
+    | Some p -> p + 1
+    | None -> max 1 h.Db.h_page
+  else max 1 h.Db.h_page
+
 let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
   let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
   let old_total = List.length !engine_pages in (* 排版前已有的页面总数 *)
@@ -311,6 +378,7 @@ let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版�
                   | None -> saved_page
                 in
                 engine_cur_page := min target (max 0 (total - 1)); (* 限制在 [0, total-1] 范围内 *)
+                refresh_page_highlights ();
                 save_current_anchor ()
               end
            with e -> (* 捕获排版过程中的任何异常 *)
@@ -334,9 +402,11 @@ let render_cur () =
       let color = Tsdl.Sdl.Color.create ~r:tr ~g:tg ~b:tb ~a:255 in
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
-      let marks =
+      let highlights = highlight_marks () in
+      let selection =
         List.map (fun (s, e) -> (s, e, (255, 235, 59))) (selection_marks ())
       in
+      let marks = highlights @ selection in
       (match List.nth_opt !engine_pages !engine_cur_page with
        | Some page -> Engine.render_page canvas font page color ~marks
        | None -> ());
@@ -344,6 +414,39 @@ let render_cur () =
       if t1 -. t0 > 0.05 then
         Printf.eprintf "[Render] render_cur: %.3fs page:%d\n%!" (t1 -. t0) !engine_cur_page
   | _ -> ()
+
+(** 把当前选区保存为高亮；保存后清除选区，高亮仍留在页面上 *)
+let save_selection_highlight () =
+  match selection_range (), !db_ref with
+  | Some (ch, s, e), Some db when current_book_id () <> "" ->
+      let text = selected_text ch s e in
+      if text <> "" then begin
+        (try
+           ignore (Db.add_highlight ~chapter_index:ch db
+                     (current_book_id ()) (current_page_1 ())
+                     s e text "#FFFF00")
+         with exn ->
+           Printf.eprintf "[Highlight] add failed: %s\n%!"
+             (Printexc.to_string exn));
+        reset_selection ();
+        refresh_page_highlights ();
+        render_cur ();
+        !refresh_notes_ref ()
+      end
+  | _ -> ()
+
+let clear_selection_and_refresh () =
+  reset_selection ();
+  render_cur ();
+  !refresh_notes_ref ()
+
+let delete_highlight_by_id (highlight_id : int) =
+  (match !db_ref with
+   | Some db -> (try Db.remove_highlight db highlight_id with _ -> ())
+   | None -> ());
+  refresh_page_highlights ();
+  render_cur ();
+  !refresh_notes_ref ()
 
 (** 按当前窗口宽度重新排版并绘制状态栏文本，返回状态栏所需高度。
     状态栏用阅读引擎排版，CJK 长标题也能逐字换行，而不是在右边缘被裁掉。 *)
@@ -408,6 +511,7 @@ let go_page delta =
   if new_page >= 0 && new_page < total then begin
     reset_selection ();
     engine_cur_page := new_page;
+    refresh_page_highlights ();
     render_cur ();
     refresh_statusbar ();
     !refresh_notes_ref ();
@@ -441,6 +545,7 @@ let go_page_abs page =
          if !ch_pages_cache.(i) = None then layout_chapter i
      | _ -> ());
     engine_cur_page := new_page;
+    refresh_page_highlights ();
     render_cur ();
     refresh_statusbar ();
     !refresh_notes_ref ();
@@ -601,18 +706,6 @@ let refresh_toc () =
 let () = do_refresh_toc := refresh_toc
 
 (* ── 右侧笔记栏 ── *)
-
-(** 当前书籍 ID；没有打开书籍时返回空串 *)
-let current_book_id () =
-  match !kernel_ref with
-  | Some k ->
-      (match (Kernel.get_ctx k).Plugin_intf.current_book with
-       | Some b -> b.Plugin_intf.id
-       | None -> "")
-  | None -> ""
-
-(** 阅读区显示的 1-based 页码 *)
-let current_page_1 () = !engine_cur_page + 1
 
 (** 旧笔记没有稳定锚点：按当前排版把它当时的页号换算成章节+偏移写回。
     这是尽力而为的一次性迁移；之后窗口再变化就不会继续漂移。 *)
@@ -820,6 +913,50 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       Layout.resident ~w:content_w content;
     ]
 
+(** 单条高亮卡片：页码（点击跳转）+ 删除按钮 + 高亮原文 *)
+let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
+    ~(text_rgb : int * int * int) ~(accent_rgb : int * int * int)
+    (h : Db.highlight) : Bogue.Layout.t =
+  let open Bogue in
+  let display_page = highlight_display_page h in
+  let accent = Draw.opaque accent_rgb in
+  let page_label =
+    Widget.label ~size:11 ~fg:accent
+      ((Locale.tr "highlight.title") ^ " · " ^ note_page_label display_page) in
+  let page_btn = Widget.button ~kind:Button.Trigger
+      ~label:(Widget.get_label page_label)
+      ~bg_on:(Style.color_bg Draw.none)
+      ~bg_off:(Style.color_bg Draw.none)
+      ~bg_over:None
+      ~action:(fun _ -> !go_page_abs_ref display_page) "" in
+  let delete_label =
+    Widget.label ~size:12 ~fg:(Draw.opaque (190, 90, 90)) "×" in
+  let delete_btn = Widget.button ~kind:Button.Trigger
+      ~label:(Widget.get_label delete_label)
+      ~bg_on:(Style.color_bg Draw.none)
+      ~bg_off:(Style.color_bg Draw.none)
+      ~bg_over:None
+      ~action:(fun _ -> delete_highlight_by_id h.Db.h_id) "" in
+  let header = Layout.flat ~sep:2 ~hmargin:2 ~vmargin:0 ~align:Draw.Center [
+      Layout.resident page_btn;
+      Layout.resident delete_btn;
+    ] in
+  let content_w = max 80 (width - 22) in
+  let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) h.Db.h_text in
+  let content = Widget.html ~w:content_w (note_html ~text_rgb wrapped) in
+  Widget.add_connection content
+    (Widget.connect_main content content
+       (fun _ _ _ -> !go_page_abs_ref display_page)
+       Trigger.buttons_down);
+  (match Lazy.force hand_cursor with
+   | Some c -> Widget.set_cursor content (Some c)
+   | None -> ());
+  Layout.tower ~sep:2 ~margins:3
+    ~background:(Layout.opaque_bg card_rgb) [
+      header;
+      Layout.resident ~w:content_w content;
+    ]
+
 (** 构建右侧笔记栏：标题/页码 + 可滚动笔记列表 + 添加输入框 *)
 let build_notes_panel () : Bogue.Layout.t =
   let open Bogue in
@@ -841,6 +978,8 @@ let build_notes_panel () : Bogue.Layout.t =
   let h = max 240 !notes_panel_height in
   let book_id = current_book_id () in
   let notes = notes_for_current_page () in
+  let highlights = !page_highlights in
+  let sel = selection_range () in
   let title =
     Widget.label ~size:16 ~align:Draw.Min ~fg:(Draw.opaque text_rgb)
       (Locale.tr "notes.title") in
@@ -855,8 +994,17 @@ let build_notes_panel () : Bogue.Layout.t =
               (List.length notes)
         with _ -> string_of_int (List.length notes)
       in
+      let highlight_count =
+        if highlights = [] then ""
+        else
+          try
+            " · " ^ Printf.sprintf
+              (Scanf.format_from_string (Locale.tr "highlight.count") "%d")
+              (List.length highlights)
+          with _ -> " · " ^ string_of_int (List.length highlights)
+      in
       Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque accent_rgb)
-        (note_page_label (current_page_1 ()) ^ " · " ^ count)
+        (note_page_label (current_page_1 ()) ^ " · " ^ count ^ highlight_count)
   in
   let header = Layout.tower ~sep:1 ~hmargin:8 ~vmargin:6 ~align:Draw.Min [
       Layout.resident ~w:(w - 16) title;
@@ -868,8 +1016,14 @@ let build_notes_panel () : Bogue.Layout.t =
          ~style:(Style.of_bg (Style.opaque_bg line_rgb)) ())
   in
   let card_w = max 90 (w - 12) in
-  let cards = List.map (build_note_card ~width:card_w ~card_rgb
-                          ~text_rgb ~accent_rgb) notes in
+  let highlight_rgb = if is_dark then (72, 64, 32) else (255, 248, 210) in
+  let highlight_cards =
+    List.map (build_highlight_card ~width:card_w ~card_rgb:highlight_rgb
+                ~text_rgb ~accent_rgb) highlights in
+  let note_cards =
+    List.map (build_note_card ~width:card_w ~card_rgb
+                ~text_rgb ~accent_rgb) notes in
+  let cards = highlight_cards @ note_cards in
   let list_content =
     if book_id = "" then
       Layout.resident
@@ -882,7 +1036,25 @@ let build_notes_panel () : Bogue.Layout.t =
     else
       Layout.tower ~sep:6 ~margins:6 cards
   in
-  let list_h = max 60 (h - 92) in
+  let selection_row =
+    match sel with
+    | Some _ ->
+        let save_btn = Widget.button ~kind:Button.Trigger
+            (Locale.tr "highlight.save")
+            ~action:(fun _ -> save_selection_highlight ()) in
+        let clear_btn = Widget.button ~kind:Button.Trigger
+            (Locale.tr "highlight.clear")
+            ~action:(fun _ -> clear_selection_and_refresh ()) in
+        Layout.flat ~sep:6 ~hmargin:6 ~vmargin:3 ~align:Draw.Center [
+            Layout.resident ~w:104 ~h:28 save_btn;
+            Layout.resident ~w:88 ~h:28 clear_btn;
+          ]
+    | None -> Layout.empty ~name:"selection_empty" ~w ~h:0 ()
+  in
+  let list_h =
+    let used = match sel with Some _ -> 124 | None -> 92 in
+    max 60 (h - used)
+  in
   let clip = Layout.make_clip ~w ~h:list_h ~scrollbar:true list_content in
   let add_row =
     if book_id = "" then Layout.empty ~name:"notes_add_empty" ~w ~h:0 ()
@@ -914,6 +1086,7 @@ let build_notes_panel () : Bogue.Layout.t =
     ~background:(Layout.opaque_bg (sr, sg, sb)) [
       header;
       separator;
+      selection_row;
       clip;
       add_row;
     ]
@@ -1239,7 +1412,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                 (match !kernel_ref with
                  | Some k -> Kernel.clear_selection k
                  | None -> ()));
-           render_cur ()
+           render_cur ();
+           !refresh_notes_ref ()
          end)
        Trigger.buttons_up);
   (* 分隔竖线：左侧为可拖动手柄，右侧仍为 1px *)

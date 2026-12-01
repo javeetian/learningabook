@@ -30,6 +30,10 @@
   "notes.placeholder": "写一条笔记…",
   "notes.add": "添加",
   "notes.no_book": "打开一本书后可添加笔记",
+  "highlight.title": "高亮",
+  "highlight.save": "高亮选中",
+  "highlight.clear": "取消选区",
+  "highlight.count": "%d 处高亮",
   "welcome": "欢迎使用 Learning A Book\n\n请通过 文件 -> 打开... 打开 EPUB 文件",
   "default.author": "未知",
   "loading": "(加载中...)"
