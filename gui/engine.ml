@@ -465,6 +465,44 @@ let page_source_range (p : page) : int * int =
       let last = List.fold_left (fun _ l -> l) first rest in
       (first.start_off, last.end_off)
 
+(** UTF-8 字符边界辅助函数（供鼠标选区映射使用） *)
+let utf8_next_pos (s : string) (pos : int) : int =
+  if pos >= String.length s then pos
+  else
+    let c = Char.code (String.get s pos) in
+    pos + (if c < 0x80 then 1
+           else if c < 0xE0 then 2
+           else if c < 0xF0 then 3
+           else 4)
+
+let clamp_utf8_boundary (s : string) (pos : int) : int =
+  let n = String.length s in
+  let rec back p =
+    if p <= 0 then 0
+    else if Char.code (String.get s p) land 0xC0 = 0x80 then back (p - 1)
+    else p
+  in
+  if pos >= n then n else back (max 0 pos)
+
+(** 把行内横坐标换算成行文本中的字节偏移（取最近的字符边界） *)
+let char_offset_at_x (f : font) (l : line) (x : int) : int =
+  let text = l.text in
+  let n = String.length text in
+  if x <= 0 || n = 0 then 0
+  else
+    let rec loop pos =
+      if pos >= n then n
+      else
+        let next = utf8_next_pos text pos in
+        let w = measure_width f (String.sub text 0 next) in
+        if x < w then begin
+          let w0 = if pos = 0 then 0
+                   else measure_width f (String.sub text 0 pos) in
+          if x - w0 <= w - x then pos else next
+        end else loop next
+    in
+    loop 0
+
 (* ── Canvas Rendering ── *)
 
 type canvas = {
@@ -490,7 +528,9 @@ let resize_canvas ~(width : int) ~(height : int) () : canvas =
   Bogue.Sdl_area.clear c.area;
   c
 
-let render_page ?(y0 = 0) (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
+let render_page ?(y0 = 0)
+    ?(marks : (int * int * (int * int * int)) list = [])
+    (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
   let t0 = Unix.gettimeofday () in
   let (br, bg, bb) = c.bg_color in
   Bogue.Sdl_area.clear c.area;
@@ -498,13 +538,42 @@ let render_page ?(y0 = 0) (c : canvas) (f : font) (page : page) (color : Tsdl.Sd
   Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
     ignore (Tsdl.Sdl.set_render_draw_color renderer (br) (bg) (bb) 255);
     ignore (Tsdl.Sdl.render_clear renderer));
-  let y = ref y0 in
   let margin = 10 in
-  List.iter (fun l ->
+  let y = ref y0 in
+  let geoms =
+    List.map (fun (l : line) ->
+      let line_y = !y in
+      y := !y + l.height;
+      (l, line_y)) page.lines
+  in
+  (* 选区和高亮画在文字下方；marks 使用章节原文字节偏移 *)
+  if marks <> [] then
+    Bogue.Sdl_area.add c.area ~name:"marks" (fun renderer ->
+      ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_blend);
+      List.iter (fun (start_off, end_off, (cr, cg, cb)) ->
+        List.iter (fun (l, line_y) ->
+          let a = max start_off l.start_off in
+          let b = min end_off l.end_off in
+          if b > a then begin
+            let la = clamp_utf8_boundary l.text (a - l.start_off) in
+            let lb = clamp_utf8_boundary l.text (b - l.start_off) in
+            if lb > la then begin
+              let x0 = margin + measure_width f (String.sub l.text 0 la) in
+              let x1 = margin + measure_width f (String.sub l.text 0 lb) in
+              if x1 > x0 then begin
+                ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 90);
+                let rect = Tsdl.Sdl.Rect.create ~x:x0 ~y:line_y
+                    ~w:(x1 - x0) ~h:(max 1 (l.height - 1)) in
+                ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+              end
+            end
+          end
+        ) geoms
+      ) marks;
+      ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_none));
+  List.iter (fun (l, line_y) ->
     let x = margin in
     let text = l.text in
-    let line_y = !y in
-    let line_h = l.height in
     Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
       match Tsdl_ttf.Ttf.render_utf8_blended f.ttf text color with
       | Ok surface ->
@@ -519,9 +588,8 @@ let render_page ?(y0 = 0) (c : canvas) (f : font) (page : page) (color : Tsdl.Sd
            | Error _ -> ());
           Tsdl.Sdl.free_surface surface
       | Error (`Msg e) ->
-          eprintf "[Engine] render fail: %s\n%!" e);
-    y := !y + line_h
-  ) page.lines;
+          eprintf "[Engine] render fail: %s\n%!" e)
+  ) geoms;
   Bogue.Sdl_area.update c.area;
   (* Sdl_area.update 只把绘制表标记为待执行，不会请求窗口重绘；
      必须再调用 Widget.update 才会把窗口标脏，下一次 flip 才会显示新内容。 *)
