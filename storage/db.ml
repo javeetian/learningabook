@@ -51,6 +51,7 @@ let init (db_path : string) : t =
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
       page        INTEGER NOT NULL,
+      chapter_index INTEGER NOT NULL DEFAULT -1,
       start_offset INTEGER NOT NULL,
       end_offset   INTEGER NOT NULL,
       text        TEXT NOT NULL,
@@ -96,6 +97,7 @@ let init (db_path : string) : t =
   (* 轻量迁移：旧版 notes 表没有稳定锚点列，补上默认值 -1 *)
   ensure_column db "notes" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "notes" "char_offset" "INTEGER NOT NULL DEFAULT -1";
+  ensure_column db "highlights" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
 
   db
 
@@ -147,6 +149,7 @@ type highlight = {
   h_id : int;
   h_book_id : string;
   h_page : int;
+  h_chapter_index : int;
   h_start_offset : int;
   h_end_offset : int;
   h_text : string;
@@ -154,47 +157,73 @@ type highlight = {
   h_created_at : string;
 }
 
-let add_highlight (db : t) (book_id : string) (page : int)
-                  (start_off : int) (end_off : int) (text : string) (color : string) : int =
+let read_highlight_row (stmt : Sqlite3.stmt) : highlight =
+  let h_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+  let h_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let h_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+  let h_chapter_index = Int64.to_int (match Sqlite3.column stmt 3 with Sqlite3.Data.INT n -> n | _ -> -1L) in
+  let h_start_offset = Int64.to_int (match Sqlite3.column stmt 4 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+  let h_end_offset = Int64.to_int (match Sqlite3.column stmt 5 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+  let h_text = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let h_color = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "#FFFF00" in
+  let h_created_at = match Sqlite3.column stmt 8 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  { h_id; h_book_id; h_page; h_chapter_index; h_start_offset; h_end_offset;
+    h_text; h_color; h_created_at }
+
+let highlight_select_columns =
+  "id, book_id, page, chapter_index, start_offset, end_offset, \
+   text, color, created_at"
+
+let add_highlight ?(chapter_index = -1)
+                  (db : t) (book_id : string) (page : int)
+                  (start_off : int) (end_off : int)
+                  (text : string) (color : string) : int =
   let sql = {sql|
-    INSERT INTO highlights (book_id, page, start_offset, end_offset, text, color)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO highlights
+      (book_id, page, chapter_index, start_offset, end_offset, text, color)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   |sql} in
   let stmt = Sqlite3.prepare db sql in
   _bind stmt 1 (Sqlite3.Data.TEXT book_id);
   _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
-  _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int start_off));
-  _bind stmt 4 (Sqlite3.Data.INT (Int64.of_int end_off));
-  _bind stmt 5 (Sqlite3.Data.TEXT text);
-  _bind stmt 6 (Sqlite3.Data.TEXT color);
+  _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int chapter_index));
+  _bind stmt 4 (Sqlite3.Data.INT (Int64.of_int start_off));
+  _bind stmt 5 (Sqlite3.Data.INT (Int64.of_int end_off));
+  _bind stmt 6 (Sqlite3.Data.TEXT text);
+  _bind stmt 7 (Sqlite3.Data.TEXT color);
   _step stmt;
   _finalize stmt;
   Int64.to_int (Sqlite3.last_insert_rowid db)
 
 let get_highlights_for_page (db : t) (book_id : string) (page : int) : highlight list =
-  let sql = {sql|
-    SELECT id, book_id, page, start_offset, end_offset, text, color, created_at
-    FROM highlights
-    WHERE book_id = ? AND page = ?
-    ORDER BY start_offset
-  |sql} in
+  let sql = Printf.sprintf
+      "SELECT %s FROM highlights WHERE book_id = ? AND page = ? ORDER BY start_offset"
+      highlight_select_columns in
   let stmt = Sqlite3.prepare db sql in
   _bind stmt 1 (Sqlite3.Data.TEXT book_id);
   _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
   let results = ref [] in
   let rec loop () =
     match Sqlite3.step stmt with
-    | Sqlite3.Rc.ROW ->
-        let h_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L) in
-        let h_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-        let h_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L) in
-        let h_start_offset = Int64.to_int (match Sqlite3.column stmt 3 with Sqlite3.Data.INT n -> n | _ -> 0L) in
-        let h_end_offset = Int64.to_int (match Sqlite3.column stmt 4 with Sqlite3.Data.INT n -> n | _ -> 0L) in
-        let h_text = match Sqlite3.column stmt 5 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-        let h_color = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "#FFFF00" in
-        let h_created_at = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-        results := { h_id; h_book_id; h_page; h_start_offset; h_end_offset; h_text; h_color; h_created_at } :: !results;
-        loop ()
+    | Sqlite3.Rc.ROW -> results := read_highlight_row stmt :: !results; loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  List.rev !results
+
+(** 按章节/偏移顺序读取一本书的全部高亮 *)
+let get_highlights_for_book (db : t) (book_id : string) : highlight list =
+  let sql = Printf.sprintf
+      "SELECT %s FROM highlights WHERE book_id = ? \
+       ORDER BY chapter_index, start_offset"
+      highlight_select_columns in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW -> results := read_highlight_row stmt :: !results; loop ()
     | _ -> ()
   in
   loop ();
