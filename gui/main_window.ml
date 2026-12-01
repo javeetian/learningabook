@@ -36,6 +36,12 @@ let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 
+(* ── 阅读区划词状态 ── *)
+let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *)
+let sel_cursor : (int * int) option ref = ref None
+let sel_dragging = ref false
+let sel_last_render = ref 0.0
+
 (** 阅读区字体路径：优先用户在设置里选择的字体，否则用系统默认中文字体。
     状态栏也用同一字体（内置 UI 字体资源可能缺字/损坏，不能保证渲染出字形）。 *)
 let reader_font_path () =
@@ -195,6 +201,46 @@ let save_current_anchor () =
   | _ -> ()
 
 (** 全书排版：加载文本缓存，排版第一章，启动后台排版 *)
+(* ── 阅读区划词 ── *)
+
+let reset_selection () =
+  sel_anchor := None;
+  sel_cursor := None;
+  sel_dragging := false;
+  (match !kernel_ref with
+   | Some k -> Kernel.clear_selection k
+   | None -> ())
+
+(** 当前选区的 (章节, 起始偏移, 结束偏移)；没有有效选区时 None *)
+let selection_range () : (int * int * int) option =
+  match !sel_anchor, !sel_cursor with
+  | Some (ch1, o1), Some (ch2, o2) when ch1 = ch2 ->
+      let s = min o1 o2 and e = max o1 o2 in
+      if e > s then Some (ch1, s, e) else None
+  | _ -> None
+
+(** 当前页需要绘制的选区范围（章节内字节偏移） *)
+let selection_marks () : (int * int) list =
+  match selection_range () with
+  | Some (ch, s, e)
+    when Array.length !ch_page_offset > 0
+         && ch = chapter_of_page !engine_cur_page ->
+      [(s, e)]
+  | _ -> []
+
+let selected_text (ch : int) (s : int) (e : int) : string =
+  if ch < 0 || ch >= Array.length !ch_texts_cache then ""
+  else begin
+    let text = !ch_texts_cache.(ch) in
+    let n = String.length text in
+    let s = max 0 (min n s) and e = max 0 (min n e) in
+    if e > s then String.trim (String.sub text s (e - s)) else ""
+  end
+
+let mouse_left_pressed () =
+  let m, _ = Tsdl.Sdl.get_mouse_state () in
+  Int32.logand m Tsdl.Sdl.Button.lmask = Tsdl.Sdl.Button.lmask
+
 let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
   let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
   let old_total = List.length !engine_pages in (* 排版前已有的页面总数 *)
@@ -288,8 +334,11 @@ let render_cur () =
       let color = Tsdl.Sdl.Color.create ~r:tr ~g:tg ~b:tb ~a:255 in
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
+      let marks =
+        List.map (fun (s, e) -> (s, e, (255, 235, 59))) (selection_marks ())
+      in
       (match List.nth_opt !engine_pages !engine_cur_page with
-       | Some page -> Engine.render_page canvas font page color
+       | Some page -> Engine.render_page canvas font page color ~marks
        | None -> ());
       let t1 = Unix.gettimeofday () in
       if t1 -. t0 > 0.05 then
@@ -357,6 +406,7 @@ let go_page delta =
   if total = 0 then () else
   let new_page = !engine_cur_page + delta in
   if new_page >= 0 && new_page < total then begin
+    reset_selection ();
     engine_cur_page := new_page;
     render_cur ();
     refresh_statusbar ();
@@ -380,6 +430,7 @@ let go_page_abs page =
   if total = 0 then () else
   let new_page = page - 1 in
   if new_page >= 0 && new_page < total then begin
+    reset_selection ();
     (* 找到目标页属于哪个章节，未排版则立即排版 *)
     let ch_idx = ref (-1) in
     for i = Array.length !ch_page_offset - 1 downto 0 do
@@ -1018,6 +1069,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           Plugin_intf.total_pages = 1;
         } in
         Kernel.open_book kernel book;
+        reset_selection ();
         (match !db_ref with
          | Some d ->
              Db.save_setting d "last_file" path;
@@ -1115,6 +1167,81 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   engine_canvas := Some canvas;
   let reader_area = Layout.resident ~name:"reader" (Engine.widget canvas) in
   reader_room := Some reader_area;
+
+  (* ── 阅读区划词：按下/拖动/松开 ── *)
+  let line_at_y (page : Engine.page) (y : int) : Engine.line option =
+    let rec loop y = function
+      | [] -> None
+      | [l] -> Some l
+      | (l : Engine.line) :: rest ->
+          if y < l.Engine.height then Some l
+          else loop (y - l.Engine.height) rest
+    in
+    loop (max 0 y) page.Engine.lines
+  in
+  let pos_to_anchor (ev : Tsdl.Sdl.event) : (int * int) option =
+    match !reader_room, !engine_font,
+          List.nth_opt !engine_pages !engine_cur_page with
+    | Some room, Some font, Some page ->
+        let px, py = Mouse.pointer_pos ev in
+        let lx = px - Layout.xpos room - 10 in
+        let ly = py - Layout.ypos room in
+        (match line_at_y page ly with
+         | Some line ->
+             let local = Engine.char_offset_at_x font line lx in
+             let ch = chapter_of_page !engine_cur_page in
+             Some (ch, line.Engine.start_off + local)
+         | None -> None)
+    | _ -> None
+  in
+  let throttle_render () =
+    let now = Unix.gettimeofday () in
+    if now -. !sel_last_render > 0.04 then begin
+      sel_last_render := now;
+      render_cur ()
+    end
+  in
+  let reader_widget = Engine.widget canvas in
+  Widget.add_connection reader_widget
+    (Widget.connect_main reader_widget reader_widget
+       (fun _ _ ev ->
+         match pos_to_anchor ev with
+         | Some p ->
+             sel_anchor := Some p;
+             sel_cursor := Some p;
+             sel_dragging := true;
+             sel_last_render := 0.0;
+             render_cur ()
+         | None -> ())
+       Trigger.buttons_down);
+  Widget.add_connection reader_widget
+    (Widget.connect_main reader_widget reader_widget
+       (fun _ _ ev ->
+         if !sel_dragging && mouse_left_pressed () then
+           match pos_to_anchor ev with
+           | Some p ->
+               sel_cursor := Some p;
+               throttle_render ()
+           | None -> ())
+       Trigger.pointer_motion);
+  Widget.add_connection reader_widget
+    (Widget.connect_main reader_widget reader_widget
+       (fun _ _ _ ->
+         if !sel_dragging then begin
+           sel_dragging := false;
+           (match selection_range () with
+            | Some (ch, s, e) ->
+                let text = selected_text ch s e in
+                (match !kernel_ref with
+                 | Some k -> Kernel.select_text k text s e
+                 | None -> ())
+            | None ->
+                (match !kernel_ref with
+                 | Some k -> Kernel.clear_selection k
+                 | None -> ()));
+           render_cur ()
+         end)
+       Trigger.buttons_up);
   (* 分隔竖线：左侧为可拖动手柄，右侧仍为 1px *)
   let sep1 = Layout.resident ~name:"left_splitter" splitter_widget in
   let sep2 =
@@ -1445,6 +1572,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
           Plugin_intf.total_pages = 1;
         } in
         Kernel.open_book kernel book;
+        reset_selection ();
         true
     | _ -> false
   in
