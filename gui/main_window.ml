@@ -43,6 +43,17 @@ let sel_dragging = ref false
 let sel_last_render = ref 0.0
 (* 当前页的高亮缓存（按锚点筛选，供渲染和笔记栏复用） *)
 let page_highlights : Db.highlight list ref = ref []
+(* 当前页的笔记缓存；build_notes_panel 和阅读区下划线共用 *)
+let page_notes : Db.note list ref = ref []
+(* 右键“备注”后待写入的选区 (章节, start, end) *)
+let pending_note_range : (int * int * int) option ref = ref None
+(* 笔记栏输入框，用于“备注”后自动聚焦 *)
+let notes_input_ref : Bogue.Widget.t option ref = ref None
+(* 根布局，用于挂载右键菜单/提示弹窗 *)
+let root_layout_ref : Bogue.Layout.t option ref = ref None
+(* reuse the right-click menu popup/screen *)
+let selection_menu_ref : (Bogue.Layout.t * Bogue.Layout.t) option ref = ref None
+let close_selection_menu_ref : (unit -> unit) ref = ref (fun () -> ())
 
 (** 当前书籍 ID；没有打开书籍时返回空串 *)
 let current_book_id () =
@@ -221,6 +232,7 @@ let reset_selection () =
   sel_anchor := None;
   sel_cursor := None;
   sel_dragging := false;
+  !close_selection_menu_ref ();
   (match !kernel_ref with
    | Some k -> Kernel.clear_selection k
    | None -> ())
@@ -308,6 +320,55 @@ let highlight_display_page (h : Db.highlight) : int =
     | None -> max 1 h.Db.h_page
   else max 1 h.Db.h_page
 
+(** 刷新当前页笔记缓存；旧笔记按当前排版回填锚点 *)
+let refresh_page_notes () =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      (try
+         let notes = Db.get_notes_for_book db (current_book_id ()) in
+         let changed = ref false in
+         List.iter (fun (n : Db.note) ->
+           if n.Db.n_chapter_index < 0 then begin
+             let page0 = max 0 (n.Db.n_page - 1) in
+             match anchor_of_page page0 with
+             | Some (ch, off) ->
+                 Db.update_note_anchor db n.Db.n_id ch off;
+                 changed := true
+             | None -> ()
+           end
+         ) notes;
+         let notes =
+           if !changed then Db.get_notes_for_book db (current_book_id ())
+           else notes in
+         let ch = chapter_of_page !engine_cur_page in
+         let (pstart, pend) = current_page_source_range () in
+         let page1 = current_page_1 () in
+         page_notes :=
+           List.filter (fun (n : Db.note) ->
+             if n.Db.n_chapter_index >= 0 then
+               if n.Db.n_char_end_offset > n.Db.n_char_offset then
+                 n.Db.n_chapter_index = ch
+                 && n.Db.n_char_offset < pend
+                 && n.Db.n_char_end_offset > pstart
+               else
+                 n.Db.n_chapter_index = ch
+                 && n.Db.n_char_offset >= pstart
+                 && (n.Db.n_char_offset < pend
+                     || (pstart = pend && n.Db.n_char_offset = pstart))
+             else n.Db.n_page = page1) notes
+       with e ->
+         Printf.eprintf "[Notes] load failed: %s\n%!" (Printexc.to_string e);
+         page_notes := [])
+  | _ -> page_notes := []
+
+(** 当前页需要画点下划线的笔记范围（只包含从选区创建的备注） *)
+let note_underline_ranges () : (int * int) list =
+  List.filter_map (fun (n : Db.note) ->
+    if n.Db.n_chapter_index >= 0
+       && n.Db.n_char_end_offset > n.Db.n_char_offset
+    then Some (n.Db.n_char_offset, n.Db.n_char_end_offset)
+    else None) !page_notes
+
 let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
   let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
   let old_total = List.length !engine_pages in (* 排版前已有的页面总数 *)
@@ -379,6 +440,7 @@ let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版�
                 in
                 engine_cur_page := min target (max 0 (total - 1)); (* 限制在 [0, total-1] 范围内 *)
                 refresh_page_highlights ();
+                refresh_page_notes ();
                 save_current_anchor ()
               end
            with e -> (* 捕获排版过程中的任何异常 *)
@@ -402,13 +464,28 @@ let render_cur () =
       let color = Tsdl.Sdl.Color.create ~r:tr ~g:tg ~b:tb ~a:255 in
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
-      let highlights = highlight_marks () in
       let selection =
         List.map (fun (s, e) -> (s, e, (255, 235, 59))) (selection_marks ())
       in
-      let marks = highlights @ selection in
+      let accent = theme.Styles.accent_color in
+      let underlines =
+        let highlights = highlight_marks () in
+        let notes =
+          List.map (fun (s, e) -> (s, e, accent)) (note_underline_ranges ()) in
+        let pending =
+          match !pending_note_range with
+          | Some (ch, s, e)
+            when Array.length !ch_page_offset > 0
+                 && ch = chapter_of_page !engine_cur_page ->
+              [(s, e, accent)]
+          | _ -> []
+        in
+        highlights @ notes @ pending
+      in
       (match List.nth_opt !engine_pages !engine_cur_page with
-       | Some page -> Engine.render_page canvas font page color ~marks
+       | Some page ->
+           Engine.render_page canvas font page color
+             ~marks:selection ~underlines
        | None -> ());
       let t1 = Unix.gettimeofday () in
       if t1 -. t0 > 0.05 then
@@ -435,11 +512,6 @@ let save_selection_highlight () =
       end
   | _ -> ()
 
-let clear_selection_and_refresh () =
-  reset_selection ();
-  render_cur ();
-  !refresh_notes_ref ()
-
 let delete_highlight_by_id (highlight_id : int) =
   (match !db_ref with
    | Some db -> (try Db.remove_highlight db highlight_id with _ -> ())
@@ -447,6 +519,95 @@ let delete_highlight_by_id (highlight_id : int) =
   refresh_page_highlights ();
   render_cur ();
   !refresh_notes_ref ()
+
+(* ── 右键菜单：高亮 / 备注 / 翻译 ── *)
+
+let close_selection_menu () =
+  match !selection_menu_ref with
+  | Some (popup, screen) ->
+      Bogue.Layout.hide popup;
+      Bogue.Layout.hide screen;
+      Bogue.Layout.fade_out ~hide:true screen
+  | None -> ()
+
+let () = close_selection_menu_ref := close_selection_menu
+
+(** 为选中文字创建备注：记下范围，把右侧输入框切到待备注状态并聚焦 *)
+let start_pending_note () =
+  match selection_range () with
+  | Some (ch, s, e) ->
+      pending_note_range := Some (ch, s, e);
+      reset_selection ();
+      render_cur ();
+      !refresh_notes_ref ();
+      Bogue.Sync.push (fun () ->
+        match !notes_input_ref with
+        | Some w ->
+            (try
+               Bogue.Text_input.activate
+                 (Bogue.Widget.get_text_input w)
+             with _ -> ())
+        | None -> ())
+  | None -> ()
+
+let show_translation_pending () =
+  match !root_layout_ref with
+  | Some root ->
+      Bogue.Sync.push (fun () ->
+        Bogue.Popup.info ~button:(Locale.tr "menu.cancel")
+          (Locale.tr "translate.pending") root)
+  | None -> ()
+
+let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout.t =
+  let open Bogue in
+  let theme_mode =
+    match !kernel_ref with
+    | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+    | None -> `Light
+  in
+  let (r, g, b) = (Styles.get_theme theme_mode).Styles.sidebar_bg in
+  let item text action =
+    Layout.resident ~w:120 ~h:30
+      (Widget.button ~kind:Button.Trigger text ~action) in
+  let popup = Layout.tower ~name:"selection_menu" ~sep:2 ~margins:6
+      ~background:(Layout.opaque_bg (r, g, b)) [
+        item (Locale.tr "menu.highlight")
+          (fun _ -> close_selection_menu (); save_selection_highlight ());
+        item (Locale.tr "menu.note")
+          (fun _ -> close_selection_menu (); start_pending_note ());
+        item (Locale.tr "menu.translate")
+          (fun _ -> close_selection_menu (); show_translation_pending ());
+        item (Locale.tr "menu.cancel")
+          (fun _ -> close_selection_menu ());
+      ] in
+  let screen = Popup.attach root popup in
+  Layout.disable_resize popup;
+  Widget.on_click ~click:(fun _ -> close_selection_menu ())
+    (Layout.widget screen);
+  (popup, screen)
+
+let show_selection_menu (x : int) (y : int) =
+  match !root_layout_ref with
+  | None -> ()
+  | Some root ->
+      let popup, screen =
+        match !selection_menu_ref with
+        | Some pair -> pair
+        | None ->
+            let pair = build_selection_menu root in
+            selection_menu_ref := Some pair;
+            pair
+      in
+      Bogue.Layout.show popup;
+      Bogue.Layout.show screen;
+      let rw = Bogue.Layout.width root in
+      let rh = Bogue.Layout.height root in
+      let pw = Bogue.Layout.width popup in
+      let ph = Bogue.Layout.height popup in
+      let px = max 4 (min x (max 4 (rw - pw - 4))) in
+      let py = max 4 (min y (max 4 (rh - ph - 4))) in
+      Bogue.Layout.setx popup px;
+      Bogue.Layout.sety popup py
 
 (** 按当前窗口宽度重新排版并绘制状态栏文本，返回状态栏所需高度。
     状态栏用阅读引擎排版，CJK 长标题也能逐字换行，而不是在右边缘被裁掉。 *)
@@ -512,6 +673,7 @@ let go_page delta =
     reset_selection ();
     engine_cur_page := new_page;
     refresh_page_highlights ();
+    refresh_page_notes ();
     render_cur ();
     refresh_statusbar ();
     !refresh_notes_ref ();
@@ -546,6 +708,7 @@ let go_page_abs page =
      | _ -> ());
     engine_cur_page := new_page;
     refresh_page_highlights ();
+    refresh_page_notes ();
     render_cur ();
     refresh_statusbar ();
     !refresh_notes_ref ();
@@ -707,52 +870,6 @@ let () = do_refresh_toc := refresh_toc
 
 (* ── 右侧笔记栏 ── *)
 
-(** 旧笔记没有稳定锚点：按当前排版把它当时的页号换算成章节+偏移写回。
-    这是尽力而为的一次性迁移；之后窗口再变化就不会继续漂移。 *)
-let backfill_legacy_notes () =
-  match !db_ref with
-  | Some db when current_book_id () <> "" ->
-      (try
-         let notes = Db.get_notes_for_book db (current_book_id ()) in
-         List.iter (fun (n : Db.note) ->
-           if n.Db.n_chapter_index < 0 then begin
-             let page0 = max 0 (n.Db.n_page - 1) in
-             match anchor_of_page page0 with
-             | Some (ch, off) -> Db.update_note_anchor db n.Db.n_id ch off
-             | None -> ()
-           end
-         ) notes
-       with e ->
-         Printf.eprintf "[Notes] backfill failed: %s\n%!" (Printexc.to_string e))
-  | _ -> ()
-
-(** 当前页笔记：按 (章节, 字符偏移) 筛选，旧笔记回退到 page 字段 *)
-let notes_for_current_page () =
-  match !db_ref with
-  | Some db when current_book_id () <> "" ->
-      (try
-         backfill_legacy_notes ();
-         let page0 = !engine_cur_page in
-         let (pstart, pend) =
-           match List.nth_opt !engine_pages page0 with
-           | Some p -> Engine.page_source_range p
-           | None -> (0, 0)
-         in
-         let ch = chapter_of_page page0 in
-         let page1 = page0 + 1 in
-         Db.get_notes_for_book db (current_book_id ())
-         |> List.filter (fun (n : Db.note) ->
-              if n.Db.n_chapter_index >= 0 then
-                n.Db.n_chapter_index = ch
-                && n.Db.n_char_offset >= pstart
-                && (n.Db.n_char_offset < pend
-                    || (pstart = pend && n.Db.n_char_offset = pstart))
-              else n.Db.n_page = page1)
-       with e ->
-         Printf.eprintf "[Notes] load failed: %s\n%!" (Printexc.to_string e);
-         [])
-  | _ -> []
-
 (** 笔记锚点对应的当前页（1-based）；旧数据回退到原 page 字段 *)
 let note_display_page (note : Db.note) : int =
   if note.Db.n_chapter_index >= 0 then
@@ -774,6 +891,7 @@ let delete_note_by_id (note_id : int) =
   (match !db_ref with
    | Some db -> (try Db.delete_note db note_id with _ -> ())
    | None -> ());
+  refresh_page_notes ();
   !refresh_notes_ref ()
 
 (** 把输入框内容保存为当前页笔记（带稳定锚点） *)
@@ -783,16 +901,22 @@ let add_note_from_text (text : string) =
   if text <> "" && book_id <> "" then
     match !db_ref with
     | Some db ->
-        let chapter_index, char_offset =
-          match anchor_of_page !engine_cur_page with
-          | Some (ch, off) -> (ch, off)
-          | None -> (-1, -1)
+        let chapter_index, char_offset, char_end_offset =
+          match !pending_note_range with
+          | Some (ch, s, e) -> (ch, s, e)
+          | None ->
+              (match anchor_of_page !engine_cur_page with
+               | Some (ch, off) -> (ch, off, -1)
+               | None -> (-1, -1, -1))
         in
         (try
-           ignore (Db.add_note ~chapter_index ~char_offset
+           ignore (Db.add_note ~chapter_index ~char_offset ~char_end_offset
                      db book_id (current_page_1 ()) None text)
          with e ->
            Printf.eprintf "[Notes] add failed: %s\n%!" (Printexc.to_string e));
+        pending_note_range := None;
+        refresh_page_notes ();
+        render_cur ();
         !refresh_notes_ref ()
     | None -> ()
 
@@ -977,7 +1101,7 @@ let build_notes_panel () : Bogue.Layout.t =
   let w = max 120 !notes_width_ref in
   let h = max 240 !notes_panel_height in
   let book_id = current_book_id () in
-  let notes = notes_for_current_page () in
+  let notes = !page_notes in
   let highlights = !page_highlights in
   let sel = selection_range () in
   let title =
@@ -1039,28 +1163,43 @@ let build_notes_panel () : Bogue.Layout.t =
   let selection_row =
     match sel with
     | Some _ ->
-        let save_btn = Widget.button ~kind:Button.Trigger
-            (Locale.tr "highlight.save")
-            ~action:(fun _ -> save_selection_highlight ()) in
-        let clear_btn = Widget.button ~kind:Button.Trigger
-            (Locale.tr "highlight.clear")
-            ~action:(fun _ -> clear_selection_and_refresh ()) in
-        Layout.flat ~sep:6 ~hmargin:6 ~vmargin:3 ~align:Draw.Center [
-            Layout.resident ~w:104 ~h:28 save_btn;
-            Layout.resident ~w:88 ~h:28 clear_btn;
+        Layout.flat ~hmargin:8 ~vmargin:3 ~align:Draw.Min [
+            Layout.resident
+              (Widget.label ~size:11 ~fg:(Draw.opaque accent_rgb)
+                 (Locale.tr "selection.hint"));
           ]
     | None -> Layout.empty ~name:"selection_empty" ~w ~h:0 ()
   in
+  let pending = !pending_note_range <> None in
+  let pending_row =
+    if pending then
+      Layout.flat ~hmargin:8 ~vmargin:3 ~align:Draw.Min [
+          Layout.resident
+            (Widget.label ~size:11 ~fg:(Draw.opaque accent_rgb)
+               (Locale.tr "notes.pending"));
+        ]
+    else Layout.empty ~name:"pending_empty" ~w ~h:0 ()
+  in
   let list_h =
-    let used = match sel with Some _ -> 124 | None -> 92 in
+    let used =
+      (match sel with Some _ -> 114 | None -> 92)
+      + (if pending then 22 else 0)
+    in
     max 60 (h - used)
   in
   let clip = Layout.make_clip ~w ~h:list_h ~scrollbar:true list_content in
   let add_row =
-    if book_id = "" then Layout.empty ~name:"notes_add_empty" ~w ~h:0 ()
-    else begin
+    if book_id = "" then begin
+      notes_input_ref := None;
+      Layout.empty ~name:"notes_add_empty" ~w ~h:0 ()
+    end else begin
+      let prompt =
+        match !pending_note_range with
+        | Some _ -> Locale.tr "notes.pending_placeholder"
+        | None -> Locale.tr "notes.placeholder" in
       let input = Widget.text_input ~size:13 ~max_size:500
-          ~prompt:(Locale.tr "notes.placeholder") () in
+          ~prompt () in
+      notes_input_ref := Some input;
       let submit () =
         let text = Widget.get_text input in
         Widget.set_text input "";
@@ -1086,6 +1225,7 @@ let build_notes_panel () : Bogue.Layout.t =
     ~background:(Layout.opaque_bg (sr, sg, sb)) [
       header;
       separator;
+      pending_row;
       selection_row;
       clip;
       add_row;
@@ -1378,14 +1518,31 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
        (fun _ _ ev ->
-         match pos_to_anchor ev with
-         | Some p ->
-             sel_anchor := Some p;
-             sel_cursor := Some p;
-             sel_dragging := true;
-             sel_last_render := 0.0;
-             render_cur ()
-         | None -> ())
+         let kind = Trigger.event_kind ev in
+         let mouse_down = (kind = `Mouse_button_down) in
+         let button =
+           if mouse_down
+           then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
+           else 0
+         in
+         if mouse_down && button = 3 then begin
+           (* 右键：保留选区，在鼠标位置弹出操作菜单 *)
+           match selection_range () with
+           | Some _ ->
+               let mx, my = Mouse.pointer_pos ev in
+               show_selection_menu mx my
+           | None -> ()
+         end else if (not mouse_down) || button = 1 then begin
+           match pos_to_anchor ev with
+           | Some p ->
+               pending_note_range := None;
+               sel_anchor := Some p;
+               sel_cursor := Some p;
+               sel_dragging := true;
+               sel_last_render := 0.0;
+               render_cur ()
+           | None -> ()
+         end)
        Trigger.buttons_down);
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
@@ -1709,6 +1866,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     Layout.sety ~keep_resize:true status_label_room 0);
   (* 启动时先按当前窗口尺寸套用一次，保证 engine 画布与阅读区一致 *)
   apply_window_layout (Layout.width layout) (Layout.height layout);
+  root_layout_ref := Some layout;
   layout
 
 (** 语言切换后刷新菜单栏 *)
@@ -1786,6 +1944,8 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     | None -> "snapshot.png" in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f12 (fun _ ->
       save_window_snapshot layout (snapshot_path ())) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.escape (fun _ ->
+      close_selection_menu ()) in
   let board = Main.of_layout ~shortcuts layout in
   if has_book then begin
     render_cur ();
