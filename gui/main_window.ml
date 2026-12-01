@@ -45,10 +45,11 @@ let sel_last_render = ref 0.0
 let page_highlights : Db.highlight list ref = ref []
 (* 当前页的笔记缓存；build_notes_panel 和阅读区下划线共用 *)
 let page_notes : Db.note list ref = ref []
-(* 右键“备注”后待写入的选区 (章节, start, end) *)
+(* 右键“笔记”后待写入的选区 (章节, start, end) *)
 let pending_note_range : (int * int * int) option ref = ref None
-(* 笔记栏输入框，用于“备注”后自动聚焦 *)
+(* 笔记栏输入框，用于“笔记”后自动聚焦 *)
 let notes_input_ref : Bogue.Widget.t option ref = ref None
+let notes_input_room_ref : Bogue.Layout.t option ref = ref None
 (* 根布局，用于挂载右键菜单/提示弹窗 *)
 let root_layout_ref : Bogue.Layout.t option ref = ref None
 (* reuse the right-click menu popup/screen *)
@@ -361,7 +362,7 @@ let refresh_page_notes () =
          page_notes := [])
   | _ -> page_notes := []
 
-(** 当前页需要画点下划线的笔记范围（只包含从选区创建的备注） *)
+(** 当前页需要画点下划线的笔记范围（只包含从选区创建的笔记） *)
 let note_underline_ranges () : (int * int) list =
   List.filter_map (fun (n : Db.note) ->
     if n.Db.n_chapter_index >= 0
@@ -520,7 +521,7 @@ let delete_highlight_by_id (highlight_id : int) =
   render_cur ();
   !refresh_notes_ref ()
 
-(* ── 右键菜单：高亮 / 备注 / 翻译 ── *)
+(* ── 右键菜单：高亮 / 笔记 / 翻译 ── *)
 
 let close_selection_menu () =
   match !selection_menu_ref with
@@ -532,7 +533,7 @@ let close_selection_menu () =
 
 let () = close_selection_menu_ref := close_selection_menu
 
-(** 为选中文字创建备注：记下范围，把右侧输入框切到待备注状态并聚焦 *)
+(** 为选中文字创建笔记：记下范围，把右侧输入框切到待笔记状态并聚焦 *)
 let start_pending_note () =
   match selection_range () with
   | Some (ch, s, e) ->
@@ -541,6 +542,10 @@ let start_pending_note () =
       render_cur ();
       !refresh_notes_ref ();
       Bogue.Sync.push (fun () ->
+        (match !notes_input_room_ref with
+         | Some room ->
+             (try Bogue.Layout.claim_keyboard_focus room with _ -> ())
+         | None -> ());
         match !notes_input_ref with
         | Some w ->
             (try
@@ -1191,6 +1196,7 @@ let build_notes_panel () : Bogue.Layout.t =
   let add_row =
     if book_id = "" then begin
       notes_input_ref := None;
+      notes_input_room_ref := None;
       Layout.empty ~name:"notes_add_empty" ~w ~h:0 ()
     end else begin
       let prompt =
@@ -1200,6 +1206,8 @@ let build_notes_panel () : Bogue.Layout.t =
       let input = Widget.text_input ~size:13 ~max_size:500
           ~prompt () in
       notes_input_ref := Some input;
+      let input_room = Layout.resident ~w:(max 80 (w - 70)) ~h:30 input in
+      notes_input_room_ref := Some input_room;
       let submit () =
         let text = Widget.get_text input in
         Widget.set_text input "";
@@ -1216,7 +1224,7 @@ let build_notes_panel () : Bogue.Layout.t =
            (fun _ _ _ -> submit ())
            Trigger.buttons_down);
       Layout.flat ~sep:6 ~hmargin:6 ~vmargin:4 ~align:Draw.Center [
-          Layout.resident ~w:(max 80 (w - 70)) ~h:30 input;
+          input_room;
           Layout.resident ~w:52 ~h:30 add_btn;
         ]
     end
