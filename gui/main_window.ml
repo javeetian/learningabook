@@ -45,6 +45,9 @@ let sel_last_render = ref 0.0
 let page_highlights : Db.highlight list ref = ref []
 (* 当前页的笔记缓存；build_notes_panel 和阅读区下划线共用 *)
 let page_notes : Db.note list ref = ref []
+(* 点击点状下划线后，右侧笔记栏需要置顶/高亮的条目 *)
+let focused_note_id : int option ref = ref None
+let focused_highlight_id : int option ref = ref None
 (* 右键“笔记”后待写入的选区 (章节, start, end) *)
 let pending_note_range : (int * int * int) option ref = ref None
 (* 笔记栏输入框，用于“笔记”后自动聚焦 *)
@@ -233,6 +236,8 @@ let reset_selection () =
   sel_anchor := None;
   sel_cursor := None;
   sel_dragging := false;
+  focused_note_id := None;
+  focused_highlight_id := None;
   !close_selection_menu_ref ();
   (match !kernel_ref with
    | Some k -> Kernel.clear_selection k
@@ -1146,13 +1151,45 @@ let build_notes_panel () : Bogue.Layout.t =
   in
   let card_w = max 90 (w - 12) in
   let highlight_rgb = if is_dark then (72, 64, 32) else (255, 248, 210) in
+  let focus_note =
+    match !focused_note_id with
+    | Some id -> List.find_opt (fun (n : Db.note) -> n.Db.n_id = id) notes
+    | None -> None in
+  let focus_highlight =
+    match !focused_highlight_id with
+    | Some id -> List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) highlights
+    | None -> None in
+  let focus_note_rgb = if is_dark then (52, 72, 96) else (220, 235, 250) in
+  let focus_highlight_rgb = if is_dark then (84, 76, 36) else (255, 244, 180) in
+  let focused_cards =
+    match focus_note, focus_highlight with
+    | Some n, _ ->
+        [build_note_card ~width:card_w ~card_rgb:focus_note_rgb
+           ~text_rgb ~accent_rgb n]
+    | None, Some h ->
+        [build_highlight_card ~width:card_w ~card_rgb:focus_highlight_rgb
+           ~text_rgb ~accent_rgb h]
+    | None, None -> []
+  in
+  let is_focused_note (n : Db.note) =
+    match focus_note with
+    | Some x -> x.Db.n_id = n.Db.n_id
+    | None -> false in
+  let is_focused_highlight (h : Db.highlight) =
+    match focus_highlight with
+    | Some x -> x.Db.h_id = h.Db.h_id
+    | None -> false in
   let highlight_cards =
-    List.map (build_highlight_card ~width:card_w ~card_rgb:highlight_rgb
-                ~text_rgb ~accent_rgb) highlights in
+    highlights
+    |> List.filter (fun h -> not (is_focused_highlight h))
+    |> List.map (build_highlight_card ~width:card_w ~card_rgb:highlight_rgb
+                   ~text_rgb ~accent_rgb) in
   let note_cards =
-    List.map (build_note_card ~width:card_w ~card_rgb
-                ~text_rgb ~accent_rgb) notes in
-  let cards = highlight_cards @ note_cards in
+    notes
+    |> List.filter (fun n -> not (is_focused_note n))
+    |> List.map (build_note_card ~width:card_w ~card_rgb
+                   ~text_rgb ~accent_rgb) in
+  let cards = focused_cards @ highlight_cards @ note_cards in
   let list_content =
     if book_id = "" then
       Layout.resident
@@ -1500,6 +1537,18 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     in
     loop (max 0 y) page.Engine.lines
   in
+  let line_top_at_y (page : Engine.page) (y : int)
+      : (Engine.line * int) option =
+    let y = max 0 y in
+    let rec loop top = function
+      | [] -> None
+      | [l] -> Some (l, top)
+      | (l : Engine.line) :: rest ->
+          if y < top + l.Engine.height then Some (l, top)
+          else loop (top + l.Engine.height) rest
+    in
+    loop 0 page.Engine.lines
+  in
   let pos_to_anchor (ev : Tsdl.Sdl.event) : (int * int) option =
     match !reader_room, !engine_font,
           List.nth_opt !engine_pages !engine_cur_page with
@@ -1513,6 +1562,38 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
              let ch = chapter_of_page !engine_cur_page in
              Some (ch, line.Engine.start_off + local)
          | None -> None)
+    | _ -> None
+  in
+  (* 点击位置是否落在点状下划线上；命中则返回要定位的笔记/高亮 id *)
+  let locate_underline (px : int) (py : int)
+      : [ `Note of int | `Highlight of int ] option =
+    match !reader_room, !engine_font,
+          List.nth_opt !engine_pages !engine_cur_page with
+    | Some room, Some font, Some page ->
+        let lx = px - Layout.xpos room - 10 in
+        let ly = py - Layout.ypos room in
+        (match line_top_at_y page ly with
+         | Some (line, top) when ly >= top + line.Engine.height - 8 ->
+             let local = Engine.char_offset_at_x font line lx in
+             let off = line.Engine.start_off + local in
+             let ch = chapter_of_page !engine_cur_page in
+             let note =
+               List.find_opt (fun (n : Db.note) ->
+                 n.Db.n_chapter_index = ch
+                 && n.Db.n_char_end_offset > n.Db.n_char_offset
+                 && off >= n.Db.n_char_offset
+                 && off < n.Db.n_char_end_offset) !page_notes
+             in
+             (match note with
+              | Some n -> Some (`Note n.Db.n_id)
+              | None ->
+                  List.find_opt (fun (h : Db.highlight) ->
+                    h.Db.h_chapter_index = ch
+                    && h.Db.h_end_offset > h.Db.h_start_offset
+                    && off >= h.Db.h_start_offset
+                    && off < h.Db.h_end_offset) !page_highlights
+                  |> Option.map (fun h -> `Highlight h.Db.h_id))
+         | _ -> None)
     | _ -> None
   in
   let throttle_render () =
@@ -1541,15 +1622,31 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                show_selection_menu mx my
            | None -> ()
          end else if (not mouse_down) || button = 1 then begin
-           match pos_to_anchor ev with
-           | Some p ->
+           let mx, my = Mouse.pointer_pos ev in
+           match locate_underline mx my with
+           | Some target ->
+               (* 点在已有笔记/高亮的点状下划线上：定位右侧对应卡片 *)
+               reset_selection ();
                pending_note_range := None;
-               sel_anchor := Some p;
-               sel_cursor := Some p;
-               sel_dragging := true;
-               sel_last_render := 0.0;
-               render_cur ()
-           | None -> ()
+               (match target with
+                | `Note id ->
+                    focused_note_id := Some id;
+                    focused_highlight_id := None
+                | `Highlight id ->
+                    focused_highlight_id := Some id;
+                    focused_note_id := None);
+               render_cur ();
+               !refresh_notes_ref ()
+           | None ->
+               match pos_to_anchor ev with
+               | Some p ->
+                   pending_note_range := None;
+                   sel_anchor := Some p;
+                   sel_cursor := Some p;
+                   sel_dragging := true;
+                   sel_last_render := 0.0;
+                   render_cur ()
+               | None -> ()
          end)
        Trigger.buttons_down);
   Widget.add_connection reader_widget
