@@ -277,37 +277,55 @@ let measure_width (f : font) (text : string) : int =
 
 (* ── Line Layout ── *)
 
-type line = { text : string; width : int; height : int }
+type line = {
+  text : string;
+  width : int;
+  height : int;
+  start_off : int;  (* 行首在章节原文中的字节偏移 *)
+  end_off : int;    (* 行尾之后在章节原文中的字节偏移 *)
+}
 type page = { lines : line list; total_height : int }
 
 let layout_text (f : font) ~(max_width : int) (text : string) : line list =
   let lines = ref [] in
   let cur_buf = Buffer.create 256 in
   let cur_width = ref 0 in
+  let cur_start = ref (-1) in
+  let cur_end = ref 0 in
   let space_w = measure_width f " " in
 
   let flush () =
-    if Buffer.length cur_buf > 0 then
+    if Buffer.length cur_buf > 0 then begin
       let s = Buffer.contents cur_buf in
-      lines := { text = s; width = measure_width f s; height = f.line_skip } :: !lines;
+      let start_off = if !cur_start >= 0 then !cur_start else !cur_end in
+      lines := { text = s; width = measure_width f s; height = f.line_skip;
+                 start_off; end_off = !cur_end } :: !lines
+    end;
     Buffer.clear cur_buf;
-    cur_width := 0
+    cur_width := 0;
+    cur_start := -1
   in
 
-  (* 将一个 token 追加到当前行，必要时先换行 *)
-  let add_token (token : string) =
+  (* 将一个 token 追加到当前行，必要时先换行。
+     start_off/end_off 是该 token 在章节原文中的字节范围。 *)
+  let add_token ~(start_off : int) ~(end_off : int) (token : string) =
     let w = measure_width f token in
     if !cur_width = 0 then begin
+      cur_start := start_off;
       Buffer.add_string cur_buf token;
-      cur_width := w
+      cur_width := w;
+      cur_end := end_off
     end else if !cur_width + space_w + w <= max_width then begin
       Buffer.add_char cur_buf ' ';
       Buffer.add_string cur_buf token;
-      cur_width := !cur_width + space_w + w
+      cur_width := !cur_width + space_w + w;
+      cur_end := end_off
     end else begin
       flush ();
+      cur_start := start_off;
       Buffer.add_string cur_buf token;
-      cur_width := w
+      cur_width := w;
+      cur_end := end_off
     end
   in
 
@@ -334,11 +352,12 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
     end
   in
 
-  (* 对过长 token 折行：指数搜索 + 二分查找最大可放入前缀（UTF-8 安全） *)
-  let rec break_long (token : string) =
+  (* 对过长 token 折行：指数搜索 + 二分查找最大可放入前缀（UTF-8 安全）。
+     start_off 是 token 在章节原文中的起始字节偏移。 *)
+  let rec break_long (token : string) (start_off : int) =
     let len = String.length token in
     if measure_width f token <= max_width then
-      add_token token
+      add_token ~start_off ~end_off:(start_off + len) token
     else begin
       (* 指数搜索：找到第一个超出宽度的位置 *)
       let rec expo pos =
@@ -379,28 +398,44 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
       let break_at = bsearch 0 over in
       if break_at = 0 then begin
         flush ();
-        break_long token
+        break_long token start_off
       end else begin
         let prefix = String.sub token 0 break_at in
-        add_token prefix;
+        add_token ~start_off ~end_off:(start_off + break_at) prefix;
         let rest = String.sub token break_at (len - break_at) in
-        break_long rest
+        break_long rest (start_off + break_at)
       end
     end
   in
 
-  let paragraphs = String.split_on_char '\n' text in
-  List.iter (fun para ->
-    let tokens = String.split_on_char ' ' para in
-    List.iter (fun token ->
-      if token = "" then ()
-      else if measure_width f token > max_width then
-        break_long token
-      else
-        add_token token
-    ) tokens;
-    flush ();
-  ) paragraphs;
+  (* 按段落（'\n'）和空格切分，同时保留每个 token 的源文本偏移 *)
+  let process_paragraph (pstart : int) (pend : int) =
+    let j = ref pstart in
+    while !j < pend do
+      while !j < pend && text.[!j] = ' ' do incr j done;
+      let tok_start = !j in
+      while !j < pend && text.[!j] <> ' ' do incr j done;
+      if !j > tok_start then begin
+        let token = String.sub text tok_start (!j - tok_start) in
+        if measure_width f token > max_width then
+          break_long token tok_start
+        else
+          add_token ~start_off:tok_start ~end_off:!j token
+      end
+    done;
+    flush ()
+  in
+
+  let n = String.length text in
+  let pstart = ref 0 in
+  let i = ref 0 in
+  while !i <= n do
+    if !i = n || text.[!i] = '\n' then begin
+      process_paragraph !pstart !i;
+      pstart := !i + 1
+    end;
+    incr i
+  done;
   List.rev !lines
 
 let paginate ~(lines : line list) ~(viewport_height : int) : page list =
@@ -420,6 +455,15 @@ let paginate ~(lines : line list) ~(viewport_height : int) : page list =
   if !cur_lines <> [] then
     pages := { lines = List.rev !cur_lines; total_height = !cur_h } :: !pages;
   List.rev !pages
+
+(** 一页覆盖的章节原文字节范围 [start, end)。
+    用于把阅读进度、笔记等锚定到与分页无关的字符偏移。 *)
+let page_source_range (p : page) : int * int =
+  match p.lines with
+  | [] -> (0, 0)
+  | first :: rest ->
+      let last = List.fold_left (fun _ l -> l) first rest in
+      (first.start_off, last.end_off)
 
 (* ── Canvas Rendering ── *)
 

@@ -7,6 +7,27 @@ let _bind stmt idx data = ignore (Sqlite3.bind stmt idx data)
 let _step stmt = ignore (Sqlite3.step stmt)
 let _finalize stmt = ignore (Sqlite3.finalize stmt)
 
+(** 读取表的列名，用于轻量迁移（SQLite 的 ADD COLUMN 没有 IF NOT EXISTS） *)
+let table_columns (db : t) (table : string) : string list =
+  let stmt = Sqlite3.prepare db (Printf.sprintf "PRAGMA table_info(%s)" table) in
+  let cols = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        (match Sqlite3.column stmt 1 with
+         | Sqlite3.Data.TEXT s -> cols := s :: !cols
+         | _ -> ());
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  !cols
+
+let ensure_column (db : t) (table : string) (column : string) (decl : string) : unit =
+  if not (List.mem column (table_columns db table)) then
+    ignore (_exec db (Printf.sprintf "ALTER TABLE %s ADD COLUMN %s %s" table column decl))
+
 (** 初始化数据库及表结构 *)
 let init (db_path : string) : t =
   let db = Sqlite3.db_open db_path in
@@ -41,6 +62,8 @@ let init (db_path : string) : t =
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
       page        INTEGER NOT NULL,
+      chapter_index INTEGER NOT NULL DEFAULT -1,
+      char_offset   INTEGER NOT NULL DEFAULT -1,
       highlight_id INTEGER REFERENCES highlights(id) ON DELETE SET NULL,
       content     TEXT NOT NULL,
       created_at  TEXT DEFAULT (datetime('now')),
@@ -69,6 +92,11 @@ let init (db_path : string) : t =
   |sql} in
 
   ignore (_exec db schema);
+
+  (* 轻量迁移：旧版 notes 表没有稳定锚点列，补上默认值 -1 *)
+  ensure_column db "notes" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
+  ensure_column db "notes" "char_offset" "INTEGER NOT NULL DEFAULT -1";
+
   db
 
 (** 打开/保存书籍记录 *)
@@ -186,59 +214,98 @@ type note = {
   n_id : int;
   n_book_id : string;
   n_page : int;
+  n_chapter_index : int;  (* stable anchor: chapter index; -1 = legacy *)
+  n_char_offset : int;    (* stable anchor: byte offset in chapter; -1 = legacy *)
   n_highlight_id : int option;
   n_content : string;
   n_created_at : string;
   n_updated_at : string;
 }
 
-let add_note (db : t) (book_id : string) (page : int)
+let add_note ?(chapter_index = -1) ?(char_offset = -1)
+             (db : t) (book_id : string) (page : int)
              (highlight_id : int option) (content : string) : int =
   let sql = {sql|
-    INSERT INTO notes (book_id, page, highlight_id, content)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO notes (book_id, page, chapter_index, char_offset, highlight_id, content)
+    VALUES (?, ?, ?, ?, ?, ?)
   |sql} in
   let stmt = Sqlite3.prepare db sql in
   _bind stmt 1 (Sqlite3.Data.TEXT book_id);
   _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int chapter_index));
+  _bind stmt 4 (Sqlite3.Data.INT (Int64.of_int char_offset));
   (match highlight_id with
-   | Some hid -> _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int hid))
-   | None -> _bind stmt 3 Sqlite3.Data.NULL);
-  _bind stmt 4 (Sqlite3.Data.TEXT content);
+   | Some hid -> _bind stmt 5 (Sqlite3.Data.INT (Int64.of_int hid))
+   | None -> _bind stmt 5 Sqlite3.Data.NULL);
+  _bind stmt 6 (Sqlite3.Data.TEXT content);
   _step stmt;
   _finalize stmt;
   Int64.to_int (Sqlite3.last_insert_rowid db)
 
+let read_note_row (stmt : Sqlite3.stmt) : note =
+  let n_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+  let n_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let n_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+  let n_chapter_index = Int64.to_int (match Sqlite3.column stmt 3 with Sqlite3.Data.INT n -> n | _ -> -1L) in
+  let n_char_offset = Int64.to_int (match Sqlite3.column stmt 4 with Sqlite3.Data.INT n -> n | _ -> -1L) in
+  let n_highlight_id = match Sqlite3.column stmt 5 with
+                       | Sqlite3.Data.INT n -> Some (Int64.to_int n)
+                       | _ -> None in
+  let n_content = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let n_created_at = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let n_updated_at = match Sqlite3.column stmt 8 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  { n_id; n_book_id; n_page; n_chapter_index; n_char_offset;
+    n_highlight_id; n_content; n_created_at; n_updated_at }
+
+let note_select_columns =
+  "id, book_id, page, chapter_index, char_offset, highlight_id, \
+   content, created_at, updated_at"
+
 let get_notes_for_page (db : t) (book_id : string) (page : int) : note list =
-  let sql = {sql|
-    SELECT id, book_id, page, highlight_id, content, created_at, updated_at
-    FROM notes
-    WHERE book_id = ? AND page = ?
-    ORDER BY created_at DESC
-  |sql} in
+  let sql = Printf.sprintf
+      "SELECT %s FROM notes WHERE book_id = ? AND page = ? ORDER BY created_at DESC"
+      note_select_columns in
   let stmt = Sqlite3.prepare db sql in
   _bind stmt 1 (Sqlite3.Data.TEXT book_id);
   _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
   let results = ref [] in
   let rec loop () =
     match Sqlite3.step stmt with
-    | Sqlite3.Rc.ROW ->
-        let n_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L) in
-        let n_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-        let n_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 0L) in
-        let n_highlight_id = match Sqlite3.column stmt 3 with
-                             | Sqlite3.Data.INT n -> Some (Int64.to_int n)
-                             | _ -> None in
-        let n_content = match Sqlite3.column stmt 4 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-        let n_created_at = match Sqlite3.column stmt 5 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-        let n_updated_at = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "" in
-        results := { n_id; n_book_id; n_page; n_highlight_id; n_content; n_created_at; n_updated_at } :: !results;
-        loop ()
+    | Sqlite3.Rc.ROW -> results := read_note_row stmt :: !results; loop ()
     | _ -> ()
   in
   loop ();
   _finalize stmt;
   List.rev !results
+
+(** 按锚点顺序读取一本书的全部笔记（用于按当前分页筛选当前页） *)
+let get_notes_for_book (db : t) (book_id : string) : note list =
+  let sql = Printf.sprintf
+      "SELECT %s FROM notes WHERE book_id = ? \
+       ORDER BY chapter_index, char_offset, created_at"
+      note_select_columns in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW -> results := read_note_row stmt :: !results; loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  List.rev !results
+
+(** 旧笔记回填稳定锚点 *)
+let update_note_anchor (db : t) (note_id : int)
+                       (chapter_index : int) (char_offset : int) : unit =
+  let sql = "UPDATE notes SET chapter_index = ?, char_offset = ? WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int chapter_index));
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int char_offset));
+  _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int note_id));
+  _step stmt;
+  _finalize stmt
 
 let update_note (db : t) (note_id : int) (content : string) : unit =
   let sql = "UPDATE notes SET content = ?, updated_at = datetime('now') WHERE id = ?" in
