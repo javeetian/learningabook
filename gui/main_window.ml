@@ -1724,6 +1724,21 @@ let refresh_menubar () =
 let () = do_refresh_menubar := refresh_menubar
 let () = bg_update_ref := (fun () -> render_cur (); refresh_statusbar (); refresh_toc ())
 
+(** 从应用自己的 SDL renderer 把整个布局渲染到离屏纹理并保存 PNG。
+    不依赖桌面截图/后缓冲区，锁屏或窗口被遮挡时也能拿到完整画面。 *)
+let save_window_snapshot (layout : Bogue.Layout.t) (path : string) : unit =
+  (* Bogue.Layout.t 在实现层就是 B_layout.room；公开接口把它抽象掉了。
+     这里为了离屏截图做一次同表示转换，不改变运行时对象。 *)
+  let room : Bogue__B_layout.room = Obj.magic layout in
+  match Bogue__B_snapshot.surface room with
+  | None ->
+      Printf.eprintf "[Snapshot] cannot render layout\n%!"
+  | Some surface ->
+      let rc = Tsdl_image.Image.save_png surface path in
+      if rc <> 0 then
+        Printf.eprintf "[Snapshot] save_png failed (%d): %s\n%!" rc path;
+      Tsdl.Sdl.free_surface surface
+
 let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
   kernel_ref := Some kernel;
@@ -1765,6 +1780,12 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let shortcuts = Main.shortcuts_empty () in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pageup (fun _ -> go_page (-1)) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ -> go_page 1) in
+  let snapshot_path () =
+    match Sys.getenv_opt "EBOOK_SNAPSHOT_FILE" with
+    | Some p -> p
+    | None -> "snapshot.png" in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f12 (fun _ ->
+      save_window_snapshot layout (snapshot_path ())) in
   let board = Main.of_layout ~shortcuts layout in
   if has_book then begin
     render_cur ();
@@ -1776,5 +1797,21 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
    | Some d, Some b -> (try Db.upsert_book d b with _ -> ())
    | _ -> ());
   !refresh_notes_ref ();
+  (* 无人值守/锁屏时按固定间隔把整个布局渲染到文件（EBOOK_SNAPSHOT_MS），
+     或随时按 F12 手动截一张（EBOOK_SNAPSHOT_FILE 指定路径）。 *)
+  let snapshot_file = Sys.getenv_opt "EBOOK_SNAPSHOT_FILE" in
+  let snapshot_ms =
+    match Sys.getenv_opt "EBOOK_SNAPSHOT_MS" with
+    | Some s -> (match int_of_string_opt s with Some n -> n | None -> 0)
+    | None -> 0 in
+  (match snapshot_file, snapshot_ms with
+   | Some path, ms when ms > 0 ->
+       let rec loop () =
+         ignore (Timeout.add ms (fun () ->
+           save_window_snapshot layout path;
+           loop ()))
+       in
+       loop ()
+   | _ -> ());
   Main.run board;
   Kernel.shutdown kernel
