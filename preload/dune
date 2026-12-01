@@ -2,4 +2,4 @@
   (name preload)
   (wrapped false)
   (modules preload)
-  (libraries dynlink))
+  (libraries dynlink unix))

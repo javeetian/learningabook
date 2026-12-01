@@ -27,6 +27,15 @@ let relayout_ref : (unit -> unit) ref = ref (fun () -> ())
 let reader_room : Bogue.Layout.t option ref = ref None
 let toc_room : Bogue.Layout.t option ref = ref None
 
+(* ── 右侧笔记栏状态 ── *)
+let notes_room : Bogue.Layout.t option ref = ref None
+let notes_panel_height : int ref = ref 480
+let notes_width_ref : int ref = ref Styles.default_rightbar_width
+(* 前向声明：页码变化/笔记增删后重建右侧笔记栏 *)
+let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
+let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
+
 (** 阅读区字体路径：优先用户在设置里选择的字体，否则用系统默认中文字体。
     状态栏也用同一字体（内置 UI 字体资源可能缺字/损坏，不能保证渲染出字形）。 *)
 let reader_font_path () =
@@ -246,6 +255,7 @@ let go_page delta =
     engine_cur_page := new_page;
     render_cur ();
     refresh_statusbar ();
+    !refresh_notes_ref ();
     (match !db_ref, !kernel_ref with
      | Some d, Some k ->
          let ctx = Kernel.get_ctx k in
@@ -276,6 +286,7 @@ let go_page_abs page =
     engine_cur_page := new_page;
     render_cur ();
     refresh_statusbar ();
+    !refresh_notes_ref ();
     (match !db_ref, !kernel_ref with
      | Some d, Some k ->
          let ctx = Kernel.get_ctx k in
@@ -287,6 +298,8 @@ let go_page_abs page =
      | Some kernel -> Kernel.go_to_page kernel (new_page + 1)
      | None -> ())
   end
+
+let () = go_page_abs_ref := go_page_abs
 
 (* ── 目录栏 ── *)
 
@@ -429,6 +442,285 @@ let refresh_toc () =
 
 let () = do_refresh_toc := refresh_toc
 
+(* ── 右侧笔记栏 ── *)
+
+(** 当前书籍 ID；没有打开书籍时返回空串 *)
+let current_book_id () =
+  match !kernel_ref with
+  | Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | Some b -> b.Plugin_intf.id
+       | None -> "")
+  | None -> ""
+
+(** 阅读区显示的 1-based 页码 *)
+let current_page_1 () = !engine_cur_page + 1
+
+let notes_for_current_page () =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      (try Db.get_notes_for_page db (current_book_id ()) (current_page_1 ())
+       with e ->
+         Printf.eprintf "[Notes] load failed: %s\n%!" (Printexc.to_string e);
+         [])
+  | _ -> []
+
+(** 把 "第 %d 页" 这类本地化格式串应用到页码；
+    格式串损坏时退回简单的 "P<page>"。 *)
+let note_page_label (page : int) =
+  try
+    Printf.sprintf
+      (Scanf.format_from_string (Locale.tr "notes.page") "%d") page
+  with _ -> Printf.sprintf "P%d" page
+
+(** 删除一条笔记并刷新笔记栏 *)
+let delete_note_by_id (note_id : int) =
+  (match !db_ref with
+   | Some db -> (try Db.delete_note db note_id with _ -> ())
+   | None -> ());
+  !refresh_notes_ref ()
+
+(** 把输入框内容保存为当前页笔记 *)
+let add_note_from_text (text : string) =
+  let text = String.trim text in
+  let book_id = current_book_id () in
+  if text <> "" && book_id <> "" then
+    match !db_ref with
+    | Some db ->
+        (try
+           ignore (Db.add_note db book_id (current_page_1 ()) None text)
+         with e ->
+           Printf.eprintf "[Notes] add failed: %s\n%!" (Printexc.to_string e));
+        !refresh_notes_ref ()
+    | None -> ()
+
+(** 悬停笔记内容时显示手型光标 *)
+let hand_cursor = lazy (
+  match Tsdl.Sdl.create_system_cursor Tsdl.Sdl.System_cursor.hand with
+  | Ok c -> Some c
+  | Error _ -> None)
+
+(** 判断一个 Unicode 码点是否按全角（宽字符）计宽 *)
+let uchar_is_wide (u : Uchar.t) =
+  let c = Uchar.to_int u in
+  (c >= 0x1100 && c <= 0x115F)
+  || (c >= 0x2E80 && c <= 0x303E)
+  || (c >= 0x3041 && c <= 0x33FF)
+  || (c >= 0x3400 && c <= 0x4DBF)
+  || (c >= 0x4E00 && c <= 0x9FFF)
+  || (c >= 0xA000 && c <= 0xA4CF)
+  || (c >= 0xAC00 && c <= 0xD7A3)
+  || (c >= 0xF900 && c <= 0xFAFF)
+  || (c >= 0xFE30 && c <= 0xFE4F)
+  || (c >= 0xFF00 && c <= 0xFF60)
+  || (c >= 0xFFE0 && c <= 0xFFE6)
+  || (c >= 0x20000 && c <= 0x3FFFD)
+
+(** Bogue 的 Text_display 只在空格/换行处断行，连续中文会被裁掉。
+    这里按半角宽度估算，在宽字符后插入换行；英文仍交给 Bogue 按空格换行。 *)
+let wrap_cjk ~(max_units : int) (text : string) : string =
+  let buf = Buffer.create (String.length text + (String.length text / 8)) in
+  let units = ref 0 in
+  let i = ref 0 in
+  let n = String.length text in
+  while !i < n do
+    let dec = String.get_utf_8_uchar text !i in
+    let u = Uchar.utf_decode_uchar dec in
+    let len = Uchar.utf_decode_length dec in
+    let ch = String.sub text !i len in
+    if ch = "\n" then begin
+      Buffer.add_char buf '\n';
+      units := 0
+    end else begin
+      Buffer.add_string buf ch;
+      let wide = uchar_is_wide u in
+      units := !units + (if wide then 2 else 1);
+      let next_is_newline =
+        !i + len < n && text.[!i + len] = '\n' in
+      if !units >= max_units
+         && (wide || ch = " " || ch = "\t")
+         && not next_is_newline
+      then begin
+        Buffer.add_char buf '\n';
+        units := 0
+      end
+    end;
+    i := !i + len
+  done;
+  Buffer.contents buf
+
+(** 把笔记正文转成带颜色的简单 HTML：Bogue 的 text_display 不支持文字颜色，
+    用 html 控件的 <font color> 保证暗色主题下仍可读。 *)
+let note_html ~(text_rgb : int * int * int) (text : string) =
+  let (r, g, b) = text_rgb in
+  let buf = Buffer.create (String.length text + 32) in
+  String.iter (fun c ->
+    match c with
+    | '<' -> Buffer.add_string buf "&lt;"
+    | '>' -> Buffer.add_string buf "&gt;"
+    | '&' -> Buffer.add_string buf "&amp;"
+    | '\n' -> Buffer.add_string buf "<br>"
+    | c -> Buffer.add_char buf c
+  ) text;
+  Printf.sprintf {|<font color="#%02X%02X%02X">%s</font>|}
+    r g b (Buffer.contents buf)
+
+(** 单条笔记卡片：页码（点击跳转）+ 删除按钮 + 自动换行的正文 *)
+let build_note_card ~(width : int) ~(card_rgb : int * int * int)
+    ~(text_rgb : int * int * int) ~(accent_rgb : int * int * int)
+    (note : Db.note) : Bogue.Layout.t =
+  let open Bogue in
+  let accent = Draw.opaque accent_rgb in
+  let page_label =
+    Widget.label ~size:11 ~fg:accent (note_page_label note.Db.n_page) in
+  let page_btn = Widget.button ~kind:Button.Trigger
+      ~label:(Widget.get_label page_label)
+      ~bg_on:(Style.color_bg Draw.none)
+      ~bg_off:(Style.color_bg Draw.none)
+      ~bg_over:None
+      ~action:(fun _ -> !go_page_abs_ref note.Db.n_page) "" in
+  let delete_label =
+    Widget.label ~size:12 ~fg:(Draw.opaque (190, 90, 90)) "×" in
+  let delete_btn = Widget.button ~kind:Button.Trigger
+      ~label:(Widget.get_label delete_label)
+      ~bg_on:(Style.color_bg Draw.none)
+      ~bg_off:(Style.color_bg Draw.none)
+      ~bg_over:None
+      ~action:(fun _ -> delete_note_by_id note.Db.n_id) "" in
+  let header = Layout.flat ~sep:2 ~hmargin:2 ~vmargin:0 ~align:Draw.Center [
+      Layout.resident page_btn;
+      Layout.resident delete_btn;
+    ] in
+  let content_w = max 80 (width - 22) in
+  (* Bogue 的换行按空格切分，中文长句需要预先按显示宽度插入换行 *)
+  let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) note.Db.n_content in
+  let content =
+    Widget.html ~w:content_w (note_html ~text_rgb wrapped) in
+  (* 点击正文跳到笔记所在页 *)
+  Widget.add_connection content
+    (Widget.connect_main content content
+       (fun _ _ _ -> !go_page_abs_ref note.Db.n_page)
+       Trigger.buttons_down);
+  (match Lazy.force hand_cursor with
+   | Some c -> Widget.set_cursor content (Some c)
+   | None -> ());
+  Layout.tower ~sep:2 ~margins:3
+    ~background:(Layout.opaque_bg card_rgb) [
+      header;
+      Layout.resident ~w:content_w content;
+    ]
+
+(** 构建右侧笔记栏：标题/页码 + 可滚动笔记列表 + 添加输入框 *)
+let build_notes_panel () : Bogue.Layout.t =
+  let open Bogue in
+  let theme_mode =
+    match !kernel_ref with
+    | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+    | None -> `Light
+  in
+  let theme = Styles.get_theme theme_mode in
+  let is_dark = theme_mode = `Dark in
+  let (sr, sg, sb) = theme.Styles.sidebar_bg in
+  let (tr, tg, tb) = theme.Styles.text_color in
+  let accent_rgb = theme.Styles.accent_color in
+  let text_rgb = (tr, tg, tb) in
+  let muted_rgb = if is_dark then (150, 150, 150) else (120, 120, 120) in
+  let card_rgb = if is_dark then (56, 56, 56) else (255, 255, 255) in
+  let line_rgb = if is_dark then (72, 72, 72) else (215, 215, 215) in
+  let w = max 120 !notes_width_ref in
+  let h = max 240 !notes_panel_height in
+  let book_id = current_book_id () in
+  let notes = notes_for_current_page () in
+  let title =
+    Widget.label ~size:16 ~align:Draw.Min ~fg:(Draw.opaque text_rgb)
+      (Locale.tr "notes.title") in
+  let subtitle =
+    if book_id = "" then
+      Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque muted_rgb)
+        (Locale.tr "notes.no_book")
+    else
+      let count =
+        try Printf.sprintf
+              (Scanf.format_from_string (Locale.tr "notes.count") "%d")
+              (List.length notes)
+        with _ -> string_of_int (List.length notes)
+      in
+      Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque accent_rgb)
+        (note_page_label (current_page_1 ()) ^ " · " ^ count)
+  in
+  let header = Layout.tower ~sep:1 ~hmargin:8 ~vmargin:6 ~align:Draw.Min [
+      Layout.resident ~w:(w - 16) title;
+      Layout.resident ~w:(w - 16) subtitle;
+    ] in
+  let separator =
+    Layout.resident ~w ~h:1
+      (Widget.box ~w ~h:1
+         ~style:(Style.of_bg (Style.opaque_bg line_rgb)) ())
+  in
+  let card_w = max 90 (w - 12) in
+  let cards = List.map (build_note_card ~width:card_w ~card_rgb
+                          ~text_rgb ~accent_rgb) notes in
+  let list_content =
+    if book_id = "" then
+      Layout.resident
+        (Widget.label ~size:12 ~fg:(Draw.opaque muted_rgb)
+           (Locale.tr "notes.no_book"))
+    else if cards = [] then
+      Layout.resident
+        (Widget.label ~size:12 ~fg:(Draw.opaque muted_rgb)
+           (Locale.tr "notes.empty"))
+    else
+      Layout.tower ~sep:6 ~margins:6 cards
+  in
+  let list_h = max 60 (h - 92) in
+  let clip = Layout.make_clip ~w ~h:list_h ~scrollbar:true list_content in
+  let add_row =
+    if book_id = "" then Layout.empty ~name:"notes_add_empty" ~w ~h:0 ()
+    else begin
+      let input = Widget.text_input ~size:13 ~max_size:500
+          ~prompt:(Locale.tr "notes.placeholder") () in
+      let submit () =
+        let text = Widget.get_text input in
+        Widget.set_text input "";
+        add_note_from_text text
+      in
+      let add_btn = Widget.button ~kind:Button.Trigger
+          (Locale.tr "notes.add")
+          ~action:(fun _ -> submit ()) in
+      (* 输入框有焦点时，第一次点击“添加”会被 Bogue 用于取消输入焦点；
+         在 buttons_down 上也保存一次，保证一次点击即可添加。重复触发时
+         第二次读到的输入框已为空，不会插入重复笔记。 *)
+      Widget.add_connection add_btn
+        (Widget.connect_main add_btn add_btn
+           (fun _ _ _ -> submit ())
+           Trigger.buttons_down);
+      Layout.flat ~sep:6 ~hmargin:6 ~vmargin:4 ~align:Draw.Center [
+          Layout.resident ~w:(max 80 (w - 70)) ~h:30 input;
+          Layout.resident ~w:52 ~h:30 add_btn;
+        ]
+    end
+  in
+  Layout.tower ~name:"notes_panel" ~sep:0
+    ~background:(Layout.opaque_bg (sr, sg, sb)) [
+      header;
+      separator;
+      clip;
+      add_row;
+    ]
+
+(** 重建并替换右侧笔记栏（页码变化、增删笔记、换书、换语言/主题时调用） *)
+let refresh_notes_panel () =
+  match !notes_room with
+  | Some old_panel ->
+      let new_panel = build_notes_panel () in
+      let _ = Bogue.Layout.replace_room ~by:new_panel old_panel in
+      notes_room := Some new_panel;
+      (* 替换后新房间按默认尺寸创建，立即按当前窗口重新定位 *)
+      !relayout_ref ()
+  | None -> ()
+
+let () = refresh_notes_ref := refresh_notes_panel
+
 (* ── 字体选择器 ── *)
 
 let font_popup_ref : Bogue.Layout.t option ref = ref None
@@ -547,45 +839,6 @@ let show_font_chooser () =
 
 (* ── 主体内容区 ── *)
 
-(** 侧边栏分隔竖线 *)
-let separator_line ~h () =
-  let open Bogue in
-  let sep = Widget.box ~w:1 ~h
-      ~style:(Style.of_bg (Style.opaque_bg (200, 200, 200))) () in
-  Layout.resident ~name:"separator" sep
-
-let build_body (_kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
-  let open Bogue in
-  let left_panel =
-    if not state.left_visible then None
-    else
-      let toc = build_toc () in
-      toc_room := Some toc;
-      toc_layout_ref := Some toc;
-      Some toc
-  in
-  let right_panel =
-    if not state.right_visible then None
-    else Some (Layout.resident ~name:"right_sidebar" ~w:200 ~h:560 (Widget.label (Locale.tr "sidebar.notes")))
-  in
-  (* 阅读区宽度 = 窗口宽度 - 侧边栏 - 分隔线 *)
-  let left_w = if state.left_visible then state.left_width + 1 else 0 in
-  let right_w = if state.right_visible then state.right_width + 1 else 0 in
-  let canvas_w = max 400 (1200 - left_w - right_w) in
-  let canvas = Engine.create_canvas ~width:canvas_w ~height:560 () in
-  engine_canvas := Some canvas;
-  let room = Layout.resident ~name:"reader_area" (Engine.widget canvas) in
-  reader_room := Some room;
-  (* 用分隔竖线分隔面板 *)
-  let sep () = separator_line ~h:560 () in
-  let rooms = match left_panel, right_panel with
-    | Some l, Some r -> [l; sep (); room; sep (); r]
-    | Some l, None   -> [l; sep (); room]
-    | None, Some r   -> [room; sep (); r]
-    | None, None     -> [room]
-  in
-  Layout.flat ~name:"main_body" ~sep:0 rooms
-
 (** 整体窗口布局：
     tower [
       menu                              (* 第一行，Bogue Menu.bar 自身管理 *)
@@ -614,7 +867,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         do_full_layout ();
         render_cur ();
         refresh_statusbar ();
-        refresh_toc ());
+        refresh_toc ();
+        !refresh_notes_ref ();
+        (match !db_ref, (Kernel.get_ctx kernel).Plugin_intf.current_book with
+         | Some d, Some b -> (try Db.upsert_book d b with _ -> ())
+         | _ -> ()));
     on_close = (fun () -> Kernel.shutdown kernel; exit 0);
     on_switch_lang = (fun lang ->
         Locale.set_lang lang;
@@ -623,8 +880,13 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          | None -> ());
         !do_refresh_menubar ();
         refresh_statusbar ();
-        refresh_toc ());
-    on_toggle_theme = (fun () -> Kernel.toggle_theme kernel; render_cur (); refresh_statusbar ());
+        refresh_toc ();
+        !refresh_notes_ref ());
+    on_toggle_theme = (fun () ->
+        Kernel.toggle_theme kernel;
+        render_cur ();
+        refresh_statusbar ();
+        !refresh_notes_ref ());
     on_show_font_chooser = (fun () -> show_font_chooser ());
     load_setting = (fun key -> match !db_ref with Some d -> Db.load_setting d key | None -> None);
     get_last_dir = (fun () ->
@@ -672,10 +934,15 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     else Layout.empty ~name:"left_toc" ~w:0 ~h:0 ()
   in
   let right_notes =
-    if state.right_visible then
-      Layout.resident ~name:"right_notes" ~w:state.right_width
-        (Widget.label (Locale.tr "sidebar.notes"))
-    else Layout.empty ~name:"right_notes" ~w:0 ~h:0 ()
+    if state.right_visible then begin
+      notes_width_ref := state.right_width;
+      let panel = build_notes_panel () in
+      notes_room := Some panel;
+      panel
+    end else begin
+      notes_room := None;
+      Layout.empty ~name:"right_notes" ~w:0 ~h:0 ()
+    end
   in
   (* 左侧分隔线加宽为可拖动的手柄，用来调整目录栏宽度 *)
   let splitter_w = 5 in
@@ -730,7 +997,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   statusbar_room := Some statusbar;
 
   (* ── 根布局 ── *)
-  let layout = Layout.tower ~name:"root" ~sep:0 ~margins:0 [
+  let layout = Layout.tower ~name:"Learning A Book" ~sep:0 ~margins:0 [
     menu;
     menu_toolbar_line;
     toolbar_bar;
@@ -785,7 +1052,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       do_full_layout ();
       render_cur ();
       refresh_statusbar ();
-      refresh_toc ()))
+      refresh_toc ();
+      !refresh_notes_ref ()))
   in
   let apply_window_layout root_w root_h =
     let root_w = max 320 root_w in
@@ -828,6 +1096,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     Layout.sety ~keep_resize:true body_row (menu_h + menu_toolbar_line_h + toolbar_h);
     (* 正文区横向布局：目录 | 分隔线 | 阅读区 | 分隔线 | 笔记 *)
     let content_h = max 20 (body_h - 2 * margin) in
+    notes_width_ref := state.right_width;
+    notes_panel_height := content_h;
     let part_width = function
       | "left"  -> if state.left_visible then state.left_width + 10 else 0
       | "right" -> if state.right_visible then state.right_width else 0
@@ -1015,9 +1285,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let state = {
     mode = Reading;
     left_visible = true;
-    right_visible = false;
+    right_visible = true;
     left_width = 200;
-    right_width = 200;
+    right_width = Styles.default_rightbar_width;
   } in
   let layout = build_layout kernel state in
   let shortcuts = Main.shortcuts_empty () in
@@ -1029,5 +1299,10 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     refresh_statusbar ();
     refresh_toc ()
   end;
+  (* 笔记栏按实际正文高度重建一次；此时窗口布局已经套用 *)
+  (match !db_ref, (Kernel.get_ctx kernel).Plugin_intf.current_book with
+   | Some d, Some b -> (try Db.upsert_book d b with _ -> ())
+   | _ -> ());
+  !refresh_notes_ref ();
   Main.run board;
   Kernel.shutdown kernel
