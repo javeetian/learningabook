@@ -1,13 +1,13 @@
 # 📘 OCaml 电子书阅读器 · 详细实现步骤
 
 **基于设计文档**：[design.md](design.md)
-**最后更新**：2026-12-01
+**最后更新**：2026-12-16
 
 ---
 
 ## 目录
 
-- [当前实现状态（2026-12-01）](#当前实现状态2026-12-01)
+- [当前实现状态（2026-12-16）](#当前实现状态2026-12-16)
 - [零、开发环境搭建](#零开发环境搭建)
 - [一、阶段一：核心骨架](#一阶段一核心骨架)
   - [1.1 初始化项目结构](#11-初始化项目结构)
@@ -28,9 +28,9 @@
 
 ---
 
-## 当前实现状态（2026-12-01）
+## 当前实现状态（2026-12-16）
 
-> 主分支最新功能：划词 + 右键菜单（高亮/笔记/翻译）、点状下划线标记、稳定位置锚点、应用内离屏截图；主分支上一提交：2026-11-05（`02722e1 menubar`）。
+> 主分支最新功能：Microsoft Store（MSIX）打包链路、划词 + 右键菜单（高亮/笔记/翻译）、点状下划线标记、稳定位置锚点、应用内离屏截图。
 
 **总体结论**：阶段一的主线（打开 EPUB → 排版 → 阅读 → 翻页 → 目录跳转 → 保存进度）已经可运行；阅读区支持鼠标划词，选中后右键弹出“高亮/笔记/翻译/取消”菜单；已有高亮和从选区创建的笔记用点状下划线标记。阅读进度、笔记和高亮都锚定到 (章节, 字符偏移)，窗口缩放/改字号后仍对齐原文。仍未完成的是笔记编辑/导出、翻译服务接入、把面板改为插件贡献点、模式切换，以及动态加载 / 插件市场 / 课堂生态。
 
@@ -50,6 +50,7 @@
 | 界面细节 | 窗口标题改为 “Learning A Book”；Bogue `Text_input` 初始化前指定含中文字形的 UI 字体，修复输入框中文与工具栏数字不显示 |
 | 调试能力 | F12 或 `EBOOK_SNAPSHOT_FILE`/`EBOOK_SNAPSHOT_MS` 用 Bogue 离屏渲染把完整 UI 保存为 PNG；不依赖桌面截图，锁屏时已验证仍可导出 |
 | Windows 打包辅助 | DLL 预加载、DLL 复制流程；`tools/build-windows.sh` 可用 |
+| Microsoft Store 打包 | `tools/build-msix.sh` 生成全信任 MSIX（`main.exe` + 12 DLL + 字体/i18n/图标）；`packaging/AppxManifest.xml.template`；商店图标/截图（`packaging/Assets`、`packaging/screenshots`）；exe 相对路径解析资源、新用户数据目录改用 `%LOCALAPPDATA%\LearningABook`（旧数据目录兼容）；步骤见 [store-publish.md](store-publish.md)；正式提交需 Partner Center App identity |
 
 ### 未完成 / 占位
 
@@ -71,8 +72,8 @@
 - PDF 支持（阶段二 PoC-B 尚未做）
 - 插件市场、插件下载、SHA256 校验、版本管理（阶段三）
 - 课堂同步（WebSocket）、AI 助手、Quiz（阶段四）
-- 安装包制作（NSIS/WiX）
 - 跨平台打包（macOS `.app`、Linux AppImage）
+- 正式提交 Microsoft Store（需 Partner Center 账号：保留应用名、填入 App identity 后上传 MSIX，见 [store-publish.md](store-publish.md)）
 
 ### 阶段一验证清单当前结果
 
@@ -101,7 +102,7 @@
 2. 接入“翻译”菜单：调用在线翻译/AI 服务，显示译文并可选保存为笔记。
 3. 把工具栏 6 个滑块接到 `Engine.layout_text` / `render_page`（字号、边距、字间距），让已有控件生效。
 4. 实现模式切换（`Reading` / `NoteTaking` / `Classroom`），至少让左右栏可见性和宽度随模式变化。
-5. Windows 构建脚本已由 [tools/build-windows.sh](../tools/build-windows.sh) 覆盖；下一步做安装包，再进入阶段二动态加载 / 阶段三插件市场。
+5. Windows 构建脚本已由 [tools/build-windows.sh](../tools/build-windows.sh) 覆盖，MSIX 打包已就绪（[store-publish.md](store-publish.md)）；在 Partner Center 填入 App identity 后即可上传提交；之后进入阶段二动态加载 / 阶段三插件市场。
 
 ---
 
