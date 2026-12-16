@@ -69,7 +69,14 @@ let get_data_dir () =
             (try Sys.getenv "HOME" with Not_found ->
              try Sys.getenv "HOMEPATH" with Not_found -> ".")
       in
-      Filename.concat home ".local/share/learningabook"
+      let legacy = Filename.concat home ".local/share/learningabook" in
+      if Sys.file_exists legacy && Sys.file_exists (Filename.concat legacy "data.db")
+      then legacy
+      else if Sys.win32 then
+        (match Sys.getenv_opt "LOCALAPPDATA" with
+         | Some p -> Filename.concat p "LearningABook"
+         | None -> legacy)
+      else legacy
 
 (** 查找 assets/fonts/ 下的内置字体（跨系统统一 UI 外观）
     返回绝对路径。搜索顺序：数据目录 fonts/ > 可执行文件向上搜索 > 当前目录 *)

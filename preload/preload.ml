@@ -13,12 +13,15 @@ let set_default_text_font () =
       match Sys.getenv_opt "USERPROFILE" with
       | Some p -> p
       | None -> (try Sys.getenv "HOME" with Not_found -> ".") in
-    (* cwd / exe-relative / data-dir / Windows system fonts *)
+    (* exe-dir (MSIX/install) / dev tree / cwd / data-dir / Windows system fonts *)
     let candidates = [
-      "assets/fonts/LXGWWenKai-Regular.ttf";
-      Filename.concat exe_dir "../../../assets/fonts/LXGWWenKai-Regular.ttf";
       Filename.concat exe_dir "assets/fonts/LXGWWenKai-Regular.ttf";
+      Filename.concat exe_dir "../../../assets/fonts/LXGWWenKai-Regular.ttf";
+      "assets/fonts/LXGWWenKai-Regular.ttf";
       Filename.concat home ".local/share/learningabook/fonts/LXGWWenKai-Regular.ttf";
+      (match Sys.getenv_opt "LOCALAPPDATA" with
+       | Some p -> Filename.concat p "LearningABook/fonts/LXGWWenKai-Regular.ttf"
+       | None -> "assets/fonts/LXGWWenKai-Regular.ttf");
       "C:/Windows/Fonts/msyh.ttc";
       "C:/Windows/Fonts/simhei.ttf";
     ] in

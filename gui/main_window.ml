@@ -2002,6 +2002,39 @@ let save_window_snapshot (layout : Bogue.Layout.t) (path : string) : unit =
         Printf.eprintf "[Snapshot] save_png failed (%d): %s\n%!" rc path;
       Tsdl.Sdl.free_surface surface
 
+(** 设置窗口/任务栏图标：从 exe 目录（MSIX/安装版）或仓库根（开发版）
+    查找 assets/icons/app.png。 *)
+let set_window_icon (layout : Bogue.Layout.t) : unit =
+  match Bogue.Layout.window_opt layout with
+  | None -> ()
+  | Some win ->
+      let rec find_up (dir : string) =
+        let candidate = Filename.concat dir "assets/icons/app.png" in
+        if Sys.file_exists candidate then Some candidate
+        else
+          let parent = Filename.dirname dir in
+          if parent = dir || parent = "" then None else find_up parent
+      in
+      let exe_dir =
+        try Filename.dirname Sys.executable_name with _ -> "." in
+      let candidates =
+        [Filename.concat exe_dir "assets/icons/app.png"; "assets/icons/app.png"]
+      in
+      let path =
+        match find_up exe_dir with
+        | Some p -> Some p
+        | None -> List.find_opt Sys.file_exists candidates
+      in
+      (match path with
+       | Some p ->
+           (match Tsdl_image.Image.load p with
+            | Ok surface ->
+                Tsdl.Sdl.set_window_icon win surface;
+                Tsdl.Sdl.free_surface surface
+            | Error (`Msg e) ->
+                Printf.eprintf "[Icon] cannot load %s: %s\n%!" p e)
+       | None -> ())
+
 let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
   kernel_ref := Some kernel;
@@ -2078,5 +2111,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
        in
        loop ()
    | _ -> ());
+  (* 窗口创建后设置任务栏/标题栏图标 *)
+  Sync.push (fun () -> set_window_icon layout);
   Main.run board;
   Kernel.shutdown kernel

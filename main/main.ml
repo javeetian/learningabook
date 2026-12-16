@@ -9,7 +9,38 @@ let rec mkdir_p dir =
     Unix.mkdir dir 0o755
   end
 
-(** 获取数据目录路径（跨平台） *)
+(** 可执行文件所在目录。
+    MSIX/安装版里 assets 与 exe 同目录；从开始菜单启动时当前工作目录
+    不一定是安装目录，所以资源查找必须先看 exe 所在目录。 *)
+let exe_dir () =
+  try Filename.dirname Sys.executable_name
+  with _ ->
+    (try Filename.dirname Sys.argv.(0) with _ -> ".")
+
+(** 从 [dir] 开始逐级向上查找 assets/<name> 目录 *)
+let rec find_asset_up (dir : string) (name : string) : string option =
+  let candidate = Filename.concat dir (Filename.concat "assets" name) in
+  if Sys.file_exists candidate && Sys.is_directory candidate then Some candidate
+  else
+    let parent = Filename.dirname dir in
+    if parent = dir || parent = "" then None
+    else find_asset_up parent name
+
+(** 查找 assets/<name> 目录：
+    1. exe 同目录（打包安装版）
+    2. 从 exe 向上查找（开发版：exe 在 _build/default/main，仓库根有 assets）
+    3. 当前工作目录（开发版从仓库根运行） *)
+let find_asset_dir (name : string) : string option =
+  match find_asset_up (exe_dir ()) name with
+  | Some _ as r -> r
+  | None ->
+      let rel = Filename.concat "assets" name in
+      if Sys.file_exists rel && Sys.is_directory rel then Some rel else None
+
+(** 获取数据目录路径（跨平台）（与 engine.ml 的 get_data_dir 保持一致））
+    优先级：EBOOK_READER_DATA > 已有旧数据目录 > Windows LOCALAPPDATA >
+    ~/.local/share（macOS/Linux）。旧数据目录存在 data.db 时继续沿用，
+    避免升级/安装 MSIX 后找不到已有书籍和笔记。 *)
 let get_data_dir () =
   match Sys.getenv_opt "EBOOK_READER_DATA" with
   | Some p -> p
@@ -21,7 +52,14 @@ let get_data_dir () =
             (try Sys.getenv "HOME" with Not_found ->
              try Sys.getenv "HOMEPATH" with Not_found -> ".")
       in
-      Filename.concat home ".local/share/learningabook"
+      let legacy = Filename.concat home ".local/share/learningabook" in
+      if Sys.file_exists legacy && Sys.file_exists (Filename.concat legacy "data.db")
+      then legacy
+      else if Sys.win32 then
+        (match Sys.getenv_opt "LOCALAPPDATA" with
+         | Some p -> Filename.concat p "LearningABook"
+         | None -> legacy)
+      else legacy
 
 (** 复制文件（跨平台，替代 Sys.command "cp"） *)
 let copy_file src dst =
@@ -41,19 +79,23 @@ let copy_file src dst =
 let init_i18n (data_dir : string) (db : Db.t) =
   let i18n_dir = Filename.concat data_dir "i18n" in
   mkdir_p i18n_dir;
-  (* 从源码 assets 目录复制翻译文件到数据目录，始终覆盖确保最新 *)
-  let src_dir = "assets/i18n" in
-  (try
-     let files = Sys.readdir src_dir in
-     Array.iter (fun f ->
-       if Filename.check_suffix f ".json" then
-         let src = Filename.concat src_dir f in
-         let dst = Filename.concat i18n_dir f in
-         if Sys.file_exists src then
-           copy_file src dst
-     ) files
-   with Sys_error _ ->
-     Printf.eprintf "[main] Warning: cannot read i18n source dir %s\n%!" src_dir);
+  (* 从 assets 目录复制翻译文件到数据目录，始终覆盖确保最新。
+     assets 优先从 exe 所在目录（MSIX/安装版）查找，其次向上/当前目录（开发版）。 *)
+  (match find_asset_dir "i18n" with
+   | None ->
+       Printf.eprintf "[main] Warning: cannot find assets/i18n\n%!"
+   | Some src_dir ->
+       try
+         let files = Sys.readdir src_dir in
+         Array.iter (fun f ->
+           if Filename.check_suffix f ".json" then
+             let src = Filename.concat src_dir f in
+             let dst = Filename.concat i18n_dir f in
+             if Sys.file_exists src then
+               copy_file src dst
+         ) files
+       with Sys_error _ ->
+         Printf.eprintf "[main] Warning: cannot read i18n source dir %s\n%!" src_dir);
   Locale.load_from_dir i18n_dir;
   (match Db.load_setting db "language" with
    | Some lang_str -> Locale.set_lang (Locale.lang_from_string lang_str)
@@ -63,7 +105,11 @@ let init_i18n (data_dir : string) (db : Db.t) =
 let init_fonts (data_dir : string) : string option =
   let fonts_dir = Filename.concat data_dir "fonts" in
   mkdir_p fonts_dir;
-  let src_dirs = ["assets/fonts"] in
+  let src_dirs =
+    match find_asset_dir "fonts" with
+    | Some d -> [d]
+    | None -> []
+  in
   let copied = ref [] in
   List.iter (fun src_dir ->
     if Sys.file_exists src_dir && Sys.is_directory src_dir then
