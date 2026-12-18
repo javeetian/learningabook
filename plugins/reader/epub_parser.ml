@@ -135,11 +135,33 @@ let strip_fragment (path : string) : string =
   | [] -> path
   | base :: _ -> base
 
-(** 解析相对路径（相对于 opf_dir） *)
+(** zip 条目名统一使用正斜杠。
+    某些 EPUB 的 OPF/container 使用反斜杠（Windows 路径），
+    且 Windows 上 Filename.concat 也会产生反斜杠，导致 Zip.find_entry 找不到条目。 *)
+let normalize_zip_path (path : string) : string =
+  let path = String.map (fun c -> if c = Char.chr 92 then '/' else c) path in
+  let rec strip_dot s =
+    if String.length s >= 2 && String.sub s 0 2 = "./" then
+      strip_dot (String.sub s 2 (String.length s - 2))
+    else s
+  in
+  strip_dot path
+
+(** POSIX 风格的 dirname（按 '/' 分隔） *)
+let dirname_posix (path : string) : string =
+  match String.rindex_opt path '/' with
+  | Some i when i > 0 -> String.sub path 0 i
+  | Some _ -> "/"
+  | None -> "."
+
+(** 解析相对路径（相对于 opf_dir），结果总是 zip 内的正斜杠路径 *)
 let resolve_path ~(opf_dir : string) (href : string) : string =
-  let href = strip_fragment href in
-  if opf_dir = "." then href
-  else Filename.concat opf_dir href
+  let href = normalize_zip_path (strip_fragment href) in
+  let opf_dir = normalize_zip_path opf_dir in
+  if opf_dir = "." || opf_dir = "" || opf_dir = "/" then href
+  else if String.length href > 0 && href.[0] = '/' then
+    String.sub href 1 (String.length href - 1)
+  else opf_dir ^ "/" ^ href
 
 (* ── 段落提取（从 XHTML） ── *)
 
@@ -222,7 +244,7 @@ let parse (file_path : string) : (epub_data, string) result =
         | _ -> ()
       ) container_signals;
       let opf_path = match !opf_path with
-        | Some p -> p
+        | Some p -> normalize_zip_path p
         | None -> failwith "Invalid EPUB: no rootfile found in container.xml" in
 
       let t2 = Unix.gettimeofday () in
@@ -231,7 +253,7 @@ let parse (file_path : string) : (epub_data, string) result =
       let opf_entry =
         try Zip.find_entry zip opf_path
         with Not_found -> failwith (sprintf "Invalid EPUB: missing %s" opf_path) in
-      let opf_dir = Filename.dirname opf_path in
+      let opf_dir = dirname_posix opf_path in
       let opf_xml = Zip.read_entry zip opf_entry in
       let opf_signals = Markup.(parse_xml (string opf_xml) |> signals |> to_list) in
 
@@ -307,7 +329,7 @@ let parse (file_path : string) : (epub_data, string) result =
              (match Hashtbl.find_opt manifest id with
               | Some href ->
                   let nav_path = resolve_path ~opf_dir href in
-                  let nav_dir = Filename.dirname nav_path in
+                  let nav_dir = dirname_posix nav_path in
                   let nav_entry = Zip.find_entry zip nav_path in
                   let nav_xml = Zip.read_entry zip nav_entry in
                   let entries = parse_nav nav_xml in
@@ -338,7 +360,7 @@ let parse (file_path : string) : (epub_data, string) result =
            match ncx_href with
            | Some href ->
                let ncx_path = resolve_path ~opf_dir href in
-               let ncx_dir = Filename.dirname ncx_path in
+               let ncx_dir = dirname_posix ncx_path in
                let ncx_entry = Zip.find_entry zip ncx_path in
                let ncx_xml = Zip.read_entry zip ncx_entry in
                let entries = parse_ncx ncx_xml in
