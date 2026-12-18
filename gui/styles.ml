@@ -18,11 +18,11 @@ let light_theme = {
 }
 
 let dark_theme = {
-  bg_color       = (30, 30, 30);
-  text_color     = (220, 220, 220);
-  accent_color   = (100, 160, 220);
-  sidebar_bg     = (40, 40, 40);
-  statusbar_bg   = (50, 50, 50);
+  bg_color       = (16, 16, 16);
+  text_color     = (232, 232, 232);
+  accent_color   = (110, 170, 235);
+  sidebar_bg     = (20, 20, 20);
+  statusbar_bg   = (20, 20, 20);
   highlight_colors = ["#B8860B"; "#CD5C5C"; "#228B22"; "#4682B4"];
 }
 

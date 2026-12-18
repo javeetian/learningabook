@@ -47,7 +47,7 @@
 | 笔记 UI | 右侧笔记栏默认显示（可拖动分隔线调宽）；当前页笔记卡片列表（页码/正文/删除按钮）；底部输入框 + 添加按钮；写入 SQLite 并在重启后保留；翻页、换书、切换语言/主题时自动刷新；明暗主题分别着色 |
 | 位置锚点 | 阅读进度、笔记和高亮都用 (章节索引, 章节内字节偏移) 持久化；窗口缩放/改字号导致重新分页后仍回到同一段文字；页号只作为当前排版的显示结果；旧笔记启动时一次性回填锚点 |
 | 划词/高亮 | 阅读区鼠标按下/拖动/松开映射到字符偏移并实时绘制选区；右键弹出菜单（高亮/笔记/翻译/取消）；高亮写入 SQLite（带章节锚点）；从选区创建的笔记保存起止偏移；已有高亮/笔记用点状下划线标记，重新分页后仍按原文位置渲染；点击点状下划线会把右栏对应卡片置顶并高亮底色 |
-| 界面细节 | 窗口标题改为 “Learning A Book”；Bogue `Text_input` 初始化前指定含中文字形的 UI 字体，修复输入框中文与工具栏数字不显示 |
+| 界面细节 | 窗口标题改为 “Learning A Book”；Bogue `Text_input` 初始化前指定含中文字形的 UI 字体，修复输入框中文与工具栏数字不显示；暗色主题覆盖全部界面（Windows 标题栏 DWM、菜单栏/下拉菜单、工具栏、目录栏、笔记栏、状态栏均变黑），并支持运行时亮/暗切换 |
 | 调试能力 | F12 或 `EBOOK_SNAPSHOT_FILE`/`EBOOK_SNAPSHOT_MS` 用 Bogue 离屏渲染把完整 UI 保存为 PNG；不依赖桌面截图，锁屏时已验证仍可导出 |
 | Windows 打包辅助 | DLL 预加载、DLL 复制流程；`tools/build-windows.sh` 可用 |
 | Microsoft Store 打包 | `tools/build-msix.sh` 生成全信任 MSIX（`main.exe` + 12 DLL + 字体/i18n/图标）；`packaging/AppxManifest.xml.template`；商店图标/截图（`packaging/Assets`、`packaging/screenshots`）；exe 相对路径解析资源、新用户数据目录改用 `%LOCALAPPDATA%\LearningABook`（旧数据目录兼容）；步骤见 [store-publish.md](store-publish.md)；正式提交需 Partner Center App identity |

@@ -36,6 +36,23 @@ let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 
+(* Windows 标题栏深色模式（win_dark_title.c） *)
+external set_dark_titlebar : bool -> bool = "caml_set_dark_titlebar"
+
+(** 当前是否为深色主题 *)
+let is_dark_mode () =
+  match !kernel_ref with
+  | Some k -> (Kernel.get_ctx k).Plugin_intf.theme = `Dark
+  | None -> false
+
+(** 菜单/工具栏/目录等界面框架的背景色 *)
+let chrome_bg_rgb () = if is_dark_mode () then (20, 20, 20) else (243, 243, 243)
+let chrome_line_rgb () = if is_dark_mode () then (54, 54, 54) else (150, 150, 150)
+let splitter_base_rgb () = if is_dark_mode () then (58, 58, 58) else (220, 220, 220)
+let splitter_hover_rgb () = if is_dark_mode () then (88, 88, 88) else (200, 200, 200)
+(* 刷新分隔线等不随房间替换重建的界面框颜色 *)
+let apply_chrome_theme_ref : (unit -> unit) ref = ref (fun () -> ())
+
 (* ── 阅读区划词状态 ── *)
 let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *)
 let sel_cursor : (int * int) option ref = ref None
@@ -766,6 +783,11 @@ let topbar_ref : Bogue.Layout.t option ref = ref None
 (** 解析 TOC JSON 并构建带层级和折叠的目录 *)
 let build_toc () : Bogue.Layout.t =
   let open Bogue in
+  let dark = is_dark_mode () in
+  let toc_bg = if dark then (Styles.get_theme `Dark).Styles.sidebar_bg
+               else (240, 240, 240) in
+  let toc_fg = if dark then (138, 190, 240) else (91, 155, 213) in
+  let toc_placeholder_fg = if dark then (232, 232, 232) else (30, 30, 30) in
   let items = match !kernel_ref with
     | Some kernel ->
         (match Kernel.request kernel "Reader" "get_toc" with
@@ -839,7 +861,7 @@ let build_toc () : Bogue.Layout.t =
                       let label = prefix ^ e.toc_title in
                       let btn = Widget.button ~kind:Button.Trigger label
                         (* 目录条目：去掉按钮底色，文字用淡蓝色 *)
-                        ~fg:(Draw.opaque (91, 155, 213))
+                        ~fg:(Draw.opaque toc_fg)
                         ~bg_on:(Style.color_bg Draw.none)
                         ~bg_off:(Style.color_bg Draw.none)
                         ~bg_over:None
@@ -860,10 +882,13 @@ let build_toc () : Bogue.Layout.t =
     | None -> []
   in
   if items = [] then
-    Layout.resident ~name:"toc_placeholder" (Widget.label (Locale.tr "sidebar.toc"))
+    Layout.resident ~name:"toc_placeholder"
+      (Widget.label ~fg:(Draw.opaque toc_placeholder_fg) (Locale.tr "sidebar.toc"))
   else
-    let toc_list = Layout.tower ~name:"toc_list" ~sep:1 ~background:(Layout.opaque_bg (240,240,240)) items in
-   Layout.make_clip ~w:200 ~h:!toc_clip_height ~scrollbar:true toc_list
+    let toc_list = Layout.tower ~name:"toc_list" ~sep:1 ~background:(Layout.opaque_bg toc_bg) items in
+    let clip = Layout.make_clip ~w:200 ~h:!toc_clip_height ~scrollbar:true toc_list in
+    Layout.set_background clip (Some (Layout.opaque_bg toc_bg));
+    clip
 
 (** 刷新目录栏（打开新书后调用） *)
 let refresh_toc () =
@@ -879,6 +904,30 @@ let refresh_toc () =
   | None -> ()
 
 let () = do_refresh_toc := refresh_toc
+
+(** 切换明暗主题：更新 Bogue 配色、窗口清屏色、标题栏，并重建菜单/工具栏/目录/笔记栏 *)
+let toggle_theme_now () =
+  match !kernel_ref with
+  | None -> ()
+  | Some kernel ->
+      let open Bogue in
+      Kernel.toggle_theme kernel;
+      let dark = is_dark_mode () in
+      Palette.apply dark;
+      (match !root_layout_ref with
+       | Some root ->
+           Layout.set_background root (Some (Layout.opaque_bg (chrome_bg_rgb ())));
+           Palette.set_window_bg root ~dark
+       | None -> ());
+      !do_refresh_menubar ();
+      !do_refresh_toolbar ();
+      !apply_chrome_theme_ref ();
+      refresh_toc ();
+      render_cur ();
+      refresh_statusbar ();
+      !refresh_notes_ref ();
+      ignore (set_dark_titlebar dark);
+      !relayout_ref ()
 
 (* ── 右侧笔记栏 ── *)
 
@@ -1107,9 +1156,9 @@ let build_notes_panel () : Bogue.Layout.t =
   let (tr, tg, tb) = theme.Styles.text_color in
   let accent_rgb = theme.Styles.accent_color in
   let text_rgb = (tr, tg, tb) in
-  let muted_rgb = if is_dark then (150, 150, 150) else (120, 120, 120) in
-  let card_rgb = if is_dark then (56, 56, 56) else (255, 255, 255) in
-  let line_rgb = if is_dark then (72, 72, 72) else (215, 215, 215) in
+  let muted_rgb = if is_dark then (160, 160, 160) else (120, 120, 120) in
+  let card_rgb = if is_dark then (32, 32, 32) else (255, 255, 255) in
+  let line_rgb = if is_dark then (54, 54, 54) else (215, 215, 215) in
   let w = max 120 !notes_width_ref in
   let h = max 240 !notes_panel_height in
   let book_id = current_book_id () in
@@ -1152,7 +1201,7 @@ let build_notes_panel () : Bogue.Layout.t =
          ~style:(Style.of_bg (Style.opaque_bg line_rgb)) ())
   in
   let card_w = max 90 (w - 12) in
-  let highlight_rgb = if is_dark then (72, 64, 32) else (255, 248, 210) in
+  let highlight_rgb = if is_dark then (56, 48, 20) else (255, 248, 210) in
   let focus_note =
     match !focused_note_id with
     | Some id -> List.find_opt (fun (n : Db.note) -> n.Db.n_id = id) notes
@@ -1161,8 +1210,8 @@ let build_notes_panel () : Bogue.Layout.t =
     match !focused_highlight_id with
     | Some id -> List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) highlights
     | None -> None in
-  let focus_note_rgb = if is_dark then (52, 72, 96) else (220, 235, 250) in
-  let focus_highlight_rgb = if is_dark then (84, 76, 36) else (255, 244, 180) in
+  let focus_note_rgb = if is_dark then (40, 62, 88) else (220, 235, 250) in
+  let focus_highlight_rgb = if is_dark then (66, 56, 24) else (255, 244, 180) in
   let focused_cards =
     match focus_note, focus_highlight with
     | Some n, _ ->
@@ -1454,11 +1503,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         refresh_statusbar ();
         refresh_toc ();
         !refresh_notes_ref ());
-    on_toggle_theme = (fun () ->
-        Kernel.toggle_theme kernel;
-        render_cur ();
-        refresh_statusbar ();
-        !refresh_notes_ref ());
+    on_toggle_theme = (fun () -> toggle_theme_now ());
     on_show_font_chooser = (fun () -> show_font_chooser ());
     load_setting = (fun key -> match !db_ref with Some d -> Db.load_setting d key | None -> None);
     get_last_dir = (fun () ->
@@ -1477,10 +1522,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   topbar_ref := Some menu;
 
   (* ── 第二行：工具栏（Windows 风格，控件紧凑左对齐） ── *)
-  let toolbar = Menubar.build_top_toolbar () in
+  let toolbar = Menubar.build_top_toolbar ~dark:(is_dark_mode ()) () in
   toolbar_room_ref := Some toolbar;
   let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2 ~align:Draw.Min
-      ~background:(Layout.opaque_bg (243, 243, 243))
+      ~background:(Layout.opaque_bg (chrome_bg_rgb ()))
       [toolbar] in
   (* 先禁用拉伸再设宽度，否则 flat 会按比例把工具栏控件拉宽；
      外层 toolbar_bar 也是 flat，创建时会重置子房间的 resize，故再禁用一次 *)
@@ -1489,10 +1534,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   Layout.set_width toolbar_bar 1200;
 
   (* ── 菜单栏与工具栏之间的 1px 分隔线 ── *)
+  let menu_line_widget =
+    Widget.box ~w:1200 ~h:1
+      ~style:(Style.of_bg (Style.opaque_bg (chrome_line_rgb ()))) () in
   let menu_toolbar_line =
-    Layout.resident ~name:"menu_toolbar_line" ~w:1200 ~h:1
-      (Widget.box ~w:1200 ~h:1
-         ~style:(Style.of_bg (Style.opaque_bg (150, 150, 150))) ())
+    Layout.resident ~name:"menu_toolbar_line" ~w:1200 ~h:1 menu_line_widget
   in
 
   (* ── 第三行：左栏目录 | 阅读区 | 右栏笔记 ── *)
@@ -1684,10 +1730,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
        Trigger.buttons_up);
   (* 分隔竖线：左侧为可拖动手柄，右侧仍为 1px *)
   let sep1 = Layout.resident ~name:"left_splitter" splitter_widget in
-  let sep2 =
-    Layout.resident ~name:"vsep"
-      (Widget.box ~w:1 ~h:560
-         ~style:(Style.of_bg (Style.opaque_bg (200, 200, 200))) ()) in
+  let vsep_widget =
+    Widget.box ~w:1 ~h:560
+      ~style:(Style.of_bg (Style.opaque_bg (chrome_line_rgb ()))) () in
+  let sep2 = Layout.resident ~name:"vsep" vsep_widget in
   (* 记录正文行的横向部件及顺序，窗口缩放时按标签重新计算宽度和位置 *)
   let body_parts : (string * Layout.t) list =
     match state.left_visible, state.right_visible with
@@ -1730,6 +1776,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     body_row;
     statusbar;
   ] in
+  (* 根布局背景决定工具栏/正文之间留白和窗口边缘的颜色，跟随主题 *)
+  Layout.set_background layout (Some (Layout.opaque_bg (chrome_bg_rgb ())));
   Layout.set_size ~keep_resize:true layout ~w:1200 ~h:650;
 
   (* ── 窗口缩放 ──
@@ -1801,7 +1849,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     Layout.set_size ~keep_resize:true ~check_window:false
       toolbar_bar ~w:root_w ~h:toolbar_h;
     (* Bogue 的布局背景纹理在窗口缩放后可能失效，重新设置以强制重绘 *)
-    Layout.set_background toolbar_bar (Some (Layout.opaque_bg (243, 243, 243)));
+    Layout.set_background toolbar_bar (Some (Layout.opaque_bg (chrome_bg_rgb ())));
     (match !menubar_ref with
      | Some m -> Layout.unload_background m
      | None -> ());
@@ -1948,18 +1996,28 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
    | Ok c -> Widget.set_cursor splitter_widget (Some c)
    | Error _ -> ());
   let splitter_box = Widget.get_box splitter_widget in
+  let splitter_hover = ref false in
   let set_splitter_color rgb =
     Box.set_style splitter_box (Style.of_bg (Style.opaque_bg rgb));
     Widget.update splitter_widget
   in
   Widget.add_connection splitter_widget
     (Widget.connect_main splitter_widget splitter_widget
-       (fun _ _ _ -> set_splitter_color (200, 200, 200))
+       (fun _ _ _ -> splitter_hover := true; set_splitter_color (splitter_hover_rgb ()))
        [Trigger.mouse_enter]);
   Widget.add_connection splitter_widget
     (Widget.connect_main splitter_widget splitter_widget
-       (fun _ _ _ -> set_splitter_color (220, 220, 220))
+       (fun _ _ _ -> splitter_hover := false; set_splitter_color (splitter_base_rgb ()))
        [Trigger.mouse_leave]);
+  apply_chrome_theme_ref := (fun () ->
+    Box.set_style (Widget.get_box menu_line_widget)
+      (Style.of_bg (Style.opaque_bg (chrome_line_rgb ())));
+    Box.set_style (Widget.get_box vsep_widget)
+      (Style.of_bg (Style.opaque_bg (chrome_line_rgb ())));
+    set_splitter_color
+      (if !splitter_hover then splitter_hover_rgb () else splitter_base_rgb ());
+    Widget.update menu_line_widget;
+    Widget.update vsep_widget);
 
   (* 状态栏在正文行之后才被 Bogue 缩放，回调在其内置缩放之后执行 *)
   Layout.on_resize statusbar (fun () ->
@@ -1993,7 +2051,7 @@ let refresh_toolbar () =
   let open Bogue in
   match !toolbar_room_ref with
   | Some old_toolbar ->
-      let new_toolbar = Menubar.build_top_toolbar () in
+      let new_toolbar = Menubar.build_top_toolbar ~dark:(is_dark_mode ()) () in
       let _ = Layout.replace_room ~by:new_toolbar old_toolbar in
       toolbar_room_ref := Some new_toolbar;
       !relayout_ref ()
@@ -2055,6 +2113,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
   kernel_ref := Some kernel;
   db_ref := Some db;
+  (* 让 Bogue 内置控件（菜单/标签/输入框/按钮）先使用当前主题的颜色，
+     再构建界面；之后切换主题时会重新应用并重建相关控件。 *)
+  Palette.apply (is_dark_mode ());
   (* Bogue UI 字体使用系统字体（跨平台可靠），assets/fonts/ 内置字体仅供阅读区使用 *)
   Theme.set_label_font Engine.default_font_path;
   Theme.set_text_font Engine.default_font_path;
@@ -2128,6 +2189,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
        loop ()
    | _ -> ());
   (* 窗口创建后设置任务栏/标题栏图标 *)
-  Sync.push (fun () -> set_window_icon layout);
+  Sync.push (fun () ->
+    set_window_icon layout;
+    Palette.set_window_bg layout ~dark:(is_dark_mode ());
+    ignore (set_dark_titlebar (is_dark_mode ())));
   Main.run board;
   Kernel.shutdown kernel

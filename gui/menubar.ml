@@ -14,12 +14,13 @@ let font_size_ref     : int ref = ref 18
 (* ── 工具栏 ── *)
 
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
-let build_top_toolbar () : Bogue.Layout.t =
+let build_top_toolbar ?(dark = false) () : Bogue.Layout.t =
   let open Bogue in
+  let sep_rgb = if dark then (92, 92, 92) else (150, 150, 150) in
   (* Windows 风格的组间竖线（用 Label 绘制，窗口缩放后仍会重绘） *)
   let vsep () =
     Layout.resident ~name:"toolbar_sep" ~w:6 ~h:20
-      (Widget.label ~size:14 ~fg:(Draw.opaque (150, 150, 150)) "|")
+      (Widget.label ~size:14 ~fg:(Draw.opaque sep_rgb) "|")
   in
   (* 粗略估算标签宽度，英文标签（Bottom / Font size）比中文宽，避免被裁剪 *)
   let label_width text =
