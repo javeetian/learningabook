@@ -119,13 +119,19 @@ let init_fonts (data_dir : string) : string option =
           let lower = String.lowercase_ascii f in
           if Filename.check_suffix lower ".ttf"
              || Filename.check_suffix lower ".ttc"
-             || Filename.check_suffix lower ".otf" then
+             || Filename.check_suffix lower ".otf" then begin
             let src = Filename.concat src_dir f in
             let dst = Filename.concat fonts_dir f in
             if Sys.file_exists src then begin
               copy_file src dst;
               copied := dst :: !copied
             end
+          end else if Filename.check_suffix lower ".txt" then begin
+            (* 字体许可证（如 OFL）随字体一起复制，满足再分发要求 *)
+            let src = Filename.concat src_dir f in
+            let dst = Filename.concat fonts_dir f in
+            if Sys.file_exists src then copy_file src dst
+          end
         ) files
       with Sys_error _ -> ()
   ) src_dirs;

@@ -67,10 +67,26 @@ mkdir -p "$STAGE/assets/fonts" "$STAGE/assets/i18n" "$STAGE/assets/icons"
 
 cp "$BUILD/main.exe" "$STAGE/"
 cp "$BUILD"/*.dll "$STAGE/"
-cp assets/fonts/* "$STAGE/assets/fonts/"
 cp assets/i18n/*.json "$STAGE/assets/i18n/"
 cp assets/icons/app.png assets/icons/app.ico "$STAGE/assets/icons/"
-cp packaging/Assets/*.png "$STAGE/assets/"
+
+# 字体：只打包实际使用的 LXGW（NotoSansSC 在 SDL_ttf 下显示异常且默认未用，省 ~3.3 MB）
+for f in assets/fonts/*; do
+    base="$(basename "$f")"
+    case "$base" in
+        NotoSansSC-Regular.ttf|.gitkeep) ;;
+        *) cp "$f" "$STAGE/assets/fonts/" ;;
+    esac
+done
+
+# 图标：只打包 AppxManifest 引用的磁贴/启动画面；商店展示图不放进应用包
+for f in packaging/Assets/*.png; do
+    base="$(basename "$f")"
+    case "$base" in
+        StoreListingLogo.png|SuperHeroArt_*) ;;
+        *) cp "$f" "$STAGE/assets/" ;;
+    esac
+done
 find "$STAGE" -name .gitkeep -delete
 
 echo "=== Writing AppxManifest.xml ==="
