@@ -73,7 +73,7 @@ _build/msix/LearningABook_<版本>_x64.msix
 ### 包体积与字体许可
 
 - 安装包约 22 MB（`1.0.2.0`）。主要占用：`LXGWWenKai-Regular.ttf` 压缩后约 13 MB、`main.exe` 约 4 MB、12 个 DLL 约 4.5 MB；图片只占约 1.5 MB。
-- 打包时**不包含** `NotoSansSC-Regular.ttf`（该文件在 SDL_ttf 下显示异常且默认未被使用）和商店展示图（`StoreListingLogo.png`、`SuperHeroArt_*.png`），它们只用于 Partner Center 列表。
+- `NotoSansSC-Regular.ttf` 已损坏（截断文件，SDL_ttf 下字形透明），已从仓库删除；打包时也不包含商店展示图（`StoreListingLogo.png`、`SuperHeroArt_*.png`），它们只用于 Partner Center 列表。
 - 内置字体 **LXGW WenKai** 使用 SIL Open Font License 1.1（OFL-1.1），允许随应用免费再分发；许可证与版权声明已放在 `assets/fonts/OFL-LXGWWenKai.txt`，随 MSIX 一起打包，并在首次运行时随字体复制到数据目录，满足 OFL 的“随字体附带版权与许可声明”要求。
 
 ## 3. 本机验证

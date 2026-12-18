@@ -21,8 +21,8 @@ To provide reading, notes and preference features, the app stores the following 
 
 This data is stored in the local data directory:
 
-- `%LOCALAPPDATA%\LearningABook` (new Windows installations);
-- `%USERPROFILE%\.local\share\learningabook` (kept for machines with existing data from older versions).
+- %LOCALAPPDATA%\LearningABook (new Windows installations);
+- %USERPROFILE%\.local\share\learningabook (kept for machines with existing data from older versions).
 
 The current version contains no ads, analytics, crash telemetry or third-party tracking SDKs. It does not request contacts, location, camera or microphone access and does not require administrator privileges. It only reads EPUB files that you explicitly select and fonts from the system or bundled with the app.
 
@@ -60,7 +60,7 @@ For local data, you can delete notes/highlights in the app or delete the local d
 
 ## 5. Children's privacy
 
-The app is not directed to children under 14, and the current version collects no personal information. If future online features involve children's personal information, we will obtain parental consent as required by law; parents or guardians who believe such data has been provided may contact us to delete it.
+The app's reading content is suitable for a general audience and all ages (the Store age rating is 3+ / everyone). The current version collects no personal information. The app and its future online services are not specifically directed to children under 14: if future online features involve children's personal information, we will obtain verifiable parental consent as required by law (for example, under the PRC Personal Information Protection Law and COPPA), and parents or guardians who believe such data has been provided may contact us to delete it.
 
 ## 6. Changes to this policy
 
