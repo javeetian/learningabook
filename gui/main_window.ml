@@ -753,12 +753,14 @@ let toc_collapsed : (int, bool) Hashtbl.t = Hashtbl.create 32
 (** 前向声明，稍后由 refresh_toc 填充 *)
 let do_refresh_toc : (unit -> unit) ref = ref (fun () -> ())
 let do_refresh_menubar : (unit -> unit) ref = ref (fun () -> ())
+let do_refresh_toolbar : (unit -> unit) ref = ref (fun () -> ())
 let menu_cbs_ref : Menubar.menu_callbacks option ref = ref None
 
 (** TOC 布局引用 *)
 let toc_layout_ref : Bogue.Layout.t option ref = ref None
 let toc_clip_height : int ref = ref 530
 let menubar_ref : Bogue.Layout.t option ref = ref None
+let toolbar_room_ref : Bogue.Layout.t option ref = ref None
 let topbar_ref : Bogue.Layout.t option ref = ref None
 
 (** 解析 TOC JSON 并构建带层级和折叠的目录 *)
@@ -1448,6 +1450,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            Db.save_setting d "language" (Locale.lang_to_string lang)
          | None -> ());
         !do_refresh_menubar ();
+        !do_refresh_toolbar ();
         refresh_statusbar ();
         refresh_toc ();
         !refresh_notes_ref ());
@@ -1475,6 +1478,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
 
   (* ── 第二行：工具栏（Windows 风格，控件紧凑左对齐） ── *)
   let toolbar = Menubar.build_top_toolbar () in
+  toolbar_room_ref := Some toolbar;
   let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2 ~align:Draw.Min
       ~background:(Layout.opaque_bg (243, 243, 243))
       [toolbar] in
@@ -1984,7 +1988,19 @@ let refresh_menubar () =
       menubar_ref := Some new_menu
   | _ -> ()
 
+(** 语言切换后重建工具栏，让标签跟随界面语言 *)
+let refresh_toolbar () =
+  let open Bogue in
+  match !toolbar_room_ref with
+  | Some old_toolbar ->
+      let new_toolbar = Menubar.build_top_toolbar () in
+      let _ = Layout.replace_room ~by:new_toolbar old_toolbar in
+      toolbar_room_ref := Some new_toolbar;
+      !relayout_ref ()
+  | None -> ()
+
 let () = do_refresh_menubar := refresh_menubar
+let () = do_refresh_toolbar := refresh_toolbar
 let () = bg_update_ref := (fun () -> render_cur (); refresh_statusbar (); refresh_toc ())
 
 (** 从应用自己的 SDL renderer 把整个布局渲染到离屏纹理并保存 PNG。

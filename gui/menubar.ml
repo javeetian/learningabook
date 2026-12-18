@@ -21,6 +21,13 @@ let build_top_toolbar () : Bogue.Layout.t =
     Layout.resident ~name:"toolbar_sep" ~w:6 ~h:20
       (Widget.label ~size:14 ~fg:(Draw.opaque (150, 150, 150)) "|")
   in
+  (* 粗略估算标签宽度，英文标签（Bottom / Font size）比中文宽，避免被裁剪 *)
+  let label_width text =
+    let w = ref 0 in
+    String.iter (fun c ->
+      w := !w + (if Char.code c < 128 then 7 else 12)) text;
+    max 24 (!w + 6)
+  in
   let make_control label_text value_ref min_v max_v =
     let lbl = Widget.label ~size:11 label_text in
     let input = Widget.text_input ~size:12
@@ -36,19 +43,19 @@ let build_top_toolbar () : Bogue.Layout.t =
            | _ -> ())
          [Trigger.text_input; Trigger.key_down]);
     let group = Layout.flat ~sep:4 ~hmargin:2 ~vmargin:0 ~align:Draw.Center
-        [Layout.resident ~w:24 ~h:22 lbl;
+        [Layout.resident ~w:(label_width label_text) ~h:22 lbl;
          Layout.resident ~w:44 ~h:22 input] in
     (* 控件组保持自然宽度，不随工具栏/窗口拉伸 *)
     Layout.disable_resize group;
     group
   in
   let controls = [
-    make_control "上" margin_top_ref    0 100;
-    make_control "下" margin_bottom_ref 0 100;
-    make_control "左" margin_left_ref   0 100;
-    make_control "右" margin_right_ref  0 100;
-    make_control "间距" char_spacing_ref  0 20;
-    make_control "字号" font_size_ref     8 72;
+    make_control (Locale.tr "toolbar.margin_top") margin_top_ref    0 100;
+    make_control (Locale.tr "toolbar.margin_bottom") margin_bottom_ref 0 100;
+    make_control (Locale.tr "toolbar.margin_left") margin_left_ref   0 100;
+    make_control (Locale.tr "toolbar.margin_right") margin_right_ref  0 100;
+    make_control (Locale.tr "toolbar.char_spacing") char_spacing_ref  0 20;
+    make_control (Locale.tr "toolbar.font_size") font_size_ref     8 72;
   ] in
   (* 控件组之间插入 1px 竖线 *)
   let rec with_seps = function
