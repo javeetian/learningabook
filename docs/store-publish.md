@@ -156,6 +156,31 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   - 明暗主题、字体选择、中英文界面
   - 完全离线，不收集个人数据
 
+### 隐私政策（将来加入登录/联网学习时）
+
+隐私政策已提供英文版（主版本，用于 Partner Center 填写的 URL）和中文版：
+
+| 语言 | Markdown | 可直接托管的 HTML |
+|---|---|---|
+| English | [privacy-policy.md](privacy-policy.md) | [privacy-policy.html](privacy-policy.html) |
+| 中文 | [privacy-policy-zh.md](privacy-policy-zh.md) | [privacy-policy-zh.html](privacy-policy-zh.html) |
+
+用 GitHub Pages 托管即可得到公开 URL（仓库是公开的）：
+
+1. GitHub 仓库 **Settings → Pages** → Source 选 **Deploy from a branch**，Branch 选 `main`、目录选 `/docs`，保存
+2. 等待 1–2 分钟后，隐私政策 URL 为：
+   - 英文：`https://javeetian.github.io/learningabook/privacy-policy.html`
+   - 中文：`https://javeetian.github.io/learningabook/privacy-policy-zh.html`
+3. Partner Center **属性 → 隐私策略**：
+   - 当前 1.0.0 版本纯离线，答“否”是准确的；
+   - 如果希望现在就把政策 URL 挂上 / 或将来加入登录、云同步、在线学习时，选“是，我的产品访问、收集或传输个人信息”并填入英文 URL：`https://javeetian.github.io/learningabook/privacy-policy.html`
+4. 政策第 2 节已经写了将来在线功能（账号、云同步、在线学习等）可能收集的数据；真正上线这些功能时按实际实现补充/修改后再更新 GitHub Pages。
+
+注意：
+
+- 如果不想公开 GitHub Issues 作为联系方式，可以在两个版本文件里的“Contact us / 联系我们”补充正式支持邮箱后重新部署。
+- 商店审核通常只检查隐私政策 URL 是否可公开访问、内容是否说明了收集哪些数据；上线在线功能前建议让法务再确认（尤其涉及中国大陆 PIPL 的单独同意、儿童个人信息规则等）。
+
 ## 5. 后续版本更新
 
 1. 修改 `STORE_VERSION`（例如 `1.0.1.0`，必须大于上一次提交的版本）。
