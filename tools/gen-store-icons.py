@@ -160,6 +160,30 @@ def super_hero(width=1920, height=1080):
               font=font(int(height * 0.04)), fill=(210, 230, 240, 255))
     return img
 
+
+def super_hero_zh(width=1920, height=1080):
+    """16:9 Store hero art (超级英雄图) for the Chinese Store listing."""
+    img = gradient(width, height).convert("RGBA")
+    draw = ImageDraw.Draw(img)
+    glyph_size = int(height * 0.58)
+    gx0 = int(width * 0.10)
+    gbox = (gx0, int(height * 0.14), gx0 + glyph_size, int(height * 0.14) + glyph_size)
+    draw_centered(draw, gbox, TITLE_CN, (255, 255, 255, 255), font(glyph_size))
+    bar_w = int(glyph_size * 0.62)
+    bar_h = max(6, int(height * 0.014))
+    bx = gx0 + (glyph_size - bar_w) // 2
+    by = int(height * 0.14) + glyph_size + int(height * 0.03)
+    draw.rounded_rectangle((bx, by, bx + bar_w, by + bar_h),
+                           radius=bar_h // 2, fill=ACCENT + (255,))
+    tx = gx0 + glyph_size + int(width * 0.045)
+    draw.text((tx, int(height * 0.30)), "Learning A Book",
+              font=font(int(height * 0.105)), fill=(255, 255, 255, 255))
+    draw.text((tx, int(height * 0.485)), "阅读 · 高亮 · 记录笔记",
+              font=font(int(height * 0.058)), fill=ACCENT + (255,))
+    draw.text((tx, int(height * 0.60)), "轻量桌面 EPUB 阅读器",
+              font=font(int(height * 0.042)), fill=(210, 230, 240, 255))
+    return img
+
 def transparent_glyph(size, fill):
     W = size * 4
     img = Image.new("RGBA", (W, W), (0, 0, 0, 0))
@@ -212,8 +236,10 @@ def main():
     # Store listing logo (300x300) required by Partner Center
     save(square_icon(300), "StoreListingLogo.png")
 
-    # 16:9 Store hero art (1920x1080)
+    # 16:9 Store hero art (1920x1080), English and Chinese listings
     save(super_hero(1920, 1080), "SuperHeroArt_1920x1080.png")
+    save(super_hero(1920, 1080), "SuperHeroArt_1920x1080_en.png")
+    save(super_hero_zh(1920, 1080), "SuperHeroArt_1920x1080_zh.png")
 
     # App icon for the window / taskbar and exe resources
     app_icon = square_icon(256, rounded=True)
