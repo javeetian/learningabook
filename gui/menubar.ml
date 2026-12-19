@@ -101,6 +101,8 @@ type menu_callbacks = {
   on_switch_lang : Locale.lang -> unit;
   on_toggle_theme : unit -> unit;
   on_show_font_chooser : unit -> unit;
+  on_show_help : unit -> unit;
+  on_show_about : unit -> unit;
   load_setting : string -> string option;
   get_last_dir : unit -> string;
   get_home : unit -> string;
@@ -152,8 +154,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.help");
       Menu.content = Menu.Tower [
+        { Menu.label = Menu.Text (Locale.tr "menu.help_guide");
+          Menu.content = Menu.Action (fun () -> callbacks.on_show_help ()) };
         { Menu.label = Menu.Text (Locale.tr "menu.about");
-          Menu.content = Menu.Action (fun () -> ()) };
+          Menu.content = Menu.Action (fun () -> callbacks.on_show_about ()) };
       ] };
   ] in
   let bar = Menu.bar entries in
