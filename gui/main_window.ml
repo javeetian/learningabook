@@ -841,11 +841,10 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
         Layout.resident ~w:120 ~h:30 note_btn;
         item (Locale.tr "menu.translate")
           (fun _ -> close_selection_menu (); show_translation_pending ());
-        item (Locale.tr "menu.cancel")
-          (fun _ -> close_selection_menu ());
       ] in
   let screen = Popup.attach root popup in
   Layout.disable_resize popup;
+  (* 点击菜单外任意区域（由全屏透明遮罩接收）自动关闭菜单 *)
   Widget.on_click ~click:(fun _ -> close_selection_menu ())
     (Layout.widget screen);
   (popup, screen)
