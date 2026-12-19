@@ -33,6 +33,9 @@ let notes_panel_height : int ref = ref 480
 let notes_width_ref : int ref = ref Styles.default_rightbar_width
 (* 笔记列表滚动偏移（Bogue clip 的 voffset，<=0）；重建笔记栏时恢复滚动位置 *)
 let notes_scroll_ref : int ref = ref 0
+(* 被折叠的笔记/高亮卡片 id；只显示标题行，折叠状态在本次运行内保留 *)
+let collapsed_note_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
+let collapsed_highlight_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
 (* 前向声明：页码变化/笔记增删后重建右侧笔记栏 *)
 let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
@@ -642,6 +645,7 @@ let delete_highlight_by_id (highlight_id : int) =
   (match !db_ref with
    | Some db -> (try Db.remove_highlight db highlight_id with _ -> ())
    | None -> ());
+  Hashtbl.remove collapsed_highlight_ids highlight_id;
   (match !focused_highlight_id with
    | Some id when id = highlight_id -> focused_highlight_id := None
    | _ -> ());
@@ -654,6 +658,7 @@ let delete_note_by_id (note_id : int) =
   (match !db_ref with
    | Some db -> (try Db.delete_note db note_id with _ -> ())
    | None -> ());
+  Hashtbl.remove collapsed_note_ids note_id;
   if !editing_note_id = Some note_id then begin
     (try Tsdl.Sdl.stop_text_input () with _ -> ());
     editing_note_id := None
@@ -723,6 +728,7 @@ let create_blank_note_for_range (ch : int) (s : int) (e : int)
           -1
       in
       if nid >= 0 then begin
+        Hashtbl.remove collapsed_note_ids nid;
         refresh_page_notes ();
         render_cur ();
         editing_note_id := Some nid;
@@ -1311,6 +1317,7 @@ let handle_note_click (note : Db.note) =
   | Some (id, t) when id = note.Db.n_id && now -. t < 0.5 ->
       last_note_click := None;
       cleanup_new_note ();
+      Hashtbl.remove collapsed_note_ids note.Db.n_id;
       editing_note_id := Some note.Db.n_id;
       new_note_editing_id := None;
       note_edit_draft := None;
@@ -1337,7 +1344,22 @@ let handle_highlight_click (h : Db.highlight) =
   if h.Db.h_chapter_index >= 0 && h.Db.h_end_offset > h.Db.h_start_offset then
     flash_text_range h.Db.h_chapter_index h.Db.h_start_offset h.Db.h_end_offset
 
-(** 单条笔记卡片：页码（点击跳转）+ 删除按钮 + 自动换行的正文 *)
+(** 折叠/展开笔记或高亮卡片（只显示标题行） *)
+let toggle_note_collapsed (note_id : int) =
+  if Hashtbl.mem collapsed_note_ids note_id then
+    Hashtbl.remove collapsed_note_ids note_id
+  else
+    Hashtbl.add collapsed_note_ids note_id ();
+  !refresh_notes_ref ()
+
+let toggle_highlight_collapsed (highlight_id : int) =
+  if Hashtbl.mem collapsed_highlight_ids highlight_id then
+    Hashtbl.remove collapsed_highlight_ids highlight_id
+  else
+    Hashtbl.add collapsed_highlight_ids highlight_id ();
+  !refresh_notes_ref ()
+
+(** 单条笔记卡片：折叠按钮 + 页码（点击跳转）+ 删除按钮 + 自动换行的正文 *)
 let build_note_card ~(width : int) ~(card_rgb : int * int * int)
     ~(text_rgb : int * int * int) ~(accent_rgb : int * int * int)
     (note : Db.note) : Bogue.Layout.t =
@@ -1360,7 +1382,25 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       ~bg_off:(Style.color_bg Draw.none)
       ~bg_over:None
       ~action:(fun _ -> delete_note_by_id note.Db.n_id) "" in
+  let is_editing =
+    match !editing_note_id with
+    | Some id -> id = note.Db.n_id
+    | None -> false
+  in
+  let collapsed =
+    (not is_editing) && Hashtbl.mem collapsed_note_ids note.Db.n_id in
+  let toggle_label =
+    Widget.label ~size:10 ~fg:accent
+      (Locale.tr (if collapsed then "notes.expand" else "notes.collapse")) in
+  let toggle_btn = Widget.button ~kind:Button.Trigger
+      ~label:(Widget.get_label toggle_label)
+      ~bg_on:(Style.color_bg Draw.none)
+      ~bg_off:(Style.color_bg Draw.none)
+      ~bg_over:None
+      ~action:(fun _ ->
+        if not is_editing then toggle_note_collapsed note.Db.n_id) "" in
   let header = Layout.flat ~sep:2 ~hmargin:2 ~vmargin:0 ~align:Draw.Center [
+      Layout.resident toggle_btn;
       Layout.resident page_btn;
       Layout.resident delete_btn;
     ] in
@@ -1414,24 +1454,29 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
           ];
         ]
   | _ ->
-      (* Bogue 的换行按空格切分，中文长句需要预先按显示宽度插入换行 *)
-      let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) note.Db.n_content in
-      let content =
-        Widget.html ~w:content_w ~h:(card_html_height ~wrapped)
-          (note_html ~text_rgb wrapped) in
-      (* 单击显示对应段落；双击编辑笔记 *)
-      Widget.add_connection content
-        (Widget.connect_main content content
-           (fun _ _ _ -> handle_note_click note)
-           Trigger.buttons_down);
-      (match Lazy.force hand_cursor with
-       | Some c -> Widget.set_cursor content (Some c)
-       | None -> ());
-      Layout.tower ~sep:2 ~margins:3
-        ~background:(Layout.opaque_bg card_rgb) [
-          header;
-          Layout.resident ~w:content_w content;
-        ]
+      if collapsed then
+        Layout.tower ~sep:2 ~margins:3
+          ~background:(Layout.opaque_bg card_rgb) [header]
+      else begin
+        (* Bogue 的换行按空格切分，中文长句需要预先按显示宽度插入换行 *)
+        let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) note.Db.n_content in
+        let content =
+          Widget.html ~w:content_w ~h:(card_html_height ~wrapped)
+            (note_html ~text_rgb wrapped) in
+        (* 单击显示对应段落；双击编辑笔记 *)
+        Widget.add_connection content
+          (Widget.connect_main content content
+             (fun _ _ _ -> handle_note_click note)
+             Trigger.buttons_down);
+        (match Lazy.force hand_cursor with
+         | Some c -> Widget.set_cursor content (Some c)
+         | None -> ());
+        Layout.tower ~sep:2 ~margins:3
+          ~background:(Layout.opaque_bg card_rgb) [
+            header;
+            Layout.resident ~w:content_w content;
+          ]
+      end
 
 (** 单条高亮卡片：页码（点击跳转）+ 删除按钮 + 高亮原文 *)
 let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
@@ -1457,27 +1502,43 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
       ~bg_off:(Style.color_bg Draw.none)
       ~bg_over:None
       ~action:(fun _ -> delete_highlight_by_id h.Db.h_id) "" in
+  let collapsed = Hashtbl.mem collapsed_highlight_ids h.Db.h_id in
+  let toggle_label =
+    Widget.label ~size:10 ~fg:accent
+      (Locale.tr (if collapsed then "notes.expand" else "notes.collapse")) in
+  let toggle_btn = Widget.button ~kind:Button.Trigger
+      ~label:(Widget.get_label toggle_label)
+      ~bg_on:(Style.color_bg Draw.none)
+      ~bg_off:(Style.color_bg Draw.none)
+      ~bg_over:None
+      ~action:(fun _ -> toggle_highlight_collapsed h.Db.h_id) "" in
   let header = Layout.flat ~sep:2 ~hmargin:2 ~vmargin:0 ~align:Draw.Center [
+      Layout.resident toggle_btn;
       Layout.resident page_btn;
       Layout.resident delete_btn;
     ] in
   let content_w = max 80 (width - 22) in
-  let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) h.Db.h_text in
-  let content =
-    Widget.html ~w:content_w ~h:(card_html_height ~wrapped)
-      (note_html ~text_rgb wrapped) in
-  Widget.add_connection content
-    (Widget.connect_main content content
-       (fun _ _ _ -> handle_highlight_click h)
-       Trigger.buttons_down);
-  (match Lazy.force hand_cursor with
-   | Some c -> Widget.set_cursor content (Some c)
-   | None -> ());
-  Layout.tower ~sep:2 ~margins:3
-    ~background:(Layout.opaque_bg card_rgb) [
-      header;
-      Layout.resident ~w:content_w content;
-    ]
+  if collapsed then
+    Layout.tower ~sep:2 ~margins:3
+      ~background:(Layout.opaque_bg card_rgb) [header]
+  else begin
+    let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) h.Db.h_text in
+    let content =
+      Widget.html ~w:content_w ~h:(card_html_height ~wrapped)
+        (note_html ~text_rgb wrapped) in
+    Widget.add_connection content
+      (Widget.connect_main content content
+         (fun _ _ _ -> handle_highlight_click h)
+         Trigger.buttons_down);
+    (match Lazy.force hand_cursor with
+     | Some c -> Widget.set_cursor content (Some c)
+     | None -> ());
+    Layout.tower ~sep:2 ~margins:3
+      ~background:(Layout.opaque_bg card_rgb) [
+        header;
+        Layout.resident ~w:content_w content;
+      ]
+  end
 
 (** 构建右侧笔记栏：标题/页码 + 可滚动笔记列表 + 添加输入框 *)
 let build_notes_panel () : Bogue.Layout.t =

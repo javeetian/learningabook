@@ -37,6 +37,8 @@
   "notes.add": "添加",
   "notes.save": "保存",
   "notes.cancel": "取消",
+  "notes.collapse": "折叠",
+  "notes.expand": "展开",
   "notes.no_book": "打开一本书后可添加笔记",
   "highlight.title": "高亮",
   "highlight.count": "%d 处高亮",
