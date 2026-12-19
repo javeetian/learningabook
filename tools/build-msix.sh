@@ -51,7 +51,7 @@ if [ "${SKIP_BUILD:-0}" != "1" ]; then
     ./tools/build-windows.sh
 fi
 
-BUILD="$ROOT/_build/default/main"
+BUILD="${BUILD_DIR:-$ROOT/_build/default/main}"
 OUT="$ROOT/_build/msix"
 STAGE="$OUT/stage"
 MSIX="$OUT/LearningABook_${VERSION}_x64.msix"

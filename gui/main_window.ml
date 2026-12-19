@@ -81,6 +81,10 @@ let focused_note_id : int option ref = ref None
 let focused_highlight_id : int option ref = ref None
 (* 正在编辑的笔记 id；单击笔记后短暂高亮原文的范围 (章节, start, end) *)
 let editing_note_id : int option ref = ref None
+(* 通过右键“新建笔记”刚创建的空白笔记 id；取消/离开时若仍为空则删除 *)
+let new_note_editing_id : int option ref = ref None
+(* 编辑中的草稿（note_id, text, cursor, scroll），editor 高度变化重建时恢复状态 *)
+let note_edit_draft : (int * string * int * int) option ref = ref None
 let flash_range : (int * int * int) option ref = ref None
 let flash_timeout : Bogue.Timeout.t option ref = ref None
 let last_note_click : (int * float) option ref = ref None
@@ -88,16 +92,21 @@ let last_note_click : (int * float) option ref = ref None
 let last_underline_click : (int * int * float) option ref = ref None
 (* 阅读区最近一次左键按下的窗口坐标与时间，用于识别双击文字下划线区域 *)
 let last_reader_click : (int * int * float) option ref = ref None
-(* 右键“笔记”后待写入的选区 (章节, start, end) *)
-let pending_note_range : (int * int * int) option ref = ref None
-(* 笔记栏输入框，用于“笔记”后自动聚焦 *)
-let notes_input_ref : Bogue.Widget.t option ref = ref None
-let notes_input_room_ref : Bogue.Layout.t option ref = ref None
+(* 阅读区当前上下文范围：点击/双击下划线后，右键菜单作用于该高亮范围 *)
+let context_range_ref : (int * int * int) option ref = ref None
+(* 清理正在编辑的空白新笔记（reset_selection 早于 DB/刷新函数定义，用回调延后绑定） *)
+let cleanup_new_note_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 根布局，用于挂载右键菜单/提示弹窗 *)
 let root_layout_ref : Bogue.Layout.t option ref = ref None
 (* reuse the right-click menu popup/screen *)
 let selection_menu_ref : (Bogue.Layout.t * Bogue.Layout.t) option ref = ref None
 let close_selection_menu_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 右键菜单当前作用的范围与已有高亮/笔记，以及用于更新文案的按钮 *)
+let menu_range_ref : (int * int * int) option ref = ref None
+let menu_highlight_ref : Db.highlight option ref = ref None
+let menu_note_ref : Db.note option ref = ref None
+let selection_menu_highlight_btn : Bogue.Widget.t option ref = ref None
+let selection_menu_note_btn : Bogue.Widget.t option ref = ref None
 
 (** 当前书籍 ID；没有打开书籍时返回空串 *)
 let current_book_id () =
@@ -278,12 +287,16 @@ let save_current_anchor () =
 (* ── 阅读区划词 ── *)
 
 let reset_selection () =
+  !cleanup_new_note_ref ();
   sel_anchor := None;
   sel_cursor := None;
   sel_dragging := false;
+  context_range_ref := None;
   focused_note_id := None;
   focused_highlight_id := None;
   editing_note_id := None;
+  note_edit_draft := None;
+  new_note_editing_id := None;
   flash_range := None;
   (match !flash_timeout with
    | Some t -> Bogue.Timeout.cancel t; flash_timeout := None
@@ -407,6 +420,25 @@ let note_underline_ranges () : (int * int) list =
     then Some (n.Db.n_char_offset, n.Db.n_char_end_offset)
     else None) !page_notes
 
+(** 取消/离开正在编辑的新建空白笔记时，如果还没保存就删除它 *)
+let cleanup_new_note () =
+  match !new_note_editing_id, !editing_note_id with
+  | Some nid, Some eid when nid = eid ->
+      (match !db_ref with
+       | Some db -> (try Db.delete_note db nid with _ -> ())
+       | None -> ());
+      (match !focused_note_id with
+       | Some fid when fid = nid -> focused_note_id := None
+       | _ -> ());
+      new_note_editing_id := None;
+      note_edit_draft := None;
+      refresh_page_notes ()
+  | _ ->
+      new_note_editing_id := None;
+      note_edit_draft := None
+
+let () = cleanup_new_note_ref := cleanup_new_note
+
 let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
   let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
   let old_total = List.length !engine_pages in (* 排版前已有的页面总数 *)
@@ -528,15 +560,7 @@ let render_cur () =
         let notes =
           List.map (fun (s, e) -> (s, e, note_underline_rgb))
             (note_underline_ranges ()) in
-        let pending =
-          match !pending_note_range with
-          | Some (ch, s, e)
-            when Array.length !ch_page_offset > 0
-                 && ch = chapter_of_page !engine_cur_page ->
-              [(s, e, note_underline_rgb)]
-          | _ -> []
-        in
-        highlights @ notes @ pending
+        highlights @ notes
       in
       (match List.nth_opt !engine_pages !engine_cur_page with
        | Some page ->
@@ -562,10 +586,79 @@ let flash_text_range (ch : int) (s : int) (e : int) =
     flash_range := None;
     render_cur ()))
 
-(** 把当前选区保存为高亮；保存后清除选区，高亮仍留在页面上 *)
-let save_selection_highlight () =
-  match selection_range (), !db_ref with
-  | Some (ch, s, e), Some db when current_book_id () <> "" ->
+(** 根据范围查找已存在的高亮/笔记：优先精确范围，其次包含在已有范围内 *)
+let find_highlight_for_range (ch : int) (s : int) (e : int)
+    : Db.highlight option =
+  let exact = List.find_opt (fun (h : Db.highlight) ->
+      h.Db.h_chapter_index = ch
+      && h.Db.h_start_offset = s && h.Db.h_end_offset = e) !page_highlights in
+  match exact with
+  | Some _ as r -> r
+  | None ->
+      List.find_opt (fun (h : Db.highlight) ->
+        h.Db.h_chapter_index = ch
+        && h.Db.h_end_offset > h.Db.h_start_offset
+        && h.Db.h_start_offset <= s && e <= h.Db.h_end_offset) !page_highlights
+
+let find_note_for_range ?highlight_id (ch : int) (s : int) (e : int)
+    : Db.note option =
+  let candidates =
+    List.filter (fun (n : Db.note) ->
+      n.Db.n_chapter_index = ch
+      && n.Db.n_char_end_offset > n.Db.n_char_offset) !page_notes in
+  let exact = List.find_opt (fun (n : Db.note) ->
+      n.Db.n_char_offset = s && n.Db.n_char_end_offset = e) candidates in
+  match exact with
+  | Some _ as r -> r
+  | None ->
+      let linked =
+        match highlight_id with
+        | Some hid ->
+            List.find_opt (fun (n : Db.note) -> n.Db.n_highlight_id = Some hid)
+              candidates
+        | None -> None
+      in
+      match linked with
+      | Some _ as r -> r
+      | None ->
+          List.find_opt (fun (n : Db.note) ->
+            n.Db.n_char_offset <= s && e <= n.Db.n_char_end_offset) candidates
+
+let delete_highlight_by_id (highlight_id : int) =
+  (match !db_ref with
+   | Some db -> (try Db.remove_highlight db highlight_id with _ -> ())
+   | None -> ());
+  (match !focused_highlight_id with
+   | Some id when id = highlight_id -> focused_highlight_id := None
+   | _ -> ());
+  refresh_page_highlights ();
+  render_cur ();
+  !refresh_notes_ref ()
+
+(** 删除一条笔记并刷新笔记栏和阅读区下划线 *)
+let delete_note_by_id (note_id : int) =
+  (match !db_ref with
+   | Some db -> (try Db.delete_note db note_id with _ -> ())
+   | None -> ());
+  if !editing_note_id = Some note_id then begin
+    (try Tsdl.Sdl.stop_text_input () with _ -> ());
+    editing_note_id := None
+  end;
+  if !new_note_editing_id = Some note_id then new_note_editing_id := None;
+  (match !note_edit_draft with
+   | Some (id, _, _, _) when id = note_id -> note_edit_draft := None
+   | _ -> ());
+  (match !focused_note_id with
+   | Some id when id = note_id -> focused_note_id := None
+   | _ -> ());
+  refresh_page_notes ();
+  render_cur ();
+  !refresh_notes_ref ()
+
+(** 把选中范围保存为高亮；保存后高亮仍留在页面上 *)
+let add_highlight_range (ch : int) (s : int) (e : int) =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
       let text = selected_text ch s e in
       if text <> "" then begin
         (try
@@ -575,22 +668,59 @@ let save_selection_highlight () =
          with exn ->
            Printf.eprintf "[Highlight] add failed: %s\n%!"
              (Printexc.to_string exn));
-        reset_selection ();
         refresh_page_highlights ();
         render_cur ();
         !refresh_notes_ref ()
       end
   | _ -> ()
 
-let delete_highlight_by_id (highlight_id : int) =
-  (match !db_ref with
-   | Some db -> (try Db.remove_highlight db highlight_id with _ -> ())
-   | None -> ());
-  refresh_page_highlights ();
-  render_cur ();
-  !refresh_notes_ref ()
+(** 为高亮范围新建空白笔记并立即进入编辑；若范围还没有高亮则自动补一个高亮 *)
+let create_blank_note_for_range (ch : int) (s : int) (e : int)
+    (highlight_opt : Db.highlight option) =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      let book_id = current_book_id () in
+      reset_selection ();
+      let highlight_id =
+        match highlight_opt with
+        | Some h -> Some h.Db.h_id
+        | None ->
+            let text = selected_text ch s e in
+            if text = "" then None
+            else begin
+              try
+                let hid = Db.add_highlight ~chapter_index:ch db book_id
+                    (current_page_1 ()) s e text "#FFFF00" in
+                refresh_page_highlights ();
+                Some hid
+              with exn ->
+                Printf.eprintf "[Highlight] add failed: %s\n%!"
+                  (Printexc.to_string exn);
+                None
+            end
+      in
+      let nid =
+        try
+          Db.add_note ~chapter_index:ch ~char_offset:s ~char_end_offset:e
+            db book_id (current_page_1 ()) highlight_id ""
+        with exn ->
+          Printf.eprintf "[Notes] add failed: %s\n%!"
+            (Printexc.to_string exn);
+          -1
+      in
+      if nid >= 0 then begin
+        refresh_page_notes ();
+        render_cur ();
+        editing_note_id := Some nid;
+        new_note_editing_id := Some nid;
+        note_edit_draft := None;
+        focused_note_id := Some nid;
+        focused_highlight_id := None;
+        !refresh_notes_ref ()
+      end
+  | _ -> ()
 
-(* ── 右键菜单：高亮 / 笔记 / 翻译 ── *)
+(* ── 右键菜单：高亮/取消高亮、笔记/删除笔记、翻译 ── *)
 
 let close_selection_menu () =
   match !selection_menu_ref with
@@ -602,26 +732,36 @@ let close_selection_menu () =
 
 let () = close_selection_menu_ref := close_selection_menu
 
-(** 为选中文字创建笔记：记下范围，把右侧输入框切到待笔记状态并聚焦 *)
-let start_pending_note () =
-  match selection_range () with
-  | Some (ch, s, e) ->
-      pending_note_range := Some (ch, s, e);
+let on_selection_menu_highlight () =
+  let range = !menu_range_ref in
+  let existing = !menu_highlight_ref in
+  close_selection_menu ();
+  match range, existing with
+  | Some _, Some h ->
+      (* 已高亮：取消高亮 *)
       reset_selection ();
-      render_cur ();
-      !refresh_notes_ref ();
-      Bogue.Sync.push (fun () ->
-        (match !notes_input_room_ref with
-         | Some room ->
-             (try Bogue.Layout.claim_keyboard_focus room with _ -> ())
-         | None -> ());
-        match !notes_input_ref with
-        | Some w ->
-            (try
-               Bogue.Text_input.activate
-                 (Bogue.Widget.get_text_input w)
-             with _ -> ())
-        | None -> ())
+      delete_highlight_by_id h.Db.h_id
+  | Some (ch, s, e), None ->
+      (* 未高亮：正常创建高亮 *)
+      reset_selection ();
+      add_highlight_range ch s e
+  | _ -> ()
+
+let on_selection_menu_note () =
+  let range = !menu_range_ref in
+  let existing_note = !menu_note_ref in
+  let existing_highlight = !menu_highlight_ref in
+  close_selection_menu ();
+  match range with
+  | Some (ch, s, e) ->
+      (match existing_note with
+       | Some n ->
+           (* 已有笔记：删除笔记 *)
+           reset_selection ();
+           delete_note_by_id n.Db.n_id
+       | None ->
+           (* 没有笔记：新建空白笔记并打开 editor 编辑 *)
+           create_blank_note_for_range ch s e existing_highlight)
   | None -> ()
 
 let show_translation_pending () =
@@ -643,12 +783,18 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
   let item text action =
     Layout.resident ~w:120 ~h:30
       (Widget.button ~kind:Button.Trigger text ~action) in
+  let highlight_btn =
+    Widget.button ~kind:Button.Trigger (Locale.tr "menu.highlight")
+      ~action:(fun _ -> on_selection_menu_highlight ()) in
+  let note_btn =
+    Widget.button ~kind:Button.Trigger (Locale.tr "menu.new_note")
+      ~action:(fun _ -> on_selection_menu_note ()) in
+  selection_menu_highlight_btn := Some highlight_btn;
+  selection_menu_note_btn := Some note_btn;
   let popup = Layout.tower ~name:"selection_menu" ~sep:2 ~margins:6
       ~background:(Layout.opaque_bg (r, g, b)) [
-        item (Locale.tr "menu.highlight")
-          (fun _ -> close_selection_menu (); save_selection_highlight ());
-        item (Locale.tr "menu.note")
-          (fun _ -> close_selection_menu (); start_pending_note ());
+        Layout.resident ~w:120 ~h:30 highlight_btn;
+        Layout.resident ~w:120 ~h:30 note_btn;
         item (Locale.tr "menu.translate")
           (fun _ -> close_selection_menu (); show_translation_pending ());
         item (Locale.tr "menu.cancel")
@@ -660,7 +806,7 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
     (Layout.widget screen);
   (popup, screen)
 
-let show_selection_menu (x : int) (y : int) =
+let show_selection_menu (x : int) (y : int) (range : int * int * int) =
   match !root_layout_ref with
   | None -> ()
   | Some root ->
@@ -672,6 +818,29 @@ let show_selection_menu (x : int) (y : int) =
             selection_menu_ref := Some pair;
             pair
       in
+      let ch, s, e = range in
+      let existing_highlight = find_highlight_for_range ch s e in
+      let existing_note =
+        find_note_for_range
+          ?highlight_id:(Option.map (fun (h : Db.highlight) -> h.Db.h_id)
+                            existing_highlight)
+          ch s e
+      in
+      menu_range_ref := Some range;
+      menu_highlight_ref := existing_highlight;
+      menu_note_ref := existing_note;
+      (match !selection_menu_highlight_btn with
+       | Some w ->
+           Bogue.Widget.set_text w
+             (if existing_highlight <> None then Locale.tr "menu.unhighlight"
+              else Locale.tr "menu.highlight")
+       | None -> ());
+      (match !selection_menu_note_btn with
+       | Some w ->
+           Bogue.Widget.set_text w
+             (if existing_note <> None then Locale.tr "menu.delete_note"
+              else Locale.tr "menu.new_note")
+       | None -> ());
       Bogue.Layout.show popup;
       Bogue.Layout.show screen;
       let rw = Bogue.Layout.width root in
@@ -994,40 +1163,6 @@ let note_page_label (page : int) =
       (Scanf.format_from_string (Locale.tr "notes.page") "%d") page
   with _ -> Printf.sprintf "P%d" page
 
-(** 删除一条笔记并刷新笔记栏 *)
-let delete_note_by_id (note_id : int) =
-  (match !db_ref with
-   | Some db -> (try Db.delete_note db note_id with _ -> ())
-   | None -> ());
-  refresh_page_notes ();
-  !refresh_notes_ref ()
-
-(** 把输入框内容保存为当前页笔记（带稳定锚点） *)
-let add_note_from_text (text : string) =
-  let text = String.trim text in
-  let book_id = current_book_id () in
-  if text <> "" && book_id <> "" then
-    match !db_ref with
-    | Some db ->
-        let chapter_index, char_offset, char_end_offset =
-          match !pending_note_range with
-          | Some (ch, s, e) -> (ch, s, e)
-          | None ->
-              (match anchor_of_page !engine_cur_page with
-               | Some (ch, off) -> (ch, off, -1)
-               | None -> (-1, -1, -1))
-        in
-        (try
-           ignore (Db.add_note ~chapter_index ~char_offset ~char_end_offset
-                     db book_id (current_page_1 ()) None text)
-         with e ->
-           Printf.eprintf "[Notes] add failed: %s\n%!" (Printexc.to_string e));
-        pending_note_range := None;
-        refresh_page_notes ();
-        render_cur ();
-        !refresh_notes_ref ()
-    | None -> ()
-
 (** 悬停笔记内容时显示手型光标 *)
 let hand_cursor = lazy (
   match Tsdl.Sdl.create_system_cursor Tsdl.Sdl.System_cursor.hand with
@@ -1107,7 +1242,9 @@ let save_note_text (note_id : int) (raw : string) =
     (match !db_ref with
      | Some db -> (try Db.update_note db note_id text with _ -> ())
      | None -> ());
+    if !new_note_editing_id = Some note_id then new_note_editing_id := None;
     editing_note_id := None;
+    note_edit_draft := None;
     refresh_page_notes ();
     render_cur ();
     !refresh_notes_ref ()
@@ -1115,7 +1252,12 @@ let save_note_text (note_id : int) (raw : string) =
 
 let cancel_note_edit () =
   (try Tsdl.Sdl.stop_text_input () with _ -> ());
+  cleanup_new_note ();
   editing_note_id := None;
+  note_edit_draft := None;
+  new_note_editing_id := None;
+  refresh_page_notes ();
+  render_cur ();
   !refresh_notes_ref ()
 
 (** 单击笔记：跳到所在页并短暂高亮对应原文；快速双击进入编辑 *)
@@ -1124,7 +1266,10 @@ let handle_note_click (note : Db.note) =
   match !last_note_click with
   | Some (id, t) when id = note.Db.n_id && now -. t < 0.5 ->
       last_note_click := None;
+      cleanup_new_note ();
       editing_note_id := Some note.Db.n_id;
+      new_note_editing_id := None;
+      note_edit_draft := None;
       !refresh_notes_ref ()
   | _ ->
       last_note_click := Some (note.Db.n_id, now);
@@ -1178,15 +1323,29 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       let editor_font =
         try Engine.open_font ~size:14 (reader_font_path ())
         with _ -> Engine.open_font ~size:14 Engine.default_font_path in
-      let editor_h = 112 in
+      let initial_text, cursor_pos, scroll =
+        match !note_edit_draft with
+        | Some (id, txt, cur, scr) when id = note.Db.n_id -> (txt, cur, scr)
+        | _ -> (note.Db.n_content, -1, 0)
+      in
       let editor =
-        Note_editor.create ~width:(content_w - 2) ~height:(editor_h - 2)
-          ~initial:note.Db.n_content ~font:editor_font
-          ~bg_rgb:editor_bg ~fg_rgb:text_rgb ~on_cancel:cancel_note_edit in
+        Note_editor.create ~width:(content_w - 2) ~initial:initial_text
+          ~font:editor_font ~bg_rgb:editor_bg ~fg_rgb:text_rgb
+          ~on_cancel:(fun () -> cancel_note_edit ())
+          ~cursor_pos ~scroll
+          ~on_change:(fun ed ->
+            note_edit_draft :=
+              Some (note.Db.n_id, Note_editor.get_text ed,
+                    Note_editor.get_cursor ed, Note_editor.get_scroll ed))
+          ~on_height_change:(fun _ ->
+            Sync.push (fun () ->
+              if !editing_note_id = Some note.Db.n_id then
+                !refresh_notes_ref ()))
+          () in
       let editor_room =
         match Note_editor.layout editor with
         | Some r -> r
-        | None -> Layout.empty ~w:(content_w - 2) ~h:(editor_h - 2) ()
+        | None -> Layout.empty ~w:(content_w - 2) ~h:(Note_editor.height editor) ()
       in
       let editor_box =
         Layout.flat ~margins:1 ~background:(input_box_background ()) [editor_room] in
@@ -1388,70 +1547,17 @@ let build_notes_panel () : Bogue.Layout.t =
           ]
     | None -> Layout.empty ~name:"selection_empty" ~w ~h:0 ()
   in
-  let pending = !pending_note_range <> None in
-  let pending_row =
-    if pending then
-      Layout.flat ~hmargin:8 ~vmargin:3 ~align:Draw.Min [
-          Layout.resident
-            (Widget.label ~size:11 ~fg:(Draw.opaque accent_rgb)
-               (Locale.tr "notes.pending"));
-        ]
-    else Layout.empty ~name:"pending_empty" ~w ~h:0 ()
-  in
   let list_h =
-    let used =
-      (match sel with Some _ -> 114 | None -> 92)
-      + (if pending then 22 else 0)
-    in
+    let used = match sel with Some _ -> 80 | None -> 58 in
     max 60 (h - used)
   in
   let clip = Layout.make_clip ~w ~h:list_h ~scrollbar:true list_content in
-  let add_row =
-    if book_id = "" then begin
-      notes_input_ref := None;
-      notes_input_room_ref := None;
-      Layout.empty ~name:"notes_add_empty" ~w ~h:0 ()
-    end else begin
-      let prompt =
-        match !pending_note_range with
-        | Some _ -> Locale.tr "notes.pending_placeholder"
-        | None -> Locale.tr "notes.placeholder" in
-      let input = Widget.text_input ~size:13 ~max_size:500
-          ~prompt () in
-      notes_input_ref := Some input;
-      let input_room = Layout.resident ~w:(max 80 (w - 70)) ~h:30 input in
-      notes_input_room_ref := Some input_room;
-      let input_box =
-        Layout.flat ~margins:0 ~background:(input_box_background ()) [input_room] in
-      let submit () =
-        let text = Widget.get_text input in
-        Widget.set_text input "";
-        add_note_from_text text
-      in
-      let add_btn = Widget.button ~kind:Button.Trigger
-          (Locale.tr "notes.add")
-          ~action:(fun _ -> submit ()) in
-      (* 输入框有焦点时，第一次点击“添加”会被 Bogue 用于取消输入焦点；
-         在 buttons_down 上也保存一次，保证一次点击即可添加。重复触发时
-         第二次读到的输入框已为空，不会插入重复笔记。 *)
-      Widget.add_connection add_btn
-        (Widget.connect_main add_btn add_btn
-           (fun _ _ _ -> submit ())
-           Trigger.buttons_down);
-      Layout.flat ~sep:6 ~hmargin:6 ~vmargin:4 ~align:Draw.Center [
-          input_box;
-          Layout.resident ~w:52 ~h:30 add_btn;
-        ]
-    end
-  in
   Layout.tower ~name:"notes_panel" ~sep:0
     ~background:(Layout.opaque_bg (sr, sg, sb)) [
       header;
       separator;
-      pending_row;
       selection_row;
       clip;
-      add_row;
     ]
 
 (** 重建并替换右侧笔记栏（页码变化、增删笔记、换书、换语言/主题时调用） *)
@@ -1831,7 +1937,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     in
     last_underline_click := if is_double then None else Some (kind, id, now);
     reset_selection ();
-    pending_note_range := None;
+    (match target_range target with
+     | Some (ch, s, e) when ch >= 0 && e > s ->
+         context_range_ref := Some (ch, s, e)
+     | _ -> ());
     (match target with
      | `Note id ->
          focused_note_id := Some id;
@@ -1868,12 +1977,24 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            else 0
          in
          if mouse_down && button = 3 then begin
-           (* 右键：保留选区，在鼠标位置弹出操作菜单 *)
-           match selection_range () with
-           | Some _ ->
-               let mx, my = Mouse.pointer_pos ev in
-               show_selection_menu mx my
-           | None -> ()
+           (* 右键：选区优先；没有选区时支持右键下划线/双击后的高亮范围 *)
+           let mx, my = Mouse.pointer_pos ev in
+           let range =
+             match selection_range () with
+             | Some r -> Some r
+             | None ->
+                 let from_pos =
+                   match underline_at_pos mx my with
+                   | Some target -> target_range target
+                   | None -> None
+                 in
+                 match from_pos with
+                 | Some _ as r -> r
+                 | None -> !context_range_ref
+           in
+           (match range with
+            | Some r -> show_selection_menu mx my r
+            | None -> ())
          end else if (not mouse_down) || button = 1 then begin
            let mx, my = Mouse.pointer_pos ev in
            let now = Unix.gettimeofday () in
@@ -1888,7 +2009,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            let start_selection () =
              match pos_to_anchor ev with
              | Some p ->
-                 pending_note_range := None;
+                 context_range_ref := None;
                  sel_anchor := Some p;
                  sel_cursor := Some p;
                  sel_dragging := true;
