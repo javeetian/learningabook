@@ -34,7 +34,7 @@
   "help.section_read": "Reading & Navigation",
   "help.line_open": "• Open a book: File → Open... and choose an EPUB file.",
   "help.line_page": "• Turn pages: PageUp / PageDown, or use the mouse wheel over the reading area.",
-  "help.line_sidebar": "• TOC and Notes sidebars: toggle them from View → TOC Sidebar / Notes Sidebar; drag the dividers to resize.",
+  "help.line_sidebar": "• TOC and Notes sidebars: toggle them from View → TOC Sidebar / Notes Sidebar; the window expands or contracts at its sides while the book layout stays unchanged. Drag the dividers to resize.",
   "help.section_note": "Selection, Highlights & Notes",
   "help.line_select": "• Drag to select text in the reading area, then right-click to open the action menu.",
   "help.line_highlight": "• Highlight marks the selected text; right-click a highlight to Unhighlight.",

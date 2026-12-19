@@ -54,14 +54,6 @@ let is_dark_mode () =
 
 (** 菜单/工具栏/目录等界面框架的背景色 *)
 let chrome_bg_rgb () = if is_dark_mode () then (20, 20, 20) else (243, 243, 243)
-(* 阅读区页面背景色，用作正文行底色：侧栏隐藏时空白边槽与书页融为一体 *)
-let page_bg_rgb () =
-  let theme_mode =
-    match !kernel_ref with
-    | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
-    | None -> `Light
-  in
-  (Styles.get_theme theme_mode).Styles.bg_color
 let chrome_line_rgb () = if is_dark_mode () then (54, 54, 54) else (150, 150, 150)
 let splitter_base_rgb () = if is_dark_mode () then (58, 58, 58) else (220, 220, 220)
 let splitter_hover_rgb () = if is_dark_mode () then (88, 88, 88) else (200, 200, 200)
@@ -976,15 +968,60 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
       selection_menu_poll :=
         Some (Bogue.Timeout.add 15 poll_selection_menu)
 
-(** 按当前窗口宽度重新排版并绘制状态栏文本，返回状态栏所需高度。
-    状态栏用阅读引擎排版，CJK 长标题也能逐字换行，而不是在右边缘被裁掉。 *)
+(** 状态栏最多显示两行且高度固定：避免窗口宽度因侧栏显示/隐藏变化时
+    状态栏换行数变化，进而带动正文区高度变化触发全书重排。
+    超出两行的内容在第二行末尾以省略号截断。 *)
+let status_max_lines = 2
+
+let prev_utf8_boundary (s : string) (pos : int) : int =
+  let rec loop p =
+    if p <= 0 then 0
+    else if (Char.code s.[p - 1]) land 0xC0 = 0x80 then loop (p - 1)
+    else p - 1
+  in
+  loop (min pos (String.length s))
+
+let truncate_text_with_ellipsis (font : Engine.font) ~(max_w : int)
+    (s : string) : string =
+  let ell = "…" in
+  let ell_w = Engine.display_width font ~char_spacing:0 ell in
+  if max_w <= ell_w then ell
+  else
+    let rec loop end_pos =
+      let sub = String.sub s 0 end_pos in
+      if Engine.display_width font ~char_spacing:0 sub + ell_w <= max_w
+      then sub ^ ell
+      else if end_pos = 0 then ell
+      else loop (prev_utf8_boundary s end_pos)
+    in
+    loop (String.length s)
+
+(** 按当前窗口宽度重新排版并绘制状态栏文本，返回固定的状态栏高度。
+    状态栏用阅读引擎排版，CJK 长标题逐字换行，最多两行。 *)
 let update_status_canvas () =
   match !status_canvas_ref, !status_font_ref with
   | Some canvas, Some font ->
       let w = max 100 !status_width_ref in
       canvas.Engine.width <- w;
+      let max_w = max 80 (w - 20) in
       let lines =
-        Engine.layout_text font ~max_width:(max 80 (w - 20)) !status_text_ref
+        Engine.layout_text font ~max_width:max_w !status_text_ref
+      in
+      let lines =
+        if List.length lines > status_max_lines then begin
+          let rec take n = function
+            | [] -> []
+            | l :: rest ->
+                if n <= 1 then
+                  let s =
+                    truncate_text_with_ellipsis font ~max_w l.Engine.text
+                  in
+                  [{ l with Engine.text = s;
+                            width = Engine.display_width font ~char_spacing:0 s }]
+                else l :: take (n - 1) rest
+          in
+          take status_max_lines lines
+        end else lines
       in
       let lines =
         match lines with
@@ -993,7 +1030,8 @@ let update_status_canvas () =
         | l -> l
       in
       let content_h = List.length lines * font.Engine.line_skip in
-      let h = max Styles.statusbar_height (content_h + 4) in
+      let h = max Styles.statusbar_height
+          (status_max_lines * font.Engine.line_skip + 4) in
       canvas.Engine.height <- h;
       let theme_mode = match !kernel_ref with
         | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
@@ -2769,7 +2807,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
 
   (* ── 第三行：左栏目录 | 阅读区 | 右栏笔记 ──
-     两侧栏始终创建并放入正文行，运行中可通过阅读区角落的图标收起/展开；
+     两侧栏始终创建并放入正文行，运行中可通过「视图」菜单显示/隐藏；
      隐藏时由 apply_window_layout 设置 show=false 并把宽度计为 0。 *)
   let left_toc =
     let toc = build_toc () in
@@ -3158,18 +3196,15 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       body_row ~w:root_w ~h:body_h;
     Layout.setx ~keep_resize:true body_row 0;
     Layout.sety ~keep_resize:true body_row (menu_h + menu_toolbar_line_h + toolbar_h);
-    (* 侧栏隐藏时保留的空白边槽使用页面底色，与阅读区融为一体 *)
-    Layout.set_background body_row (Some (Layout.opaque_bg (page_bg_rgb ())));
     (* 正文区横向布局：目录 | 分隔线 | 阅读区 | 分隔线 | 笔记 *)
     let content_h = max 20 (body_h - 2 * margin) in
     notes_width_ref := state.right_width;
     notes_panel_height := content_h;
-    (* 槽位宽度始终按目录栏/笔记栏已展开计算：显示或隐藏侧栏时
-       阅读区的 x/宽度保持不变，从而不触发整本书重排（隐藏栏留下空白边槽）。 *)
     let part_width = function
-      | "left"  -> state.left_width + 10
-      | "right" -> state.right_width
-      | "handle" | "rhandle" -> splitter_w
+      | "left"  -> if state.left_visible then state.left_width + 10 else 0
+      | "right" -> if state.right_visible then state.right_width else 0
+      | "handle" -> if state.left_visible then splitter_w else 0
+      | "rhandle" -> if state.right_visible then splitter_w else 0
       | _       -> 0
     in
     (* 目录栏会被 refresh_toc 用 replace_room 换成新房间，
@@ -3188,7 +3223,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let reader_w = max 120 (root_w - 2 * margin - fixed_w) in
     let x = ref margin in
     List.iter (fun (tag, room) ->
-      let w = if tag = "reader" then reader_w else part_width tag in
       let visible =
         match tag with
         | "left" | "handle" -> state.left_visible
@@ -3198,6 +3232,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       if not visible then
         Layout.set_show room false
       else begin
+        let w = if tag = "reader" then reader_w else part_width tag in
         Layout.set_show room true;
         if w > 0 then begin
           (* 阅读区尺寸未变时不重复 set_size，避免 Bogue 反复 unload/resize
@@ -3208,10 +3243,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
               room ~w ~h:content_h;
           Layout.setx ~keep_resize:true room !x;
           Layout.sety ~keep_resize:true room margin
-        end
-      end;
-      (* 即使侧栏隐藏也保留其槽位宽度，保证阅读区位置与宽度不变 *)
-      x := !x + w
+        end;
+        x := !x + w
+      end
     ) parts;
     (* 同步阅读引擎的逻辑尺寸，尺寸变化后防抖重排当前书 *)
     let rw = Layout.width reader_area in
@@ -3229,19 +3263,95 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           schedule_reflow ()
     | None -> ()
   in
-  (* 视图菜单切换目录栏/笔记栏显示：只切换两侧栏的显示状态；
-     阅读区槽位宽度与位置保持不变，不触发全书重排。 *)
+  (* 按 Bogue 的 DPI/缩放换算规则，把 SDL 窗口像素宽度换算回逻辑宽度 *)
+  let logical_width_of_sdl s =
+    let dpi = !Bogue__B_draw.dpi_xscale in
+    let scale = !Bogue__B_theme.scale in
+    let phys = int_of_float (Float.round (float s *. dpi)) in
+    int_of_float (Float.round (float phys /. scale))
+  in
+  (* 把窗口调整为指定逻辑宽度时对应的 SDL 像素宽度；
+     挑选使窗口尺寸换算回的逻辑宽度精确等于目标值的像素宽度，避免取整
+     差 1px 导致阅读区宽度变化而重排。 *)
+  let sdl_width_for_logical target_w old_sdl_w old_logical_w =
+    let guess =
+      int_of_float
+        (Float.round
+           (float target_w *. float old_sdl_w /. float (max 1 old_logical_w)))
+    in
+    let found = ref None in
+    let rec try_offset k =
+      if k <= 8 then begin
+        let s1 = guess - k and s2 = guess + k in
+        if s1 >= 1 && logical_width_of_sdl s1 = target_w then found := Some s1
+        else if s2 >= 1 && logical_width_of_sdl s2 = target_w then found := Some s2
+        else try_offset (k + 1)
+      end
+    in
+    try_offset 0;
+    match !found with
+    | Some s -> s
+    | None ->
+        (* 理论上有精确值；若没有则选最接近的 *)
+        let best = ref guess and best_diff = ref max_int in
+        for s = max 1 (guess - 8) to guess + 8 do
+          let d = abs (logical_width_of_sdl s - target_w) in
+          if d < !best_diff then begin best := s; best_diff := d end
+        done;
+        !best
+  in
+  (* 视图菜单切换目录栏/笔记栏显示：
+     阅读区宽度保持不变，通过增减窗口宽度在书内容两侧显示/隐藏两栏
+     （隐藏左侧目录栏时移动窗口左边缘，让书内容在屏幕上位置不变），
+     因此不触发全书重排。 *)
   let toggle_sidebar (side : [ `Left | `Right ]) =
+    let slot_w, was_visible =
+      match side with
+      | `Left -> (state.left_width + 10 + splitter_w, state.left_visible)
+      | `Right -> (state.right_width + splitter_w, state.right_visible)
+    in
     (match side with
      | `Left -> state.left_visible <- not state.left_visible
      | `Right -> state.right_visible <- not state.right_visible);
-    apply_window_layout (Layout.width layout) (Layout.height layout);
-    (* 立即请求整窗重绘，侧栏显示/隐藏不必等到重排结束 *)
-    (match !engine_canvas with
-     | Some c -> Widget.update (Engine.widget c)
-     | None -> ());
+    let delta = if was_visible then -slot_w else slot_w in
+    (match Layout.window_opt layout with
+     | Some win ->
+         let flags = Tsdl.Sdl.get_window_flags win in
+         if Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized then
+           Tsdl.Sdl.restore_window win;
+         let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
+         let old_logical_w = max 1 (logical_width_of_sdl old_sdl_w) in
+         let old_logical_h = max 1 (logical_width_of_sdl old_sdl_h) in
+         let target_w = max 320 (old_logical_w + delta) in
+         let old_x, old_y = Tsdl.Sdl.get_window_position win in
+         let new_sdl_w =
+           sdl_width_for_logical target_w old_sdl_w old_logical_w
+         in
+         let new_x =
+           match side with
+           | `Left -> max 0 (old_x - (new_sdl_w - old_sdl_w))
+           | `Right -> old_x
+         in
+         if new_x <> old_x then
+           Tsdl.Sdl.set_window_position win ~x:new_x ~y:old_y;
+         Tsdl.Sdl.set_window_size win ~w:new_sdl_w ~h:old_sdl_h;
+         (* 按新窗口尺寸更新 Bogue 布局；若 SDL 尚未立即反映尺寸则手动兜底 *)
+         Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+         let actual_w = Layout.width layout in
+         if actual_w <> target_w then begin
+           Layout.set_size ~keep_resize:true ~check_window:false layout
+             ~w:target_w ~h:old_logical_h;
+           apply_window_layout target_w old_logical_h
+         end else
+           apply_window_layout actual_w (Layout.height layout);
+         (match !engine_canvas with
+          | Some c -> Widget.update (Engine.widget c)
+          | None -> ())
+     | None ->
+         apply_window_layout (Layout.width layout) (Layout.height layout));
     (* 重建菜单栏以刷新“视图”菜单里的勾选状态 *)
-    !do_refresh_menubar ()
+    !do_refresh_menubar ();
+    !relayout_ref ()
   in
   toggle_sidebar_ref := toggle_sidebar;
   ensure_notes_visible_ref := (fun () ->
