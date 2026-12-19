@@ -323,6 +323,21 @@ let selection_marks () : (int * int) list =
       [(s, e)]
   | _ -> []
 
+(** 当前页需要叠加绘制的高亮范围：选区 + 短暂闪烁 *)
+let selection_flash_marks () : (int * int * (int * int * int)) list =
+  let selection =
+    List.map (fun (s, e) -> (s, e, (255, 235, 59))) (selection_marks ())
+  in
+  let flash =
+    match !flash_range with
+    | Some (ch, s, e)
+      when Array.length !ch_page_offset > 0
+           && ch = chapter_of_page !engine_cur_page ->
+        [(s, e, (255, 225, 90))]
+    | _ -> []
+  in
+  selection @ flash
+
 let selected_text (ch : int) (s : int) (e : int) : string =
   if ch < 0 || ch >= Array.length !ch_texts_cache then ""
   else begin
@@ -534,17 +549,6 @@ let render_cur () =
       let color = Tsdl.Sdl.Color.create ~r:tr ~g:tg ~b:tb ~a:255 in
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
-      let selection =
-        List.map (fun (s, e) -> (s, e, (255, 235, 59))) (selection_marks ())
-      in
-      let flash =
-        match !flash_range with
-        | Some (ch, s, e)
-          when Array.length !ch_page_offset > 0
-               && ch = chapter_of_page !engine_cur_page ->
-            [(s, e, (255, 225, 90))]
-        | _ -> []
-      in
       (* 下划线颜色：高亮用金黄色，笔记用红色，两种都避开蓝色以免混淆 *)
       let highlight_underline_rgb =
         if theme_mode = `Light then (210, 150, 0) else (255, 205, 0) in
@@ -567,12 +571,18 @@ let render_cur () =
            Engine.render_page canvas font page color
              ~x0:!Menubar.margin_left_ref ~y0:!Menubar.margin_top_ref
              ~char_spacing:!Menubar.char_spacing_ref
-             ~marks:(selection @ flash) ~underlines
+             ~marks:(selection_flash_marks ()) ~underlines
        | None -> ());
       let t1 = Unix.gettimeofday () in
       if t1 -. t0 > 0.05 then
         Printf.eprintf "[Render] render_cur: %.3fs page:%d\n%!" (t1 -. t0) !engine_cur_page
   | _ -> ()
+
+(** 只刷新选区/闪烁图层，不重绘整页文字（拖动划词时使用，避免闪烁） *)
+let render_marks_only () =
+  match !engine_canvas with
+  | Some canvas -> Engine.update_marks canvas (selection_flash_marks ())
+  | None -> ()
 
 (** 短暂高亮一段原文（单击笔记/高亮卡片时提示对应段落） *)
 let flash_text_range (ch : int) (s : int) (e : int) =
@@ -580,11 +590,11 @@ let flash_text_range (ch : int) (s : int) (e : int) =
    | Some t -> Bogue.Timeout.cancel t
    | None -> ());
   flash_range := Some (ch, s, e);
-  render_cur ();
+  render_marks_only ();
   flash_timeout := Some (Bogue.Timeout.add 1600 (fun () ->
     flash_timeout := None;
     flash_range := None;
-    render_cur ()))
+    render_marks_only ()))
 
 (** 根据范围查找已存在的高亮/笔记：优先精确范围，其次包含在已有范围内 *)
 let find_highlight_for_range (ch : int) (s : int) (e : int)
@@ -1977,9 +1987,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   let throttle_render () =
     let now = Unix.gettimeofday () in
-    if now -. !sel_last_render > 0.04 then begin
+    if now -. !sel_last_render > 0.016 then begin
       sel_last_render := now;
-      render_cur ()
+      render_marks_only ()
     end
   in
   let reader_widget = Engine.widget canvas in
@@ -2031,7 +2041,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                  sel_cursor := Some p;
                  sel_dragging := true;
                  sel_last_render := 0.0;
-                 render_cur ()
+                 render_marks_only ()
              | None -> ()
            in
            match locate_underline mx my with
@@ -2073,7 +2083,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                 (match !kernel_ref with
                  | Some k -> Kernel.clear_selection k
                  | None -> ()));
-           render_cur ();
+           render_marks_only ();
            !refresh_notes_ref ()
          end)
        Trigger.buttons_up);

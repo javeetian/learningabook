@@ -534,13 +534,15 @@ type canvas = {
   mutable width : int;
   mutable height : int;
   mutable bg_color : int * int * int;
+  (* 选区/闪烁范围：画在缓存页内容之上，拖动选区时只重绘这一层 *)
+  mutable marks : (int * int * (int * int * int)) list;
 }
 
 let create_canvas ~(width : int) ~(height : int) () : canvas =
   let bg = Bogue.Style.of_bg (Bogue.Style.opaque_bg (255, 255, 255)) in
   let w = Bogue.Widget.sdl_area ~w:width ~h:height ~style:bg () in
   let area = Bogue.Widget.get_sdl_area w in
-  { widget = w; area; width; height; bg_color = (255, 255, 255) }
+  { widget = w; area; width; height; bg_color = (255, 255, 255); marks = [] }
 
 let set_canvas_bg (c : canvas) (r : int) (g : int) (b : int) =
   c.bg_color <- (r, g, b)
@@ -577,10 +579,14 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
       y := !y + l.height;
       (l, line_y)) page.lines
   in
-  (* 选区和高亮画在文字下方；marks 使用章节原文字节偏移 *)
-  if marks <> [] then
-    Bogue.Sdl_area.add c.area ~name:"marks" (fun renderer ->
-      ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_blend);
+  (* 选区/闪烁范围显示在文字上方（见下方缓存后的 marks 图层） *)
+  let draw_marks renderer (marks : (int * int * (int * int * int)) list) =
+    if marks <> [] then begin
+      let light_bg = br + bg + bb > 380 in
+      if light_bg then
+        ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_mod)
+      else
+        ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_blend);
       List.iter (fun (start_off, end_off, (cr, cg, cb)) ->
         List.iter (fun (l, line_y) ->
           let a = max start_off l.start_off in
@@ -592,7 +598,8 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
               let x_a = margin + text_w (String.sub l.text 0 la) in
               let x_b = margin + text_w (String.sub l.text 0 lb) in
               if x_b > x_a then begin
-                ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 90);
+                let alpha = if light_bg then 255 else 90 in
+                ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb alpha);
                 let rect = Tsdl.Sdl.Rect.create ~x:x_a ~y:line_y
                     ~w:(x_b - x_a) ~h:(max 1 (l.height - 1)) in
                 ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
@@ -601,7 +608,9 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
           end
         ) geoms
       ) marks;
-      ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_none));
+      ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_blend)
+    end
+  in
   let draw_text renderer x y text =
     match Tsdl_ttf.Ttf.render_utf8_blended f.ttf text color with
     | Ok surface ->
@@ -711,6 +720,12 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
           end
         ) geoms
       ) underlines);
+  (* 把背景、正文、下划线缓存成静态纹理；选区/闪烁 marks 放在缓存之后，
+     拖动选区时只更新这个图层，不再重新排版和重绘整页文字，避免闪烁。 *)
+  c.marks <- marks;
+  Bogue.Sdl_area.cache c.area;
+  Bogue.Sdl_area.add c.area ~name:"marks" (fun renderer ->
+    draw_marks renderer c.marks);
   Bogue.Sdl_area.update c.area;
   (* Sdl_area.update 只把绘制表标记为待执行，不会请求窗口重绘；
      必须再调用 Widget.update 才会把窗口标脏，下一次 flip 才会显示新内容。 *)
@@ -718,5 +733,11 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
   let t1 = Unix.gettimeofday () in
   if t1 -. t0 > 0.03 then
     eprintf "[Engine] render_page: %.3fs lines:%d\n%!" (t1 -. t0) (List.length page.lines)
+
+(** 只更新选区/闪烁图层（复用缓存页内容），用于拖动划词时的实时反馈 *)
+let update_marks (c : canvas) (marks : (int * int * (int * int * int)) list) : unit =
+  c.marks <- marks;
+  Bogue.Sdl_area.update c.area;
+  Bogue.Widget.update c.widget
 
 let widget (c : canvas) = c.widget
