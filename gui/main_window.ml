@@ -78,9 +78,11 @@ let last_wheel_turn = ref 0.0
 let page_highlights : Db.highlight list ref = ref []
 (* 当前页的笔记缓存；build_notes_panel 和阅读区下划线共用 *)
 let page_notes : Db.note list ref = ref []
-(* 点击点状下划线后，右侧笔记栏需要置顶/高亮的条目 *)
+(* 点击点状下划线后，右侧笔记栏需要定位/高亮的条目 *)
 let focused_note_id : int option ref = ref None
 let focused_highlight_id : int option ref = ref None
+(* 下次重建笔记栏时滚动到 focused 卡片（保持列表顺序，不置顶） *)
+let scroll_to_focused_ref : bool ref = ref false
 (* 正在编辑的笔记 id；单击笔记后短暂高亮原文的范围 (章节, start, end) *)
 let editing_note_id : int option ref = ref None
 (* 通过右键“新建笔记”刚创建的空白笔记 id；取消/离开时若仍为空则删除 *)
@@ -728,7 +730,7 @@ let create_blank_note_for_range (ch : int) (s : int) (e : int)
         note_edit_draft := None;
         focused_note_id := Some nid;
         focused_highlight_id := None;
-        notes_scroll_ref := 0;
+        scroll_to_focused_ref := true;
         !refresh_notes_ref ()
       end
   | _ -> ()
@@ -1537,45 +1539,38 @@ let build_notes_panel () : Bogue.Layout.t =
   in
   let card_w = max 90 (w - 12) in
   let highlight_rgb = if is_dark then (56, 48, 20) else (255, 248, 210) in
-  let focus_note =
-    match !focused_note_id with
-    | Some id -> List.find_opt (fun (n : Db.note) -> n.Db.n_id = id) notes
-    | None -> None in
-  let focus_highlight =
-    match !focused_highlight_id with
-    | Some id -> List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) highlights
-    | None -> None in
   let focus_note_rgb = if is_dark then (40, 62, 88) else (220, 235, 250) in
   let focus_highlight_rgb = if is_dark then (66, 56, 24) else (255, 244, 180) in
-  let focused_cards =
-    match focus_note, focus_highlight with
-    | Some n, _ ->
-        [build_note_card ~width:card_w ~card_rgb:focus_note_rgb
-           ~text_rgb ~accent_rgb n]
-    | None, Some h ->
-        [build_highlight_card ~width:card_w ~card_rgb:focus_highlight_rgb
-           ~text_rgb ~accent_rgb h]
-    | None, None -> []
-  in
   let is_focused_note (n : Db.note) =
-    match focus_note with
-    | Some x -> x.Db.n_id = n.Db.n_id
-    | None -> false in
+    !focused_note_id = Some n.Db.n_id in
   let is_focused_highlight (h : Db.highlight) =
-    match focus_highlight with
-    | Some x -> x.Db.h_id = h.Db.h_id
-    | None -> false in
+    !focused_highlight_id = Some h.Db.h_id in
+  (* 保持原顺序：高亮卡片在前、笔记卡片在后；focused 卡片仅改变底色，
+     不再移到列表第一 *)
   let highlight_cards =
-    highlights
-    |> List.filter (fun h -> not (is_focused_highlight h))
-    |> List.map (build_highlight_card ~width:card_w ~card_rgb:highlight_rgb
-                   ~text_rgb ~accent_rgb) in
+    List.map (fun (h : Db.highlight) ->
+      let focused = is_focused_highlight h in
+      let card_rgb = if focused then focus_highlight_rgb else highlight_rgb in
+      (build_highlight_card ~width:card_w ~card_rgb ~text_rgb ~accent_rgb h,
+       focused)) highlights in
   let note_cards =
-    notes
-    |> List.filter (fun n -> not (is_focused_note n))
-    |> List.map (build_note_card ~width:card_w ~card_rgb
-                   ~text_rgb ~accent_rgb) in
-  let cards = focused_cards @ highlight_cards @ note_cards in
+    List.map (fun (n : Db.note) ->
+      let focused = is_focused_note n in
+      let rgb = if focused then focus_note_rgb else card_rgb in
+      (build_note_card ~width:card_w ~card_rgb:rgb ~text_rgb ~accent_rgb n,
+       focused)) notes in
+  let tagged_cards = highlight_cards @ note_cards in
+  let cards = List.map fst tagged_cards in
+  (* 计算 focused 卡片在列表内容中的纵向范围，用于滚动定位 *)
+  let focused_card_info =
+    let y = ref 6 in
+    let info = ref None in
+    List.iter (fun (card, focused) ->
+      let ch = Layout.height card in
+      if focused then info := Some (!y, ch);
+      y := !y + ch + 6) tagged_cards;
+    !info
+  in
   let list_content =
     if book_id = "" then
       Layout.resident
@@ -1607,22 +1602,36 @@ let build_notes_panel () : Bogue.Layout.t =
       ~on_scroll:(fun vo -> notes_scroll_ref := vo)
       list_content
   in
-  (* 重建笔记栏（编辑/保存/删除/主题切换等）时恢复滚动位置 *)
-  (if !notes_scroll_ref <> 0 then begin
-     try
-       match Layout.get_rooms clip with
-       | _container :: bar :: _ ->
-           let content_h = Layout.height list_content in
-           let dh = max 0 (content_h - list_h) in
-           let vo = max (-dh) (min 0 !notes_scroll_ref) in
-           notes_scroll_ref := vo;
-           if dh > 0 then begin
-             let slider = Widget.get_slider (Layout.widget bar) in
-             Slider.set slider (dh + vo)
-           end
-       | _ -> ()
-     with _ -> ()
-   end);
+  (* 重建笔记栏（编辑/保存/删除/主题切换等）时恢复滚动位置；
+     点击下划线/新建笔记时滚动到对应卡片，但不改变它在列表中的顺序 *)
+  (try
+     match Layout.get_rooms clip with
+     | _container :: bar :: _ ->
+         let content_h = Layout.height list_content in
+         let dh = max 0 (content_h - list_h) in
+         let base_vo = max (-dh) (min 0 !notes_scroll_ref) in
+         let vo =
+           if !scroll_to_focused_ref then
+             match focused_card_info with
+             | Some (cy, ch) ->
+                 let top = -base_vo in
+                 let bottom = top + list_h in
+                 if cy < top then -(max 0 (cy - 6))
+                 else if cy + ch > bottom then
+                   -(min dh (max 0 (cy + ch - list_h + 6)))
+                 else base_vo
+             | None -> base_vo
+           else base_vo
+         in
+         let vo = max (-dh) (min 0 vo) in
+         notes_scroll_ref := vo;
+         if dh > 0 && vo <> 0 then begin
+           let slider = Widget.get_slider (Layout.widget bar) in
+           Slider.set slider (dh + vo)
+         end
+     | _ -> ()
+   with _ -> ());
+  scroll_to_focused_ref := false;
   Layout.tower ~name:"notes_panel" ~sep:0
     ~background:(Layout.opaque_bg (sr, sg, sb)) [
       header;
@@ -2025,9 +2034,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
      | `Highlight id ->
          focused_highlight_id := Some id;
          focused_note_id := None);
-    notes_scroll_ref := 0;
     (* 若刚取消了新建空白笔记（删除了红色下划线），需要整页重绘；否则只更新选区/闪烁层 *)
     if editing_new then render_cur ();
+    scroll_to_focused_ref := true;
     if is_double then begin
       (match target_range target with
        | Some (ch, s, e) when ch >= 0 && e > s -> flash_text_range ch s e
