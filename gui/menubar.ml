@@ -118,6 +118,10 @@ type menu_callbacks = {
   on_set_theme : [ `Light | `Dark | `Paper | `Custom ] -> unit;
   current_theme : unit -> [ `Light | `Dark | `Paper | `Custom ];
   on_edit_custom_theme : unit -> unit;
+  on_select_custom_theme : int -> unit;
+  on_manage_custom_themes : unit -> unit;
+  custom_theme_list : unit -> (int * string) list;
+  active_custom_theme_id : unit -> int option;
   on_show_font_chooser : unit -> unit;
   on_show_help : unit -> unit;
   on_show_about : unit -> unit;
@@ -144,6 +148,43 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     { Menu.label = Menu.Text (Locale.tr "menu.close");
       Menu.content = Menu.Action (fun () -> callbacks.on_close ()) };
   ] in
+  let custom_theme_list = callbacks.custom_theme_list () in
+  let custom_theme_entries =
+    List.map (fun (id, name) ->
+      { Menu.label = Menu.Text
+            ((if callbacks.current_theme () = `Custom
+                 && callbacks.active_custom_theme_id () = Some id
+             then "● " else "○ ") ^ name);
+        Menu.content = Menu.Action (fun () -> callbacks.on_select_custom_theme id) }
+    ) custom_theme_list
+  in
+  let theme_entries : Menu.entry list =
+    [ { Menu.label = Menu.Text
+            ((if callbacks.current_theme () = `Light then "● " else "○ ")
+             ^ Locale.tr "toolbar.light");
+        Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Light) };
+      { Menu.label = Menu.Text
+            ((if callbacks.current_theme () = `Dark then "● " else "○ ")
+             ^ Locale.tr "toolbar.dark");
+        Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Dark) };
+      { Menu.label = Menu.Text
+            ((if callbacks.current_theme () = `Paper then "● " else "○ ")
+             ^ Locale.tr "toolbar.paper");
+        Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Paper) };
+    ]
+    @ custom_theme_entries
+    @ [ { Menu.label = Menu.Text
+              ((if callbacks.current_theme () = `Custom
+                   && callbacks.active_custom_theme_id () = None
+                then "● " else "○ ")
+               ^ Locale.tr "theme.custom");
+          Menu.content = Menu.Action (fun () -> callbacks.on_edit_custom_theme ()) } ]
+    @ (if custom_theme_list = [] then []
+       else
+         [ { Menu.label = Menu.Text (Locale.tr "theme.custom_manage");
+             Menu.content =
+               Menu.Action (fun () -> callbacks.on_manage_custom_themes ()) } ])
+  in
   let entries : Menu.entry list = [
     { Menu.label = Menu.Text (Locale.tr "menu.file"); Menu.content = Menu.Tower file_menu };
     { Menu.label = Menu.Text (Locale.tr "menu.mode");
@@ -167,24 +208,7 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_notes ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
-      Menu.content = Menu.Tower [
-        { Menu.label = Menu.Text
-              ((if callbacks.current_theme () = `Light then "● " else "○ ")
-               ^ Locale.tr "toolbar.light");
-          Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Light) };
-        { Menu.label = Menu.Text
-              ((if callbacks.current_theme () = `Dark then "● " else "○ ")
-               ^ Locale.tr "toolbar.dark");
-          Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Dark) };
-        { Menu.label = Menu.Text
-              ((if callbacks.current_theme () = `Paper then "● " else "○ ")
-               ^ Locale.tr "toolbar.paper");
-          Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Paper) };
-        { Menu.label = Menu.Text
-              ((if callbacks.current_theme () = `Custom then "● " else "○ ")
-               ^ Locale.tr "theme.custom");
-          Menu.content = Menu.Action (fun () -> callbacks.on_edit_custom_theme ()) };
-      ] };
+      Menu.content = Menu.Tower theme_entries };
     { Menu.label = Menu.Text (Locale.tr "menu.settings");
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "menu.font");

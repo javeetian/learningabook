@@ -46,9 +46,73 @@ let default_custom_theme = {
   highlight_colors = ["#F0E68C"; "#E8B7A5"; "#C7D9A8"; "#B8D4E0"];
 }
 
+type custom_theme_entry = {
+  ct_id : int;
+  ct_name : string;
+  ct_theme : theme;
+}
+
+let custom_themes_ref : custom_theme_entry list ref = ref []
+let next_custom_id_ref = ref 1
+let active_custom_id_ref : int option ref = ref None
 let custom_theme_ref = ref default_custom_theme
 let get_custom_theme () = !custom_theme_ref
 let set_custom_theme (t : theme) = custom_theme_ref := t
+let get_custom_themes () = !custom_themes_ref
+let get_active_custom_id () = !active_custom_id_ref
+
+let set_custom_themes (lst : custom_theme_entry list) =
+  custom_themes_ref := lst;
+  let max_id =
+    List.fold_left (fun m e -> max m e.ct_id) 0 lst
+  in
+  next_custom_id_ref := max_id + 1;
+  active_custom_id_ref := None
+
+let find_custom_theme (id : int) =
+  List.find_opt (fun e -> e.ct_id = id) !custom_themes_ref
+
+let set_active_custom_theme (id : int) =
+  match find_custom_theme id with
+  | Some e ->
+      active_custom_id_ref := Some id;
+      custom_theme_ref := e.ct_theme
+  | None -> ()
+
+let clear_active_custom_theme () = active_custom_id_ref := None
+
+let next_custom_id () =
+  let id = !next_custom_id_ref in
+  incr next_custom_id_ref;
+  id
+
+(** 新建或按名称更新自定义主题，并设为当前激活的自定义主题 *)
+let upsert_custom_theme ~(name : string) (th : theme) : custom_theme_entry =
+  let name = String.trim name in
+  let norm = String.lowercase_ascii name in
+  match List.find_opt
+          (fun e -> String.lowercase_ascii (String.trim e.ct_name) = norm)
+          !custom_themes_ref with
+  | Some e ->
+      let e' = { e with ct_name = name; ct_theme = th } in
+      custom_themes_ref :=
+        List.map (fun x -> if x.ct_id = e.ct_id then e' else x) !custom_themes_ref;
+      active_custom_id_ref := Some e.ct_id;
+      custom_theme_ref := th;
+      e'
+  | None ->
+      let id = next_custom_id () in
+      let e = { ct_id = id; ct_name = name; ct_theme = th } in
+      custom_themes_ref := !custom_themes_ref @ [e];
+      active_custom_id_ref := Some id;
+      custom_theme_ref := th;
+      e
+
+let delete_custom_theme (id : int) : bool =
+  let existed = List.exists (fun e -> e.ct_id = id) !custom_themes_ref in
+  custom_themes_ref := List.filter (fun e -> e.ct_id <> id) !custom_themes_ref;
+  if !active_custom_id_ref = Some id then active_custom_id_ref := None;
+  existed
 
 let get_theme (mode : [`Light | `Dark | `Paper | `Custom]) : theme =
   match mode with

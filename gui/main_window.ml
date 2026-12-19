@@ -151,24 +151,104 @@ let input_box_background () =
                   (Bogue.Style.mk_line ~color:(Bogue.Draw.opaque bd) ~width:1 ()))
        ())
 
-let load_custom_theme_colors (db : Db.t) =
-  let get key default =
-    match Db.load_setting db key with
-    | Some s -> (match parse_hex_color s with Some c -> c | None -> default)
-    | None -> default
+let save_custom_themes (db : Db.t) =
+  let entries =
+    List.map (fun (e : Styles.custom_theme_entry) ->
+      let th = e.Styles.ct_theme in
+      `Assoc [
+        ("id", `Int e.Styles.ct_id);
+        ("name", `String e.Styles.ct_name);
+        ("bg", `String (hex_of_rgb th.Styles.bg_color));
+        ("text", `String (hex_of_rgb th.Styles.text_color));
+        ("sidebar", `String (hex_of_rgb th.Styles.sidebar_bg));
+        ("accent", `String (hex_of_rgb th.Styles.accent_color));
+      ]
+    ) (Styles.get_custom_themes ())
   in
-  let th = Styles.get_custom_theme () in
-  let bg_color = get "custom_bg" th.Styles.bg_color in
-  let text_color = get "custom_text" th.Styles.text_color in
-  let accent_color = get "custom_accent" th.Styles.accent_color in
-  let sidebar_bg = get "custom_sidebar" th.Styles.sidebar_bg in
-  Styles.set_custom_theme
-    { Styles.bg_color = bg_color;
-      text_color;
-      accent_color;
-      sidebar_bg;
-      statusbar_bg = sidebar_bg;
-      highlight_colors = th.Styles.highlight_colors }
+  Db.save_setting db "custom_themes"
+    (Yojson.Basic.to_string (`List entries))
+
+let parse_custom_theme_entry (json : Yojson.Basic.t)
+    : Styles.custom_theme_entry option =
+  match json with
+  | `Assoc fields ->
+      let str k = match List.assoc_opt k fields with
+        | Some (`String s) -> Some s | _ -> None in
+      let int k = match List.assoc_opt k fields with
+        | Some (`Int n) -> Some n | _ -> None in
+      (match int "id", str "name", str "bg", str "text",
+             str "sidebar", str "accent" with
+       | Some id, Some name, Some bg_s, Some tx_s, Some side_s, Some ac_s ->
+           (match parse_hex_color bg_s, parse_hex_color tx_s,
+                  parse_hex_color side_s, parse_hex_color ac_s with
+            | Some bg, Some text, Some side, Some accent ->
+                let th : Styles.theme =
+                  { Styles.bg_color = bg;
+                    text_color = text;
+                    accent_color = accent;
+                    sidebar_bg = side;
+                    statusbar_bg = side;
+                    highlight_colors =
+                      (Styles.get_custom_theme ()).Styles.highlight_colors }
+                in
+                Some { Styles.ct_id = id; ct_name = name; ct_theme = th }
+            | _ -> None)
+       | _ -> None)
+  | _ -> None
+
+let load_custom_theme_colors (db : Db.t) =
+  match Db.load_setting db "custom_themes" with
+  | Some raw ->
+      let entries =
+        try
+          match Yojson.Basic.from_string raw with
+          | `List items -> List.filter_map parse_custom_theme_entry items
+          | _ -> []
+        with _ -> []
+      in
+      Styles.set_custom_themes entries;
+      (match Db.load_setting db "custom_selected" with
+       | Some s ->
+           (match int_of_string_opt s with
+            | Some id -> Styles.set_active_custom_theme id
+            | None -> ())
+       | None -> ());
+      if Styles.get_active_custom_id () = None && entries <> [] then
+        Styles.set_active_custom_theme (List.hd entries).Styles.ct_id
+  | None ->
+      (* 兼容旧版仅保存单个自定义主题的 custom_* 设置 *)
+      let keys = ["custom_bg"; "custom_text"; "custom_sidebar"; "custom_accent"] in
+      let has_old = List.exists (fun k -> Db.load_setting db k <> None) keys in
+      let theme_setting = Db.load_setting db "theme" in
+      if has_old || theme_setting = Some "custom" then begin
+        let th_default = Styles.default_custom_theme in
+        let get key default =
+          match Db.load_setting db key with
+          | Some s ->
+              (match parse_hex_color s with Some c -> c | None -> default)
+          | None -> default
+        in
+        let bg = get "custom_bg" th_default.Styles.bg_color in
+        let text = get "custom_text" th_default.Styles.text_color in
+        let accent = get "custom_accent" th_default.Styles.accent_color in
+        let side = get "custom_sidebar" th_default.Styles.sidebar_bg in
+        let th : Styles.theme =
+          { Styles.bg_color = bg; text_color = text; accent_color = accent;
+            sidebar_bg = side; statusbar_bg = side;
+            highlight_colors = th_default.Styles.highlight_colors }
+        in
+        let entry =
+          { Styles.ct_id = 1;
+            ct_name = Locale.tr "custom.default_name";
+            ct_theme = th }
+        in
+        Styles.set_custom_themes [entry];
+        Styles.set_active_custom_theme 1;
+        save_custom_themes db
+      end else begin
+        Styles.set_custom_themes [];
+        Styles.clear_active_custom_theme ()
+      end
 
 (* ── 阅读区划词状态 ── *)
 let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *)
@@ -1409,7 +1489,12 @@ let set_theme_now (theme : [ `Light | `Dark | `Paper | `Custom ]) =
               | `Light -> "light"
               | `Dark -> "dark"
               | `Paper -> "paper"
-              | `Custom -> "custom")
+              | `Custom -> "custom");
+           if theme = `Custom then
+             Db.save_setting db "custom_selected"
+               (match Styles.get_active_custom_id () with
+                | Some id -> string_of_int id
+                | None -> "")
        | None -> ());
       !do_refresh_menubar ();
       !do_refresh_toolbar ();
@@ -2888,19 +2973,42 @@ let show_about_dialog () =
 let show_custom_theme_dialog () =
   let open Bogue in
   let c = dialog_colors () in
-  let custom = Styles.get_custom_theme () in
   let content_w = 460 in
   let label_w = 150 in
   let input_w = 200 in
   let swatch_w = 30 in
+  let active_entry =
+    match Styles.get_active_custom_id () with
+    | Some id -> Styles.find_custom_theme id
+    | None -> None
+  in
+  let (initial_name, custom) =
+    match current_theme_mode (), active_entry with
+    | `Custom, Some e -> (e.Styles.ct_name, e.Styles.ct_theme)
+    | _ ->
+        let base = Locale.tr "custom.default_name" in
+        let names =
+          List.map (fun (e : Styles.custom_theme_entry) ->
+            String.lowercase_ascii (String.trim e.Styles.ct_name))
+            (Styles.get_custom_themes ())
+        in
+        let rec pick n =
+          let cand =
+            if n <= 1 then base else base ^ " " ^ string_of_int n
+          in
+          if List.mem (String.lowercase_ascii cand) names then pick (n + 1)
+          else cand
+        in
+        (pick 1, Styles.default_custom_theme)
+  in
   let error_label =
     Widget.label ~size:12 ~align:Draw.Min
       ~fg:(Draw.opaque (if rgb_is_dark c.dc_card then (255, 140, 130)
                          else (190, 60, 50))) ""
   in
-  let make_input initial =
+  let make_input ?(max_size = 9) ?(width = input_w) initial =
     let input =
-      Widget.text_input ~size:14 ~max_size:9 ~text:initial ~prompt:initial ()
+      Widget.text_input ~size:14 ~max_size ~text:initial ~prompt:initial ()
     in
     let style =
       Style.create
@@ -2912,9 +3020,9 @@ let show_custom_theme_dialog () =
     in
     let room =
       Layout.flat ~margins:0 ~background:(Layout.style_bg style)
-        [Layout.resident ~w:input_w ~h:30 input]
+        [Layout.resident ~w:width ~h:30 input]
     in
-    Layout.set_size room ~w:input_w ~h:30;
+    Layout.set_size room ~w:width ~h:30;
     (input, room)
   in
   let make_swatch rgb =
@@ -2928,6 +3036,9 @@ let show_custom_theme_dialog () =
     Box.set_style (Widget.get_box w) (Style.of_bg (Style.opaque_bg rgb));
     Widget.update w
   in
+  let name_in, name_room =
+    make_input ~max_size:40 ~width:(input_w + swatch_w + 10) initial_name
+  in
   let bg_in, bg_room = make_input (hex_of_rgb custom.Styles.bg_color) in
   let text_in, text_room = make_input (hex_of_rgb custom.Styles.text_color) in
   let side_in, side_room = make_input (hex_of_rgb custom.Styles.sidebar_bg) in
@@ -2936,6 +3047,12 @@ let show_custom_theme_dialog () =
   let text_sw, text_sw_room = make_swatch custom.Styles.text_color in
   let side_sw, side_sw_room = make_swatch custom.Styles.sidebar_bg in
   let accent_sw, accent_sw_room = make_swatch custom.Styles.accent_color in
+  Widget.add_connection name_in
+    (Widget.connect_main name_in name_in
+       (fun _ _ _ ->
+         Widget.set_text error_label "";
+         Widget.update error_label)
+       [Trigger.text_input; Trigger.key_down]);
   let connect_swatch input swatch =
     Widget.add_connection input
       (Widget.connect_main input input
@@ -2952,46 +3069,55 @@ let show_custom_theme_dialog () =
   connect_swatch text_in text_sw;
   connect_swatch side_in side_sw;
   connect_swatch accent_in accent_sw;
+  let make_label key =
+    Layout.resident ~w:label_w ~h:30
+      (Widget.label ~size:14 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr key))
+  in
   let make_row key input_room swatch_room =
-    let lbl =
-      Layout.resident ~w:label_w ~h:30
-        (Widget.label ~size:14 ~align:Draw.Min
-           ~fg:(Draw.opaque c.dc_text) (Locale.tr key))
-    in
     Layout.flat ~name:"custom_color_row" ~sep:10 ~margins:0 ~align:Draw.Min
-      [lbl; input_room; swatch_room]
+      [make_label key; input_room; swatch_room]
+  in
+  let name_row =
+    Layout.flat ~name:"custom_name_row" ~sep:10 ~margins:0 ~align:Draw.Min
+      [make_label "custom.name"; name_room]
   in
   let rows = [
+    name_row;
     make_row "custom.bg" bg_room bg_sw_room;
     make_row "custom.text" text_room text_sw_room;
     make_row "custom.sidebar" side_room side_sw_room;
     make_row "custom.accent" accent_room accent_sw_room;
   ] in
   let on_ok () =
-    match parse_hex_color (Widget.get_text bg_in),
-          parse_hex_color (Widget.get_text text_in),
-          parse_hex_color (Widget.get_text side_in),
-          parse_hex_color (Widget.get_text accent_in) with
-    | Some bg, Some text, Some side, Some accent ->
-        Styles.set_custom_theme
-          { Styles.bg_color = bg;
-            text_color = text;
-            accent_color = accent;
-            sidebar_bg = side;
-            statusbar_bg = side;
-            highlight_colors = (Styles.get_custom_theme ()).Styles.highlight_colors };
-        (match !db_ref with
-         | Some db ->
-             Db.save_setting db "custom_bg" (hex_of_rgb bg);
-             Db.save_setting db "custom_text" (hex_of_rgb text);
-             Db.save_setting db "custom_sidebar" (hex_of_rgb side);
-             Db.save_setting db "custom_accent" (hex_of_rgb accent)
-         | None -> ());
-        close_modal ();
-        set_theme_now `Custom
-    | _ ->
-        Widget.set_text error_label (Locale.tr "custom.error");
-        Widget.update error_label
+    let name = String.trim (Widget.get_text name_in) in
+    if name = "" then begin
+      Widget.set_text error_label (Locale.tr "custom.error_name");
+      Widget.update error_label
+    end else
+      match parse_hex_color (Widget.get_text bg_in),
+            parse_hex_color (Widget.get_text text_in),
+            parse_hex_color (Widget.get_text side_in),
+            parse_hex_color (Widget.get_text accent_in) with
+      | Some bg, Some text, Some side, Some accent ->
+          let th : Styles.theme =
+            { Styles.bg_color = bg;
+              text_color = text;
+              accent_color = accent;
+              sidebar_bg = side;
+              statusbar_bg = side;
+              highlight_colors =
+                (Styles.get_custom_theme ()).Styles.highlight_colors }
+          in
+          ignore (Styles.upsert_custom_theme ~name th);
+          (match !db_ref with
+           | Some db -> save_custom_themes db
+           | None -> ());
+          close_modal ();
+          set_theme_now `Custom
+      | _ ->
+          Widget.set_text error_label (Locale.tr "custom.error");
+          Widget.update error_label
   in
   let ok_btn =
     make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "custom.ok")
@@ -3029,6 +3155,84 @@ let show_custom_theme_dialog () =
       hint;
       Layout.tower ~name:"custom_rows" ~sep:8 ~margins:0 rows;
       error_room;
+      footer;
+    ]
+  in
+  show_modal popup
+
+let select_custom_theme (id : int) =
+  match Styles.find_custom_theme id with
+  | Some _ ->
+      Styles.set_active_custom_theme id;
+      set_theme_now `Custom
+  | None -> ()
+
+(** 管理/删除自定义主题视图：仅列出用户创建的自定义主题，默认主题不可删除 *)
+let show_manage_custom_themes_dialog () =
+  let open Bogue in
+  let c = dialog_colors () in
+  let content_w = 420 in
+  let themes = Styles.get_custom_themes () in
+  let rows =
+    if themes = [] then
+      [ Layout.resident ~w:content_w ~h:60
+          (Widget.label ~size:13 ~align:Draw.Min
+             ~fg:(Draw.opaque c.dc_muted) (Locale.tr "manage.empty")) ]
+    else
+      List.map (fun (e : Styles.custom_theme_entry) ->
+        let lbl =
+          Layout.resident ~w:(content_w - 90) ~h:32
+            (Widget.label ~size:14 ~align:Draw.Min
+               ~fg:(Draw.opaque c.dc_text) e.Styles.ct_name)
+        in
+        let del_btn =
+          make_dialog_button ~w:78 ~h:28
+            ~text:(Locale.tr "manage.delete") ~primary:false
+            ~action:(fun () ->
+              let was_active =
+                Styles.get_active_custom_id () = Some e.Styles.ct_id
+              in
+              ignore (Styles.delete_custom_theme e.Styles.ct_id);
+              (match !db_ref with
+               | Some db -> save_custom_themes db
+               | None -> ());
+              close_modal ();
+              if was_active && current_theme_mode () = `Custom then
+                set_theme_now `Light
+              else
+                !do_refresh_menubar ())
+        in
+        Layout.flat ~name:"manage_row" ~sep:10 ~margins:0 ~align:Draw.Center
+          [lbl; del_btn]
+      ) themes
+  in
+  let content = Layout.tower ~name:"manage_list" ~sep:6 ~margins:4 rows in
+  let clip_h = min 300 (max 80 (List.length rows * 40)) in
+  let clip =
+    Layout.make_clip ~w:content_w ~h:clip_h ~scrollbar:(List.length rows > 6)
+      content
+  in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:18 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "manage.title"))
+  in
+  let close_btn =
+    make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "manage.close")
+      ~primary:true ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"manage_footer" ~sep:0 ~margins:0 [
+      Layout.empty ~w:(content_w - 96) ~h:30 ();
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"manage_custom_popup" ~sep:10 ~hmargin:20 ~vmargin:16
+      ~align:Draw.Min ~background:(dialog_card_background c) [
+      title;
+      dialog_separator ~w:content_w ~color:c.dc_line;
+      clip;
       footer;
     ]
   in
@@ -3087,6 +3291,12 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_set_theme = (fun theme -> set_theme_now theme);
     current_theme = (fun () -> current_theme_mode ());
     on_edit_custom_theme = (fun () -> show_custom_theme_dialog ());
+    on_select_custom_theme = (fun id -> select_custom_theme id);
+    on_manage_custom_themes = (fun () -> show_manage_custom_themes_dialog ());
+    custom_theme_list = (fun () ->
+      List.map (fun (e : Styles.custom_theme_entry) ->
+        (e.Styles.ct_id, e.Styles.ct_name)) (Styles.get_custom_themes ()));
+    active_custom_theme_id = (fun () -> Styles.get_active_custom_id ());
     on_show_font_chooser = (fun () -> show_font_chooser ());
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
@@ -3976,6 +4186,11 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   (* 读取上次保存的工具栏排版参数（字号/边距/字间距），再设置回调 *)
   load_layout_params db;
   load_custom_theme_colors db;
+  (* 若当前主题为自定义但已没有可用的自定义主题，则回退到亮色 *)
+  if current_theme_mode () = `Custom && Styles.get_active_custom_id () = None then begin
+    Kernel.set_theme kernel `Light;
+    Db.save_setting db "theme" "light"
+  end;
   Menubar.params_changed_cb := schedule_params_apply;
   (* 让 Bogue 内置控件（菜单/标签/输入框/按钮）先使用当前主题的颜色，
      再构建界面；之后切换主题时会重新应用并重建相关控件。 *)
