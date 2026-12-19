@@ -1981,7 +1981,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     Widget.box ~w:splitter_w ~h:560
       ~style:(Style.of_bg (Style.opaque_bg (220, 220, 220))) () in
   let left_w = if state.left_visible then state.left_width + splitter_w else 0 in
-  let right_w = if state.right_visible then state.right_width + 1 else 0 in
+  let right_w = if state.right_visible then state.right_width + splitter_w else 0 in
   let canvas_w = max 400 (1200 - left_w - right_w) in
   let canvas = Engine.create_canvas ~width:canvas_w ~height:560 () in
   engine_canvas := Some canvas;
@@ -2237,19 +2237,19 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            end
          end)
        [Tsdl.Sdl.Event.mouse_wheel]);
-  (* 分隔竖线：左侧为可拖动手柄，右侧仍为 1px *)
+  (* 右侧笔记分隔线也做成可拖动的手柄，用来调整笔记栏宽度 *)
   let sep1 = Layout.resident ~name:"left_splitter" splitter_widget in
-  let vsep_widget =
-    Widget.box ~w:1 ~h:560
-      ~style:(Style.of_bg (Style.opaque_bg (chrome_line_rgb ()))) () in
-  let sep2 = Layout.resident ~name:"vsep" vsep_widget in
+  let rsplitter_widget =
+    Widget.box ~w:splitter_w ~h:560
+      ~style:(Style.of_bg (Style.opaque_bg (splitter_base_rgb ()))) () in
+  let sep2 = Layout.resident ~name:"right_splitter" rsplitter_widget in
   (* 记录正文行的横向部件及顺序，窗口缩放时按标签重新计算宽度和位置 *)
   let body_parts : (string * Layout.t) list =
     match state.left_visible, state.right_visible with
     | true,  true  -> [("left", left_toc); ("handle", sep1); ("reader", reader_area);
-                       ("sep", sep2); ("right", right_notes)]
+                       ("rhandle", sep2); ("right", right_notes)]
     | true,  false -> [("left", left_toc); ("handle", sep1); ("reader", reader_area)]
-    | false, true  -> [("reader", reader_area); ("sep", sep2); ("right", right_notes)]
+    | false, true  -> [("reader", reader_area); ("rhandle", sep2); ("right", right_notes)]
     | false, false -> [("reader", reader_area)]
   in
   let body_row = Layout.flat ~name:"body_row" ~sep:0
@@ -2383,8 +2383,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let part_width = function
       | "left"  -> if state.left_visible then state.left_width + 10 else 0
       | "right" -> if state.right_visible then state.right_width else 0
-      | "handle" -> splitter_w
-      | "sep"   -> 1
+      | "handle" | "rhandle" -> splitter_w
       | _       -> 0
     in
     (* 目录栏会被 refresh_toc 用 replace_room 换成新房间，
@@ -2523,15 +2522,67 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     (Widget.connect_main splitter_widget splitter_widget
        (fun _ _ _ -> splitter_hover := false; set_splitter_color (splitter_base_rgb ()))
        [Trigger.mouse_leave]);
+
+  (* ── 拖动右侧分隔线调整笔记栏宽度 ──
+     拖动向左扩大笔记栏，向右缩小；拖动期间即时按新宽度重建笔记栏
+     （保留滚动位置），正文保持当前分页，松开后防抖做一次全书重排。 *)
+  let rec right_drag_tick () =
+    if left_button_pressed () then begin
+      let x, _ = Mouse.pos () in
+      let w = !drag_start_w + (!drag_start_x - x) in
+      let w = max Styles.min_sidebar_width
+                (min Styles.max_sidebar_width w) in
+      if w <> state.right_width then begin
+        state.right_width <- w;
+        notes_width_ref := w;
+        !refresh_notes_ref ();
+        Widget.update rsplitter_widget
+      end;
+      drag_timer := Some (Timeout.add 30 right_drag_tick)
+    end else begin
+      stop_drag ();
+      splitter_dragging := false;
+      schedule_reflow ()
+    end
+  in
+  Widget.add_connection rsplitter_widget
+    (Widget.connect_main rsplitter_widget rsplitter_widget
+       (fun _ _ _ ->
+         let x, _ = Mouse.pos () in
+         splitter_dragging := true;
+         (match !resize_timeout with
+          | Some t -> Timeout.cancel t; resize_timeout := None
+          | None -> ());
+         drag_start_x := x;
+         drag_start_w := state.right_width;
+         stop_drag ();
+         drag_timer := Some (Timeout.add 30 right_drag_tick))
+       Trigger.buttons_down);
+  (match Tsdl.Sdl.create_system_cursor Tsdl.Sdl.System_cursor.size_we with
+   | Ok c -> Widget.set_cursor rsplitter_widget (Some c)
+   | Error _ -> ());
+  let rsplitter_box = Widget.get_box rsplitter_widget in
+  let rsplitter_hover = ref false in
+  let set_rsplitter_color rgb =
+    Box.set_style rsplitter_box (Style.of_bg (Style.opaque_bg rgb));
+    Widget.update rsplitter_widget
+  in
+  Widget.add_connection rsplitter_widget
+    (Widget.connect_main rsplitter_widget rsplitter_widget
+       (fun _ _ _ -> rsplitter_hover := true; set_rsplitter_color (splitter_hover_rgb ()))
+       [Trigger.mouse_enter]);
+  Widget.add_connection rsplitter_widget
+    (Widget.connect_main rsplitter_widget rsplitter_widget
+       (fun _ _ _ -> rsplitter_hover := false; set_rsplitter_color (splitter_base_rgb ()))
+       [Trigger.mouse_leave]);
   apply_chrome_theme_ref := (fun () ->
     Box.set_style (Widget.get_box menu_line_widget)
       (Style.of_bg (Style.opaque_bg (chrome_line_rgb ())));
-    Box.set_style (Widget.get_box vsep_widget)
-      (Style.of_bg (Style.opaque_bg (chrome_line_rgb ())));
     set_splitter_color
       (if !splitter_hover then splitter_hover_rgb () else splitter_base_rgb ());
-    Widget.update menu_line_widget;
-    Widget.update vsep_widget);
+    set_rsplitter_color
+      (if !rsplitter_hover then splitter_hover_rgb () else splitter_base_rgb ());
+    Widget.update menu_line_widget);
 
   (* 状态栏在正文行之后才被 Bogue 缩放，回调在其内置缩放之后执行 *)
   Layout.on_resize statusbar (fun () ->
