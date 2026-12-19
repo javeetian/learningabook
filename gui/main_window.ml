@@ -1359,6 +1359,24 @@ let toggle_highlight_collapsed (highlight_id : int) =
     Hashtbl.add collapsed_highlight_ids highlight_id ();
   !refresh_notes_ref ()
 
+(* 折叠图标：UI 默认中文字体缺少右三角 ▶，优先用系统符号字体绘制 ▼/▶ *)
+let triangle_font_path = lazy (
+  let candidates = [
+    "C:/Windows/Fonts/seguisym.ttf";
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+    "/System/Library/Fonts/Apple Symbols.ttf";
+  ] in
+  List.find_opt Sys.file_exists candidates)
+
+let triangle_label ~(size : int) ~(fg : Bogue.Draw.color) (collapsed : bool) =
+  match Lazy.force triangle_font_path with
+  | Some path ->
+      let text = if collapsed then "▶" else "▼" in
+      Bogue.Widget.label ~size ~font:(Bogue.Label.font_from_file path)
+        ~fg text
+  | None ->
+      Bogue.Widget.label ~size ~fg (if collapsed then "+" else "-")
+
 (** 单条笔记卡片：折叠按钮 + 页码（点击跳转）+ 删除按钮 + 自动换行的正文 *)
 let build_note_card ~(width : int) ~(card_rgb : int * int * int)
     ~(text_rgb : int * int * int) ~(accent_rgb : int * int * int)
@@ -1389,9 +1407,7 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
   in
   let collapsed =
     (not is_editing) && Hashtbl.mem collapsed_note_ids note.Db.n_id in
-  let toggle_label =
-    Widget.label ~size:10 ~fg:accent
-      (Locale.tr (if collapsed then "notes.expand" else "notes.collapse")) in
+  let toggle_label = triangle_label ~size:11 ~fg:accent collapsed in
   let toggle_btn = Widget.button ~kind:Button.Trigger
       ~label:(Widget.get_label toggle_label)
       ~bg_on:(Style.color_bg Draw.none)
@@ -1503,9 +1519,7 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
       ~bg_over:None
       ~action:(fun _ -> delete_highlight_by_id h.Db.h_id) "" in
   let collapsed = Hashtbl.mem collapsed_highlight_ids h.Db.h_id in
-  let toggle_label =
-    Widget.label ~size:10 ~fg:accent
-      (Locale.tr (if collapsed then "notes.expand" else "notes.collapse")) in
+  let toggle_label = triangle_label ~size:11 ~fg:accent collapsed in
   let toggle_btn = Widget.button ~kind:Button.Trigger
       ~label:(Widget.get_label toggle_label)
       ~bg_on:(Style.color_bg Draw.none)

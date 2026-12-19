@@ -37,8 +37,6 @@
   "notes.add": "Add",
   "notes.save": "Save",
   "notes.cancel": "Cancel",
-  "notes.collapse": "Fold",
-  "notes.expand": "Expand",
   "notes.no_book": "Open a book to add notes",
   "highlight.title": "Highlight",
   "highlight.count": "%d highlights",
