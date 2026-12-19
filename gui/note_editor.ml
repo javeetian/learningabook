@@ -99,6 +99,23 @@ let find_cursor_line (lines : dline array) (cursor : int) : int =
   in
   if last < 0 then 0 else loop 0
 
+(** 告诉 SDL/IME 当前编辑框在窗口中的位置，Windows 下中文输入法候选词
+    窗口依赖这个矩形定位；不设置时不会弹出候选词窗口。 *)
+let update_text_input_rect (t : t) : unit =
+  match t.room with
+  | Some r ->
+      (try
+         let x = Bogue.Layout.xpos r in
+         let y = Bogue.Layout.ypos r in
+         let w = max 1 (Bogue.Layout.width r) in
+         let h = max 1 (Bogue.Layout.height r) in
+         let px, py = Bogue.Draw.to_pixels (x, y) in
+         let pw, ph = Bogue.Draw.to_pixels (w, h) in
+         let rect = Tsdl.Sdl.Rect.create ~x:px ~y:py ~w:pw ~h:ph in
+         Tsdl.Sdl.set_text_input_rect (Some rect)
+       with _ -> ())
+  | None -> ()
+
 (** 重绘编辑器内容与光标 *)
 let render (t : t) : unit =
   let lines = Array.of_list (display_lines ~width:t.width ~font:t.font t.text) in
@@ -148,13 +165,16 @@ let render (t : t) : unit =
     let rect = Tsdl.Sdl.Rect.create ~x:cx ~y:cy ~w:2 ~h:(max 1 (line_h - 2)) in
     ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect)));
   Bogue.Sdl_area.update t.area;
-  Bogue.Widget.update t.widget
+  Bogue.Widget.update t.widget;
+  update_text_input_rect t
 
 let focus (t : t) : unit =
   (match t.room with
    | Some r -> (try Bogue.Layout.claim_keyboard_focus r with _ -> ())
    | None -> ());
-  (try Tsdl.Sdl.start_text_input () with _ -> ())
+  update_text_input_rect t;
+  (try Tsdl.Sdl.start_text_input () with _ -> ());
+  update_text_input_rect t
 
 (** 文本或光标改变后统一刷新：重绘、同步编辑草稿、行数变化时请求调整高度 *)
 let commit (t : t) : unit =

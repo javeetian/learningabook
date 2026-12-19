@@ -34,6 +34,11 @@ let set_default_text_font () =
 
 let () = set_default_text_font ()
 
+(* Windows 下 SDL2 默认可能不显示输入法候选词窗口，开启 IME UI *)
+let () =
+  (try Unix.putenv "SDL_IME_SHOW_UI" "1" with _ -> ());
+  (try Unix.putenv "SDL_IME_INTERNAL_EDITING" "1" with _ -> ())
+
 let () =
   if Sys.win32 then begin
     let dll_dir =

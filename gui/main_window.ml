@@ -2787,6 +2787,9 @@ let load_layout_params (db : Db.t) =
 
 let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
+  (* 确保 Windows 中文输入法弹出候选词窗口 *)
+  ignore (Tsdl.Sdl.set_hint "SDL_IME_SHOW_UI" "1");
+  ignore (Tsdl.Sdl.set_hint "SDL_IME_INTERNAL_EDITING" "1");
   kernel_ref := Some kernel;
   db_ref := Some db;
   (* 读取上次保存的工具栏排版参数（字号/边距/字间距），再设置回调 *)
