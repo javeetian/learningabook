@@ -2594,16 +2594,18 @@ let build_font_choices () : font_choice list =
       List.iteri (fun i f ->
         let path = Filename.concat fonts_dir f in
         let base = font_file_base path in
-        let name =
-          match font_builtin_display_name base with
-          | Some (zh, en) ->
-              let n = match lang with Locale.Zh -> zh | Locale.En -> en in
-              let builtin = Locale.tr "font.builtin" in
+        match font_builtin_display_name base with
+        | Some (zh, en) ->
+            let n = match lang with Locale.Zh -> zh | Locale.En -> en in
+            let builtin = Locale.tr "font.builtin" in
+            let name =
               if lang = Locale.Zh then n ^ "（" ^ builtin ^ "）"
               else n ^ " (" ^ builtin ^ ")"
-          | None -> base
-        in
-        add ~name ~path ~group:0 ~rank:(1 + i)
+            in
+            add ~name ~path ~group:0 ~rank:(1 + i)
+        | None ->
+            (* 仅推荐明确支持的内置字体，忽略数据目录中历史残留/其它字体 *)
+            ()
       ) files
     with Sys_error _ -> ()
   end;
