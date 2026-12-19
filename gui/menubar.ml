@@ -143,8 +143,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     { Menu.label = Menu.Text (Locale.tr "menu.open");
       Menu.content = Menu.Action (fun () ->
         let default_dir = callbacks.get_last_dir () in
-        File.select_file default_dir (fun path ->
-          callbacks.on_open_book path)) };
+        (* 只显示 EPUB 文件（Bogue 根据扩展名映射为 application/epub+zip） *)
+        File.select_file default_dir
+          ~mimetype:(Str.regexp "application/epub\\+zip")
+          (fun path -> callbacks.on_open_book path)) };
     { Menu.label = Menu.Text (Locale.tr "menu.close");
       Menu.content = Menu.Action (fun () -> callbacks.on_close ()) };
   ] in
