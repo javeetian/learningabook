@@ -177,6 +177,24 @@ let render (t : t) : unit =
   Bogue.Widget.update t.widget;
   update_text_input_rect t
 
+let editor_has_focus (t : t) : bool =
+  match t.room with
+  | Some r ->
+      (try
+         let room : Bogue__B_layout.room = Obj.magic r in
+         room.Bogue__B_layout.keyboard_focus = Some true
+       with _ -> true)
+  | None -> false
+
+(** 每帧渲染后重新应用光标矩形：工具栏的 Bogue TextInput 每帧都会用
+    自己的位置覆盖 SDL 输入法矩形，必须在它们显示完之后再设置一次。 *)
+let refresh_active_text_input_rect () : unit =
+  match !active_editor with
+  | Some t when editor_has_focus t -> update_text_input_rect t
+  | _ -> ()
+
+let clear_active_editor () : unit = active_editor := None
+
 let focus (t : t) : unit =
   active_editor := Some t;
   (match t.room with

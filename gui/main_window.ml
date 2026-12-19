@@ -308,6 +308,7 @@ let reset_selection () =
   focused_note_id := None;
   focused_highlight_id := None;
   editing_note_id := None;
+  Note_editor.clear_active_editor ();
   note_edit_draft := None;
   new_note_editing_id := None;
   flash_range := None;
@@ -688,7 +689,8 @@ let delete_note_by_id (note_id : int) =
   Hashtbl.remove collapsed_note_ids note_id;
   if !editing_note_id = Some note_id then begin
     (try Tsdl.Sdl.stop_text_input () with _ -> ());
-    editing_note_id := None
+    editing_note_id := None;
+    Note_editor.clear_active_editor ()
   end;
   if !new_note_editing_id = Some note_id then new_note_editing_id := None;
   (match !note_edit_draft with
@@ -1335,6 +1337,7 @@ let save_note_text (note_id : int) (raw : string) =
      | None -> ());
     if !new_note_editing_id = Some note_id then new_note_editing_id := None;
     editing_note_id := None;
+    Note_editor.clear_active_editor ();
     note_edit_draft := None;
     refresh_page_notes ();
     render_underlines_only ();
@@ -1345,6 +1348,7 @@ let cancel_note_edit () =
   (try Tsdl.Sdl.stop_text_input () with _ -> ());
   cleanup_new_note ();
   editing_note_id := None;
+  Note_editor.clear_active_editor ();
   note_edit_draft := None;
   new_note_editing_id := None;
   refresh_page_notes ();
@@ -2877,5 +2881,5 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     set_window_icon layout;
     Palette.set_window_bg layout ~dark:(is_dark_mode ());
     ignore (set_dark_titlebar (is_dark_mode ())));
-  Main.run board;
+  Main.run ~after_display:Note_editor.refresh_active_text_input_rect board;
   Kernel.shutdown kernel
