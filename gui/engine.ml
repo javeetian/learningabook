@@ -536,13 +536,16 @@ type canvas = {
   mutable bg_color : int * int * int;
   (* 选区/闪烁范围：画在缓存页内容之上，拖动选区时只重绘这一层 *)
   mutable marks : (int * int * (int * int * int)) list;
+  (* 点状下划线（高亮/笔记）也放在缓存之上的叠加层，增删笔记时无需整页重绘 *)
+  mutable underlines : (int * int * (int * int * int)) list;
 }
 
 let create_canvas ~(width : int) ~(height : int) () : canvas =
   let bg = Bogue.Style.of_bg (Bogue.Style.opaque_bg (255, 255, 255)) in
   let w = Bogue.Widget.sdl_area ~w:width ~h:height ~style:bg () in
   let area = Bogue.Widget.get_sdl_area w in
-  { widget = w; area; width; height; bg_color = (255, 255, 255); marks = [] }
+  { widget = w; area; width; height; bg_color = (255, 255, 255);
+    marks = []; underlines = [] }
 
 let set_canvas_bg (c : canvas) (r : int) (g : int) (b : int) =
   c.bg_color <- (r, g, b)
@@ -691,9 +694,14 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
         done
       end)
   ) geoms;
-  (* 点状下划线：标示已高亮/已有备注的文字，画在正文之上 *)
-  if underlines <> [] then
-    Bogue.Sdl_area.add c.area ~name:"underlines" (fun renderer ->
+  (* 把背景和正文缓存成静态纹理；下划线、选区/闪烁放在缓存之后的叠加层，
+     增删笔记或拖动选区时只更新叠加层，不再重新排版和重绘整页文字。 *)
+  c.underlines <- underlines;
+  c.marks <- marks;
+  Bogue.Sdl_area.cache c.area;
+  Bogue.Sdl_area.add c.area ~name:"overlays" (fun renderer ->
+    (* 点状下划线：标示已高亮/已有备注的文字 *)
+    if c.underlines <> [] then begin
       ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_none);
       List.iter (fun (start_off, end_off, (cr, cg, cb)) ->
         List.iter (fun (l, line_y) ->
@@ -719,12 +727,8 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
             end
           end
         ) geoms
-      ) underlines);
-  (* 把背景、正文、下划线缓存成静态纹理；选区/闪烁 marks 放在缓存之后，
-     拖动选区时只更新这个图层，不再重新排版和重绘整页文字，避免闪烁。 *)
-  c.marks <- marks;
-  Bogue.Sdl_area.cache c.area;
-  Bogue.Sdl_area.add c.area ~name:"marks" (fun renderer ->
+      ) c.underlines
+    end;
     draw_marks renderer c.marks);
   Bogue.Sdl_area.update c.area;
   (* Sdl_area.update 只把绘制表标记为待执行，不会请求窗口重绘；
@@ -737,6 +741,13 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
 (** 只更新选区/闪烁图层（复用缓存页内容），用于拖动划词时的实时反馈 *)
 let update_marks (c : canvas) (marks : (int * int * (int * int * int)) list) : unit =
   c.marks <- marks;
+  Bogue.Sdl_area.update c.area;
+  Bogue.Widget.update c.widget
+
+(** 只更新高亮/笔记下划线叠加层（复用缓存页内容），增删笔记时避免整页重绘 *)
+let update_underlines (c : canvas)
+    (underlines : (int * int * (int * int * int)) list) : unit =
+  c.underlines <- underlines;
   Bogue.Sdl_area.update c.area;
   Bogue.Widget.update c.widget
 

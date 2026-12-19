@@ -553,6 +553,28 @@ let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版�
 
 
 
+(** 当前页需要绘制的高亮/笔记下划线范围 *)
+let current_underlines () : (int * int * (int * int * int)) list =
+  let theme_mode = match !kernel_ref with
+    | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+    | None -> `Light
+  in
+  (* 下划线颜色：高亮用金黄色，笔记用红色，两种都避开蓝色以免混淆 *)
+  let highlight_underline_rgb =
+    if theme_mode = `Light then (210, 150, 0) else (255, 205, 0) in
+  let note_underline_rgb =
+    if theme_mode = `Light then (220, 65, 55) else (255, 125, 105) in
+  let highlights =
+    List.filter_map (fun (h : Db.highlight) ->
+      if h.Db.h_end_offset > h.Db.h_start_offset then
+        Some (h.Db.h_start_offset, h.Db.h_end_offset,
+              highlight_underline_rgb)
+      else None) !page_highlights in
+  let notes =
+    List.map (fun (s, e) -> (s, e, note_underline_rgb))
+      (note_underline_ranges ()) in
+  highlights @ notes
+
 (** 渲染当前页 *)
 let render_cur () =
   match !engine_font, !engine_canvas with
@@ -567,23 +589,7 @@ let render_cur () =
       let color = Tsdl.Sdl.Color.create ~r:tr ~g:tg ~b:tb ~a:255 in
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
-      (* 下划线颜色：高亮用金黄色，笔记用红色，两种都避开蓝色以免混淆 *)
-      let highlight_underline_rgb =
-        if theme_mode = `Light then (210, 150, 0) else (255, 205, 0) in
-      let note_underline_rgb =
-        if theme_mode = `Light then (220, 65, 55) else (255, 125, 105) in
-      let underlines =
-        let highlights =
-          List.filter_map (fun (h : Db.highlight) ->
-            if h.Db.h_end_offset > h.Db.h_start_offset then
-              Some (h.Db.h_start_offset, h.Db.h_end_offset,
-                    highlight_underline_rgb)
-            else None) !page_highlights in
-        let notes =
-          List.map (fun (s, e) -> (s, e, note_underline_rgb))
-            (note_underline_ranges ()) in
-        highlights @ notes
-      in
+      let underlines = current_underlines () in
       (match List.nth_opt !engine_pages !engine_cur_page with
        | Some page ->
            Engine.render_page canvas font page color
@@ -600,6 +606,12 @@ let render_cur () =
 let render_marks_only () =
   match !engine_canvas with
   | Some canvas -> Engine.update_marks canvas (selection_flash_marks ())
+  | None -> ()
+
+(** 只刷新高亮/笔记下划线图层，不重绘整页文字（增删笔记/高亮时避免闪烁） *)
+let render_underlines_only () =
+  match !engine_canvas with
+  | Some canvas -> Engine.update_underlines canvas (current_underlines ())
   | None -> ()
 
 (** 短暂高亮一段原文（单击笔记/高亮卡片时提示对应段落） *)
@@ -661,7 +673,7 @@ let delete_highlight_by_id (highlight_id : int) =
    | Some id when id = highlight_id -> focused_highlight_id := None
    | _ -> ());
   refresh_page_highlights ();
-  render_cur ();
+  render_underlines_only ();
   !refresh_notes_ref ()
 
 (** 删除一条笔记并刷新笔记栏和阅读区下划线 *)
@@ -682,7 +694,7 @@ let delete_note_by_id (note_id : int) =
    | Some id when id = note_id -> focused_note_id := None
    | _ -> ());
   refresh_page_notes ();
-  render_cur ();
+  render_underlines_only ();
   !refresh_notes_ref ()
 
 (** 把选中范围保存为高亮；保存后高亮仍留在页面上 *)
@@ -699,7 +711,7 @@ let add_highlight_range (ch : int) (s : int) (e : int) =
            Printf.eprintf "[Highlight] add failed: %s\n%!"
              (Printexc.to_string exn));
         refresh_page_highlights ();
-        render_cur ();
+        render_underlines_only ();
         !refresh_notes_ref ()
       end
   | _ -> ()
@@ -741,7 +753,7 @@ let create_blank_note_for_range (ch : int) (s : int) (e : int)
       if nid >= 0 then begin
         Hashtbl.remove collapsed_note_ids nid;
         refresh_page_notes ();
-        render_cur ();
+        render_underlines_only ();
         editing_note_id := Some nid;
         new_note_editing_id := Some nid;
         note_edit_draft := None;
@@ -1292,7 +1304,7 @@ let save_note_text (note_id : int) (raw : string) =
     editing_note_id := None;
     note_edit_draft := None;
     refresh_page_notes ();
-    render_cur ();
+    render_underlines_only ();
     !refresh_notes_ref ()
   end
 
@@ -1303,7 +1315,7 @@ let cancel_note_edit () =
   note_edit_draft := None;
   new_note_editing_id := None;
   refresh_page_notes ();
-  render_cur ();
+  render_underlines_only ();
   !refresh_notes_ref ()
 
 (** 同一页点击笔记/高亮卡片时：只在需要时清理选区/编辑状态，
@@ -1311,7 +1323,7 @@ let cancel_note_edit () =
 let prepare_same_page_card_click () =
   if !editing_note_id <> None then begin
     reset_selection ();
-    render_cur ();
+    render_underlines_only ();
     !refresh_notes_ref ()
   end else if selection_range () <> None then begin
     reset_selection ();
@@ -2124,7 +2136,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          focused_highlight_id := Some id;
          focused_note_id := None);
     (* 若刚取消了新建空白笔记（删除了红色下划线），需要整页重绘；否则只更新选区/闪烁层 *)
-    if editing_new then render_cur ();
+    if editing_new then render_underlines_only ();
     scroll_to_focused_ref := true;
     if is_double then begin
       (match target_range target with
@@ -2413,8 +2425,12 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     List.iter (fun (tag, room) ->
       let w = if tag = "reader" then reader_w else part_width tag in
       if w > 0 then begin
-        Layout.set_size ~keep_resize:true ~check_window:false
-          room ~w ~h:content_h;
+        (* 阅读区尺寸未变时不重复 set_size，避免 Bogue 反复 unload/resize
+           画布纹理导致笔记栏刷新时书本区闪一下 *)
+        if tag <> "reader"
+           || Layout.width room <> w || Layout.height room <> content_h then
+          Layout.set_size ~keep_resize:true ~check_window:false
+            room ~w ~h:content_h;
         Layout.setx ~keep_resize:true room !x;
         Layout.sety ~keep_resize:true room margin
       end;
