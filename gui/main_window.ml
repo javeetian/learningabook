@@ -2359,34 +2359,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let toolbar_h = Layout.height toolbar_bar in
   let margin = Theme.room_margin in
   let resize_timeout : Timeout.t option ref = ref None in
-  let last_live_reflow = ref 0.0 in
-  (* 拖动左侧分隔线期间置位：保持现有排版，只改变各栏尺寸，
+  (* 拖动分隔线期间置位：保持现有排版，只改变各栏尺寸，
      不做任何重排；松开后再防抖执行一次全书重排。 *)
   let splitter_dragging = ref false in
-  (* 拖动过程中即时重排当前章节（单章排版只需几毫秒），
-     让正文宽高立即跟随窗口；全书重排仍需防抖，避免拖拽时卡顿。
-     这里只更新排版和页码，由调用方统一 render_cur 一次，避免一帧内重绘两次。 *)
-  let live_reflow_current_chapter () =
-    let now = Unix.gettimeofday () in
-    if now -. !last_live_reflow >= 0.05 && Array.length !ch_page_offset > 0 then begin
-      last_live_reflow := now;
-      let cur = !engine_cur_page in
-      let ch = ref 0 in
-      for i = 0 to Array.length !ch_page_offset - 1 do
-        if !ch_page_offset.(i) <= cur then ch := i
-      done;
-      let ch = !ch in
-      let rel = max 0 (cur - !ch_page_offset.(ch)) in
-      layout_chapter ~log:false ch;
-      let len = match !ch_pages_cache.(ch) with
-        | Some p -> max 1 (List.length p)
-        | None -> 1 in
-      let total = List.length !engine_pages in
-      if total > 0 then
-        engine_cur_page :=
-          min (total - 1) (!ch_page_offset.(ch) + min rel (len - 1))
-    end
-  in
   let schedule_reflow () =
     (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
     resize_timeout := Some (Timeout.add 250 (fun () ->
@@ -2481,31 +2456,14 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     match !engine_canvas with
     | Some c when c.Engine.width = rw && c.Engine.height = rh -> ()
     | Some c ->
-        (* 尺寸变化会改变分页；先记住旧页的稳定锚点，重排后再回到同一段文字 *)
-        let old_w = c.Engine.width in
-        let old_h = c.Engine.height in
-        let old_anchor = anchor_of_page !engine_cur_page in
-        (* 最大化/还原等一次跳变较大的缩放：不做当前章的即时重排，
-           只等防抖后的全书重排渲染一次，避免“先重排一次、稍后又重排一次”的闪烁 *)
-        let big_jump = abs (rw - old_w) > 120 || abs (rh - old_h) > 120 in
         c.Engine.width <- rw;
         c.Engine.height <- rh;
         toc_clip_height := content_h;
-        (* 拖动分隔线时保持现有排版，只改变各栏尺寸；松开后再统一重排 *)
-        if !engine_pages <> [] && not !splitter_dragging then begin
-          if not big_jump then begin
-            live_reflow_current_chapter ();
-            (match old_anchor with
-             | Some (ch, off) ->
-                 (match page_of_anchor ch off with
-                  | Some p -> engine_cur_page := p
-                  | None -> ())
-             | None -> ());
-            render_cur ();
-            save_current_anchor ()
-          end;
+        (* 窗口缩放/拖动分隔线时保持现有分页显示，只更新尺寸；
+           防抖结束后统一做一次全书重排与整页渲染，避免“实时重排 + 防抖重排”
+           造成两次渲染闪烁。 *)
+        if !engine_pages <> [] && not !splitter_dragging then
           schedule_reflow ()
-        end
     | None -> ()
   in
   (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
