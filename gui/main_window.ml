@@ -38,6 +38,8 @@ let collapsed_note_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
 let collapsed_highlight_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
 (* 前向声明：页码变化/笔记增删后重建右侧笔记栏 *)
 let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 前向声明：高亮/笔记操作时展开右侧笔记栏（若之前被收起） *)
+let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 
@@ -708,6 +710,7 @@ let delete_highlight_by_id (highlight_id : int) =
   (match !focused_highlight_id with
    | Some id when id = highlight_id -> focused_highlight_id := None
    | _ -> ());
+  !ensure_notes_visible_ref ();
   refresh_page_highlights ();
   render_underlines_only ();
   !refresh_notes_ref ()
@@ -730,6 +733,7 @@ let delete_note_by_id (note_id : int) =
   (match !focused_note_id with
    | Some id when id = note_id -> focused_note_id := None
    | _ -> ());
+  !ensure_notes_visible_ref ();
   refresh_page_notes ();
   render_underlines_only ();
   !refresh_notes_ref ()
@@ -747,6 +751,7 @@ let add_highlight_range (ch : int) (s : int) (e : int) =
          with exn ->
            Printf.eprintf "[Highlight] add failed: %s\n%!"
              (Printexc.to_string exn));
+        !ensure_notes_visible_ref ();
         refresh_page_highlights ();
         render_underlines_only ();
         !refresh_notes_ref ()
@@ -797,6 +802,7 @@ let create_blank_note_for_range (ch : int) (s : int) (e : int)
         focused_note_id := Some nid;
         focused_highlight_id := None;
         scroll_to_focused_ref := true;
+        !ensure_notes_visible_ref ();
         !refresh_notes_ref ()
       end
   | _ -> ()
@@ -2189,6 +2195,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       | _ -> false
     in
     reset_selection ();
+    !ensure_notes_visible_ref ();
     (match target_range target with
      | Some (ch, s, e) when ch >= 0 && e > s ->
          context_range_ref := Some (ch, s, e)
@@ -2545,6 +2552,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   left_toggle_click := (fun () -> toggle_sidebar `Left);
   right_toggle_click := (fun () -> toggle_sidebar `Right);
+  ensure_notes_visible_ref := (fun () ->
+    if not state.right_visible then toggle_sidebar `Right);
   (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
      因此把重排挂在正文行上：根布局每次缩放都会先调用它的 resize。 *)
   Layout.on_resize body_row (fun () ->
