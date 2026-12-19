@@ -1359,6 +1359,44 @@ let toggle_highlight_collapsed (highlight_id : int) =
     Hashtbl.add collapsed_highlight_ids highlight_id ();
   !refresh_notes_ref ()
 
+(** 卡片标题：取内容前几个字符（折叠展开标题），去掉换行等空白 *)
+let title_snippet ?(max_chars = 8) (text : string) : string =
+  let buf = Buffer.create 32 in
+  let n = String.length text in
+  let count = ref 0 in
+  let last_space = ref true in
+  let i = ref 0 in
+  let stop = ref false in
+  while !i < n && not !stop do
+    if !count >= max_chars then stop := true
+    else begin
+      let dec = String.get_utf_8_uchar text !i in
+      let u = Uchar.utf_decode_uchar dec in
+      let len = Uchar.utf_decode_length dec in
+      let c = Uchar.to_int u in
+      if c = 0x0A || c = 0x0D || c = 0x09 || c = 0x20 then begin
+        if !count > 0 && not !last_space then begin
+          Buffer.add_char buf ' ';
+          incr count;
+          last_space := true
+        end
+      end else begin
+        Buffer.add_substring buf text !i len;
+        incr count;
+        last_space := false
+      end;
+      i := !i + len
+    end
+  done;
+  let s = String.trim (Buffer.contents buf) in
+  if !i < n && s <> "" then s ^ "…" else s
+
+(** 卡片标题 = 内容前几个字 + 页码；正文为空时只显示页码 *)
+let card_title (content : string) (page : int) : string =
+  let snippet = title_snippet content in
+  if snippet = "" then note_page_label page
+  else snippet ^ " · " ^ note_page_label page
+
 (** 单条笔记卡片：折叠按钮 + 页码（点击跳转）+ 删除按钮 + 自动换行的正文 *)
 let build_note_card ~(width : int) ~(card_rgb : int * int * int)
     ~(text_rgb : int * int * int) ~(accent_rgb : int * int * int)
@@ -1367,7 +1405,8 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
   let display_page = note_display_page note in
   let accent = Draw.opaque accent_rgb in
   let page_label =
-    Widget.label ~size:11 ~fg:accent (note_page_label display_page) in
+    Widget.label ~size:11 ~fg:accent
+      (card_title note.Db.n_content display_page) in
   let page_btn = Widget.button ~kind:Button.Trigger
       ~label:(Widget.get_label page_label)
       ~bg_on:(Style.color_bg Draw.none)
@@ -1486,7 +1525,7 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
   let accent = Draw.opaque accent_rgb in
   let page_label =
     Widget.label ~size:11 ~fg:accent
-      ((Locale.tr "highlight.title") ^ " · " ^ note_page_label display_page) in
+      (card_title h.Db.h_text display_page) in
   let page_btn = Widget.button ~kind:Button.Trigger
       ~label:(Widget.get_label page_label)
       ~bg_on:(Style.color_bg Draw.none)
