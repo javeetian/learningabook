@@ -6,6 +6,7 @@ open Printf
 (* ── Font ── *)
 
 type font = {
+  id : int;  (* 区分不同字体/字号的缓存键 *)
   ttf : Tsdl_ttf.Ttf.font;
   size : int;
   line_skip : int;
@@ -158,11 +159,14 @@ let ui_font_path =
   | Some p -> p
   | None -> default_font_path
 
+let next_font_id = ref 0
+
 let open_font ?(size = 18) path : font =
   init_ttf ();
   match Tsdl_ttf.Ttf.open_font path size with
   | Ok ttf ->
-      { ttf; size;
+      incr next_font_id;
+      { id = !next_font_id; ttf; size;
         line_skip = Tsdl_ttf.Ttf.font_line_skip ttf;
         height = Tsdl_ttf.Ttf.font_height ttf }
   | Error (`Msg msg) ->
@@ -547,6 +551,12 @@ let resize_canvas ~(width : int) ~(height : int) () : canvas =
   Bogue.Sdl_area.clear c.area;
   c
 
+(* 字符间距 > 0 时逐字符绘制：缓存每个字符的纹理，避免每次重绘都重新
+   光栅化并上传纹理。 *)
+let glyph_cache : (int * string * int * int * int,
+                   Tsdl.Sdl.texture * int * int) Hashtbl.t = Hashtbl.create 4096
+let glyph_cache_renderer : Tsdl.Sdl.renderer option ref = ref None
+
 let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     ?(marks : (int * int * (int * int * int)) list = [])
     ?(underlines : (int * int * (int * int * int)) list = [])
@@ -608,6 +618,51 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     | Error (`Msg e) ->
         eprintf "[Engine] render fail: %s\n%!" e
   in
+  let draw_glyph renderer x y sub =
+    (match !glyph_cache_renderer with
+     | Some r when r == renderer -> ()
+     | _ ->
+         Hashtbl.clear glyph_cache;
+         glyph_cache_renderer := Some renderer);
+    let cr = Tsdl.Sdl.Color.r color and cg = Tsdl.Sdl.Color.g color
+    and cb = Tsdl.Sdl.Color.b color in
+    let key = (f.id, sub, cr, cg, cb) in
+    let entry =
+      match Hashtbl.find_opt glyph_cache key with
+      | Some e -> Some e
+      | None ->
+          (match Tsdl_ttf.Ttf.render_utf8_blended f.ttf sub color with
+           | Ok surface ->
+               (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+                | Ok tex ->
+                    let dims =
+                      match Tsdl.Sdl.query_texture tex with
+                      | Ok (_, _, (tw, th)) -> Some (tw, th)
+                      | Error _ -> None
+                    in
+                    Tsdl.Sdl.free_surface surface;
+                    (match dims with
+                     | Some (tw, th) ->
+                         let e = (tex, tw, th) in
+                         Hashtbl.replace glyph_cache key e;
+                         Some e
+                     | None ->
+                         Tsdl.Sdl.destroy_texture tex;
+                         None)
+                | Error _ ->
+                    Tsdl.Sdl.free_surface surface;
+                    None)
+           | Error (`Msg e) ->
+               eprintf "[Engine] render fail: %s
+%!" e;
+               None)
+    in
+    match entry with
+    | Some (tex, tw, th) ->
+        let dst = Tsdl.Sdl.Rect.create ~x ~y ~w:tw ~h:th in
+        ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+    | None -> ()
+  in
   List.iter (fun (l, line_y) ->
     let x = margin in
     let text = l.text in
@@ -621,7 +676,7 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
         while !i < n do
           let next = utf8_next_pos text !i in
           let sub = String.sub text !i (next - !i) in
-          draw_text renderer !cx line_y sub;
+          draw_glyph renderer !cx line_y sub;
           cx := !cx + text_w sub + char_spacing;
           i := next
         done
