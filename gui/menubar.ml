@@ -38,8 +38,8 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
         (sep, (br, bg, bb), border)
     | `Light -> ((160, 160, 160), (255, 255, 255), (165, 165, 165))
   in
-  let control_h = 30 in
-  let input_w = 64 in
+  let control_h = 28 in
+  let input_w = 48 in
   (* 输入框带可见边框和底色，深色/浅色主题下都能看清边界 *)
   let input_style =
     Style.create
@@ -54,10 +54,15 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
       (Widget.label ~size:16 ~fg:(Draw.opaque sep_rgb) "|")
   in
   (* 粗略估算标签宽度，英文标签（Bottom / Font size）比中文宽，避免被裁剪 *)
+  (* 按 UTF-8 码点估算标签宽度（中文 16px、ASCII 9px），避免按字节计算导致
+     每个中文字被算成 3 个字符，使窄窗口下工具栏控件被裁切 *)
   let label_width text =
     let w = ref 0 in
     String.iter (fun c ->
-      w := !w + (if Char.code c < 128 then 9 else 16)) text;
+      let code = Char.code c in
+      if code < 0x80 then w := !w + 9
+      else if code land 0xC0 <> 0x80 then w := !w + 16
+    ) text;
     max 28 (!w + 8)
   in
   let make_control label_text value_ref min_v max_v =
@@ -83,18 +88,20 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
       Layout.flat ~margins:0 ~background:(Layout.style_bg input_style)
         [Layout.resident ~w:input_w ~h:control_h input] in
     Layout.set_size input_room ~w:input_w ~h:control_h;
-    let group = Layout.flat ~sep:6 ~hmargin:2 ~vmargin:0 ~align:Draw.Center
+    let group = Layout.flat ~sep:4 ~hmargin:1 ~vmargin:0 ~align:Draw.Center
         [Layout.resident ~w:(label_width label_text) ~h:control_h lbl;
          input_room] in
     (* 控件组保持自然宽度，不随工具栏/窗口拉伸 *)
     Layout.disable_resize group;
     group
   in
-  let controls = [
+  let margin_controls = [
     make_control (Locale.tr "toolbar.margin_top") margin_top_ref    0 100;
     make_control (Locale.tr "toolbar.margin_bottom") margin_bottom_ref 0 100;
     make_control (Locale.tr "toolbar.margin_left") margin_left_ref   0 100;
     make_control (Locale.tr "toolbar.margin_right") margin_right_ref  0 100;
+  ] in
+  let text_controls = [
     make_control (Locale.tr "toolbar.char_spacing") char_spacing_ref  0 20;
     make_control (Locale.tr "toolbar.font_size") font_size_ref     8 72;
   ] in
@@ -104,8 +111,15 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     | [c] -> [c]
     | c :: rest -> c :: vsep () :: with_seps rest
   in
-  let bar = Layout.flat ~sep:10 ~hmargin:10 ~vmargin:5 ~align:Draw.Center
-      (with_seps controls) in
+  let make_bar controls =
+    let bar = Layout.flat ~sep:6 ~hmargin:6 ~vmargin:3 ~align:Draw.Min
+        (with_seps controls) in
+    Layout.disable_resize bar;
+    bar
+  in
+  (* 两行紧凑工具栏：默认不显示两侧栏时窗口较窄，也能完整显示所有控件 *)
+  let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
+      [make_bar margin_controls; make_bar text_controls] in
   Layout.disable_resize bar;
   bar
 
@@ -200,8 +214,6 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     { Menu.label = Menu.Text (Locale.tr "menu.mode");
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "mode.reading");
-          Menu.content = Menu.Action (fun () -> ()) };
-        { Menu.label = Menu.Text (Locale.tr "mode.notetaking");
           Menu.content = Menu.Action (fun () -> ()) };
         { Menu.label = Menu.Text (Locale.tr "mode.classroom");
           Menu.content = Menu.Action (fun () -> ()) };

@@ -3717,7 +3717,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       (status_max_lines * status_font.Engine.line_skip + 4)
   in
   let fixed_side_w =
-    state.left_width + 10 + splitter_w + state.right_width + splitter_w
+    (if state.left_visible then state.left_width + 10 + splitter_w else 0)
+    + (if state.right_visible then state.right_width + splitter_w else 0)
   in
   let default_w = default_reader_w + fixed_side_w + 2 * margin in
   let default_h =
@@ -4278,8 +4279,8 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   if has_book then do_full_layout ();
   let state = {
     mode = Reading;
-    left_visible = true;
-    right_visible = true;
+    left_visible = false;
+    right_visible = false;
     left_width = 200;
     right_width = Styles.default_rightbar_width;
   } in
