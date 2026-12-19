@@ -3351,7 +3351,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          apply_window_layout (Layout.width layout) (Layout.height layout));
     (* 重建菜单栏以刷新“视图”菜单里的勾选状态 *)
     !do_refresh_menubar ();
-    !relayout_ref ()
+    !relayout_ref ();
+    (* 窗口尺寸变化后 Bogue 会重建渲染纹理；用现有分页重新绘制当前页即可
+       恢复内容显示（不重新排版、不改变页码） *)
+    render_cur ()
   in
   toggle_sidebar_ref := toggle_sidebar;
   ensure_notes_visible_ref := (fun () ->

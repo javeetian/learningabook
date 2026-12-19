@@ -64,7 +64,7 @@
 | 6 | 书签管理 | 笔记、高亮已有列表和删除入口；书签仍无界面，数据库 CRUD 已有 | [storage/db.ml](../storage/db.ml)、[gui/main_window.ml](../gui/main_window.ml) |
 | 7 | 动态加载 | 只扫描预编译 `.cmo`；没有运行时编译、热重载、错误提示 UI；native `main.exe` 固定静态注册 | [loader/dynamic_loader.ml](../loader/dynamic_loader.ml)、[main/main.ml](../main/main.ml) |
 | 8 | 翻页输入 | 支持 PageUp/PageDown 与鼠标滚轮（指针在阅读区时向上上一页/向下下一页，0.2s 节流）；方向键未绑定 | [gui/main_window.ml](../gui/main_window.ml) |
-| 9 | 侧栏收起/展开 | 已完成：菜单栏「视图」下拉中的目录栏/笔记栏勾选项可分别显示/隐藏；切换时增减窗口宽度在正文两侧展开/收起两栏（隐藏左侧栏时移动窗口左边缘保持正文屏幕位置不变），阅读区尺寸不变、不触发全书重排；状态栏固定两行高度防止换行数变化影响正文区高度；菜单勾选状态实时更新；暂未绑定快捷键 | [gui/menubar.ml](../gui/menubar.ml)、[gui/main_window.ml](../gui/main_window.ml) |
+| 9 | 侧栏收起/展开 | 已完成：菜单栏「视图」下拉中的目录栏/笔记栏勾选项可分别显示/隐藏；切换时增减窗口宽度在正文两侧展开/收起两栏（隐藏左侧栏时移动窗口左边缘保持正文屏幕位置不变），阅读区尺寸不变、不触发全书重排，并用现有分页重绘当前页以适配窗口纹理重建；状态栏固定两行高度防止换行数变化影响正文区高度；菜单勾选状态实时更新；暂未绑定快捷键 | [gui/menubar.ml](../gui/menubar.ml)、[gui/main_window.ml](../gui/main_window.ml) |
 | 10 | 测试 | 无单元测试、集成测试 | — |
 
 ### 未开始
