@@ -17,24 +17,26 @@ let params_changed_cb : (unit -> unit) ref = ref (fun () -> ())
 (* ── 工具栏 ── *)
 
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
-let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper ] = `Light) () : Bogue.Layout.t =
+let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Custom ] = `Light) () : Bogue.Layout.t =
   let open Bogue in
-  let dark = theme = `Dark in
-  let paper = theme = `Paper in
-  let sep_rgb =
-    if dark then (92, 92, 92)
-    else if paper then (175, 162, 137)
-    else (160, 160, 160)
-  in
-  let input_bg =
-    if dark then (36, 36, 36)
-    else if paper then (252, 247, 236)
-    else (255, 255, 255)
-  in
-  let input_border =
-    if dark then (105, 105, 105)
-    else if paper then (170, 155, 128)
-    else (165, 165, 165)
+  let (sep_rgb, input_bg, input_border) =
+    match theme with
+    | `Dark -> ((92, 92, 92), (36, 36, 36), (105, 105, 105))
+    | `Paper -> ((175, 162, 137), (252, 247, 236), (170, 155, 128))
+    | `Custom ->
+        let th = Styles.get_theme `Custom in
+        let (sr, sg, sb) = th.Styles.sidebar_bg in
+        let (tr, tg, tb) = th.Styles.text_color in
+        let (br, bg, bb) = th.Styles.bg_color in
+        let mix (r1, g1, b1) (r2, g2, b2) t =
+          let clamp v = max 0 (min 255 v) in
+          let f x y = clamp (int_of_float (float x *. t +. float y *. (1. -. t) +. 0.5)) in
+          (f r1 r2, f g1 g2, f b1 b2)
+        in
+        let sep = mix (tr, tg, tb) (sr, sg, sb) 0.35 in
+        let border = mix (tr, tg, tb) (sr, sg, sb) 0.42 in
+        (sep, (br, bg, bb), border)
+    | `Light -> ((160, 160, 160), (255, 255, 255), (165, 165, 165))
   in
   let control_h = 30 in
   let input_w = 64 in
@@ -113,8 +115,9 @@ type menu_callbacks = {
   on_open_book : string -> unit;
   on_close : unit -> unit;
   on_switch_lang : Locale.lang -> unit;
-  on_set_theme : [ `Light | `Dark | `Paper ] -> unit;
-  current_theme : unit -> [ `Light | `Dark | `Paper ];
+  on_set_theme : [ `Light | `Dark | `Paper | `Custom ] -> unit;
+  current_theme : unit -> [ `Light | `Dark | `Paper | `Custom ];
+  on_edit_custom_theme : unit -> unit;
   on_show_font_chooser : unit -> unit;
   on_show_help : unit -> unit;
   on_show_about : unit -> unit;
@@ -177,6 +180,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
               ((if callbacks.current_theme () = `Paper then "● " else "○ ")
                ^ Locale.tr "toolbar.paper");
           Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Paper) };
+        { Menu.label = Menu.Text
+              ((if callbacks.current_theme () = `Custom then "● " else "○ ")
+               ^ Locale.tr "theme.custom");
+          Menu.content = Menu.Action (fun () -> callbacks.on_edit_custom_theme ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.settings");
       Menu.content = Menu.Tower [

@@ -176,6 +176,7 @@ let () =
   (match Db.load_setting db "theme" with
    | Some "dark" -> Kernel.set_theme kernel `Dark
    | Some "paper" -> Kernel.set_theme kernel `Paper
+   | Some "custom" -> Kernel.set_theme kernel `Custom
    | Some "light" -> Kernel.set_theme kernel `Light
    | _ -> ());
 

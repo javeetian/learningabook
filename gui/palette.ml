@@ -35,7 +35,7 @@ let restore_light () =
   set_rgb Bogue__B_button.color_off orig_button_off;
   Bogue.Draw.set_text_color orig_text
 
-let apply (mode : [ `Light | `Dark | `Paper ]) =
+let apply (mode : [ `Light | `Dark | `Paper | `Custom ]) =
   match mode with
   | `Light -> restore_light ()
   | `Dark ->
@@ -61,13 +61,40 @@ let apply (mode : [ `Light | `Dark | `Paper ]) =
       set_rgb Bogue__B_button.color_on (210, 190, 155);
       set_rgb Bogue__B_button.color_off (228, 216, 192);
       Bogue.Draw.set_text_color (48, 42, 34)
+  | `Custom ->
+      let th = Styles.get_theme `Custom in
+      let (sr, sg, sb) = th.Styles.sidebar_bg in
+      let (tr, tg, tb) = th.Styles.text_color in
+      let (ar, ag, ab) = th.Styles.accent_color in
+      let clamp v = max 0 (min 255 v) in
+      let shift (r, g, b) d = (clamp (r + d), clamp (g + d), clamp (b + d)) in
+      let mix (r1, g1, b1) (r2, g2, b2) t =
+        let f x y = clamp (int_of_float (float x *. t +. float y *. (1. -. t) +. 0.5)) in
+        (f r1 r2, f g1 g2, f b1 b2)
+      in
+      let dark_ui = sr + sg + sb < 360 in
+      let hl = if dark_ui then shift (sr, sg, sb) 18 else shift (sr, sg, sb) (-20) in
+      let faint = mix (tr, tg, tb) (sr, sg, sb) 0.45 in
+      let sel_fg = if ar + ag + ab > 480 then (20, 20, 20) else (255, 255, 255) in
+      let btn_on = if dark_ui then shift (sr, sg, sb) 26 else shift (sr, sg, sb) (-22) in
+      let btn_off = if dark_ui then shift (sr, sg, sb) 12 else shift (sr, sg, sb) (-8) in
+      set_rgb Bogue__B_draw.menu_bg_color (sr, sg, sb);
+      set_rgb Bogue__B_draw.menu_hl_color hl;
+      set_rgb Bogue__B_draw.label_color (tr, tg, tb);
+      set_rgb Bogue__B_draw.faint_color faint;
+      set_rgb Bogue__B_draw.sel_bg_color (ar, ag, ab);
+      set_rgb Bogue__B_draw.sel_fg_color sel_fg;
+      set_rgb Bogue__B_draw.cursor_color (tr, tg, tb);
+      set_rgb Bogue__B_button.color_on btn_on;
+      set_rgb Bogue__B_button.color_off btn_off;
+      Bogue.Draw.set_text_color (tr, tg, tb)
 
 
 (** 窗口清屏色（布局留白处/边距处的背景）。Bogue 的 canvas.fill 是
     不可变记录字段，这里直接改写其中的颜色元组，并立刻重绘背景。 *)
 let orig_window_fill : (int * int * int) option ref = ref None
 
-let set_window_bg (layout : Bogue.Layout.t) ~(theme : [ `Light | `Dark | `Paper ]) : unit =
+let set_window_bg (layout : Bogue.Layout.t) ~(theme : [ `Light | `Dark | `Paper | `Custom ]) : unit =
   try
     let room : Bogue__B_layout.room = Obj.magic layout in
     let canvas = Bogue__B_layout.get_canvas room in
@@ -85,6 +112,9 @@ let set_window_bg (layout : Bogue.Layout.t) ~(theme : [ `Light | `Dark | `Paper 
           match theme with
           | `Dark -> (20, 20, 20)
           | `Paper -> (238, 229, 207)
+          | `Custom ->
+              let (r, g, b) = (Styles.get_theme `Custom).Styles.sidebar_bg in
+              (r, g, b)
           | `Light ->
               (match !orig_window_fill with
                | Some rgb -> rgb

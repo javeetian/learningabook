@@ -46,7 +46,40 @@ let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 (* Windows 标题栏深色模式（win_dark_title.c） *)
 external set_dark_titlebar : bool -> bool = "caml_set_dark_titlebar"
 
-let current_theme_mode () : [ `Light | `Dark | `Paper ] =
+let clamp_byte v = max 0 (min 255 v)
+let rgb_is_dark ((r, g, b) : int * int * int) = r + g + b < 360
+let rgb_shift ((r, g, b) : int * int * int) d =
+  (clamp_byte (r + d), clamp_byte (g + d), clamp_byte (b + d))
+let rgb_mix ((r1, g1, b1) : int * int * int)
+    ((r2, g2, b2) : int * int * int) t =
+  let f x y = clamp_byte (int_of_float (float x *. t +. float y *. (1. -. t) +. 0.5)) in
+  (f r1 r2, f g1 g2, f b1 b2)
+
+let hex_char_val c =
+  match c with
+  | '0' .. '9' -> Char.code c - Char.code '0'
+  | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+  | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+  | _ -> -1
+
+let parse_hex_color (s : string) : (int * int * int) option =
+  let s = String.trim s in
+  let s =
+    if String.length s > 0 && s.[0] = '#'
+    then String.sub s 1 (String.length s - 1)
+    else s
+  in
+  if String.length s <> 6 then None
+  else
+    let v = Array.init 6 (fun i -> hex_char_val s.[i]) in
+    if Array.exists (fun x -> x < 0) v then None
+    else
+      Some ((v.(0) * 16 + v.(1)), (v.(2) * 16 + v.(3)), (v.(4) * 16 + v.(5)))
+
+let hex_of_rgb ((r, g, b) : int * int * int) =
+  Printf.sprintf "#%02X%02X%02X" (clamp_byte r) (clamp_byte g) (clamp_byte b)
+
+let current_theme_mode () : [ `Light | `Dark | `Paper | `Custom ] =
   match !kernel_ref with
   | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
   | None -> `Light
@@ -55,26 +88,47 @@ let current_theme_mode () : [ `Light | `Dark | `Paper ] =
 let is_dark_mode () = current_theme_mode () = `Dark
 let is_paper_mode () = current_theme_mode () = `Paper
 
+(** 当前主题是否属于深色底色（用于下划线、弹窗遮罩等细节） *)
+let theme_uses_dark_colors () =
+  match current_theme_mode () with
+  | `Dark -> true
+  | `Custom ->
+      let (r, g, b) = (Styles.get_theme `Custom).Styles.bg_color in
+      rgb_is_dark (r, g, b)
+  | _ -> false
+
 (** 菜单/工具栏/目录等界面框架的背景色 *)
 let chrome_bg_rgb () =
   match current_theme_mode () with
   | `Dark -> (20, 20, 20)
   | `Paper -> (238, 229, 207)
+  | `Custom -> (Styles.get_theme `Custom).Styles.sidebar_bg
   | `Light -> (243, 243, 243)
 let chrome_line_rgb () =
   match current_theme_mode () with
   | `Dark -> (54, 54, 54)
   | `Paper -> (177, 163, 137)
+  | `Custom ->
+      let th = Styles.get_theme `Custom in
+      rgb_mix th.Styles.text_color th.Styles.sidebar_bg 0.25
   | `Light -> (150, 150, 150)
 let splitter_base_rgb () =
   match current_theme_mode () with
   | `Dark -> (58, 58, 58)
   | `Paper -> (214, 202, 177)
+  | `Custom ->
+      let th = Styles.get_theme `Custom in
+      rgb_shift th.Styles.sidebar_bg
+        (if rgb_is_dark th.Styles.sidebar_bg then 22 else -18)
   | `Light -> (220, 220, 220)
 let splitter_hover_rgb () =
   match current_theme_mode () with
   | `Dark -> (88, 88, 88)
   | `Paper -> (194, 180, 153)
+  | `Custom ->
+      let th = Styles.get_theme `Custom in
+      rgb_shift th.Styles.sidebar_bg
+        (if rgb_is_dark th.Styles.sidebar_bg then 38 else -34)
   | `Light -> (200, 200, 200)
 (* 刷新分隔线等不随房间替换重建的界面框颜色 *)
 let apply_chrome_theme_ref : (unit -> unit) ref = ref (fun () -> ())
@@ -85,6 +139,9 @@ let input_box_background () =
     match current_theme_mode () with
     | `Dark -> ((36, 36, 36), (105, 105, 105))
     | `Paper -> ((252, 247, 236), (170, 155, 128))
+    | `Custom ->
+        let th = Styles.get_theme `Custom in
+        (th.Styles.bg_color, rgb_mix th.Styles.text_color th.Styles.sidebar_bg 0.42)
     | `Light -> ((255, 255, 255), (165, 165, 165))
   in
   Bogue.Layout.style_bg
@@ -93,6 +150,25 @@ let input_box_background () =
        ~border:(Bogue.Style.mk_border
                   (Bogue.Style.mk_line ~color:(Bogue.Draw.opaque bd) ~width:1 ()))
        ())
+
+let load_custom_theme_colors (db : Db.t) =
+  let get key default =
+    match Db.load_setting db key with
+    | Some s -> (match parse_hex_color s with Some c -> c | None -> default)
+    | None -> default
+  in
+  let th = Styles.get_custom_theme () in
+  let bg_color = get "custom_bg" th.Styles.bg_color in
+  let text_color = get "custom_text" th.Styles.text_color in
+  let accent_color = get "custom_accent" th.Styles.accent_color in
+  let sidebar_bg = get "custom_sidebar" th.Styles.sidebar_bg in
+  Styles.set_custom_theme
+    { Styles.bg_color = bg_color;
+      text_color;
+      accent_color;
+      sidebar_bg;
+      statusbar_bg = sidebar_bg;
+      highlight_colors = th.Styles.highlight_colors }
 
 (* ── 阅读区划词状态 ── *)
 let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *)
@@ -601,12 +677,12 @@ let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版�
 
 (** 当前页需要绘制的高亮/笔记下划线范围 *)
 let current_underlines () : (int * int * (int * int * int)) list =
-  let theme_mode = current_theme_mode () in
+  let dark_bg = theme_uses_dark_colors () in
   (* 下划线颜色：高亮用金黄色，笔记用红色，两种都避开蓝色以免混淆 *)
   let highlight_underline_rgb =
-    if theme_mode = `Dark then (255, 205, 0) else (210, 150, 0) in
+    if dark_bg then (255, 205, 0) else (210, 150, 0) in
   let note_underline_rgb =
-    if theme_mode = `Dark then (255, 125, 105) else (220, 65, 55) in
+    if dark_bg then (255, 125, 105) else (220, 65, 55) in
   let highlights =
     List.filter_map (fun (h : Db.highlight) ->
       if h.Db.h_end_offset > h.Db.h_start_offset then
@@ -1190,7 +1266,7 @@ let build_toc () : Bogue.Layout.t =
     match theme_mode with
     | `Light -> (91, 155, 213)
     | `Dark -> (138, 190, 240)
-    | `Paper -> theme.Styles.accent_color
+    | `Paper | `Custom -> theme.Styles.accent_color
   in
   let toc_placeholder_fg = theme.Styles.text_color in
   let items = match !kernel_ref with
@@ -1312,14 +1388,14 @@ let () = do_refresh_toc := refresh_toc
 
 (** 设置主题（亮色 / 暗色 / 纸色）：更新 Bogue 配色、窗口清屏色、标题栏，
     并重建菜单/工具栏/目录/笔记栏 *)
-let set_theme_now (theme : [ `Light | `Dark | `Paper ]) =
+let set_theme_now (theme : [ `Light | `Dark | `Paper | `Custom ]) =
   match !kernel_ref with
   | None -> ()
   | Some kernel ->
       let open Bogue in
       Kernel.set_theme kernel theme;
       let theme = current_theme_mode () in
-      let dark = theme = `Dark in
+      let dark = theme_uses_dark_colors () in
       Palette.apply theme;
       (match !root_layout_ref with
        | Some root ->
@@ -1332,7 +1408,8 @@ let set_theme_now (theme : [ `Light | `Dark | `Paper ]) =
              (match theme with
               | `Light -> "light"
               | `Dark -> "dark"
-              | `Paper -> "paper")
+              | `Paper -> "paper"
+              | `Custom -> "custom")
        | None -> ());
       !do_refresh_menubar ();
       !do_refresh_toolbar ();
@@ -1628,6 +1705,7 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
         match current_theme_mode () with
         | `Dark -> (36, 36, 36)
         | `Paper -> (252, 247, 236)
+        | `Custom -> (Styles.get_theme `Custom).Styles.bg_color
         | `Light -> (255, 255, 255)
       in
       let editor_font =
@@ -1766,6 +1844,8 @@ let build_notes_panel () : Bogue.Layout.t =
   let theme = Styles.get_theme theme_mode in
   let is_dark = theme_mode = `Dark in
   let is_paper = theme_mode = `Paper in
+  let is_custom = theme_mode = `Custom in
+  let card_dark = if is_custom then theme_uses_dark_colors () else is_dark in
   let (sr, sg, sb) = theme.Styles.sidebar_bg in
   let (tr, tg, tb) = theme.Styles.text_color in
   let accent_rgb = theme.Styles.accent_color in
@@ -1773,16 +1853,19 @@ let build_notes_panel () : Bogue.Layout.t =
   let muted_rgb =
     if is_dark then (160, 160, 160)
     else if is_paper then (120, 105, 85)
+    else if is_custom then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
     else (120, 120, 120)
   in
   let card_rgb =
     if is_dark then (32, 32, 32)
     else if is_paper then (249, 242, 228)
+    else if is_custom then rgb_mix theme.Styles.bg_color theme.Styles.sidebar_bg 0.8
     else (255, 255, 255)
   in
   let line_rgb =
     if is_dark then (54, 54, 54)
     else if is_paper then (205, 192, 168)
+    else if is_custom then rgb_mix text_rgb theme.Styles.sidebar_bg 0.2
     else (215, 215, 215)
   in
   let w = max 120 !notes_width_ref in
@@ -1830,16 +1913,19 @@ let build_notes_panel () : Bogue.Layout.t =
   let highlight_rgb =
     if is_dark then (56, 48, 20)
     else if is_paper then (240, 224, 170)
+    else if card_dark then (56, 48, 20)
     else (255, 248, 210)
   in
   let focus_note_rgb =
     if is_dark then (40, 62, 88)
     else if is_paper then (226, 210, 180)
+    else if card_dark then (40, 62, 88)
     else (220, 235, 250)
   in
   let focus_highlight_rgb =
     if is_dark then (66, 56, 24)
     else if is_paper then (234, 214, 150)
+    else if card_dark then (66, 56, 24)
     else (255, 244, 180)
   in
   let is_focused_note (n : Db.note) =
@@ -2016,7 +2102,7 @@ let show_modal ?(on_close : unit -> unit = fun () -> ()) (popup : Bogue.Layout.t
   | Some root ->
       close_selection_menu ();
       close_modal ();
-      let dark = is_dark_mode () in
+      let dark = theme_uses_dark_colors () in
       let screen_bg =
         Bogue.Draw.set_alpha (if dark then 150 else 95) Bogue.Draw.black
       in
@@ -2081,6 +2167,28 @@ let dialog_colors () : dialog_colors =
         dc_btn = (238, 227, 205); dc_btn_hover = (229, 216, 190);
         dc_btn_press = (217, 202, 173);
         dc_input_bg = (255, 250, 240); dc_input_border = (175, 155, 125) }
+  | `Custom ->
+      let (sr, sg, sb) = theme.Styles.sidebar_bg in
+      let sidebar = (sr, sg, sb) in
+      let page = theme.Styles.bg_color in
+      let dark_ui = rgb_is_dark (sr, sg, sb) in
+      let card = rgb_mix page sidebar 0.72 in
+      let line = rgb_mix text_rgb sidebar 0.22 in
+      let btn = rgb_shift sidebar (if dark_ui then 14 else -10) in
+      let btn_hover = rgb_shift btn (if dark_ui then 12 else -10) in
+      let btn_press = rgb_shift btn (if dark_ui then 24 else -22) in
+      let hover = rgb_mix accent_rgb page 0.2 in
+      let press = rgb_mix accent_rgb page 0.35 in
+      let selected = rgb_mix accent_rgb page 0.3 in
+      let selected_hover = rgb_mix accent_rgb page 0.42 in
+      { dc_dark = dark_ui;
+        dc_card = card; dc_text = text_rgb;
+        dc_muted = rgb_mix text_rgb sidebar 0.5;
+        dc_accent = accent_rgb; dc_line = line;
+        dc_hover = hover; dc_press = press;
+        dc_selected = selected; dc_selected_hover = selected_hover;
+        dc_btn = btn; dc_btn_hover = btn_hover; dc_btn_press = btn_press;
+        dc_input_bg = page; dc_input_border = line }
   | `Light ->
       { dc_dark = false;
         dc_card = (252, 252, 252); dc_text = text_rgb; dc_muted = (115, 115, 115);
@@ -2776,7 +2884,155 @@ let show_about_dialog () =
   in
   show_modal popup
 
-
+(** 自定义主题弹窗：编辑页面背景、文字、侧栏/界面背景与强调色（#RRGGBB） *)
+let show_custom_theme_dialog () =
+  let open Bogue in
+  let c = dialog_colors () in
+  let custom = Styles.get_custom_theme () in
+  let content_w = 460 in
+  let label_w = 150 in
+  let input_w = 200 in
+  let swatch_w = 30 in
+  let error_label =
+    Widget.label ~size:12 ~align:Draw.Min
+      ~fg:(Draw.opaque (if rgb_is_dark c.dc_card then (255, 140, 130)
+                         else (190, 60, 50))) ""
+  in
+  let make_input initial =
+    let input =
+      Widget.text_input ~size:14 ~max_size:9 ~text:initial ~prompt:initial ()
+    in
+    let style =
+      Style.create
+        ~background:(Style.Solid (Draw.opaque c.dc_input_bg))
+        ~border:(Style.mk_border
+                   (Style.mk_line ~color:(Draw.opaque c.dc_input_border)
+                      ~width:1 ()))
+        ()
+    in
+    let room =
+      Layout.flat ~margins:0 ~background:(Layout.style_bg style)
+        [Layout.resident ~w:input_w ~h:30 input]
+    in
+    Layout.set_size room ~w:input_w ~h:30;
+    (input, room)
+  in
+  let make_swatch rgb =
+    let w =
+      Widget.box ~w:swatch_w ~h:24
+        ~style:(Style.of_bg (Style.opaque_bg rgb)) ()
+    in
+    (w, Layout.resident ~w:swatch_w ~h:30 w)
+  in
+  let set_swatch w rgb =
+    Box.set_style (Widget.get_box w) (Style.of_bg (Style.opaque_bg rgb));
+    Widget.update w
+  in
+  let bg_in, bg_room = make_input (hex_of_rgb custom.Styles.bg_color) in
+  let text_in, text_room = make_input (hex_of_rgb custom.Styles.text_color) in
+  let side_in, side_room = make_input (hex_of_rgb custom.Styles.sidebar_bg) in
+  let accent_in, accent_room = make_input (hex_of_rgb custom.Styles.accent_color) in
+  let bg_sw, bg_sw_room = make_swatch custom.Styles.bg_color in
+  let text_sw, text_sw_room = make_swatch custom.Styles.text_color in
+  let side_sw, side_sw_room = make_swatch custom.Styles.sidebar_bg in
+  let accent_sw, accent_sw_room = make_swatch custom.Styles.accent_color in
+  let connect_swatch input swatch =
+    Widget.add_connection input
+      (Widget.connect_main input input
+         (fun _ _ _ ->
+           match parse_hex_color (Widget.get_text input) with
+           | Some rgb ->
+               set_swatch swatch rgb;
+               Widget.set_text error_label "";
+               Widget.update error_label
+           | None -> ())
+         [Trigger.text_input; Trigger.key_down])
+  in
+  connect_swatch bg_in bg_sw;
+  connect_swatch text_in text_sw;
+  connect_swatch side_in side_sw;
+  connect_swatch accent_in accent_sw;
+  let make_row key input_room swatch_room =
+    let lbl =
+      Layout.resident ~w:label_w ~h:30
+        (Widget.label ~size:14 ~align:Draw.Min
+           ~fg:(Draw.opaque c.dc_text) (Locale.tr key))
+    in
+    Layout.flat ~name:"custom_color_row" ~sep:10 ~margins:0 ~align:Draw.Min
+      [lbl; input_room; swatch_room]
+  in
+  let rows = [
+    make_row "custom.bg" bg_room bg_sw_room;
+    make_row "custom.text" text_room text_sw_room;
+    make_row "custom.sidebar" side_room side_sw_room;
+    make_row "custom.accent" accent_room accent_sw_room;
+  ] in
+  let on_ok () =
+    match parse_hex_color (Widget.get_text bg_in),
+          parse_hex_color (Widget.get_text text_in),
+          parse_hex_color (Widget.get_text side_in),
+          parse_hex_color (Widget.get_text accent_in) with
+    | Some bg, Some text, Some side, Some accent ->
+        Styles.set_custom_theme
+          { Styles.bg_color = bg;
+            text_color = text;
+            accent_color = accent;
+            sidebar_bg = side;
+            statusbar_bg = side;
+            highlight_colors = (Styles.get_custom_theme ()).Styles.highlight_colors };
+        (match !db_ref with
+         | Some db ->
+             Db.save_setting db "custom_bg" (hex_of_rgb bg);
+             Db.save_setting db "custom_text" (hex_of_rgb text);
+             Db.save_setting db "custom_sidebar" (hex_of_rgb side);
+             Db.save_setting db "custom_accent" (hex_of_rgb accent)
+         | None -> ());
+        close_modal ();
+        set_theme_now `Custom
+    | _ ->
+        Widget.set_text error_label (Locale.tr "custom.error");
+        Widget.update error_label
+  in
+  let ok_btn =
+    make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "custom.ok")
+      ~primary:true ~action:on_ok
+  in
+  let cancel_btn =
+    make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "custom.cancel")
+      ~primary:false ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"custom_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(content_w - 96 - 96 - 8) ~h:30 ();
+      cancel_btn;
+      ok_btn;
+    ]
+  in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:18 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "custom.title"))
+  in
+  let hint =
+    Layout.resident ~w:content_w ~h:20
+      (Widget.label ~size:12 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_muted) (Locale.tr "custom.hint"))
+  in
+  let error_room =
+    Layout.resident ~w:content_w ~h:20 error_label
+  in
+  let popup =
+    Layout.tower ~name:"custom_theme_popup" ~sep:10 ~hmargin:20 ~vmargin:16
+      ~align:Draw.Min ~background:(dialog_card_background c) [
+      title;
+      dialog_separator ~w:content_w ~color:c.dc_line;
+      hint;
+      Layout.tower ~name:"custom_rows" ~sep:8 ~margins:0 rows;
+      error_room;
+      footer;
+    ]
+  in
+  show_modal popup
 
 (* ── 主体内容区 ── *)
 
@@ -2830,6 +3086,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         !refresh_notes_ref ());
     on_set_theme = (fun theme -> set_theme_now theme);
     current_theme = (fun () -> current_theme_mode ());
+    on_edit_custom_theme = (fun () -> show_custom_theme_dialog ());
     on_show_font_chooser = (fun () -> show_font_chooser ());
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
@@ -3718,6 +3975,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   db_ref := Some db;
   (* 读取上次保存的工具栏排版参数（字号/边距/字间距），再设置回调 *)
   load_layout_params db;
+  load_custom_theme_colors db;
   Menubar.params_changed_cb := schedule_params_apply;
   (* 让 Bogue 内置控件（菜单/标签/输入框/按钮）先使用当前主题的颜色，
      再构建界面；之后切换主题时会重新应用并重建相关控件。 *)

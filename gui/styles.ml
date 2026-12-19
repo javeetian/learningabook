@@ -36,11 +36,26 @@ let paper_theme = {
   highlight_colors = ["#F0D98A"; "#E8B7A5"; "#C7D9A8"; "#B8D4E0"];
 }
 
-let get_theme (mode : [`Light | `Dark | `Paper]) : theme =
+(* 自定义主题默认配色：柔和护眼绿，可在「主题 → 自定义...」中修改 *)
+let default_custom_theme = {
+  bg_color       = (226, 238, 221);
+  text_color     = (38, 46, 34);
+  accent_color   = (88, 130, 92);
+  sidebar_bg     = (233, 241, 228);
+  statusbar_bg   = (233, 241, 228);
+  highlight_colors = ["#F0E68C"; "#E8B7A5"; "#C7D9A8"; "#B8D4E0"];
+}
+
+let custom_theme_ref = ref default_custom_theme
+let get_custom_theme () = !custom_theme_ref
+let set_custom_theme (t : theme) = custom_theme_ref := t
+
+let get_theme (mode : [`Light | `Dark | `Paper | `Custom]) : theme =
   match mode with
   | `Light -> light_theme
   | `Dark  -> dark_theme
   | `Paper -> paper_theme
+  | `Custom -> !custom_theme_ref
 
 (** 布局常量 *)
 let default_leftbar_width  = 200

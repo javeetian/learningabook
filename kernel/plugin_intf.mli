@@ -21,7 +21,7 @@ type context = {
   mutable selection_range : (int * int) option;  (* 选中段落的起止字节偏移 *)
 
   (* 用户设置 *)
-  mutable theme : [ `Light | `Dark | `Paper ];
+  mutable theme : [ `Light | `Dark | `Paper | `Custom ];
   mutable font_size : int;
   mutable sidebar_visible : bool;
 

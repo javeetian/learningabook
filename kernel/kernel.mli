@@ -10,7 +10,7 @@ val open_book      : t -> Plugin_intf.book_handle -> unit
 val go_to_page     : t -> Plugin_intf.page_number -> unit
 val select_text    : t -> string -> int -> int -> unit
 val clear_selection : t -> unit
-val set_theme      : t -> [ `Light | `Dark | `Paper ] -> unit
+val set_theme      : t -> [ `Light | `Dark | `Paper | `Custom ] -> unit
 val toggle_theme   : t -> unit
 val shutdown       : t -> unit
 
