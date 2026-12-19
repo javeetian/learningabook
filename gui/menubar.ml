@@ -16,22 +16,34 @@ let font_size_ref     : int ref = ref 18
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
 let build_top_toolbar ?(dark = false) () : Bogue.Layout.t =
   let open Bogue in
-  let sep_rgb = if dark then (92, 92, 92) else (150, 150, 150) in
+  let sep_rgb = if dark then (92, 92, 92) else (160, 160, 160) in
+  let input_bg = if dark then (36, 36, 36) else (255, 255, 255) in
+  let input_border = if dark then (105, 105, 105) else (165, 165, 165) in
+  let control_h = 30 in
+  let input_w = 64 in
+  (* 输入框带可见边框和底色，深色/浅色主题下都能看清边界 *)
+  let input_style =
+    Style.create
+      ~background:(Style.Solid (Draw.opaque input_bg))
+      ~border:(Style.mk_border
+                 (Style.mk_line ~color:(Draw.opaque input_border) ~width:1 ()))
+      ()
+  in
   (* Windows 风格的组间竖线（用 Label 绘制，窗口缩放后仍会重绘） *)
   let vsep () =
-    Layout.resident ~name:"toolbar_sep" ~w:6 ~h:20
-      (Widget.label ~size:14 ~fg:(Draw.opaque sep_rgb) "|")
+    Layout.resident ~name:"toolbar_sep" ~w:8 ~h:control_h
+      (Widget.label ~size:16 ~fg:(Draw.opaque sep_rgb) "|")
   in
   (* 粗略估算标签宽度，英文标签（Bottom / Font size）比中文宽，避免被裁剪 *)
   let label_width text =
     let w = ref 0 in
     String.iter (fun c ->
-      w := !w + (if Char.code c < 128 then 7 else 12)) text;
-    max 24 (!w + 6)
+      w := !w + (if Char.code c < 128 then 9 else 16)) text;
+    max 28 (!w + 8)
   in
   let make_control label_text value_ref min_v max_v =
-    let lbl = Widget.label ~size:11 label_text in
-    let input = Widget.text_input ~size:12
+    let lbl = Widget.label ~size:14 label_text in
+    let input = Widget.text_input ~size:14
         ~filter:Text_input.uint_filter ~max_size:4
         ~text:(string_of_int !value_ref)
         ~prompt:(string_of_int !value_ref) () in
@@ -43,9 +55,14 @@ let build_top_toolbar ?(dark = false) () : Bogue.Layout.t =
            | Some v when v >= min_v && v <= max_v -> value_ref := v
            | _ -> ())
          [Trigger.text_input; Trigger.key_down]);
-    let group = Layout.flat ~sep:4 ~hmargin:2 ~vmargin:0 ~align:Draw.Center
-        [Layout.resident ~w:(label_width label_text) ~h:22 lbl;
-         Layout.resident ~w:44 ~h:22 input] in
+    (* 用带边框背景的容器包住 TextInput，形成可见的输入框 *)
+    let input_room =
+      Layout.flat ~margins:0 ~background:(Layout.style_bg input_style)
+        [Layout.resident ~w:input_w ~h:control_h input] in
+    Layout.set_size input_room ~w:input_w ~h:control_h;
+    let group = Layout.flat ~sep:6 ~hmargin:2 ~vmargin:0 ~align:Draw.Center
+        [Layout.resident ~w:(label_width label_text) ~h:control_h lbl;
+         input_room] in
     (* 控件组保持自然宽度，不随工具栏/窗口拉伸 *)
     Layout.disable_resize group;
     group
@@ -64,7 +81,7 @@ let build_top_toolbar ?(dark = false) () : Bogue.Layout.t =
     | [c] -> [c]
     | c :: rest -> c :: vsep () :: with_seps rest
   in
-  let bar = Layout.flat ~sep:8 ~hmargin:6 ~vmargin:2 ~align:Draw.Center
+  let bar = Layout.flat ~sep:10 ~hmargin:10 ~vmargin:5 ~align:Draw.Center
       (with_seps controls) in
   Layout.disable_resize bar;
   bar
