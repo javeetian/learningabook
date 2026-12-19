@@ -77,10 +77,12 @@ let sel_dragging = ref false
 let sel_last_render = ref 0.0
 (* 鼠标滚轮翻页的节流时间戳，避免触控板一次滑动翻很多页 *)
 let last_wheel_turn = ref 0.0
-(* 当前页的高亮缓存（按锚点筛选，供渲染和笔记栏复用） *)
+(* 当前页的高亮/笔记缓存（渲染下划线与选区/右键查找用） *)
 let page_highlights : Db.highlight list ref = ref []
-(* 当前页的笔记缓存；build_notes_panel 和阅读区下划线共用 *)
 let page_notes : Db.note list ref = ref []
+(* 整本书的高亮/笔记（右侧笔记栏展示用；不随分页变化而增减） *)
+let all_highlights_ref : Db.highlight list ref = ref []
+let all_notes_ref : Db.note list ref = ref []
 (* 点击点状下划线后，右侧笔记栏需要定位/高亮的条目 *)
 let focused_note_id : int option ref = ref None
 let focused_highlight_id : int option ref = ref None
@@ -371,8 +373,10 @@ let refresh_page_highlights () =
          let ch = chapter_of_page !engine_cur_page in
          let (pstart, pend) = current_page_source_range () in
          let page1 = current_page_1 () in
+         let all = Db.get_highlights_for_book db (current_book_id ()) in
+         all_highlights_ref := all;
          page_highlights :=
-           Db.get_highlights_for_book db (current_book_id ())
+           all
            |> List.filter (fun (h : Db.highlight) ->
                 if h.Db.h_chapter_index >= 0 then
                   h.Db.h_chapter_index = ch
@@ -383,8 +387,11 @@ let refresh_page_highlights () =
                   && h.Db.h_end_offset > h.Db.h_start_offset)
        with e ->
          Printf.eprintf "[Highlight] load failed: %s\n%!" (Printexc.to_string e);
+         all_highlights_ref := [];
          page_highlights := [])
-  | _ -> page_highlights := []
+  | _ ->
+      all_highlights_ref := [];
+      page_highlights := []
 
 let highlight_display_page (h : Db.highlight) : int =
   if h.Db.h_chapter_index >= 0 then
@@ -413,6 +420,7 @@ let refresh_page_notes () =
          let notes =
            if !changed then Db.get_notes_for_book db (current_book_id ())
            else notes in
+         all_notes_ref := notes;
          let ch = chapter_of_page !engine_cur_page in
          let (pstart, pend) = current_page_source_range () in
          let page1 = current_page_1 () in
@@ -431,8 +439,11 @@ let refresh_page_notes () =
              else n.Db.n_page = page1) notes
        with e ->
          Printf.eprintf "[Notes] load failed: %s\n%!" (Printexc.to_string e);
+         all_notes_ref := [];
          page_notes := [])
-  | _ -> page_notes := []
+  | _ ->
+      all_notes_ref := [];
+      page_notes := []
 
 (** 当前页需要画点下划线的笔记范围（只包含从选区创建的笔记） *)
 let note_underline_ranges () : (int * int) list =
@@ -935,7 +946,6 @@ let go_page delta =
   let new_page = !engine_cur_page + delta in
   if new_page >= 0 && new_page < total then begin
     reset_selection ();
-    notes_scroll_ref := 0;
     engine_cur_page := new_page;
     refresh_page_highlights ();
     refresh_page_notes ();
@@ -962,7 +972,6 @@ let go_page_abs page =
   let new_page = page - 1 in
   if new_page >= 0 && new_page < total && new_page <> !engine_cur_page then begin
     reset_selection ();
-    notes_scroll_ref := 0;
     (* 找到目标页属于哪个章节，未排版则立即排版 *)
     let ch_idx = ref (-1) in
     for i = Array.length !ch_page_offset - 1 downto 0 do
@@ -1597,8 +1606,8 @@ let build_notes_panel () : Bogue.Layout.t =
   let w = max 120 !notes_width_ref in
   let h = max 240 !notes_panel_height in
   let book_id = current_book_id () in
-  let notes = !page_notes in
-  let highlights = !page_highlights in
+  let notes = !all_notes_ref in
+  let highlights = !all_highlights_ref in
   let sel = selection_range () in
   let title =
     Widget.label ~size:16 ~align:Draw.Min ~fg:(Draw.opaque text_rgb)
@@ -1624,7 +1633,7 @@ let build_notes_panel () : Bogue.Layout.t =
           with _ -> " · " ^ string_of_int (List.length highlights)
       in
       Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque accent_rgb)
-        (note_page_label (current_page_1 ()) ^ " · " ^ count ^ highlight_count)
+        (count ^ highlight_count)
   in
   let header = Layout.tower ~sep:1 ~hmargin:8 ~vmargin:6 ~align:Draw.Min [
       Layout.resident ~w:(w - 16) title;
