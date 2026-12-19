@@ -1959,24 +1959,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
             (h.Db.h_chapter_index, h.Db.h_start_offset, h.Db.h_end_offset))
           (List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) !page_highlights)
   in
-  (* 点击位置是否落在点状下划线上；命中则返回要定位的笔记/高亮 id *)
-  let locate_underline (px : int) (py : int)
-      : [ `Note of int | `Highlight of int ] option =
-    match !reader_room, !engine_font,
-          List.nth_opt !engine_pages !engine_cur_page with
-    | Some room, Some font, Some page ->
-        let lx = px - Layout.xpos room - !Menubar.margin_left_ref in
-        let ly = py - Layout.ypos room in
-        (match line_top_at_y page ly with
-         | Some (line, top) when ly >= top + line.Engine.height - 8 ->
-             let local = Engine.char_offset_at_x
-                 ~char_spacing:!Menubar.char_spacing_ref font line lx in
-             let off = line.Engine.start_off + local in
-             let ch = chapter_of_page !engine_cur_page in
-             target_at_offset ch off
-         | _ -> None)
-    | _ -> None
-  in
   (* 点击位置落在带下划线的整段文字内（不限于最底部 8px），用于双击定位 *)
   let underline_at_pos (px : int) (py : int)
       : [ `Note of int | `Highlight of int ] option =
@@ -2106,18 +2088,13 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                  render_marks_only ()
              | None -> ()
            in
-           match locate_underline mx my with
-           | Some target ->
-               (* 点在已有笔记/高亮的点状下划线上：定位右侧对应卡片 *)
-               handle_underline_click target ~force_double:false
-           | None ->
-               if is_double_click then
-                 match underline_at_pos mx my with
-                 | Some target ->
-                     (* 双击带下划线的文字区域：再次高亮原文并把卡片排到第一 *)
-                     handle_underline_click target ~force_double:true
-                 | None -> start_selection ()
-               else start_selection ()
+           (* 只有双击下划线才定位/跳转；单击下划线保持普通划词选择 *)
+           if is_double_click then
+             match underline_at_pos mx my with
+             | Some target ->
+                 handle_underline_click target ~force_double:true
+             | None -> start_selection ()
+           else start_selection ()
          end)
        Trigger.buttons_down);
   Widget.add_connection reader_widget
