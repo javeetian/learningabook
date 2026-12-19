@@ -3256,6 +3256,11 @@ let show_manage_custom_themes_dialog () =
     ] *)
 let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
+  (* 默认书本内容区按 A4 纸高宽比（297:210）设置：560×792 精确满足 297/210 *)
+  let default_reader_w = 560 in
+  let default_reader_h =
+    int_of_float (float default_reader_w *. 297. /. 210. +. 0.5)
+  in
   (* 视图菜单切换目录栏/笔记栏显示：具体实现在 apply_window_layout 之后绑定 *)
   let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ()) in
   (* ── 菜单回调 ── *)
@@ -3369,10 +3374,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let splitter_widget =
     Widget.box ~w:splitter_w ~h:560
       ~style:(Style.of_bg (Style.opaque_bg (220, 220, 220))) () in
-  let left_w = if state.left_visible then state.left_width + splitter_w else 0 in
-  let right_w = if state.right_visible then state.right_width + splitter_w else 0 in
-  let canvas_w = max 400 (1200 - left_w - right_w) in
-  let canvas = Engine.create_canvas ~width:canvas_w ~height:560 () in
+  let canvas =
+    Engine.create_canvas ~width:default_reader_w ~height:default_reader_h ()
+  in
   engine_canvas := Some canvas;
   let reader_area = Layout.resident ~name:"reader" (Engine.widget canvas) in
   reader_room := Some reader_area;
@@ -3673,7 +3677,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   ] in
   (* 根布局背景决定工具栏/正文之间留白和窗口边缘的颜色，跟随主题 *)
   Layout.set_background layout (Some (Layout.opaque_bg (chrome_bg_rgb ())));
-  Layout.set_size ~keep_resize:true layout ~w:1200 ~h:650;
 
   (* ── 窗口缩放 ──
      Bogue 的 tower/flat 按初始比例缩放子房间，多级嵌套时比例会失效
@@ -3684,6 +3687,20 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let menu_toolbar_line_h = Layout.height menu_toolbar_line in
   let toolbar_h = Layout.height toolbar_bar in
   let margin = Theme.room_margin in
+  (* 默认窗口尺寸：使阅读区（书本内容区）精确为 default_reader_w × default_reader_h *)
+  let status_h_default =
+    max Styles.statusbar_height
+      (status_max_lines * status_font.Engine.line_skip + 4)
+  in
+  let fixed_side_w =
+    state.left_width + 10 + splitter_w + state.right_width + splitter_w
+  in
+  let default_w = default_reader_w + fixed_side_w + 2 * margin in
+  let default_h =
+    default_reader_h + menu_h + menu_toolbar_line_h + toolbar_h
+    + status_h_default + 2 * margin
+  in
+  Layout.set_size ~keep_resize:true layout ~w:default_w ~h:default_h;
   let resize_timeout : Timeout.t option ref = ref None in
   (* 拖动分隔线期间置位：保持现有排版，只改变各栏尺寸，
      不做任何重排；松开后再防抖执行一次全书重排。 *)
@@ -4054,6 +4071,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     Layout.sety ~keep_resize:true status_label_room 0);
   (* 启动时先按当前窗口尺寸套用一次，保证 engine 画布与阅读区一致 *)
   apply_window_layout (Layout.width layout) (Layout.height layout);
+  (* 若初始画布尺寸恰好与最终一致（不会走 apply_window_layout 的防抖重排分支），
+     仍需按默认 A4 内容区尺寸对已有书籍重新排版一次 *)
+  (match !resize_timeout with
+   | None when !engine_pages <> [] -> schedule_reflow ()
+   | _ -> ());
   root_layout_ref := Some layout;
   layout
 
