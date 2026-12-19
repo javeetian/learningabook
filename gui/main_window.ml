@@ -83,6 +83,9 @@ let page_notes : Db.note list ref = ref []
 (* 整本书的高亮/笔记（右侧笔记栏展示用；不随分页变化而增减） *)
 let all_highlights_ref : Db.highlight list ref = ref []
 let all_notes_ref : Db.note list ref = ref []
+(* 当前书籍的封面图片临时文件与封面章节索引 *)
+let cover_image_path_ref : string option ref = ref None
+let cover_chapter_index_ref : int ref = ref (-1)
 (* 点击点状下划线后，右侧笔记栏需要定位/高亮的条目 *)
 let focused_note_id : int option ref = ref None
 let focused_highlight_id : int option ref = ref None
@@ -477,6 +480,18 @@ let cleanup_new_note () =
 
 let () = cleanup_new_note_ref := cleanup_new_note
 
+(** 从 Reader 插件获取封面图片路径与封面章节索引 *)
+let refresh_cover_info (kernel : Kernel.t) : unit =
+  cover_image_path_ref :=
+    (match Kernel.request kernel "Reader" "get_cover_image" with
+     | Some p when p <> "" && Sys.file_exists p -> Some p
+     | _ -> None);
+  cover_chapter_index_ref :=
+    (match Kernel.request kernel "Reader" "get_cover_chapter" with
+     | Some s ->
+         (match int_of_string_opt s with Some i -> i | None -> -1)
+     | None -> -1)
+
 let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
   let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
   let old_total = List.length !engine_pages in (* 排版前已有的页面总数 *)
@@ -502,6 +517,7 @@ let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版�
     | None -> load_saved_anchor () in
   match !kernel_ref with (* 检查内核引用是否可用 *)
   | Some kernel -> (* 内核可用 *)
+      refresh_cover_info kernel;
       (match Kernel.request kernel "Reader" "get_chapter_texts" with (* 向 Reader 插件请求所有章节的文本 *)
        | Some raw -> (* 成功获取到原始文本数据 *)
            (try (* 捕获排版过程中可能出现的任何异常 *)
@@ -595,12 +611,26 @@ let render_cur () =
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
       let underlines = current_underlines () in
+      let cover_image =
+        if !cover_chapter_index_ref >= 0
+           && !cover_chapter_index_ref < Array.length !ch_page_offset
+           && chapter_of_page !engine_cur_page = !cover_chapter_index_ref
+           && page_in_chapter !cover_chapter_index_ref !engine_cur_page = 0
+        then !cover_image_path_ref
+        else None
+      in
       (match List.nth_opt !engine_pages !engine_cur_page with
        | Some page ->
+           (* 封面页显示封面图片，不绘制原封面文字 *)
+           let page =
+             match cover_image with
+             | Some _ -> { page with Engine.lines = [] }
+             | None -> page
+           in
            Engine.render_page canvas font page color
              ~x0:!Menubar.margin_left_ref ~y0:!Menubar.margin_top_ref
              ~char_spacing:!Menubar.char_spacing_ref
-             ~marks:(selection_flash_marks ()) ~underlines
+             ~marks:(selection_flash_marks ()) ~underlines ~cover_image
        | None -> ());
       let t1 = Unix.gettimeofday () in
       if t1 -. t0 > 0.05 then

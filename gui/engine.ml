@@ -565,6 +565,7 @@ let glyph_cache_renderer : Tsdl.Sdl.renderer option ref = ref None
 let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     ?(marks : (int * int * (int * int * int)) list = [])
     ?(underlines : (int * int * (int * int * int)) list = [])
+    ?(cover_image : string option = None)
     (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
   let t0 = Unix.gettimeofday () in
   let (br, bg, bb) = c.bg_color in
@@ -575,6 +576,37 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     ignore (Tsdl.Sdl.render_clear renderer));
   let margin = x0 in
   let text_w s = display_width f ~char_spacing s in
+  (* 封面页：把封面图片等比缩放后居中绘制 *)
+  (match cover_image with
+   | Some path ->
+       Bogue.Sdl_area.add c.area ~name:"cover" (fun renderer ->
+         (try
+            match Tsdl_image.Image.load path with
+            | Ok surface ->
+                let sw, sh = Tsdl.Sdl.get_surface_size surface in
+                (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+                 | Ok tex ->
+                     let avail_w = max 10 (c.width - 2 * margin) in
+                     let avail_h = max 10 (c.height - 2 * y0) in
+                     let scale =
+                       min (float avail_w /. float (max 1 sw))
+                           (float avail_h /. float (max 1 sh))
+                     in
+                     let dw = max 1 (int_of_float (float sw *. scale +. 0.5)) in
+                     let dh = max 1 (int_of_float (float sh *. scale +. 0.5)) in
+                     let dx = margin + (avail_w - dw) / 2 in
+                     let dy = y0 + (avail_h - dh) / 2 in
+                     let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
+                     ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                     Tsdl.Sdl.destroy_texture tex
+                 | Error _ -> ());
+                Tsdl.Sdl.free_surface surface
+            | Error (`Msg e) ->
+                eprintf "[Engine] cover image load failed (%s): %s\n%!" path e
+         with e ->
+           eprintf "[Engine] cover image error (%s): %s\n%!"
+             path (Printexc.to_string e)))
+   | None -> ());
   let y = ref y0 in
   let geoms =
     List.map (fun (l : line) ->

@@ -6,12 +6,14 @@ type epub_data = {
   author      : string;
   chapters    : chapter list;
   total_chars : int;
+  cover_image : (string * string) option;  (* (扩展名如 ".jpg", 图片字节) *)
 }
 
 and chapter = {
   c_title   : string;
   c_paragraphs : paragraph list;
   c_depth   : int;  (* 0 = 顶级, 1 = 子章节, ... *)
+  c_is_cover : bool;  (* 是否为封面页章节 *)
 }
 
 and paragraph = {
@@ -215,6 +217,53 @@ let extract_paragraphs (xml : string) : paragraph list =
   end;
   List.rev !paragraphs
 
+(** 字符串包含子串 *)
+let contains_sub (s : string) (sub : string) : bool =
+  let n = String.length s and m = String.length sub in
+  if m = 0 then true
+  else if m > n then false
+  else
+    let rec loop i =
+      if i + m > n then false
+      else if String.sub s i m = sub then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let lower_trim (s : string) : string = String.lowercase_ascii (String.trim s)
+
+let image_extension (path : string) : string option =
+  let p = lower_trim (strip_fragment path) in
+  let exts = [".jpg"; ".jpeg"; ".png"; ".gif"; ".bmp"; ".webp"; ".svg"] in
+  List.find_opt (fun ext ->
+    String.length p >= String.length ext
+    && String.sub p (String.length p - String.length ext)
+         (String.length ext) = ext) exts
+
+let is_image_href (path : string) : bool =
+  match image_extension path with Some ext -> ext <> ".svg" | None -> false
+
+(** 从 XHTML/SVG 中提取第一个 <img src> 或 <image href/xlink:href> *)
+let first_image_ref (xml : string) : string option =
+  let res = ref None in
+  (try
+     let signals = Markup.(parse_xml (string xml) |> signals |> to_list) in
+     List.iter (fun signal ->
+       match signal with
+       | `Start_element ((_, tag), attrs)
+         when !res = None && (tag = "img" || tag = "image") ->
+           List.iter (fun ((_, k), v) ->
+             if !res = None && (k = "src" || k = "href" || k = "xlink:href") then
+               res := Some (String.trim v)
+           ) attrs
+       | _ -> ()
+     ) signals
+   with _ -> ());
+  !res
+
+let has_prop_word (props : string) (word : string) : bool =
+  List.mem word (String.split_on_char ' ' (String.trim props))
+
 (* ── EPUB 解析 ── *)
 
 (** 解析 EPUB 文件 *)
@@ -265,6 +314,9 @@ let parse (file_path : string) : (epub_data, string) result =
       let spine_items = ref [] in  (* idref 列表，按顺序 *)
       let manifest = Hashtbl.create 32 in  (* id → href *)
       let manifest_props = Hashtbl.create 32 in  (* id → properties *)
+      let manifest_entries = ref [] in  (* (id, href, media_type, properties) *)
+      let meta_cover_id = ref None in
+      let guide_cover_href = ref None in
       let ncx_id = ref None in  (* spine 的 toc 属性 *)
 
       List.iter (fun signal ->
@@ -282,20 +334,48 @@ let parse (file_path : string) : (epub_data, string) result =
         | `End_element when !in_creator -> in_creator := false
         | `Text texts when !in_creator ->
             author := String.concat "" texts
+        (* 封面信息：<meta name="cover" content="id"/> *)
+        | `Start_element ((_, "meta"), attrs) ->
+            let mname = ref None and mcontent = ref None in
+            List.iter (fun ((_, k), v) ->
+              if k = "name" then mname := Some v;
+              if k = "content" then mcontent := Some v
+            ) attrs;
+            (match !mname, !mcontent with
+             | Some n, Some c
+               when String.lowercase_ascii (String.trim n) = "cover" ->
+                 meta_cover_id := Some (String.trim c)
+             | _ -> ())
+        (* EPUB2 guide 里的封面页引用 *)
+        | `Start_element ((_, "reference"), attrs) ->
+            let rtype = ref None and rhref = ref None in
+            List.iter (fun ((_, k), v) ->
+              if k = "type" then rtype := Some v;
+              if k = "href" then rhref := Some v
+            ) attrs;
+            (match !rtype, !rhref with
+             | Some t, Some h
+               when String.lowercase_ascii (String.trim t) = "cover" ->
+                 guide_cover_href := Some (String.trim h)
+             | _ -> ())
         (* manifest: id → href + properties *)
         | `Start_element ((_, "item"), attrs) ->
             let id = ref None in
             let href = ref None in
             let props = ref "" in
+            let media_type = ref "" in
             List.iter (fun ((_, k), v) ->
               if k = "id" then id := Some v;
               if k = "href" then href := Some v;
-              if k = "properties" then props := v
+              if k = "properties" then props := v;
+              if k = "media-type" then media_type := v
             ) attrs;
             (match !id, !href with
              | Some i, Some h ->
                  Hashtbl.add manifest i h;
-                 if !props <> "" then Hashtbl.add manifest_props i !props
+                 if !props <> "" then Hashtbl.add manifest_props i !props;
+                 manifest_entries :=
+                   (i, h, !media_type, !props) :: !manifest_entries
              | _ -> ())
         (* spine: 阅读顺序 *)
         | `Start_element ((_, "spine"), attrs) ->
@@ -379,6 +459,131 @@ let parse (file_path : string) : (epub_data, string) result =
         | None -> (idref, idref)  (* fallback *)
       ) spine_items in
 
+      (* 6b. 检测封面图片：EPUB3 cover-image / EPUB2 meta cover / guide / 首个含图页面 *)
+      let read_zip_entry_opt path =
+        try Some (Zip.read_entry zip (Zip.find_entry zip path)) with _ -> None
+      in
+      let resolve_from base_path href =
+        resolve_path ~opf_dir:(dirname_posix (normalize_zip_path base_path)) href
+      in
+      let normalize_cmp p = String.lowercase_ascii (normalize_zip_path p) in
+      let manifest_list = List.rev !manifest_entries in
+      let cover_href_opt = ref None in
+      let cover_xhtml_path = ref None in
+      (* EPUB3 manifest properties="cover-image" *)
+      (match List.find_opt (fun (_, _, _, props) ->
+           has_prop_word props "cover-image") manifest_list with
+       | Some (_, href, _, _) -> cover_href_opt := Some (resolve_path ~opf_dir href)
+       | None -> ());
+      (* EPUB2 <meta name="cover" content="id"/> *)
+      (if !cover_href_opt = None then
+         match !meta_cover_id with
+         | Some id ->
+             (match List.find_opt (fun (mid, _, _, _) -> mid = id) manifest_list with
+              | Some (_, href, _, _) ->
+                  cover_href_opt := Some (resolve_path ~opf_dir href)
+              | None -> ())
+         | None -> ());
+      (* EPUB2 guide <reference type="cover" .../> *)
+      (if !cover_href_opt = None then
+         match !guide_cover_href with
+         | Some href ->
+             let path = resolve_path ~opf_dir href in
+             if is_image_href path then cover_href_opt := Some path
+             else begin
+               cover_xhtml_path := Some path;
+               match read_zip_entry_opt path with
+               | Some xml ->
+                   (match first_image_ref xml with
+                    | Some img ->
+                        cover_href_opt := Some (resolve_from path img)
+                    | None -> ())
+               | None -> ()
+             end
+         | None -> ());
+      (* manifest 中 id/href 含 cover 的图片 *)
+      (if !cover_href_opt = None then
+         match List.find_opt (fun (id, href, mt, _) ->
+             let is_img =
+               (String.length mt >= 6
+                && String.sub (String.lowercase_ascii mt) 0 6 = "image/")
+               || image_extension href <> None
+             in
+             is_img
+             && (contains_sub (String.lowercase_ascii href) "cover"
+                 || contains_sub (String.lowercase_ascii id) "cover")
+           ) manifest_list with
+         | Some (_, href, _, _) -> cover_href_opt := Some (resolve_path ~opf_dir href)
+         | None -> ());
+      (* 找到引用封面图片的 spine XHTML 页面 *)
+      (match !cover_href_opt with
+       | Some img_path when !cover_xhtml_path = None ->
+           let target = normalize_cmp img_path in
+           let found = ref None in
+           List.iter (fun (_, spath) ->
+             if !found = None then
+               match read_zip_entry_opt spath with
+               | Some xml ->
+                   (match first_image_ref xml with
+                    | Some src when normalize_cmp (resolve_from spath src) = target ->
+                        found := Some spath
+                    | _ -> ())
+               | None -> ()
+           ) spine_paths;
+           cover_xhtml_path := !found
+       | _ -> ());
+      (* 最后回退：spine 中第一个包含图片的页面 *)
+      (if !cover_href_opt = None then
+         List.iter (fun (_, spath) ->
+           if !cover_href_opt = None then
+             match read_zip_entry_opt spath with
+             | Some xml ->
+                 (match first_image_ref xml with
+                  | Some src ->
+                      cover_xhtml_path := Some spath;
+                      cover_href_opt := Some (resolve_from spath src)
+                  | None -> ())
+             | None -> ()
+         ) spine_paths);
+      let cover_image =
+        match !cover_href_opt with
+        | None -> None
+        | Some img_path ->
+            let path = normalize_zip_path img_path in
+            (match image_extension path with
+             | Some ".svg" ->
+                 (* SVG 包装封面：读取其中内嵌的位图 *)
+                 (match read_zip_entry_opt path with
+                  | Some svg ->
+                      (match first_image_ref svg with
+                       | Some inner ->
+                           let inner_path = resolve_from path inner in
+                           (match image_extension inner_path,
+                                  read_zip_entry_opt inner_path with
+                            | Some ext, Some data when ext <> ".svg" -> Some (ext, data)
+                            | _ -> None)
+                       | None -> None)
+                  | None -> None)
+             | Some ext ->
+                 (match read_zip_entry_opt path with
+                  | Some data -> Some (ext, data)
+                  | None -> None)
+             | None -> None)
+      in
+      let cover_spine_idx =
+        match !cover_xhtml_path with
+        | Some cpath ->
+            let target = normalize_cmp cpath in
+            let rec find i = function
+              | [] -> None
+              | (_, sp) :: rest ->
+                  if normalize_cmp sp = target then Some i
+                  else find (i + 1) rest
+            in
+            find 0 spine_paths
+        | None -> None
+      in
+
       let t5 = Unix.gettimeofday () in
       (* 7. 按 NCX/NAV 章节组织段落 *)
       let chapters, total_chars =
@@ -410,7 +615,8 @@ let parse (file_path : string) : (epub_data, string) result =
                  List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) !paragraphs
                with Not_found ->
                  eprintf "[EPUB] Warning: spine item not found: %s\n%!" spath);
-              { c_title = !ch_title; c_paragraphs = !paragraphs; c_depth = 0 }
+              { c_title = !ch_title; c_paragraphs = !paragraphs; c_depth = 0;
+                c_is_cover = (match cover_spine_idx with Some ci -> ci = i | None -> false) }
             ) spine_paths in
             chapters, !total_chars
         | toc_entries ->
@@ -471,7 +677,8 @@ let parse (file_path : string) : (epub_data, string) result =
                    List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) !paragraphs
                  with Not_found ->
                    eprintf "[EPUB] Warning: spine item not found: %s\n%!" spath);
-                { c_title = !ch_title; c_paragraphs = !paragraphs; c_depth = 0 }
+                { c_title = !ch_title; c_paragraphs = !paragraphs; c_depth = 0;
+                  c_is_cover = (match cover_spine_idx with Some ci -> ci = i | None -> false) }
               ) spine_paths in
               chapters, !total_chars
             end else begin
@@ -480,6 +687,7 @@ let parse (file_path : string) : (epub_data, string) result =
             let pending = ref [] in
             let cur_title = ref "" in
             let cur_depth = ref 0 in
+            let cur_is_cover = ref false in
             let toc_arr = Array.of_list toc_sorted in
             let toc_idx = ref 0 in
             let started = ref false in
@@ -489,16 +697,20 @@ let parse (file_path : string) : (epub_data, string) result =
                  if spine_idx = toc_spine_idx then begin
                    (if !pending <> [] then
                       chapters := { c_title = !cur_title; c_paragraphs = List.rev !pending;
-                                    c_depth = !cur_depth }
+                                    c_depth = !cur_depth; c_is_cover = !cur_is_cover }
                         :: !chapters);
                    pending := [];
                    cur_title := next_title;
                    cur_depth := next_depth;
+                   cur_is_cover :=
+                     (match cover_spine_idx with Some ci -> ci = spine_idx | None -> false);
                    started := true;
                    incr toc_idx
                  end
               );
-              if !started then
+              if !started then begin
+                (if (match cover_spine_idx with Some ci -> ci = spine_idx | None -> false)
+                 then cur_is_cover := true);
                 (try
                    let ch_entry = Zip.find_entry zip spath in
                    let ch_xml = Zip.read_entry zip ch_entry in
@@ -506,23 +718,48 @@ let parse (file_path : string) : (epub_data, string) result =
                    List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) paras;
                    pending := List.rev_append paras !pending
                  with Not_found -> ())
+              end
             ) spine_paths;
             (if !pending <> [] then
                chapters := { c_title = !cur_title; c_paragraphs = List.rev !pending;
-                             c_depth = !cur_depth } :: !chapters
+                             c_depth = !cur_depth; c_is_cover = !cur_is_cover } :: !chapters
             );
             List.rev !chapters, !total_chars
             end
       in
 
+      (* 若 spine 中没有匹配到封面章节，按标题/内容「封面/Cover」标记封面章节 *)
+      let chapters =
+        if cover_image = None || List.exists (fun c -> c.c_is_cover) chapters then
+          chapters
+        else
+          let looks_like_cover (c : chapter) =
+            let t = lower_trim c.c_title in
+            if contains_sub t "封面" || contains_sub t "cover" then true
+            else
+              let body = lower_trim (String.concat " " (List.map (fun p -> p.p_text) c.c_paragraphs)) in
+              String.length body <= 30
+              && (contains_sub body "封面" || contains_sub body "cover")
+          in
+          let marked = ref false in
+          List.map (fun c ->
+            if (not !marked) && looks_like_cover c then begin
+              marked := true;
+              { c with c_is_cover = true }
+            end else c
+          ) chapters
+      in
+
       let t6 = Unix.gettimeofday () in
-      Printf.eprintf "[EPUB] extract chapters: %.3fs (total %.3fs)\n%!" (t6 -. t5) (t6 -. t0);
+      Printf.eprintf "[EPUB] extract chapters: %.3fs (total %.3fs)
+%!" (t6 -. t5) (t6 -. t0);
 
       let data = {
         title = !title;
         author = !author;
         chapters;
         total_chars;
+        cover_image;
       } in
       Ok data)
   with

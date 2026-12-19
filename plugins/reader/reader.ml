@@ -11,6 +11,8 @@ type state = {
   mutable ctx : context option;
   mutable pages : string list;  (* 简单分页：每页一段文本 *)
   mutable chapter_pages : (string * int * int) list;  (* (章节标题, 起始页码, 深度) *)
+  mutable cover_image_path : string option;  (* 封面图片临时文件路径 *)
+  mutable cover_chapter_index : int option;  (* 封面所在章节索引 *)
 }
 
 let st = {
@@ -23,6 +25,8 @@ let st = {
   ctx = None;
   pages = [];
   chapter_pages = [];
+  cover_image_path = None;
+  cover_chapter_index = None;
 }
 
 (** 简单分页：每 ~8000 字符或 ~100 段切一页，同时记录章节起始页码 *)
@@ -83,20 +87,54 @@ let description = "EPUB ebook reader core plugin"
 
 let on_load (ctx : context) = st.ctx <- Some ctx
 
+let remove_cover_temp_file () =
+  (match st.cover_image_path with
+   | Some p -> (try Sys.remove p with _ -> ())
+   | None -> ());
+  st.cover_image_path <- None;
+  st.cover_chapter_index <- None
+
 let on_unload () =
+  remove_cover_temp_file ();
   st.epub <- None;
   st.highlights <- [];
   st.ctx <- None
 
+let write_cover_image (book_id : string) (cover : (string * string) option) =
+  match cover with
+  | None -> None
+  | Some (ext, data) ->
+      (try
+         let path =
+           Filename.concat (Filename.get_temp_dir_name ())
+             ("learningabook_cover_" ^ book_id ^ ext)
+         in
+         let oc = open_out_bin path in
+         output_string oc data;
+         close_out oc;
+         Some path
+       with _ -> None)
+
 let on_book_open (book : book_handle) =
   st.book_id <- book.id;
   st.current_page <- 1;
+  remove_cover_temp_file ();
   let t0 = Unix.gettimeofday () in
   (match Epub_parser.parse book.file_path with
    | Ok epub ->
        let t1 = Unix.gettimeofday () in
        Printf.eprintf "[Reader] Epub_parser.parse: %.3fs\n%!" (t1 -. t0);
        st.epub <- Some epub;
+       st.cover_image_path <- write_cover_image book.id epub.cover_image;
+       let rec find_cover i = function
+         | [] -> None
+         | ch :: rest ->
+             if ch.c_is_cover then Some i else find_cover (i + 1) rest
+       in
+       st.cover_chapter_index <-
+         (match st.cover_image_path with
+          | Some _ -> find_cover 0 epub.chapters
+          | None -> None);
        repaginate ();
        let t2 = Unix.gettimeofday () in
        Printf.eprintf "[Reader] repaginate: %.3fs (total %.3fs)\n%!" (t2 -. t1) (t2 -. t0);
@@ -116,7 +154,10 @@ let on_book_open (book : book_handle) =
               st.current_page <- last_page
         | None -> ())
    | Error msg ->
-       Printf.eprintf "[Reader] failed to parse EPUB: %s\n%!" msg)
+       st.cover_image_path <- None;
+       st.cover_chapter_index <- None;
+       Printf.eprintf "[Reader] failed to parse EPUB: %s
+%!" msg)
 
 let on_page_change (page : page_number) =
   st.current_page <- page;
@@ -159,6 +200,12 @@ let handle_request (req : string) : string option =
   match String.split_on_char ':' req with
   | ["get_current_page"] -> Some (string_of_int st.current_page)
   | ["get_page_count"] -> Some (string_of_int (List.length st.pages))
+  | ["get_cover_image"] ->
+      Some (match st.cover_image_path with Some p -> p | None -> "")
+  | ["get_cover_chapter"] ->
+      Some (match st.cover_chapter_index with
+            | Some i -> string_of_int i
+            | None -> "")
   | ["get_page_content"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       Some (get_page_text page)

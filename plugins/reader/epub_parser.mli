@@ -4,12 +4,14 @@ type epub_data = {
   author      : string;
   chapters    : chapter list;
   total_chars : int;      (* 预估总字符数，用于进度计算 *)
+  cover_image : (string * string) option;  (* (扩展名, 图片字节) *)
 }
 
 and chapter = {
   c_title   : string;
   c_paragraphs : paragraph list;
   c_depth   : int;       (* NCX/NAV 嵌套深度: 0=顶级, 1+=子章节 *)
+  c_is_cover : bool;     (* 是否为封面章节 *)
 }
 
 and paragraph = {
