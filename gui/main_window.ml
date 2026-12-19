@@ -2059,7 +2059,6 @@ let make_dialog_button ~(w : int) ~(h : int) ~(text : string) ~(primary : bool)
       ~bg_off:(Style.opaque_bg bg)
       ~bg_on:(Style.opaque_bg press)
       ~bg_over:(Some (Style.opaque_bg hover))
-      ~border_radius:3
       ~border_color:(Draw.opaque c.dc_line)
       ~action:(fun _ -> action ())
       text
@@ -2452,7 +2451,7 @@ let show_font_chooser () =
           ~bg_off:(Style.opaque_bg bg_off)
           ~bg_on:(Style.opaque_bg c.dc_press)
           ~bg_over:(Some (Style.opaque_bg bg_over))
-          ~border_radius:3
+          ~border_color:(Draw.opaque c.dc_line)
           ~action:(fun _ ->
             close_modal ();
             apply_font e.fc_path)
