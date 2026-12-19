@@ -304,10 +304,42 @@ type line = {
   height : int;
   start_off : int;  (* 行首在章节原文中的字节偏移 *)
   end_off : int;    (* 行尾之后在章节原文中的字节偏移 *)
+  image : string option;  (* Some path 表示这是一张插图块 *)
 }
 type page = { lines : line list; total_height : int }
 
-let layout_text ?(char_spacing = 0) (f : font) ~(max_width : int) (text : string) : line list =
+(* 图片加载初始化与尺寸缓存（插图排版/绘制共用） *)
+let image_init_done = ref false
+let ensure_image_init () =
+  if not !image_init_done then begin
+    image_init_done := true;
+    try
+      let open Tsdl_image in
+      ignore (Image.init Image.Init.(jpg + png + webp + tif))
+    with _ -> ()
+  end
+
+let image_size_cache : (string, int * int) Hashtbl.t = Hashtbl.create 64
+
+let load_image_size (path : string) : (int * int) option =
+  match Hashtbl.find_opt image_size_cache path with
+  | Some d -> Some d
+  | None ->
+      ensure_image_init ();
+      (try
+         match Tsdl_image.Image.load path with
+         | Ok surface ->
+             let w, h = Tsdl.Sdl.get_surface_size surface in
+             Tsdl.Sdl.free_surface surface;
+             if w > 0 && h > 0 then begin
+               Hashtbl.replace image_size_cache path (w, h);
+               Some (w, h)
+             end else None
+         | Error _ -> None
+       with _ -> None)
+
+let layout_text ?(char_spacing = 0) ?(max_image_height = 100000)
+    (f : font) ~(max_width : int) (text : string) : line list =
   let width s = display_width f ~char_spacing s in
   let lines = ref [] in
   let cur_buf = Buffer.create 256 in
@@ -321,7 +353,7 @@ let layout_text ?(char_spacing = 0) (f : font) ~(max_width : int) (text : string
       let s = Buffer.contents cur_buf in
       let start_off = if !cur_start >= 0 then !cur_start else !cur_end in
       lines := { text = s; width = width s; height = f.line_skip;
-                 start_off; end_off = !cur_end } :: !lines
+                 start_off; end_off = !cur_end; image = None } :: !lines
     end;
     Buffer.clear cur_buf;
     cur_width := 0;
@@ -432,22 +464,49 @@ let layout_text ?(char_spacing = 0) (f : font) ~(max_width : int) (text : string
 
   (* 按段落（'\n'）和空格切分，同时保留每个 token 的源文本偏移 *)
   let process_paragraph (pstart : int) (pend : int) =
-    let j = ref pstart in
-    while !j < pend do
-      while !j < pend && text.[!j] = ' ' do incr j done;
-      let tok_start = !j in
-      while !j < pend && text.[!j] <> ' ' do incr j done;
-      if !j > tok_start then begin
-        let token = String.sub text tok_start (!j - tok_start) in
-        if width token > max_width then
-          break_long token tok_start
-        else
-          add_token ~start_off:tok_start ~end_off:!j token
-      end
-    done;
-    flush ()
+    let seg = String.sub text pstart (pend - pstart) in
+    let trimmed = String.trim seg in
+    let tlen = String.length trimmed in
+    if tlen > 6 && String.sub trimmed 0 5 = "\x01IMG:"
+       && trimmed.[tlen - 1] = '\x02'
+    then begin
+      let path = String.sub trimmed 5 (tlen - 6) in
+      match load_image_size path with
+      | Some (iw, ih) ->
+          let scale =
+            min 1.0
+              (min (float max_width /. float iw)
+                   (float (max 1 max_image_height) /. float ih))
+          in
+          let dw = max 1 (int_of_float (float iw *. scale +. 0.5)) in
+          let dh = max 1 (int_of_float (float ih *. scale +. 0.5)) in
+          lines :=
+            { text = ""; width = dw; height = dh + 8;
+              start_off = pstart; end_off = pend; image = Some path }
+            :: !lines
+      | None ->
+          let ph = "[图片]" in
+          lines :=
+            { text = ph; width = width ph; height = f.line_skip;
+              start_off = pstart; end_off = pend; image = None }
+            :: !lines
+    end else begin
+      let j = ref pstart in
+      while !j < pend do
+        while !j < pend && text.[!j] = ' ' do incr j done;
+        let tok_start = !j in
+        while !j < pend && text.[!j] <> ' ' do incr j done;
+        if !j > tok_start then begin
+          let token = String.sub text tok_start (!j - tok_start) in
+          if width token > max_width then
+            break_long token tok_start
+          else
+            add_token ~start_off:tok_start ~end_off:!j token
+        end
+      done;
+      flush ()
+    end
   in
-
   let n = String.length text in
   let pstart = ref 0 in
   let i = ref 0 in
@@ -581,6 +640,7 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
    | Some path ->
        Bogue.Sdl_area.add c.area ~name:"cover" (fun renderer ->
          (try
+            ensure_image_init ();
             match Tsdl_image.Image.load path with
             | Ok surface ->
                 let sw, sh = Tsdl.Sdl.get_surface_size surface in
@@ -708,23 +768,49 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     | None -> ()
   in
   List.iter (fun (l, line_y) ->
-    let x = margin in
-    let text = l.text in
-    Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
-      if char_spacing = 0 then draw_text renderer x line_y text
-      else begin
-        (* 逐字符绘制，字符之间加 char_spacing 像素 *)
-        let n = String.length text in
-        let i = ref 0 in
-        let cx = ref x in
-        while !i < n do
-          let next = utf8_next_pos text !i in
-          let sub = String.sub text !i (next - !i) in
-          draw_glyph renderer !cx line_y sub;
-          cx := !cx + text_w sub + char_spacing;
-          i := next
-        done
-      end)
+    match l.image with
+    | Some path ->
+        (* 插图块：按排版缩放后的宽高居中绘制 *)
+        Bogue.Sdl_area.add c.area ~name:"image" (fun renderer ->
+          (try
+             ensure_image_init ();
+             match Tsdl_image.Image.load path with
+             | Ok surface ->
+                 let sw, sh = Tsdl.Sdl.get_surface_size surface in
+                 (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+                  | Ok tex ->
+                      let img_w = max 1 (min l.width sw) in
+                      let img_h = max 1 (min (max 1 (l.height - 8)) sh) in
+                      let avail_w = max 1 (c.width - 2 * margin) in
+                      let dx = margin + max 0 ((avail_w - img_w) / 2) in
+                      let dy = line_y + 4 in
+                      let dst =
+                        Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:img_w ~h:img_h
+                      in
+                      ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                      Tsdl.Sdl.destroy_texture tex
+                  | Error _ -> ());
+                 Tsdl.Sdl.free_surface surface
+             | Error _ -> ()
+           with _ -> ()))
+    | None ->
+        let x = margin in
+        let text = l.text in
+        Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
+          if char_spacing = 0 then draw_text renderer x line_y text
+          else begin
+            (* 逐字符绘制，字符之间加 char_spacing 像素 *)
+            let n = String.length text in
+            let i = ref 0 in
+            let cx = ref x in
+            while !i < n do
+              let next = utf8_next_pos text !i in
+              let sub = String.sub text !i (next - !i) in
+              draw_glyph renderer !cx line_y sub;
+              cx := !cx + text_w sub + char_spacing;
+              i := next
+            done
+          end)
   ) geoms;
   (* 把背景和正文缓存成静态纹理；下划线、选区/闪烁放在缓存之后的叠加层，
      增删笔记或拖动选区时只更新叠加层，不再重新排版和重绘整页文字。 *)

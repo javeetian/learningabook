@@ -178,7 +178,8 @@ let layout_chapter ?(log = true) (i : int) : unit =
         let vp_h = max 40 (canvas.Engine.height - margin_t - margin_b) in
         let text = !ch_texts_cache.(i) in
         let lines = Engine.layout_text
-            ~char_spacing:!Menubar.char_spacing_ref font ~max_width:max_w text in
+            ~char_spacing:!Menubar.char_spacing_ref
+            ~max_image_height:(max 40 (vp_h - 16)) font ~max_width:max_w text in
         let t1 = Unix.gettimeofday () in
         let pages = Engine.paginate ~lines ~viewport_height:vp_h in
         let t2 = Unix.gettimeofday () in
@@ -974,7 +975,7 @@ let update_status_canvas () =
       let lines =
         match lines with
         | [] -> [{ Engine.text = ""; width = 0; height = font.Engine.line_skip;
-                   start_off = 0; end_off = 0 }]
+                   start_off = 0; end_off = 0; image = None }]
         | l -> l
       in
       let content_h = List.length lines * font.Engine.line_skip in

@@ -142,12 +142,18 @@ let strip_fragment (path : string) : string =
     且 Windows 上 Filename.concat 也会产生反斜杠，导致 Zip.find_entry 找不到条目。 *)
 let normalize_zip_path (path : string) : string =
   let path = String.map (fun c -> if c = Char.chr 92 then '/' else c) path in
-  let rec strip_dot s =
-    if String.length s >= 2 && String.sub s 0 2 = "./" then
-      strip_dot (String.sub s 2 (String.length s - 2))
-    else s
+  let parts = String.split_on_char '/' path in
+  let rec resolve acc = function
+    | [] -> List.rev acc
+    | "" :: rest | "." :: rest -> resolve acc rest
+    | ".." :: rest ->
+        (match acc with
+         | _ :: tl -> resolve tl rest
+         | [] -> resolve [] rest)
+    | seg :: rest -> resolve (seg :: acc) rest
   in
-  strip_dot path
+  let res = String.concat "/" (resolve [] parts) in
+  if res = "" then "." else res
 
 (** POSIX 风格的 dirname（按 '/' 分隔） *)
 let dirname_posix (path : string) : string =
@@ -158,17 +164,55 @@ let dirname_posix (path : string) : string =
 
 (** 解析相对路径（相对于 opf_dir），结果总是 zip 内的正斜杠路径 *)
 let resolve_path ~(opf_dir : string) (href : string) : string =
-  let href = normalize_zip_path (strip_fragment href) in
+  (* 不能单独规范化 href，否则 "../Images/x.png" 的前导 .. 会在拼接前丢失 *)
+  let href =
+    String.map (fun c -> if c = Char.chr 92 then '/' else c)
+      (strip_fragment href)
+  in
+  let href =
+    if String.length href > 0 && href.[0] = '/' then
+      String.sub href 1 (String.length href - 1)
+    else href
+  in
   let opf_dir = normalize_zip_path opf_dir in
-  if opf_dir = "." || opf_dir = "" || opf_dir = "/" then href
-  else if String.length href > 0 && href.[0] = '/' then
-    String.sub href 1 (String.length href - 1)
-  else opf_dir ^ "/" ^ href
+  let joined =
+    if opf_dir = "." || opf_dir = "" || opf_dir = "/" then href
+    else opf_dir ^ "/" ^ href
+  in
+  normalize_zip_path joined
 
 (* ── 段落提取（从 XHTML） ── *)
 
 (** 从 XHTML 内容提取段落文本 *)
-let extract_paragraphs (xml : string) : paragraph list =
+let extract_paragraphs ~zip ~base_path (xml : string) : paragraph list =
+  let temp_image_for_entry entry_path =
+    try
+      let data = Zip.read_entry zip (Zip.find_entry zip entry_path) in
+      let lower = String.lowercase_ascii entry_path in
+      let exts = [".jpg"; ".jpeg"; ".png"; ".gif"; ".bmp"; ".webp"] in
+      match List.find_opt (fun e -> Filename.check_suffix lower e) exts with
+      | Some ext ->
+          let path =
+            Filename.concat (Filename.get_temp_dir_name ())
+              ("learningabook_img_" ^ Digest.to_hex (Digest.string data) ^ ext)
+          in
+          if not (Sys.file_exists path) then begin
+            let oc = open_out_bin path in
+            output_string oc data;
+            close_out oc
+          end;
+          Some path
+      | None -> None
+    with _ -> None
+  in
+  let image_token_for_href href =
+    let entry =
+      resolve_path ~opf_dir:(dirname_posix (normalize_zip_path base_path)) href
+    in
+    match temp_image_for_entry entry with
+    | Some p -> Some ("\n\001IMG:" ^ p ^ "\002\n")
+    | None -> None
+  in
   let signals = Markup.(parse_xml (string xml) |> signals |> to_list) in
   let paragraphs = ref [] in
   let in_p = ref false in
@@ -189,6 +233,19 @@ let extract_paragraphs (xml : string) : paragraph list =
     | `Start_element (("", "p"), _) when !in_skip = 0 ->
         flush_p ();
         in_p := true
+    | `Start_element ((_, tag), attrs)
+      when !in_skip = 0 && !in_p && (tag = "img" || tag = "image") ->
+        let src = ref None in
+        List.iter (fun ((_, k), v) ->
+          if !src = None && (k = "src" || k = "href" || k = "xlink:href") then
+            src := Some (String.trim v)
+        ) attrs;
+        (match !src with
+         | Some href ->
+             (match image_token_for_href href with
+              | Some tok -> Buffer.add_string p_buf tok
+              | None -> ())
+         | None -> ())
     | `End_element when !in_p ->
         flush_p ();
         in_p := false
@@ -203,10 +260,23 @@ let extract_paragraphs (xml : string) : paragraph list =
     let skip = ref 0 in
     List.iter (fun signal ->
       match signal with
-      | `Start_element (("", tag), _) when tag = "script" || tag = "style" ->
+      | `Start_element ((_, tag), _) when tag = "script" || tag = "style" ->
           incr skip
       | `End_element when !skip > 0 ->
           decr skip
+      | `Start_element ((_, tag), attrs)
+        when !skip = 0 && (tag = "img" || tag = "image") ->
+          let src = ref None in
+          List.iter (fun ((_, k), v) ->
+            if !src = None && (k = "src" || k = "href" || k = "xlink:href") then
+              src := Some (String.trim v)
+          ) attrs;
+          (match !src with
+           | Some href ->
+               (match image_token_for_href href with
+                | Some tok -> Buffer.add_string buf tok
+                | None -> ())
+           | None -> ())
       | `Text texts when !skip = 0 ->
           List.iter (Buffer.add_string buf) texts
       | _ -> ()
@@ -532,18 +602,33 @@ let parse (file_path : string) : (epub_data, string) result =
            ) spine_paths;
            cover_xhtml_path := !found
        | _ -> ());
-      (* 最后回退：spine 中第一个包含图片的页面 *)
+      (* 最后回退：仅文件名含 cover 的页面，或首个 spine 页面且几乎无文字
+         （纯封面图页）才视为封面，避免把正文插图误当封面隐藏正文 *)
+      let xml_text_len xml =
+        let total = ref 0 in
+        (try
+           let signals = Markup.(parse_xml (string xml) |> signals |> to_list) in
+           List.iter (function
+             | `Text texts -> List.iter (fun t -> total := !total + String.length (String.trim t)) texts
+             | _ -> ()) signals
+         with _ -> ());
+        !total
+      in
       (if !cover_href_opt = None then
-         List.iter (fun (_, spath) ->
+         List.iteri (fun idx (_, spath) ->
            if !cover_href_opt = None then
-             match read_zip_entry_opt spath with
-             | Some xml ->
-                 (match first_image_ref xml with
-                  | Some src ->
-                      cover_xhtml_path := Some spath;
-                      cover_href_opt := Some (resolve_from spath src)
-                  | None -> ())
-             | None -> ()
+             let name_has_cover = contains_sub (String.lowercase_ascii spath) "cover" in
+             if name_has_cover || idx = 0 then
+               match read_zip_entry_opt spath with
+               | Some xml ->
+                   let short_page = xml_text_len xml <= 60 in
+                   if name_has_cover || short_page then
+                     (match first_image_ref xml with
+                      | Some src ->
+                          cover_xhtml_path := Some spath;
+                          cover_href_opt := Some (resolve_from spath src)
+                      | None -> ())
+               | None -> ()
          ) spine_paths);
       let cover_image =
         match !cover_href_opt with
@@ -611,7 +696,7 @@ let parse (file_path : string) : (epub_data, string) result =
                          ch_title := t
                    | _ -> ()
                  ) signals;
-                 paragraphs := extract_paragraphs ch_xml;
+                 paragraphs := extract_paragraphs ~zip ~base_path:spath ch_xml;
                  List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) !paragraphs
                with Not_found ->
                  eprintf "[EPUB] Warning: spine item not found: %s\n%!" spath);
@@ -673,7 +758,7 @@ let parse (file_path : string) : (epub_data, string) result =
                            ch_title := t
                      | _ -> ()
                    ) signals;
-                   paragraphs := extract_paragraphs ch_xml;
+                   paragraphs := extract_paragraphs ~zip ~base_path:spath ch_xml;
                    List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) !paragraphs
                  with Not_found ->
                    eprintf "[EPUB] Warning: spine item not found: %s\n%!" spath);
@@ -714,7 +799,7 @@ let parse (file_path : string) : (epub_data, string) result =
                 (try
                    let ch_entry = Zip.find_entry zip spath in
                    let ch_xml = Zip.read_entry zip ch_entry in
-                   let paras = extract_paragraphs ch_xml in
+                   let paras = extract_paragraphs ~zip ~base_path:spath ch_xml in
                    List.iter (fun p -> total_chars := !total_chars + String.length p.p_text) paras;
                    pending := List.rev_append paras !pending
                  with Not_found -> ())
