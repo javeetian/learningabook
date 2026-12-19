@@ -163,13 +163,6 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
                ^ Locale.tr "menu.view_notes");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_notes ()) };
       ] };
-    { Menu.label = Menu.Text (Locale.tr "menu.language");
-      Menu.content = Menu.Tower [
-        { Menu.label = Menu.Text "English";
-          Menu.content = Menu.Action (fun () -> callbacks.on_switch_lang En) };
-        { Menu.label = Menu.Text "中文";
-          Menu.content = Menu.Action (fun () -> callbacks.on_switch_lang Zh) };
-      ] };
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text
@@ -189,6 +182,13 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "menu.font");
           Menu.content = Menu.Action (fun () -> callbacks.on_show_font_chooser ()) };
+        { Menu.label = Menu.Text (Locale.tr "menu.language");
+          Menu.content = Menu.Tower [
+            { Menu.label = Menu.Text "English";
+              Menu.content = Menu.Action (fun () -> callbacks.on_switch_lang En) };
+            { Menu.label = Menu.Text "中文";
+              Menu.content = Menu.Action (fun () -> callbacks.on_switch_lang Zh) };
+          ] };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.help");
       Menu.content = Menu.Tower [

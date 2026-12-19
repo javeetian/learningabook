@@ -43,7 +43,7 @@
   "help.section_settings": "Layout & Appearance",
   "help.line_toolbar": "• The toolbar adjusts margins, spacing and font size; changes trigger automatic reflow.",
   "help.line_font": "• Settings → Font... lets you choose the reading font with search, live preview and current-font highlighting.",
-  "help.line_theme": "• Theme switches between Light / Dark / Paper (warm yellowed book paper); Language switches Chinese/English.",
+  "help.line_theme": "• Theme switches between Light / Dark / Paper (warm yellowed book paper); Settings → Language switches Chinese/English.",
   "help.line_shortcut": "• Shortcuts: PageUp previous page, PageDown next page, F12 save UI snapshot, Esc close menus/popups.",
   "about.title": "About Learning A Book",
   "about.version_label": "Version",
