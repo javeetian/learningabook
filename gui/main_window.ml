@@ -975,7 +975,7 @@ let update_status_canvas () =
       let lines =
         match lines with
         | [] -> [{ Engine.text = ""; width = 0; height = font.Engine.line_skip;
-                   start_off = 0; end_off = 0; image = None }]
+                   start_off = 0; end_off = 0; image = None; parts = [] }]
         | l -> l
       in
       let content_h = List.length lines * font.Engine.line_skip in

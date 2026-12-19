@@ -298,6 +298,10 @@ let display_width (f : font) ~(char_spacing : int) (s : string) : int =
 
 (* ── Line Layout ── *)
 
+type line_part =
+  | LText of string
+  | LImage of string * int * int  (* 路径, 宽, 高 *)
+
 type line = {
   text : string;
   width : int;
@@ -305,6 +309,7 @@ type line = {
   start_off : int;  (* 行首在章节原文中的字节偏移 *)
   end_off : int;    (* 行尾之后在章节原文中的字节偏移 *)
   image : string option;  (* Some path 表示这是一张插图块 *)
+  parts : line_part list; (* 非空时表示含行内字符图的一行，按 segments 绘制 *)
 }
 type page = { lines : line list; total_height : int }
 
@@ -353,7 +358,7 @@ let layout_text ?(char_spacing = 0) ?(max_image_height = 100000)
       let s = Buffer.contents cur_buf in
       let start_off = if !cur_start >= 0 then !cur_start else !cur_end in
       lines := { text = s; width = width s; height = f.line_skip;
-                 start_off; end_off = !cur_end; image = None } :: !lines
+                 start_off; end_off = !cur_end; image = None; parts = [] } :: !lines
     end;
     Buffer.clear cur_buf;
     cur_width := 0;
@@ -463,6 +468,102 @@ let layout_text ?(char_spacing = 0) ?(max_image_height = 100000)
   in
 
   (* 按段落（'\n'）和空格切分，同时保留每个 token 的源文本偏移 *)
+  let process_inline_paragraph (pstart : int) (pend : int) =
+    let inl_prefix = "\001IMGI:" in
+    let inl_len = String.length inl_prefix in
+    let line_parts = ref [] in
+    let ltext = Buffer.create 64 in
+    let lwidth = ref 0 in
+    let lstart = ref pstart in
+    let lend = ref pstart in
+    let started = ref false in
+    let flush_ltext () =
+      if Buffer.length ltext > 0 then begin
+        line_parts := LText (Buffer.contents ltext) :: !line_parts;
+        Buffer.clear ltext
+      end
+    in
+    let flush_line () =
+      flush_ltext ();
+      if !line_parts <> [] then begin
+        let parts = List.rev !line_parts in
+        let txt =
+          parts
+          |> List.filter_map (function LText t -> Some t | LImage _ -> None)
+          |> String.concat ""
+        in
+        lines :=
+          { text = txt; width = !lwidth; height = f.line_skip;
+            start_off = !lstart; end_off = !lend; image = None; parts }
+          :: !lines;
+        line_parts := [];
+        lwidth := 0;
+        started := false
+      end
+    in
+    let i = ref pstart in
+    while !i < pend do
+      if !i + inl_len <= pend && String.sub text !i inl_len = inl_prefix then begin
+        let j = ref (!i + inl_len) in
+        while !j < pend && text.[!j] <> '\002' do incr j done;
+        if !j < pend then begin
+          let path = String.sub text (!i + inl_len) (!j - !i - inl_len) in
+          (match load_image_size path with
+           | Some (iw, ih) when iw > 0 && ih > 0 ->
+               let target_h = max 4 (f.line_skip - 4) in
+               let scale =
+                 min (float target_h /. float ih)
+                     (float max_width /. float iw)
+               in
+               let dw = max 1 (int_of_float (float iw *. scale +. 0.5)) in
+               let dh = max 1 (int_of_float (float ih *. scale +. 0.5)) in
+               if !lwidth > 0 && !lwidth + dw > max_width then flush_line ();
+               if not !started then begin lstart := !i; started := true end;
+               flush_ltext ();
+               line_parts := LImage (path, dw, dh) :: !line_parts;
+               lwidth := !lwidth + dw;
+               lend := !j + 1
+           | _ -> ());
+          i := !j + 1
+        end else i := pend
+      end else begin
+        let c = text.[!i] in
+        if c = ' ' || c = '\t' then begin
+          if !lwidth > 0 then begin
+            if !lwidth + space_w > max_width then flush_line ()
+            else begin
+              if not !started then begin lstart := !i; started := true end;
+              Buffer.add_char ltext ' ';
+              lwidth := !lwidth + space_w;
+              lend := !i + 1
+            end
+          end;
+          incr i
+        end else begin
+          let next = next_utf8_pos text !i in
+          let ch = String.sub text !i (next - !i) in
+          let cw = width ch in
+          if !lwidth > 0 && !lwidth + cw > max_width then flush_line ();
+          if not !started then begin lstart := !i; started := true end;
+          Buffer.add_string ltext ch;
+          lwidth := !lwidth + cw;
+          lend := next;
+          i := next
+        end
+      end
+    done;
+    flush_line ()
+  in
+  let contains_inline_token (s : string) =
+    let m = String.length "\001IMGI:" in
+    let n = String.length s in
+    let rec loop i =
+      if i + m > n then false
+      else if String.sub s i m = "\001IMGI:" then true
+      else loop (i + 1)
+    in
+    loop 0
+  in
   let process_paragraph (pstart : int) (pend : int) =
     let seg = String.sub text pstart (pend - pstart) in
     let trimmed = String.trim seg in
@@ -482,15 +583,18 @@ let layout_text ?(char_spacing = 0) ?(max_image_height = 100000)
           let dh = max 1 (int_of_float (float ih *. scale +. 0.5)) in
           lines :=
             { text = ""; width = dw; height = dh + 8;
-              start_off = pstart; end_off = pend; image = Some path }
+              start_off = pstart; end_off = pend; image = Some path;
+              parts = [] }
             :: !lines
       | None ->
           let ph = "[图片]" in
           lines :=
             { text = ph; width = width ph; height = f.line_skip;
-              start_off = pstart; end_off = pend; image = None }
+              start_off = pstart; end_off = pend; image = None; parts = [] }
             :: !lines
-    end else begin
+    end else if contains_inline_token seg then
+      process_inline_paragraph pstart pend
+    else begin
       let j = ref pstart in
       while !j < pend do
         while !j < pend && text.[!j] = ' ' do incr j done;
@@ -794,23 +898,64 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
              | Error _ -> ()
            with _ -> ()))
     | None ->
-        let x = margin in
-        let text = l.text in
-        Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
-          if char_spacing = 0 then draw_text renderer x line_y text
-          else begin
-            (* 逐字符绘制，字符之间加 char_spacing 像素 *)
-            let n = String.length text in
-            let i = ref 0 in
-            let cx = ref x in
-            while !i < n do
-              let next = utf8_next_pos text !i in
-              let sub = String.sub text !i (next - !i) in
-              draw_glyph renderer !cx line_y sub;
-              cx := !cx + text_w sub + char_spacing;
-              i := next
-            done
-          end)
+        if l.parts <> [] then begin
+          (* 含行内字符图片的一行：文字与图片按 parts 顺序排列绘制 *)
+          Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
+            let cx = ref margin in
+            List.iter (function
+              | LText s ->
+                  if char_spacing = 0 then begin
+                    draw_text renderer !cx line_y s;
+                    cx := !cx + text_w s
+                  end else begin
+                    let n = String.length s in
+                    let i = ref 0 in
+                    while !i < n do
+                      let next = utf8_next_pos s !i in
+                      let sub = String.sub s !i (next - !i) in
+                      draw_glyph renderer !cx line_y sub;
+                      cx := !cx + text_w sub + char_spacing;
+                      i := next
+                    done
+                  end
+              | LImage (path, iw, ih) ->
+                  (try
+                     ensure_image_init ();
+                     match Tsdl_image.Image.load path with
+                     | Ok surface ->
+                         (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+                          | Ok tex ->
+                              let iy = line_y + max 0 ((f.line_skip - ih) / 2) in
+                              let dst =
+                                Tsdl.Sdl.Rect.create ~x:!cx ~y:iy ~w:iw ~h:ih
+                              in
+                              ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                              Tsdl.Sdl.destroy_texture tex
+                          | Error _ -> ());
+                         Tsdl.Sdl.free_surface surface
+                     | Error _ -> ()
+                   with _ -> ());
+                  cx := !cx + iw
+            ) l.parts)
+        end else begin
+          let x = margin in
+          let text = l.text in
+          Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
+            if char_spacing = 0 then draw_text renderer x line_y text
+            else begin
+              (* 逐字符绘制，字符之间加 char_spacing 像素 *)
+              let n = String.length text in
+              let i = ref 0 in
+              let cx = ref x in
+              while !i < n do
+                let next = utf8_next_pos text !i in
+                let sub = String.sub text !i (next - !i) in
+                draw_glyph renderer !cx line_y sub;
+                cx := !cx + text_w sub + char_spacing;
+                i := next
+              done
+            end)
+        end
   ) geoms;
   (* 把背景和正文缓存成静态纹理；下划线、选区/闪烁放在缓存之后的叠加层，
      增删笔记或拖动选区时只更新叠加层，不再重新排版和重绘整页文字。 *)

@@ -205,11 +205,14 @@ let extract_paragraphs ~zip ~base_path (xml : string) : paragraph list =
       | None -> None
     with _ -> None
   in
-  let image_token_for_href href =
+  let image_path_for_href href =
     let entry =
       resolve_path ~opf_dir:(dirname_posix (normalize_zip_path base_path)) href
     in
-    match temp_image_for_entry entry with
+    temp_image_for_entry entry
+  in
+  let image_token_for_href href =
+    match image_path_for_href href with
     | Some p -> Some ("\n\001IMG:" ^ p ^ "\002\n")
     | None -> None
   in
@@ -256,31 +259,80 @@ let extract_paragraphs ~zip ~base_path (xml : string) : paragraph list =
   flush_p ();
   (* 如果没有提取到 <p> 标签段落，回退到提取全部文本 *)
   if !paragraphs = [] then begin
-    let buf = Buffer.create 256 in
+    (* 记录文档顺序的文本/图片块；图片位于含文字的 <p> 内时视为行内字符图 *)
+    let chunks : [ `Text of string | `Image of string * bool ref ] list ref =
+      ref []
+    in
+    let add_text t =
+      match !chunks with
+      | `Text prev :: rest -> chunks := `Text (prev ^ t) :: rest
+      | _ -> chunks := `Text t :: !chunks
+    in
     let skip = ref 0 in
+    let stack : string list ref = ref [] in
+    let para_stack : (bool ref * bool ref list ref) list ref = ref [] in
     List.iter (fun signal ->
       match signal with
-      | `Start_element ((_, tag), _) when tag = "script" || tag = "style" ->
-          incr skip
-      | `End_element when !skip > 0 ->
-          decr skip
-      | `Start_element ((_, tag), attrs)
-        when !skip = 0 && (tag = "img" || tag = "image") ->
-          let src = ref None in
-          List.iter (fun ((_, k), v) ->
-            if !src = None && (k = "src" || k = "href" || k = "xlink:href") then
-              src := Some (String.trim v)
-          ) attrs;
-          (match !src with
-           | Some href ->
-               (match image_token_for_href href with
-                | Some tok -> Buffer.add_string buf tok
-                | None -> ())
-           | None -> ())
+      | `Start_element ((_, tag), attrs) ->
+          stack := tag :: !stack;
+          if tag = "script" || tag = "style" then incr skip
+          else if !skip = 0 && (tag = "img" || tag = "image") then begin
+            let src = ref None in
+            List.iter (fun ((_, k), v) ->
+              if !src = None && (k = "src" || k = "href" || k = "xlink:href") then
+                src := Some (String.trim v)
+            ) attrs;
+            match !src with
+            | Some href ->
+                (match image_path_for_href href with
+                 | Some path ->
+                     let inline_ref = ref false in
+                     chunks := `Image (path, inline_ref) :: !chunks;
+                     (match !para_stack with
+                      | (_, imgs) :: _ -> imgs := inline_ref :: !imgs
+                      | [] -> ())
+                 | None -> ())
+            | None -> ()
+          end else if tag = "p" then
+            para_stack := (ref false, ref []) :: !para_stack
+      | `End_element ->
+          (match !stack with
+           | tag :: rest ->
+               stack := rest;
+               if tag = "script" || tag = "style" then decr skip
+               else if tag = "p" then begin
+                 match !para_stack with
+                 | (seen, imgs) :: rest_p ->
+                     if !seen then List.iter (fun r -> r := true) !imgs;
+                     para_stack := rest_p
+                 | [] -> ()
+               end
+           | [] -> ())
       | `Text texts when !skip = 0 ->
-          List.iter (Buffer.add_string buf) texts
+          List.iter (fun t ->
+            add_text t;
+            (match !para_stack with
+             | (seen, _) :: _ -> if String.trim t <> "" then seen := true
+             | [] -> ())
+          ) texts
       | _ -> ()
     ) signals;
+    let buf = Buffer.create 256 in
+    List.iter (function
+      | `Text t -> Buffer.add_string buf t
+      | `Image (path, inline_ref) ->
+          if !inline_ref then begin
+            Buffer.add_string buf "\001IMGI:";
+            Buffer.add_string buf path;
+            Buffer.add_char buf '\002'
+          end else begin
+            Buffer.add_char buf '\n';
+            Buffer.add_string buf "\001IMG:";
+            Buffer.add_string buf path;
+            Buffer.add_char buf '\002';
+            Buffer.add_char buf '\n'
+          end
+    ) (List.rev !chunks);
     let text = Buffer.contents buf |> String.trim in
     if text <> "" then
       paragraphs := [{ p_text = text; p_tag = "p" }]
