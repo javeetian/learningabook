@@ -444,8 +444,6 @@ let parse (file_path : string) : (epub_data, string) result =
       List.iter (fun signal ->
         match signal with
         | `Start_element ((_, "metadata"), _) -> in_metadata := true
-        | `End_element when !in_metadata && not !in_title && not !in_creator ->
-            in_metadata := false
         | `Start_element ((_, "title"), _) when !in_metadata ->
             in_title := true
         | `End_element when !in_title -> in_title := false

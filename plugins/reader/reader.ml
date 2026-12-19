@@ -13,6 +13,7 @@ type state = {
   mutable chapter_pages : (string * int * int) list;  (* (章节标题, 起始页码, 深度) *)
   mutable cover_image_path : string option;  (* 封面图片临时文件路径 *)
   mutable cover_chapter_index : int option;  (* 封面所在章节索引 *)
+  mutable cover_front_page : bool;  (* 封面作为第一章前的一页插入（无独立封面章节时） *)
 }
 
 let st = {
@@ -27,6 +28,7 @@ let st = {
   chapter_pages = [];
   cover_image_path = None;
   cover_chapter_index = None;
+  cover_front_page = false;
 }
 
 (** 简单分页：每 ~8000 字符或 ~100 段切一页，同时记录章节起始页码 *)
@@ -92,7 +94,8 @@ let remove_cover_temp_file () =
    | Some p -> (try Sys.remove p with _ -> ())
    | None -> ());
   st.cover_image_path <- None;
-  st.cover_chapter_index <- None
+  st.cover_chapter_index <- None;
+  st.cover_front_page <- false
 
 let on_unload () =
   remove_cover_temp_file ();
@@ -135,6 +138,12 @@ let on_book_open (book : book_handle) =
          (match st.cover_image_path with
           | Some _ -> find_cover 0 epub.chapters
           | None -> None);
+       (* 封面图片存在但没有对应的独立封面章节（例如封面 XHTML 在目录首个章节之前
+          被跳过，或只有 OPF cover 元数据）时，把它作为第一章前的一页显示 *)
+       st.cover_front_page <-
+         (st.cover_image_path <> None
+          && st.cover_chapter_index = None
+          && epub.chapters <> []);
        repaginate ();
        let t2 = Unix.gettimeofday () in
        Printf.eprintf "[Reader] repaginate: %.3fs (total %.3fs)\n%!" (t2 -. t1) (t2 -. t0);
@@ -156,6 +165,7 @@ let on_book_open (book : book_handle) =
    | Error msg ->
        st.cover_image_path <- None;
        st.cover_chapter_index <- None;
+       st.cover_front_page <- false;
        Printf.eprintf "[Reader] failed to parse EPUB: %s
 %!" msg)
 
@@ -206,6 +216,8 @@ let handle_request (req : string) : string option =
       Some (match st.cover_chapter_index with
             | Some i -> string_of_int i
             | None -> "")
+  | ["get_cover_front"] ->
+      Some (if st.cover_front_page then "1" else "0")
   | ["get_page_content"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       Some (get_page_text page)

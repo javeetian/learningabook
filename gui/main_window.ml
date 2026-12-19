@@ -267,6 +267,8 @@ let all_notes_ref : Db.note list ref = ref []
 (* 当前书籍的封面图片临时文件与封面章节索引 *)
 let cover_image_path_ref : string option ref = ref None
 let cover_chapter_index_ref : int ref = ref (-1)
+(* 封面作为第一章前的一页插入（书籍没有独立封面章节时） *)
+let cover_front_page_ref : bool ref = ref false
 (* 点击点状下划线后，右侧笔记栏需要定位/高亮的条目 *)
 let focused_note_id : int option ref = ref None
 let focused_highlight_id : int option ref = ref None
@@ -363,6 +365,11 @@ let layout_chapter ?(log = true) (i : int) : unit =
             ~max_image_height:(max 40 (vp_h - 16)) font ~max_width:max_w text in
         let t1 = Unix.gettimeofday () in
         let pages = Engine.paginate ~lines ~viewport_height:vp_h in
+        let pages =
+          if !cover_front_page_ref && i = 0 then
+            { Engine.lines = []; total_height = 0 } :: pages
+          else pages
+        in
         let t2 = Unix.gettimeofday () in
         if log then
           Printf.eprintf "[Layout] ch%d layout_text:%.3fs paginate:%.3fs lines:%d pages:%d text_len:%d\n%!"
@@ -383,7 +390,8 @@ let layout_chapter ?(log = true) (i : int) : unit =
         let new_corrected = Array.make (Array.length !ch_texts_cache) 0 in
         for j = 0 to Array.length !ch_texts_cache - 1 do
           new_offsets.(j) <- !offset;
-          new_corrected.(j) <- !offset + 1;
+          new_corrected.(j) <-
+            !offset + 1 + (if j = 0 && !cover_front_page_ref then 1 else 0);
           (match !ch_pages_cache.(j) with
            | Some p -> offset := !offset + List.length p
            | None -> offset := !offset + 2)
@@ -411,10 +419,18 @@ let chapter_of_page (page : int) : int =
 let page_in_chapter (ch : int) (page : int) : int =
   max 0 (page - !ch_page_offset.(ch))
 
+(** 当前页是否为插入在最前面的独立封面页 *)
+let is_front_cover_page (page : int) : bool =
+  !cover_front_page_ref
+  && Array.length !ch_page_offset > 0
+  && chapter_of_page page = 0
+  && page_in_chapter 0 page = 0
+
 (** 全局页 -> (章节索引, 页首字符偏移) *)
 let anchor_of_page (page : int) : (int * int) option =
   if Array.length !ch_page_offset = 0
      || page < 0 || page >= List.length !engine_pages
+     || is_front_cover_page page
   then None
   else begin
     let ch = chapter_of_page page in
@@ -664,15 +680,22 @@ let () = cleanup_new_note_ref := cleanup_new_note
 
 (** 从 Reader 插件获取封面图片路径与封面章节索引 *)
 let refresh_cover_info (kernel : Kernel.t) : unit =
-  cover_image_path_ref :=
-    (match Kernel.request kernel "Reader" "get_cover_image" with
-     | Some p when p <> "" && Sys.file_exists p -> Some p
-     | _ -> None);
+  let cover_path =
+    match Kernel.request kernel "Reader" "get_cover_image" with
+    | Some p when p <> "" && Sys.file_exists p -> Some p
+    | _ -> None
+  in
+  cover_image_path_ref := cover_path;
   cover_chapter_index_ref :=
     (match Kernel.request kernel "Reader" "get_cover_chapter" with
      | Some s ->
          (match int_of_string_opt s with Some i -> i | None -> -1)
-     | None -> -1)
+     | None -> -1);
+  cover_front_page_ref :=
+    cover_path <> None &&
+    (match Kernel.request kernel "Reader" "get_cover_front" with
+     | Some "1" -> true
+     | _ -> false)
 
 let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
   let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
@@ -791,10 +814,11 @@ let render_cur () =
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
       let underlines = current_underlines () in
       let cover_image =
-        if !cover_chapter_index_ref >= 0
-           && !cover_chapter_index_ref < Array.length !ch_page_offset
-           && chapter_of_page !engine_cur_page = !cover_chapter_index_ref
-           && page_in_chapter !cover_chapter_index_ref !engine_cur_page = 0
+        if is_front_cover_page !engine_cur_page
+           || (!cover_chapter_index_ref >= 0
+               && !cover_chapter_index_ref < Array.length !ch_page_offset
+               && chapter_of_page !engine_cur_page = !cover_chapter_index_ref
+               && page_in_chapter !cover_chapter_index_ref !engine_cur_page = 0)
         then !cover_image_path_ref
         else None
       in
