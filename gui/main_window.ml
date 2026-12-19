@@ -31,6 +31,8 @@ let toc_room : Bogue.Layout.t option ref = ref None
 let notes_room : Bogue.Layout.t option ref = ref None
 let notes_panel_height : int ref = ref 480
 let notes_width_ref : int ref = ref Styles.default_rightbar_width
+(* 笔记列表滚动偏移（Bogue clip 的 voffset，<=0）；重建笔记栏时恢复滚动位置 *)
+let notes_scroll_ref : int ref = ref 0
 (* 前向声明：页码变化/笔记增删后重建右侧笔记栏 *)
 let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
@@ -726,6 +728,7 @@ let create_blank_note_for_range (ch : int) (s : int) (e : int)
         note_edit_draft := None;
         focused_note_id := Some nid;
         focused_highlight_id := None;
+        notes_scroll_ref := 0;
         !refresh_notes_ref ()
       end
   | _ -> ()
@@ -924,6 +927,7 @@ let go_page delta =
   let new_page = !engine_cur_page + delta in
   if new_page >= 0 && new_page < total then begin
     reset_selection ();
+    notes_scroll_ref := 0;
     engine_cur_page := new_page;
     refresh_page_highlights ();
     refresh_page_notes ();
@@ -948,8 +952,9 @@ let go_page_abs page =
   let total = List.length !engine_pages in
   if total = 0 then () else
   let new_page = page - 1 in
-  if new_page >= 0 && new_page < total then begin
+  if new_page >= 0 && new_page < total && new_page <> !engine_cur_page then begin
     reset_selection ();
+    notes_scroll_ref := 0;
     (* 找到目标页属于哪个章节，未排版则立即排版 *)
     let ch_idx = ref (-1) in
     for i = Array.length !ch_page_offset - 1 downto 0 do
@@ -1284,6 +1289,19 @@ let cancel_note_edit () =
   render_cur ();
   !refresh_notes_ref ()
 
+(** 同一页点击笔记/高亮卡片时：只在需要时清理选区/编辑状态，
+    只刷新闪烁图层，不重绘整页、不重建笔记栏，避免闪烁和列表跳回顶部 *)
+let prepare_same_page_card_click () =
+  if !editing_note_id <> None then begin
+    reset_selection ();
+    render_cur ();
+    !refresh_notes_ref ()
+  end else if selection_range () <> None then begin
+    reset_selection ();
+    render_marks_only ();
+    !refresh_notes_ref ()
+  end
+
 (** 单击笔记：跳到所在页并短暂高亮对应原文；快速双击进入编辑 *)
 let handle_note_click (note : Db.note) =
   let now = Unix.gettimeofday () in
@@ -1298,7 +1316,10 @@ let handle_note_click (note : Db.note) =
   | _ ->
       last_note_click := Some (note.Db.n_id, now);
       let display_page = note_display_page note in
-      !go_page_abs_ref display_page;
+      if display_page = current_page_1 () then
+        prepare_same_page_card_click ()
+      else
+        !go_page_abs_ref display_page;
       if note.Db.n_chapter_index >= 0
          && note.Db.n_char_end_offset > note.Db.n_char_offset then
         flash_text_range note.Db.n_chapter_index
@@ -1307,7 +1328,10 @@ let handle_note_click (note : Db.note) =
 (** 单击高亮卡片：跳到所在页并短暂高亮对应原文 *)
 let handle_highlight_click (h : Db.highlight) =
   let display_page = highlight_display_page h in
-  !go_page_abs_ref display_page;
+  if display_page = current_page_1 () then
+    prepare_same_page_card_click ()
+  else
+    !go_page_abs_ref display_page;
   if h.Db.h_chapter_index >= 0 && h.Db.h_end_offset > h.Db.h_start_offset then
     flash_text_range h.Db.h_chapter_index h.Db.h_start_offset h.Db.h_end_offset
 
@@ -1578,7 +1602,27 @@ let build_notes_panel () : Bogue.Layout.t =
     let used = match sel with Some _ -> 80 | None -> 58 in
     max 60 (h - used)
   in
-  let clip = Layout.make_clip ~w ~h:list_h ~scrollbar:true list_content in
+  let clip =
+    Layout.make_clip ~w ~h:list_h ~scrollbar:true
+      ~on_scroll:(fun vo -> notes_scroll_ref := vo)
+      list_content
+  in
+  (* 重建笔记栏（编辑/保存/删除/主题切换等）时恢复滚动位置 *)
+  (if !notes_scroll_ref <> 0 then begin
+     try
+       match Layout.get_rooms clip with
+       | _container :: bar :: _ ->
+           let content_h = Layout.height list_content in
+           let dh = max 0 (content_h - list_h) in
+           let vo = max (-dh) (min 0 !notes_scroll_ref) in
+           notes_scroll_ref := vo;
+           if dh > 0 then begin
+             let slider = Widget.get_slider (Layout.widget bar) in
+             Slider.set slider (dh + vo)
+           end
+       | _ -> ()
+     with _ -> ()
+   end);
   Layout.tower ~name:"notes_panel" ~sep:0
     ~background:(Layout.opaque_bg (sr, sg, sb)) [
       header;
@@ -1739,6 +1783,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         } in
         Kernel.open_book kernel book;
         reset_selection ();
+        notes_scroll_ref := 0;
         (match !db_ref with
          | Some d ->
              Db.save_setting d "last_file" path;
@@ -1963,6 +2008,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       | _ -> false
     in
     last_underline_click := if is_double then None else Some (kind, id, now);
+    let editing_new =
+      match !new_note_editing_id, !editing_note_id with
+      | Some a, Some b -> a = b
+      | _ -> false
+    in
     reset_selection ();
     (match target_range target with
      | Some (ch, s, e) when ch >= 0 && e > s ->
@@ -1975,13 +2025,16 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
      | `Highlight id ->
          focused_highlight_id := Some id;
          focused_note_id := None);
+    notes_scroll_ref := 0;
+    (* 若刚取消了新建空白笔记（删除了红色下划线），需要整页重绘；否则只更新选区/闪烁层 *)
+    if editing_new then render_cur ();
     if is_double then begin
       (match target_range target with
        | Some (ch, s, e) when ch >= 0 && e > s -> flash_text_range ch s e
-       | _ -> render_cur ());
+       | _ -> render_marks_only ());
       !refresh_notes_ref ()
     end else begin
-      render_cur ();
+      render_marks_only ();
       !refresh_notes_ref ()
     end
   in
@@ -2569,6 +2622,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
         } in
         Kernel.open_book kernel book;
         reset_selection ();
+        notes_scroll_ref := 0;
         true
     | _ -> false
   in
