@@ -122,10 +122,15 @@ let layout_chapter ?(log = true) (i : int) : unit =
     match !engine_font, !engine_canvas with
     | Some font, Some canvas ->
         let t0 = Unix.gettimeofday () in
-        let max_w = max 100 (canvas.Engine.width - 20) in
-        let vp_h = canvas.Engine.height in
+        let margin_l = !Menubar.margin_left_ref in
+        let margin_r = !Menubar.margin_right_ref in
+        let margin_t = !Menubar.margin_top_ref in
+        let margin_b = !Menubar.margin_bottom_ref in
+        let max_w = max 100 (canvas.Engine.width - margin_l - margin_r) in
+        let vp_h = max 40 (canvas.Engine.height - margin_t - margin_b) in
         let text = !ch_texts_cache.(i) in
-        let lines = Engine.layout_text font ~max_width:max_w text in
+        let lines = Engine.layout_text
+            ~char_spacing:!Menubar.char_spacing_ref font ~max_width:max_w text in
         let t1 = Unix.gettimeofday () in
         let pages = Engine.paginate ~lines ~viewport_height:vp_h in
         let t2 = Unix.gettimeofday () in
@@ -508,6 +513,8 @@ let render_cur () =
       (match List.nth_opt !engine_pages !engine_cur_page with
        | Some page ->
            Engine.render_page canvas font page color
+             ~x0:!Menubar.margin_left_ref ~y0:!Menubar.margin_top_ref
+             ~char_spacing:!Menubar.char_spacing_ref
              ~marks:selection ~underlines
        | None -> ());
       let t1 = Unix.gettimeofday () in
@@ -1350,7 +1357,7 @@ let apply_font path =
   match !kernel_ref, !db_ref with
   | Some _kernel, Some db ->
       (try
-         let new_font = Engine.open_font ~size:18 path in
+         let new_font = Engine.open_font ~size:!Menubar.font_size_ref path in
          engine_font := Some new_font;
          Db.save_setting db "font_path" path;
          do_full_layout ();
@@ -1604,11 +1611,12 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           List.nth_opt !engine_pages !engine_cur_page with
     | Some room, Some font, Some page ->
         let px, py = Mouse.pointer_pos ev in
-        let lx = px - Layout.xpos room - 10 in
+        let lx = px - Layout.xpos room - !Menubar.margin_left_ref in
         let ly = py - Layout.ypos room in
         (match line_at_y page ly with
          | Some line ->
-             let local = Engine.char_offset_at_x font line lx in
+             let local = Engine.char_offset_at_x
+                 ~char_spacing:!Menubar.char_spacing_ref font line lx in
              let ch = chapter_of_page !engine_cur_page in
              Some (ch, line.Engine.start_off + local)
          | None -> None)
@@ -1620,11 +1628,12 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     match !reader_room, !engine_font,
           List.nth_opt !engine_pages !engine_cur_page with
     | Some room, Some font, Some page ->
-        let lx = px - Layout.xpos room - 10 in
+        let lx = px - Layout.xpos room - !Menubar.margin_left_ref in
         let ly = py - Layout.ypos room in
         (match line_top_at_y page ly with
          | Some (line, top) when ly >= top + line.Engine.height - 8 ->
-             let local = Engine.char_offset_at_x font line lx in
+             let local = Engine.char_offset_at_x
+                 ~char_spacing:!Menubar.char_spacing_ref font line lx in
              let off = line.Engine.start_off + local in
              let ch = chapter_of_page !engine_cur_page in
              let note =
@@ -2109,10 +2118,66 @@ let set_window_icon (layout : Bogue.Layout.t) : unit =
                 Printf.eprintf "[Icon] cannot load %s: %s\n%!" p e)
        | None -> ())
 
+(** 应用工具栏的排版参数：字体大小重新加载字体，边距/字间距直接重排全书 *)
+let apply_layout_params () =
+  let target_size = !Menubar.font_size_ref in
+  (match !engine_font with
+   | Some f when f.Engine.size = target_size -> ()
+   | _ ->
+       let path = reader_font_path () in
+       (try engine_font := Some (Engine.open_font ~size:target_size path)
+        with _ ->
+          (try
+             engine_font := Some (Engine.open_font ~size:target_size Engine.default_font_path)
+           with _ -> ())));
+  (match !db_ref with
+   | Some db ->
+       Db.save_setting db "font_size" (string_of_int !Menubar.font_size_ref);
+       Db.save_setting db "margin_top" (string_of_int !Menubar.margin_top_ref);
+       Db.save_setting db "margin_bottom" (string_of_int !Menubar.margin_bottom_ref);
+       Db.save_setting db "margin_left" (string_of_int !Menubar.margin_left_ref);
+       Db.save_setting db "margin_right" (string_of_int !Menubar.margin_right_ref);
+       Db.save_setting db "char_spacing" (string_of_int !Menubar.char_spacing_ref)
+   | None -> ());
+  do_full_layout ();
+  render_cur ();
+  refresh_statusbar ();
+  refresh_toc ();
+  !refresh_notes_ref ()
+
+let params_timeout : Bogue.Timeout.t option ref = ref None
+let schedule_params_apply () =
+  (match !params_timeout with
+   | Some t -> Bogue.Timeout.cancel t
+   | None -> ());
+  params_timeout := Some (Bogue.Timeout.add 300 (fun () ->
+    params_timeout := None;
+    apply_layout_params ()))
+
+(** 启动时从数据库读取上次的工具栏排版参数 *)
+let load_layout_params (db : Db.t) =
+  let load_int key lo hi r =
+    match Db.load_setting db key with
+    | Some s ->
+        (match int_of_string_opt s with
+         | Some v when v >= lo && v <= hi -> r := v
+         | _ -> ())
+    | None -> ()
+  in
+  load_int "font_size" 8 72 Menubar.font_size_ref;
+  load_int "margin_top" 0 100 Menubar.margin_top_ref;
+  load_int "margin_bottom" 0 100 Menubar.margin_bottom_ref;
+  load_int "margin_left" 0 100 Menubar.margin_left_ref;
+  load_int "margin_right" 0 100 Menubar.margin_right_ref;
+  load_int "char_spacing" 0 20 Menubar.char_spacing_ref
+
 let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
   kernel_ref := Some kernel;
   db_ref := Some db;
+  (* 读取上次保存的工具栏排版参数（字号/边距/字间距），再设置回调 *)
+  load_layout_params db;
+  Menubar.params_changed_cb := schedule_params_apply;
   (* 让 Bogue 内置控件（菜单/标签/输入框/按钮）先使用当前主题的颜色，
      再构建界面；之后切换主题时会重新应用并重建相关控件。 *)
   Palette.apply (is_dark_mode ());
@@ -2121,8 +2186,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   Theme.set_text_font Engine.default_font_path;
   (* 阅读区字体使用持久化的选择（或回退到默认字体） *)
   let font_path = reader_font_path () in
-  (try engine_font := Some (Engine.open_font ~size:18 font_path) with _ ->
-    engine_font := Some (Engine.open_font ~size:18 Engine.default_font_path));
+  (try engine_font := Some (Engine.open_font ~size:!Menubar.font_size_ref font_path)
+   with _ ->
+     engine_font := Some (Engine.open_font ~size:!Menubar.font_size_ref Engine.default_font_path));
   (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据 *)
   let has_book = match Db.load_setting db "last_file" with
     | Some path when Sys.file_exists path ->

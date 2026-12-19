@@ -282,6 +282,16 @@ let measure_width (f : font) (text : string) : int =
        | Ok (w, _) -> w
        | Error _ -> String.length text * (f.size / 2))
 
+(** UTF-8 字符个数（用于字符间距计算） *)
+let utf8_char_count (s : string) : int =
+  let n = ref 0 in
+  String.iter (fun c -> if Char.code c land 0xC0 <> 0x80 then incr n) s;
+  !n
+
+(** 带字符间距的显示宽度 *)
+let display_width (f : font) ~(char_spacing : int) (s : string) : int =
+  measure_width f s + char_spacing * utf8_char_count s
+
 (* ── Line Layout ── *)
 
 type line = {
@@ -293,19 +303,20 @@ type line = {
 }
 type page = { lines : line list; total_height : int }
 
-let layout_text (f : font) ~(max_width : int) (text : string) : line list =
+let layout_text ?(char_spacing = 0) (f : font) ~(max_width : int) (text : string) : line list =
+  let width s = display_width f ~char_spacing s in
   let lines = ref [] in
   let cur_buf = Buffer.create 256 in
   let cur_width = ref 0 in
   let cur_start = ref (-1) in
   let cur_end = ref 0 in
-  let space_w = measure_width f " " in
+  let space_w = width " " in
 
   let flush () =
     if Buffer.length cur_buf > 0 then begin
       let s = Buffer.contents cur_buf in
       let start_off = if !cur_start >= 0 then !cur_start else !cur_end in
-      lines := { text = s; width = measure_width f s; height = f.line_skip;
+      lines := { text = s; width = width s; height = f.line_skip;
                  start_off; end_off = !cur_end } :: !lines
     end;
     Buffer.clear cur_buf;
@@ -316,7 +327,7 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
   (* 将一个 token 追加到当前行，必要时先换行。
      start_off/end_off 是该 token 在章节原文中的字节范围。 *)
   let add_token ~(start_off : int) ~(end_off : int) (token : string) =
-    let w = measure_width f token in
+    let w = width token in
     if !cur_width = 0 then begin
       cur_start := start_off;
       Buffer.add_string cur_buf token;
@@ -363,7 +374,7 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
      start_off 是 token 在章节原文中的起始字节偏移。 *)
   let rec break_long (token : string) (start_off : int) =
     let len = String.length token in
-    if measure_width f token <= max_width then
+    if width token <= max_width then
       add_token ~start_off ~end_off:(start_off + len) token
     else begin
       (* 指数搜索：找到第一个超出宽度的位置 *)
@@ -371,7 +382,7 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
         if pos >= len then len
         else
           let prefix = String.sub token 0 pos in
-          if measure_width f prefix <= max_width then
+          if width prefix <= max_width then
             expo (min (pos * 2) len)
           else
             pos
@@ -385,7 +396,7 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
             if p > hi then best
             else
               let prefix = String.sub token 0 p in
-              if measure_width f prefix <= max_width then
+              if width prefix <= max_width then
                 linear (next_utf8_pos token p) p
               else
                 best
@@ -397,7 +408,7 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
           if mid <= lo then lo
           else
             let prefix = String.sub token 0 mid in
-            if measure_width f prefix <= max_width then
+            if width prefix <= max_width then
               bsearch mid hi
             else
               bsearch lo mid
@@ -424,7 +435,7 @@ let layout_text (f : font) ~(max_width : int) (text : string) : line list =
       while !j < pend && text.[!j] <> ' ' do incr j done;
       if !j > tok_start then begin
         let token = String.sub text tok_start (!j - tok_start) in
-        if measure_width f token > max_width then
+        if width token > max_width then
           break_long token tok_start
         else
           add_token ~start_off:tok_start ~end_off:!j token
@@ -492,19 +503,20 @@ let clamp_utf8_boundary (s : string) (pos : int) : int =
   if pos >= n then n else back (max 0 pos)
 
 (** 把行内横坐标换算成行文本中的字节偏移（取最近的字符边界） *)
-let char_offset_at_x (f : font) (l : line) (x : int) : int =
+let char_offset_at_x ?(char_spacing = 0) (f : font) (l : line) (x : int) : int =
   let text = l.text in
   let n = String.length text in
   if x <= 0 || n = 0 then 0
   else
+    let w_of s = display_width f ~char_spacing s in
     let rec loop pos =
       if pos >= n then n
       else
         let next = utf8_next_pos text pos in
-        let w = measure_width f (String.sub text 0 next) in
+        let w = w_of (String.sub text 0 next) in
         if x < w then begin
           let w0 = if pos = 0 then 0
-                   else measure_width f (String.sub text 0 pos) in
+                   else w_of (String.sub text 0 pos) in
           if x - w0 <= w - x then pos else next
         end else loop next
     in
@@ -535,7 +547,7 @@ let resize_canvas ~(width : int) ~(height : int) () : canvas =
   Bogue.Sdl_area.clear c.area;
   c
 
-let render_page ?(y0 = 0)
+let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     ?(marks : (int * int * (int * int * int)) list = [])
     ?(underlines : (int * int * (int * int * int)) list = [])
     (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
@@ -544,9 +556,10 @@ let render_page ?(y0 = 0)
   Bogue.Sdl_area.clear c.area;
   (* 用背景色填充 *)
   Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
-    ignore (Tsdl.Sdl.set_render_draw_color renderer (br) (bg) (bb) 255);
+    ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
     ignore (Tsdl.Sdl.render_clear renderer));
-  let margin = 10 in
+  let margin = x0 in
+  let text_w s = display_width f ~char_spacing s in
   let y = ref y0 in
   let geoms =
     List.map (fun (l : line) ->
@@ -566,12 +579,12 @@ let render_page ?(y0 = 0)
             let la = clamp_utf8_boundary l.text (a - l.start_off) in
             let lb = clamp_utf8_boundary l.text (b - l.start_off) in
             if lb > la then begin
-              let x0 = margin + measure_width f (String.sub l.text 0 la) in
-              let x1 = margin + measure_width f (String.sub l.text 0 lb) in
-              if x1 > x0 then begin
+              let x_a = margin + text_w (String.sub l.text 0 la) in
+              let x_b = margin + text_w (String.sub l.text 0 lb) in
+              if x_b > x_a then begin
                 ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 90);
-                let rect = Tsdl.Sdl.Rect.create ~x:x0 ~y:line_y
-                    ~w:(x1 - x0) ~h:(max 1 (l.height - 1)) in
+                let rect = Tsdl.Sdl.Rect.create ~x:x_a ~y:line_y
+                    ~w:(x_b - x_a) ~h:(max 1 (l.height - 1)) in
                 ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
               end
             end
@@ -579,24 +592,40 @@ let render_page ?(y0 = 0)
         ) geoms
       ) marks;
       ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_none));
+  let draw_text renderer x y text =
+    match Tsdl_ttf.Ttf.render_utf8_blended f.ttf text color with
+    | Ok surface ->
+        (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+         | Ok tex ->
+             (match Tsdl.Sdl.query_texture tex with
+              | Ok (_, _, (tw, th)) ->
+                  let dst = Tsdl.Sdl.Rect.create ~x ~y ~w:tw ~h:th in
+                  ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+              | Error _ -> ());
+             Tsdl.Sdl.destroy_texture tex
+         | Error _ -> ());
+        Tsdl.Sdl.free_surface surface
+    | Error (`Msg e) ->
+        eprintf "[Engine] render fail: %s\n%!" e
+  in
   List.iter (fun (l, line_y) ->
     let x = margin in
     let text = l.text in
     Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
-      match Tsdl_ttf.Ttf.render_utf8_blended f.ttf text color with
-      | Ok surface ->
-          (match Tsdl.Sdl.create_texture_from_surface renderer surface with
-           | Ok tex ->
-               (match Tsdl.Sdl.query_texture tex with
-                | Ok (_, _, (tw, th)) ->
-                    let dst = Tsdl.Sdl.Rect.create ~x ~y:line_y ~w:tw ~h:th in
-                    ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
-                | Error _ -> ());
-               Tsdl.Sdl.destroy_texture tex
-           | Error _ -> ());
-          Tsdl.Sdl.free_surface surface
-      | Error (`Msg e) ->
-          eprintf "[Engine] render fail: %s\n%!" e)
+      if char_spacing = 0 then draw_text renderer x line_y text
+      else begin
+        (* 逐字符绘制，字符之间加 char_spacing 像素 *)
+        let n = String.length text in
+        let i = ref 0 in
+        let cx = ref x in
+        while !i < n do
+          let next = utf8_next_pos text !i in
+          let sub = String.sub text !i (next - !i) in
+          draw_text renderer !cx line_y sub;
+          cx := !cx + text_w sub + char_spacing;
+          i := next
+        done
+      end)
   ) geoms;
   (* 点状下划线：标示已高亮/已有备注的文字，画在正文之上 *)
   if underlines <> [] then
@@ -610,17 +639,17 @@ let render_page ?(y0 = 0)
             let la = clamp_utf8_boundary l.text (a - l.start_off) in
             let lb = clamp_utf8_boundary l.text (b - l.start_off) in
             if lb > la then begin
-              let x0 = margin + measure_width f (String.sub l.text 0 la) in
-              let x1 = margin + measure_width f (String.sub l.text 0 lb) in
-              if x1 > x0 then begin
+              let x_a = margin + text_w (String.sub l.text 0 la) in
+              let x_b = margin + text_w (String.sub l.text 0 lb) in
+              if x_b > x_a then begin
                 ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 255);
                 let yline = line_y + max 1 (l.height - 2) in
-                let x = ref x0 in
-                while !x < x1 do
-                  let w = min 2 (x1 - !x) in
-                  let rect = Tsdl.Sdl.Rect.create ~x:!x ~y:yline ~w ~h:1 in
+                let px = ref x_a in
+                while !px < x_b do
+                  let w = min 2 (x_b - !px) in
+                  let rect = Tsdl.Sdl.Rect.create ~x:!px ~y:yline ~w ~h:1 in
                   ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
-                  x := !x + 4
+                  px := !px + 4
                 done
               end
             end

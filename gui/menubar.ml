@@ -11,6 +11,9 @@ let margin_right_ref  : int ref = ref 10
 let char_spacing_ref  : int ref = ref 0
 let font_size_ref     : int ref = ref 18
 
+(** 任一排版参数变化后由主窗口设置，用于触发重排 *)
+let params_changed_cb : (unit -> unit) ref = ref (fun () -> ())
+
 (* ── 工具栏 ── *)
 
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
@@ -47,12 +50,16 @@ let build_top_toolbar ?(dark = false) () : Bogue.Layout.t =
         ~filter:Text_input.uint_filter ~max_size:4
         ~text:(string_of_int !value_ref)
         ~prompt:(string_of_int !value_ref) () in
-    (* 输入时实时写回引用；空值或超出范围的输入忽略 *)
+    (* 输入时实时写回引用；空值或超出范围的输入忽略，值变化时通知重排 *)
     Widget.add_connection input
-      (Widget.connect input input
+      (Widget.connect_main input input
          (fun _ _ _ ->
            match int_of_string_opt (String.trim (Widget.get_text input)) with
-           | Some v when v >= min_v && v <= max_v -> value_ref := v
+           | Some v when v >= min_v && v <= max_v ->
+               if !value_ref <> v then begin
+                 value_ref := v;
+                 !params_changed_cb ()
+               end
            | _ -> ())
          [Trigger.text_input; Trigger.key_down]);
     (* 用带边框背景的容器包住 TextInput，形成可见的输入框 *)

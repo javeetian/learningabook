@@ -58,7 +58,7 @@
 |---|------|------|------|
 | 1 | 笔记 UI 剩余项 | 当前页笔记可添加/删除并持久化；但已有笔记不能编辑，导出 Markdown/PDF 仍为空函数；Notes 插件的 `sidebar_widget` / `toolbar_buttons` 仍是占位，真实 UI 在 GUI 层硬编码 | [gui/main_window.ml](../gui/main_window.ml)、[plugins/notes/notes.ml](../plugins/notes/notes.ml) |
 | 2 | 翻译 | 右键菜单已有“翻译”，但尚未接入翻译服务，目前只显示待接入提示 | [gui/main_window.ml](../gui/main_window.ml) |
-| 3 | 工具栏参数 | 上/下/左/右/间距/字号 6 个滑块只更新自身数值标签，排版引擎从不读取 | [gui/menubar.ml](../gui/menubar.ml) |
+| 3 | 工具栏参数 | 已完成：字号/上下左右边距/字间距接入 `Engine.layout_text` / `render_page` / 选区映射，修改后防抖重排并保存到设置 | [gui/menubar.ml](../gui/menubar.ml)、[gui/engine.ml](../gui/engine.ml)、[gui/main_window.ml](../gui/main_window.ml) |
 | 4 | 模式切换 | 右栏已是真实笔记面板，但阅读/笔记/课堂三个菜单项回调仍为空；`layout_mode` 未参与布局 | [gui/main_window.ml](../gui/main_window.ml) |
 | 5 | Reader 插件 UI 贡献点 | `sidebar_widget` / `toolbar_buttons` / `menu_items` 都是占位，真实 UI 在主窗口硬编码 | [plugins/reader/reader.ml](../plugins/reader/reader.ml) |
 | 6 | 书签管理 | 笔记、高亮已有列表和删除入口；书签仍无界面，数据库 CRUD 已有 | [storage/db.ml](../storage/db.ml)、[gui/main_window.ml](../gui/main_window.ml) |
