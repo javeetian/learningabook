@@ -1804,7 +1804,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
      不做任何重排；松开后再防抖执行一次全书重排。 *)
   let splitter_dragging = ref false in
   (* 拖动过程中即时重排当前章节（单章排版只需几毫秒），
-     让正文宽高立即跟随窗口；全书重排仍需防抖，避免拖拽时卡顿。 *)
+     让正文宽高立即跟随窗口；全书重排仍需防抖，避免拖拽时卡顿。
+     这里只更新排版和页码，由调用方统一 render_cur 一次，避免一帧内重绘两次。 *)
   let live_reflow_current_chapter () =
     let now = Unix.gettimeofday () in
     if now -. !last_live_reflow >= 0.05 && Array.length !ch_page_offset > 0 then begin
@@ -1821,11 +1822,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         | Some p -> max 1 (List.length p)
         | None -> 1 in
       let total = List.length !engine_pages in
-      if total > 0 then begin
+      if total > 0 then
         engine_cur_page :=
-          min (total - 1) (!ch_page_offset.(ch) + min rel (len - 1));
-        render_cur ()
-      end
+          min (total - 1) (!ch_page_offset.(ch) + min rel (len - 1))
     end
   in
   let schedule_reflow () =
@@ -1920,22 +1919,28 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     | Some c when c.Engine.width = rw && c.Engine.height = rh -> ()
     | Some c ->
         (* 尺寸变化会改变分页；先记住旧页的稳定锚点，重排后再回到同一段文字 *)
+        let old_w = c.Engine.width in
+        let old_h = c.Engine.height in
         let old_anchor = anchor_of_page !engine_cur_page in
+        (* 最大化/还原等一次跳变较大的缩放：不做当前章的即时重排，
+           只等防抖后的全书重排渲染一次，避免“先重排一次、稍后又重排一次”的闪烁 *)
+        let big_jump = abs (rw - old_w) > 120 || abs (rh - old_h) > 120 in
         c.Engine.width <- rw;
         c.Engine.height <- rh;
         toc_clip_height := content_h;
         (* 拖动分隔线时保持现有排版，只改变各栏尺寸；松开后再统一重排 *)
         if !engine_pages <> [] && not !splitter_dragging then begin
-          live_reflow_current_chapter ();
-          (match old_anchor with
-           | Some (ch, off) ->
-               (match page_of_anchor ch off with
-                | Some p when p <> !engine_cur_page ->
-                    engine_cur_page := p;
-                    render_cur ()
-                | _ -> ())
-           | None -> ());
-          save_current_anchor ();
+          if not big_jump then begin
+            live_reflow_current_chapter ();
+            (match old_anchor with
+             | Some (ch, off) ->
+                 (match page_of_anchor ch off with
+                  | Some p -> engine_cur_page := p
+                  | None -> ())
+             | None -> ());
+            render_cur ();
+            save_current_anchor ()
+          end;
           schedule_reflow ()
         end
     | None -> ()
