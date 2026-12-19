@@ -1742,9 +1742,11 @@ let build_notes_panel () : Bogue.Layout.t =
   let selection_row =
     match sel with
     | Some _ ->
+        (* Bogue Label 按文字估算的宽度在高 DPI 下可能少 1 个字，这里给足
+           整行宽度并左对齐，避免“已选中文字，点右键操作”末尾被裁剪 *)
         Layout.flat ~hmargin:8 ~vmargin:3 ~align:Draw.Min [
-            Layout.resident
-              (Widget.label ~size:11 ~fg:(Draw.opaque accent_rgb)
+            Layout.resident ~w:(max 80 (w - 16)) ~h:18
+              (Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque accent_rgb)
                  (Locale.tr "selection.hint"));
           ]
     | None -> Layout.empty ~name:"selection_empty" ~w ~h:0 ()
