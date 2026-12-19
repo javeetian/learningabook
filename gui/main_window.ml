@@ -84,6 +84,10 @@ let editing_note_id : int option ref = ref None
 let flash_range : (int * int * int) option ref = ref None
 let flash_timeout : Bogue.Timeout.t option ref = ref None
 let last_note_click : (int * float) option ref = ref None
+(* 阅读区双击下划线：记录上次点击的卡片类型/ID/时间，用于识别双击 *)
+let last_underline_click : (int * int * float) option ref = ref None
+(* 阅读区最近一次左键按下的窗口坐标与时间，用于识别双击文字下划线区域 *)
+let last_reader_click : (int * int * float) option ref = ref None
 (* 右键“笔记”后待写入的选区 (章节, start, end) *)
 let pending_note_range : (int * int * int) option ref = ref None
 (* 笔记栏输入框，用于“笔记”后自动聚焦 *)
@@ -347,24 +351,6 @@ let refresh_page_highlights () =
          page_highlights := [])
   | _ -> page_highlights := []
 
-let hex_to_rgb (s : string) : int * int * int =
-  let hex =
-    if String.length s = 7 && s.[0] = '#' then String.sub s 1 6
-    else "FFFF00"
-  in
-  let component i =
-    try int_of_string ("0x" ^ String.sub hex i 2)
-    with _ -> 255
-  in
-  (component 0, component 2, component 4)
-
-let highlight_marks () : (int * int * (int * int * int)) list =
-  List.filter_map (fun (h : Db.highlight) ->
-    if h.Db.h_end_offset > h.Db.h_start_offset then
-      Some (h.Db.h_start_offset, h.Db.h_end_offset,
-            hex_to_rgb h.Db.h_color)
-    else None) !page_highlights
-
 let highlight_display_page (h : Db.highlight) : int =
   if h.Db.h_chapter_index >= 0 then
     match page_of_anchor h.Db.h_chapter_index h.Db.h_start_offset with
@@ -527,28 +513,27 @@ let render_cur () =
             [(s, e, (255, 225, 90))]
         | _ -> []
       in
-      let accent = theme.Styles.accent_color in
+      (* 下划线颜色：高亮用金黄色，笔记用红色，两种都避开蓝色以免混淆 *)
+      let highlight_underline_rgb =
+        if theme_mode = `Light then (210, 150, 0) else (255, 205, 0) in
+      let note_underline_rgb =
+        if theme_mode = `Light then (220, 65, 55) else (255, 125, 105) in
       let underlines =
         let highlights =
-          (* 浅色主题下纯黄色下划线几乎看不见，改成深金色 *)
           List.filter_map (fun (h : Db.highlight) ->
-            if h.Db.h_end_offset > h.Db.h_start_offset then begin
-              let (r, g, b) = hex_to_rgb h.Db.h_color in
-              let (r, g, b) =
-                if theme_mode = `Light && r > 190 && g > 170 && b < 140
-                then (198, 140, 0)
-                else (r, g, b)
-              in
-              Some (h.Db.h_start_offset, h.Db.h_end_offset, (r, g, b))
-            end else None) !page_highlights in
+            if h.Db.h_end_offset > h.Db.h_start_offset then
+              Some (h.Db.h_start_offset, h.Db.h_end_offset,
+                    highlight_underline_rgb)
+            else None) !page_highlights in
         let notes =
-          List.map (fun (s, e) -> (s, e, accent)) (note_underline_ranges ()) in
+          List.map (fun (s, e) -> (s, e, note_underline_rgb))
+            (note_underline_ranges ()) in
         let pending =
           match !pending_note_range with
           | Some (ch, s, e)
             when Array.length !ch_page_offset > 0
                  && ch = chapter_of_page !engine_cur_page ->
-              [(s, e, accent)]
+              [(s, e, note_underline_rgb)]
           | _ -> []
         in
         highlights @ notes @ pending
@@ -1757,6 +1742,36 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          | None -> None)
     | _ -> None
   in
+  (* 根据章节内字符偏移查找所在下划线对应的笔记/高亮 *)
+  let target_at_offset (ch : int) (off : int)
+      : [ `Note of int | `Highlight of int ] option =
+    let note =
+      List.find_opt (fun (n : Db.note) ->
+        n.Db.n_chapter_index = ch
+        && n.Db.n_char_end_offset > n.Db.n_char_offset
+        && off >= n.Db.n_char_offset
+        && off < n.Db.n_char_end_offset) !page_notes
+    in
+    match note with
+    | Some n -> Some (`Note n.Db.n_id)
+    | None ->
+        List.find_opt (fun (h : Db.highlight) ->
+          h.Db.h_chapter_index = ch
+          && h.Db.h_end_offset > h.Db.h_start_offset
+          && off >= h.Db.h_start_offset
+          && off < h.Db.h_end_offset) !page_highlights
+        |> Option.map (fun h -> `Highlight h.Db.h_id)
+  in
+  let target_range = function
+    | `Note id ->
+        Option.map (fun (n : Db.note) ->
+            (n.Db.n_chapter_index, n.Db.n_char_offset, n.Db.n_char_end_offset))
+          (List.find_opt (fun (n : Db.note) -> n.Db.n_id = id) !page_notes)
+    | `Highlight id ->
+        Option.map (fun (h : Db.highlight) ->
+            (h.Db.h_chapter_index, h.Db.h_start_offset, h.Db.h_end_offset))
+          (List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) !page_highlights)
+  in
   (* 点击位置是否落在点状下划线上；命中则返回要定位的笔记/高亮 id *)
   let locate_underline (px : int) (py : int)
       : [ `Note of int | `Highlight of int ] option =
@@ -1771,24 +1786,68 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                  ~char_spacing:!Menubar.char_spacing_ref font line lx in
              let off = line.Engine.start_off + local in
              let ch = chapter_of_page !engine_cur_page in
-             let note =
-               List.find_opt (fun (n : Db.note) ->
-                 n.Db.n_chapter_index = ch
-                 && n.Db.n_char_end_offset > n.Db.n_char_offset
-                 && off >= n.Db.n_char_offset
-                 && off < n.Db.n_char_end_offset) !page_notes
-             in
-             (match note with
-              | Some n -> Some (`Note n.Db.n_id)
-              | None ->
-                  List.find_opt (fun (h : Db.highlight) ->
-                    h.Db.h_chapter_index = ch
-                    && h.Db.h_end_offset > h.Db.h_start_offset
-                    && off >= h.Db.h_start_offset
-                    && off < h.Db.h_end_offset) !page_highlights
-                  |> Option.map (fun h -> `Highlight h.Db.h_id))
+             target_at_offset ch off
          | _ -> None)
     | _ -> None
+  in
+  (* 点击位置落在带下划线的整段文字内（不限于最底部 8px），用于双击定位 *)
+  let underline_at_pos (px : int) (py : int)
+      : [ `Note of int | `Highlight of int ] option =
+    match !reader_room, !engine_font,
+          List.nth_opt !engine_pages !engine_cur_page with
+    | Some room, Some font, Some page ->
+        let lx = px - Layout.xpos room - !Menubar.margin_left_ref in
+        let ly = py - Layout.ypos room in
+        if lx < 0 then None
+        else
+          (match line_top_at_y page ly with
+           | Some (line, _top) ->
+               let line_w = Engine.display_width font
+                   ~char_spacing:!Menubar.char_spacing_ref line.Engine.text in
+               if lx > line_w + 2 then None
+               else begin
+                 let local = Engine.char_offset_at_x
+                     ~char_spacing:!Menubar.char_spacing_ref font line lx in
+                 let off = line.Engine.start_off + local in
+                 let ch = chapter_of_page !engine_cur_page in
+                 target_at_offset ch off
+               end
+           | _ -> None)
+    | _ -> None
+  in
+  (* 点击下划线：单击把对应卡片置顶；快速双击再次闪烁高亮原文并将卡片置顶 *)
+  let handle_underline_click (target : [ `Note of int | `Highlight of int ])
+      ~(force_double : bool) =
+    let kind, id = match target with
+      | `Note id -> (0, id)
+      | `Highlight id -> (1, id)
+    in
+    let now = Unix.gettimeofday () in
+    let is_double =
+      force_double ||
+      match !last_underline_click with
+      | Some (k, i, t) when k = kind && i = id && now -. t < 0.5 -> true
+      | _ -> false
+    in
+    last_underline_click := if is_double then None else Some (kind, id, now);
+    reset_selection ();
+    pending_note_range := None;
+    (match target with
+     | `Note id ->
+         focused_note_id := Some id;
+         focused_highlight_id := None
+     | `Highlight id ->
+         focused_highlight_id := Some id;
+         focused_note_id := None);
+    if is_double then begin
+      (match target_range target with
+       | Some (ch, s, e) when ch >= 0 && e > s -> flash_text_range ch s e
+       | _ -> render_cur ());
+      !refresh_notes_ref ()
+    end else begin
+      render_cur ();
+      !refresh_notes_ref ()
+    end
   in
   let throttle_render () =
     let now = Unix.gettimeofday () in
@@ -1817,30 +1876,38 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            | None -> ()
          end else if (not mouse_down) || button = 1 then begin
            let mx, my = Mouse.pointer_pos ev in
+           let now = Unix.gettimeofday () in
+           let is_double_click =
+             match !last_reader_click with
+             | Some (lx, ly, t) ->
+                 now -. t < 0.5
+                 && abs (mx - lx) <= 6 && abs (my - ly) <= 6
+             | None -> false
+           in
+           last_reader_click := Some (mx, my, now);
+           let start_selection () =
+             match pos_to_anchor ev with
+             | Some p ->
+                 pending_note_range := None;
+                 sel_anchor := Some p;
+                 sel_cursor := Some p;
+                 sel_dragging := true;
+                 sel_last_render := 0.0;
+                 render_cur ()
+             | None -> ()
+           in
            match locate_underline mx my with
            | Some target ->
                (* 点在已有笔记/高亮的点状下划线上：定位右侧对应卡片 *)
-               reset_selection ();
-               pending_note_range := None;
-               (match target with
-                | `Note id ->
-                    focused_note_id := Some id;
-                    focused_highlight_id := None
-                | `Highlight id ->
-                    focused_highlight_id := Some id;
-                    focused_note_id := None);
-               render_cur ();
-               !refresh_notes_ref ()
+               handle_underline_click target ~force_double:false
            | None ->
-               match pos_to_anchor ev with
-               | Some p ->
-                   pending_note_range := None;
-                   sel_anchor := Some p;
-                   sel_cursor := Some p;
-                   sel_dragging := true;
-                   sel_last_render := 0.0;
-                   render_cur ()
-               | None -> ()
+               if is_double_click then
+                 match underline_at_pos mx my with
+                 | Some target ->
+                     (* 双击带下划线的文字区域：再次高亮原文并把卡片排到第一 *)
+                     handle_underline_click target ~force_double:true
+                 | None -> start_selection ()
+               else start_selection ()
          end)
        Trigger.buttons_down);
   Widget.add_connection reader_widget

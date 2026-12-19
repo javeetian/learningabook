@@ -698,13 +698,13 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
               let x_b = margin + text_w (String.sub l.text 0 lb) in
               if x_b > x_a then begin
                 ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 255);
-                let yline = line_y + max 1 (l.height - 3) in
+                let yline = line_y + max 1 (l.height - 2) in
                 let px = ref x_a in
                 while !px < x_b do
-                  let w = min 3 (x_b - !px) in
-                  let rect = Tsdl.Sdl.Rect.create ~x:!px ~y:yline ~w ~h:2 in
+                  let w = min 2 (x_b - !px) in
+                  let rect = Tsdl.Sdl.Rect.create ~x:!px ~y:yline ~w ~h:1 in
                   ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
-                  px := !px + 6
+                  px := !px + 4
                 done
               end
             end
