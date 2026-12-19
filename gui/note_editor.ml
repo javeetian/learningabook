@@ -1,0 +1,269 @@
+(** 多行笔记编辑器：基于 Bogue Sdl_area 自绘文本，支持回车换行、
+    退格/删除、方向键移动光标、Home/End、软换行显示。
+    用于在笔记卡片中双击编辑已有笔记。 *)
+
+type dline = {
+  d_text : string;
+  d_start : int;  (* 在原文中的字节起止 *)
+  d_end : int;
+}
+
+type t = {
+  mutable widget : Bogue.Widget.t;
+  area : Bogue.Sdl_area.t;
+  width : int;
+  height : int;
+  font : Engine.font;
+  mutable text : string;
+  mutable cursor : int;  (* 字节偏移，始终在 UTF-8 字符边界 *)
+  mutable scroll : int;  (* 第一个可见显示行 *)
+  mutable room : Bogue.Layout.t option;
+  bg_rgb : int * int * int;
+  fg_rgb : int * int * int;
+  on_cancel : unit -> unit;
+}
+
+let prev_utf8 (s : string) (pos : int) : int =
+  let n = String.length s in
+  let rec back p =
+    if p <= 0 then 0
+    else
+      let c = Char.code s.[p - 1] in
+      if c land 0xC0 <> 0x80 then p - 1 else back (p - 1)
+  in
+  back (min pos n)
+
+(** 把编辑内容按宽度软换行，并记录每个显示行对应的原文字节范围 *)
+let display_lines (t : t) : dline list =
+  let max_w = max 20 (t.width - 12) in
+  let lines = ref [] in
+  let add_line s a b = lines := { d_text = s; d_start = a; d_end = b } :: !lines in
+  let n = String.length t.text in
+  let flush_para s e =
+    if s >= e then add_line "" s e
+    else begin
+      let cur_s = ref s in
+      let cur_e = ref s in
+      let cur_w = ref 0 in
+      let i = ref s in
+      while !i < e do
+        let next = Engine.utf8_next_pos t.text !i in
+        let ch = String.sub t.text !i (next - !i) in
+        let w = Engine.display_width t.font ~char_spacing:0 ch in
+        if !cur_w + w > max_w && !cur_e > !cur_s then begin
+          add_line (String.sub t.text !cur_s (!cur_e - !cur_s)) !cur_s !cur_e;
+          cur_s := !i;
+          cur_e := !i;
+          cur_w := 0
+        end;
+        cur_e := next;
+        cur_w := !cur_w + w;
+        i := next
+      done;
+      add_line (String.sub t.text !cur_s (!cur_e - !cur_s)) !cur_s !cur_e
+    end
+  in
+  let i = ref 0 in
+  let pstart = ref 0 in
+  while !i <= n do
+    if !i = n || t.text.[!i] = '\n' then begin
+      flush_para !pstart !i;
+      pstart := !i + 1
+    end;
+    incr i
+  done;
+  List.rev !lines
+
+let find_cursor_line (lines : dline array) (cursor : int) : int =
+  let last = Array.length lines - 1 in
+  let rec loop i =
+    if i >= last then last
+    else
+      let l = lines.(i) in
+      if cursor >= l.d_start && cursor <= l.d_end then i
+      else loop (i + 1)
+  in
+  if last < 0 then 0 else loop 0
+
+(** 重绘编辑器内容与光标 *)
+let render (t : t) : unit =
+  let lines = Array.of_list (display_lines t) in
+  let line_h = max 1 t.font.Engine.line_skip in
+  let vis = max 1 ((t.height - 8) / line_h) in
+  let cline = find_cursor_line lines t.cursor in
+  if cline < t.scroll then t.scroll <- cline
+  else if cline >= t.scroll + vis then t.scroll <- cline - vis + 1;
+  let max_scroll = max 0 (Array.length lines - vis) in
+  t.scroll <- max 0 (min t.scroll max_scroll);
+  let scroll = t.scroll in
+  let (br, bg, bb) = t.bg_rgb in
+  let (fr, fg, fb) = t.fg_rgb in
+  let fg_color = Tsdl.Sdl.Color.create ~r:fr ~g:fg ~b:fb ~a:255 in
+  Bogue.Sdl_area.clear t.area;
+  Bogue.Sdl_area.add t.area ~name:"bg" (fun renderer ->
+    ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
+    ignore (Tsdl.Sdl.render_clear renderer));
+  Array.iteri (fun idx (l : dline) ->
+    if idx >= scroll && idx < scroll + vis && l.d_text <> "" then begin
+      let y = 4 + (idx - scroll) * line_h in
+      Bogue.Sdl_area.add t.area ~name:"line" (fun renderer ->
+        match Tsdl_ttf.Ttf.render_utf8_blended t.font.Engine.ttf l.d_text fg_color with
+        | Ok surface ->
+            (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+             | Ok tex ->
+                 (match Tsdl.Sdl.query_texture tex with
+                  | Ok (_, _, (tw, th)) ->
+                      let dst = Tsdl.Sdl.Rect.create ~x:6 ~y ~w:tw ~h:th in
+                      ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+                  | Error _ -> ());
+                 Tsdl.Sdl.destroy_texture tex
+             | Error _ -> ());
+            Tsdl.Sdl.free_surface surface
+        | Error _ -> ())
+    end
+  ) lines;
+  let cl = if Array.length lines = 0 then { d_text = ""; d_start = 0; d_end = 0 }
+           else lines.(max 0 (min cline (Array.length lines - 1))) in
+  let local = max 0 (min (t.cursor - cl.d_start) (String.length cl.d_text)) in
+  let local = Engine.clamp_utf8_boundary cl.d_text local in
+  let prefix = String.sub cl.d_text 0 local in
+  let cx = 6 + Engine.display_width t.font ~char_spacing:0 prefix in
+  let cy = 4 + (max 0 (cline - scroll)) * line_h in
+  Bogue.Sdl_area.add t.area ~name:"cursor" (fun renderer ->
+    ignore (Tsdl.Sdl.set_render_draw_color renderer fr fg fb 255);
+    let rect = Tsdl.Sdl.Rect.create ~x:cx ~y:cy ~w:2 ~h:(max 1 (line_h - 2)) in
+    ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect)));
+  Bogue.Sdl_area.update t.area;
+  Bogue.Widget.update t.widget
+
+let focus (t : t) : unit =
+  (match t.room with
+   | Some r -> (try Bogue.Layout.claim_keyboard_focus r with _ -> ())
+   | None -> ());
+  (try Tsdl.Sdl.start_text_input () with _ -> ())
+
+let insert_text (t : t) (s : string) : unit =
+  if s <> "" then begin
+    let n = String.length t.text in
+    let c = max 0 (min t.cursor n) in
+    t.text <- String.sub t.text 0 c ^ s ^ String.sub t.text c (n - c);
+    t.cursor <- c + String.length s;
+    render t
+  end
+
+let delete_prev (t : t) : unit =
+  if t.cursor > 0 then begin
+    let p = prev_utf8 t.text t.cursor in
+    let n = String.length t.text in
+    t.text <- String.sub t.text 0 p ^ String.sub t.text t.cursor (n - t.cursor);
+    t.cursor <- p;
+    render t
+  end
+
+let delete_next (t : t) : unit =
+  let n = String.length t.text in
+  if t.cursor < n then begin
+    let next = Engine.utf8_next_pos t.text t.cursor in
+    t.text <- String.sub t.text 0 t.cursor ^ String.sub t.text next (n - next);
+    render t
+  end
+
+let move_left (t : t) : unit =
+  if t.cursor > 0 then begin
+    t.cursor <- prev_utf8 t.text t.cursor;
+    render t
+  end
+
+let move_right (t : t) : unit =
+  let n = String.length t.text in
+  if t.cursor < n then begin
+    t.cursor <- Engine.utf8_next_pos t.text t.cursor;
+    render t
+  end
+
+let move_line (t : t) (dir : int) : unit =
+  let lines = Array.of_list (display_lines t) in
+  let cline = find_cursor_line lines t.cursor in
+  let target = cline + dir in
+  if target >= 0 && target < Array.length lines then begin
+    let cur = lines.(cline) in
+    let col = t.cursor - cur.d_start in
+    let tl = lines.(target) in
+    let local = max 0 (min col (String.length tl.d_text)) in
+    let local = Engine.clamp_utf8_boundary tl.d_text local in
+    t.cursor <- tl.d_start + local;
+    render t
+  end
+
+let move_home (t : t) : unit =
+  let lines = Array.of_list (display_lines t) in
+  let cline = find_cursor_line lines t.cursor in
+  if Array.length lines > 0 then begin
+    t.cursor <- lines.(cline).d_start;
+    render t
+  end
+
+let move_end (t : t) : unit =
+  let lines = Array.of_list (display_lines t) in
+  let cline = find_cursor_line lines t.cursor in
+  if Array.length lines > 0 then begin
+    t.cursor <- lines.(cline).d_end;
+    render t
+  end
+
+let key_down (t : t) (key : int) : unit =
+  if key = Tsdl.Sdl.K.return || key = Tsdl.Sdl.K.kp_enter then insert_text t "\n"
+  else if key = Tsdl.Sdl.K.backspace then delete_prev t
+  else if key = Tsdl.Sdl.K.delete then delete_next t
+  else if key = Tsdl.Sdl.K.left then move_left t
+  else if key = Tsdl.Sdl.K.right then move_right t
+  else if key = Tsdl.Sdl.K.up then move_line t (-1)
+  else if key = Tsdl.Sdl.K.down then move_line t 1
+  else if key = Tsdl.Sdl.K.home then move_home t
+  else if key = Tsdl.Sdl.K.kend then move_end t
+  else if key = Tsdl.Sdl.K.escape then t.on_cancel ()
+
+let get_text (t : t) : string = t.text
+
+let widget (t : t) : Bogue.Widget.t = t.widget
+
+let layout (t : t) : Bogue.Layout.t option = t.room
+
+let create ~(width : int) ~(height : int) ~(initial : string)
+    ~(font : Engine.font) ~(bg_rgb : int * int * int)
+    ~(fg_rgb : int * int * int) ~(on_cancel : unit -> unit) : t =
+  let style = Bogue.Style.of_bg (Bogue.Style.opaque_bg bg_rgb) in
+  let widget = Bogue.Widget.sdl_area ~w:width ~h:height ~style () in
+  let area = Bogue.Widget.get_sdl_area widget in
+  let t = {
+    widget; area; width; height; font;
+    text = initial;
+    cursor = String.length initial;
+    scroll = 0;
+    room = None;
+    bg_rgb; fg_rgb; on_cancel;
+  } in
+  let handle _ _ ev =
+    match Bogue.Trigger.event_kind ev with
+    | `Text_input ->
+        let s = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.text_input_text in
+        insert_text t s
+    | `Key_down ->
+        let key = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.keyboard_keycode in
+        key_down t key
+    | `Mouse_button_down | `Finger_down ->
+        focus t
+    | _ -> ()
+  in
+  Bogue.Widget.add_connection widget
+    (Bogue.Widget.connect_main widget widget handle
+       ([Bogue.Trigger.text_input; Bogue.Trigger.key_down]
+        @ Bogue.Trigger.buttons_down));
+  let room =
+    Bogue.Layout.resident ~w:width ~h:height
+      ~keyboard_focus:true widget
+  in
+  t.room <- Some room;
+  (* 下一帧窗口就绪后请求键盘焦点并激活 SDL 文本输入 *)
+  Bogue.Sync.push (fun () -> focus t; render t);
+  t

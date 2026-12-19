@@ -1114,9 +1114,10 @@ let note_html ~(text_rgb : int * int * int) (text : string) =
   Printf.sprintf {|<font color="#%02X%02X%02X">%s</font>|}
     r g b (Buffer.contents buf)
 
-(** 保存/取消编辑笔记 *)
-let save_note_edit (note_id : int) (input : Bogue.Widget.t) =
-  let text = String.trim (Bogue.Widget.get_text input) in
+(** 保存/取消编辑笔记（多行编辑器提供文本） *)
+let save_note_text (note_id : int) (raw : string) =
+  let text = String.trim raw in
+  (try Tsdl.Sdl.stop_text_input () with _ -> ());
   if text <> "" then begin
     (match !db_ref with
      | Some db -> (try Db.update_note db note_id text with _ -> ())
@@ -1128,6 +1129,7 @@ let save_note_edit (note_id : int) (input : Bogue.Widget.t) =
   end
 
 let cancel_note_edit () =
+  (try Tsdl.Sdl.stop_text_input () with _ -> ());
   editing_note_id := None;
   !refresh_notes_ref ()
 
@@ -1185,30 +1187,33 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
   let content_w = max 80 (width - 22) in
   match !editing_note_id with
   | Some id when id = note.Db.n_id ->
-      (* 双击进入编辑：在当前笔记卡片位置显示输入框 + 保存/取消 *)
-      let input = Widget.text_input ~size:13 ~max_size:500
-          ~text:note.Db.n_content () in
-      let save () = save_note_edit note.Db.n_id input in
-      Widget.add_connection input
-        (Widget.connect_main input input
-           (fun _ _ ev ->
-             match Trigger.event_kind ev with
-             | `Key_down ->
-                 let key = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.keyboard_keycode in
-                 if key = Tsdl.Sdl.K.return || key = Tsdl.Sdl.K.kp_enter then save ()
-             | _ -> ())
-           [Trigger.key_down]);
+      (* 双击进入编辑：卡片位置显示多行编辑器（回车换行）+ 保存/取消 *)
+      let dark = is_dark_mode () in
+      let editor_bg = if dark then (36, 36, 36) else (255, 255, 255) in
+      let editor_font =
+        try Engine.open_font ~size:14 (reader_font_path ())
+        with _ -> Engine.open_font ~size:14 Engine.default_font_path in
+      let editor_h = 112 in
+      let editor =
+        Note_editor.create ~width:(content_w - 2) ~height:(editor_h - 2)
+          ~initial:note.Db.n_content ~font:editor_font
+          ~bg_rgb:editor_bg ~fg_rgb:text_rgb ~on_cancel:cancel_note_edit in
+      let editor_room =
+        match Note_editor.layout editor with
+        | Some r -> r
+        | None -> Layout.empty ~w:(content_w - 2) ~h:(editor_h - 2) ()
+      in
+      let editor_box =
+        Layout.flat ~margins:1 ~background:(input_box_background ()) [editor_room] in
+      let save () = save_note_text note.Db.n_id (Note_editor.get_text editor) in
       let save_btn = Widget.button ~kind:Button.Trigger
           (Locale.tr "notes.save") ~action:(fun _ -> save ()) in
       let cancel_btn = Widget.button ~kind:Button.Trigger
           (Locale.tr "notes.cancel") ~action:(fun _ -> cancel_note_edit ()) in
-      let input_box =
-        Layout.flat ~margins:0 ~background:(input_box_background ())
-          [Layout.resident ~w:content_w ~h:30 input] in
       Layout.tower ~sep:4 ~margins:3
         ~background:(Layout.opaque_bg card_rgb) [
           header;
-          input_box;
+          editor_box;
           Layout.flat ~sep:6 ~hmargin:2 ~vmargin:0 ~align:Draw.Min [
             Layout.resident ~w:72 ~h:26 save_btn;
             Layout.resident ~w:72 ~h:26 cancel_btn;
