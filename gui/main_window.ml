@@ -2044,27 +2044,22 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     Layout.resident ~name:"menu_toolbar_line" ~w:1200 ~h:1 menu_line_widget
   in
 
-  (* ── 第三行：左栏目录 | 阅读区 | 右栏笔记 ── *)
+  (* ── 第三行：左栏目录 | 阅读区 | 右栏笔记 ──
+     两侧栏始终创建并放入正文行，运行中可通过阅读区角落的图标收起/展开；
+     隐藏时由 apply_window_layout 设置 show=false 并把宽度计为 0。 *)
   let left_toc =
-    if state.left_visible then
-      let toc = build_toc () in
-      Layout.set_width toc (state.left_width + 10);
-      Layout.disable_resize toc;
-      toc_room := Some toc;
-      toc_layout_ref := Some toc;
-      toc
-    else Layout.empty ~name:"left_toc" ~w:0 ~h:0 ()
+    let toc = build_toc () in
+    Layout.set_width toc (state.left_width + 10);
+    Layout.disable_resize toc;
+    toc_room := Some toc;
+    toc_layout_ref := Some toc;
+    toc
   in
   let right_notes =
-    if state.right_visible then begin
-      notes_width_ref := state.right_width;
-      let panel = build_notes_panel () in
-      notes_room := Some panel;
-      panel
-    end else begin
-      notes_room := None;
-      Layout.empty ~name:"right_notes" ~w:0 ~h:0 ()
-    end
+    notes_width_ref := state.right_width;
+    let panel = build_notes_panel () in
+    notes_room := Some panel;
+    panel
   in
   (* 左侧分隔线加宽为可拖动的手柄，用来调整目录栏宽度 *)
   let splitter_w = 5 in
@@ -2226,6 +2221,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     end
   in
   let reader_widget = Engine.widget canvas in
+  (* 点击阅读区角落收起图标时调用，具体实现在 layout 与 apply_window_layout 之后绑定 *)
+  let left_toggle_click : (unit -> unit) ref = ref (fun () -> ()) in
+  let right_toggle_click : (unit -> unit) ref = ref (fun () -> ()) in
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
        (fun _ _ ev ->
@@ -2236,6 +2234,27 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
            else 0
          in
+         let mx0, my0 = Mouse.pointer_pos ev in
+         let toggle_hit =
+           match !reader_room with
+           | Some room ->
+               let lx = mx0 - Layout.xpos room in
+               let ly = my0 - Layout.ypos room in
+               (match !engine_canvas with
+                | Some c -> Engine.hit_sidebar_toggle c ~x:lx ~y:ly
+                | None -> None)
+           | None -> None
+         in
+         match toggle_hit with
+         | Some side ->
+             (* 收起/展开图标：只响应左键按下，不启动划词选择 *)
+             if mouse_down && button = 1 then begin
+               last_reader_click := None;
+               match side with
+               | `Left -> !left_toggle_click ()
+               | `Right -> !right_toggle_click ()
+             end
+         | None ->
          if mouse_down && button = 3 then begin
            (* 右键：选区优先；没有选区时支持右键下划线/双击后的高亮范围 *)
            let mx, my = Mouse.pointer_pos ev in
@@ -2336,12 +2355,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let sep2 = Layout.resident ~name:"right_splitter" rsplitter_widget in
   (* 记录正文行的横向部件及顺序，窗口缩放时按标签重新计算宽度和位置 *)
   let body_parts : (string * Layout.t) list =
-    match state.left_visible, state.right_visible with
-    | true,  true  -> [("left", left_toc); ("handle", sep1); ("reader", reader_area);
-                       ("rhandle", sep2); ("right", right_notes)]
-    | true,  false -> [("left", left_toc); ("handle", sep1); ("reader", reader_area)]
-    | false, true  -> [("reader", reader_area); ("rhandle", sep2); ("right", right_notes)]
-    | false, false -> [("reader", reader_area)]
+    [("left", left_toc); ("handle", sep1); ("reader", reader_area);
+     ("rhandle", sep2); ("right", right_notes)]
   in
   let body_row = Layout.flat ~name:"body_row" ~sep:0
       (List.map snd body_parts) in
@@ -2449,7 +2464,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let part_width = function
       | "left"  -> if state.left_visible then state.left_width + 10 else 0
       | "right" -> if state.right_visible then state.right_width else 0
-      | "handle" | "rhandle" -> splitter_w
+      | "handle" -> if state.left_visible then splitter_w else 0
+      | "rhandle" -> if state.right_visible then splitter_w else 0
       | _       -> 0
     in
     (* 目录栏会被 refresh_toc 用 replace_room 换成新房间，
@@ -2468,19 +2484,37 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let reader_w = max 120 (root_w - 2 * margin - fixed_w) in
     let x = ref margin in
     List.iter (fun (tag, room) ->
-      let w = if tag = "reader" then reader_w else part_width tag in
-      if w > 0 then begin
-        (* 阅读区尺寸未变时不重复 set_size，避免 Bogue 反复 unload/resize
-           画布纹理导致笔记栏刷新时书本区闪一下 *)
-        if tag <> "reader"
-           || Layout.width room <> w || Layout.height room <> content_h then
-          Layout.set_size ~keep_resize:true ~check_window:false
-            room ~w ~h:content_h;
-        Layout.setx ~keep_resize:true room !x;
-        Layout.sety ~keep_resize:true room margin
-      end;
-      x := !x + w
+      let visible =
+        match tag with
+        | "left" | "handle" -> state.left_visible
+        | "right" | "rhandle" -> state.right_visible
+        | _ -> true
+      in
+      if not visible then
+        Layout.set_show room false
+      else begin
+        let w = if tag = "reader" then reader_w else part_width tag in
+        Layout.set_show room true;
+        if w > 0 then begin
+          (* 阅读区尺寸未变时不重复 set_size，避免 Bogue 反复 unload/resize
+             画布纹理导致笔记栏刷新时书本区闪一下 *)
+          if tag <> "reader"
+             || Layout.width room <> w || Layout.height room <> content_h then
+            Layout.set_size ~keep_resize:true ~check_window:false
+              room ~w ~h:content_h;
+          Layout.setx ~keep_resize:true room !x;
+          Layout.sety ~keep_resize:true room margin
+        end;
+        x := !x + w
+      end
     ) parts;
+    (* 阅读区左右上角的侧栏收起/展开图标状态 *)
+    (match !engine_canvas with
+     | Some c ->
+         Engine.set_sidebar_toggles c
+           ~left:(Some (not state.left_visible))
+           ~right:(Some (not state.right_visible))
+     | None -> ());
     (* 同步阅读引擎的逻辑尺寸，尺寸变化后防抖重排当前书 *)
     let rw = Layout.width reader_area in
     let rh = Layout.height reader_area in
@@ -2497,6 +2531,20 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           schedule_reflow ()
     | None -> ()
   in
+  (* 点击阅读区左上/右上角图标：收起或展开对应侧栏。
+     apply_window_layout 会更新各栏可见性与宽度，并在阅读区尺寸变化后触发一次全书重排。 *)
+  let toggle_sidebar (side : [ `Left | `Right ]) =
+    (match side with
+     | `Left -> state.left_visible <- not state.left_visible
+     | `Right -> state.right_visible <- not state.right_visible);
+    apply_window_layout (Layout.width layout) (Layout.height layout);
+    (* 立即请求整窗重绘，侧栏收起/图标翻转不必等到重排结束 *)
+    (match !engine_canvas with
+     | Some c -> Widget.update (Engine.widget c)
+     | None -> ())
+  in
+  left_toggle_click := (fun () -> toggle_sidebar `Left);
+  right_toggle_click := (fun () -> toggle_sidebar `Right);
   (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
      因此把重排挂在正文行上：根布局每次缩放都会先调用它的 resize。 *)
   Layout.on_resize body_row (fun () ->
