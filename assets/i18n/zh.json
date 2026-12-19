@@ -35,6 +35,8 @@
   "notes.empty": "本页暂无笔记",
   "notes.placeholder": "写一条笔记…",
   "notes.add": "添加",
+  "notes.save": "保存",
+  "notes.cancel": "取消",
   "notes.no_book": "打开一本书后可添加笔记",
   "highlight.title": "高亮",
   "highlight.count": "%d 处高亮",

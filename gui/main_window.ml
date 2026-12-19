@@ -53,6 +53,18 @@ let splitter_hover_rgb () = if is_dark_mode () then (88, 88, 88) else (200, 200,
 (* 刷新分隔线等不随房间替换重建的界面框颜色 *)
 let apply_chrome_theme_ref : (unit -> unit) ref = ref (fun () -> ())
 
+(** 输入框（带边框）的背景样式，跟随主题 *)
+let input_box_background () =
+  let dark = is_dark_mode () in
+  let bg = if dark then (36, 36, 36) else (255, 255, 255) in
+  let bd = if dark then (105, 105, 105) else (165, 165, 165) in
+  Bogue.Layout.style_bg
+    (Bogue.Style.create
+       ~background:(Bogue.Style.Solid (Bogue.Draw.opaque bg))
+       ~border:(Bogue.Style.mk_border
+                  (Bogue.Style.mk_line ~color:(Bogue.Draw.opaque bd) ~width:1 ()))
+       ())
+
 (* ── 阅读区划词状态 ── *)
 let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *)
 let sel_cursor : (int * int) option ref = ref None
@@ -67,6 +79,11 @@ let page_notes : Db.note list ref = ref []
 (* 点击点状下划线后，右侧笔记栏需要置顶/高亮的条目 *)
 let focused_note_id : int option ref = ref None
 let focused_highlight_id : int option ref = ref None
+(* 正在编辑的笔记 id；单击笔记后短暂高亮原文的范围 (章节, start, end) *)
+let editing_note_id : int option ref = ref None
+let flash_range : (int * int * int) option ref = ref None
+let flash_timeout : Bogue.Timeout.t option ref = ref None
+let last_note_click : (int * float) option ref = ref None
 (* 右键“笔记”后待写入的选区 (章节, start, end) *)
 let pending_note_range : (int * int * int) option ref = ref None
 (* 笔记栏输入框，用于“笔记”后自动聚焦 *)
@@ -262,6 +279,11 @@ let reset_selection () =
   sel_dragging := false;
   focused_note_id := None;
   focused_highlight_id := None;
+  editing_note_id := None;
+  flash_range := None;
+  (match !flash_timeout with
+   | Some t -> Bogue.Timeout.cancel t; flash_timeout := None
+   | None -> ());
   !close_selection_menu_ref ();
   (match !kernel_ref with
    | Some k -> Kernel.clear_selection k
@@ -497,9 +519,28 @@ let render_cur () =
       let selection =
         List.map (fun (s, e) -> (s, e, (255, 235, 59))) (selection_marks ())
       in
+      let flash =
+        match !flash_range with
+        | Some (ch, s, e)
+          when Array.length !ch_page_offset > 0
+               && ch = chapter_of_page !engine_cur_page ->
+            [(s, e, (255, 225, 90))]
+        | _ -> []
+      in
       let accent = theme.Styles.accent_color in
       let underlines =
-        let highlights = highlight_marks () in
+        let highlights =
+          (* 浅色主题下纯黄色下划线几乎看不见，改成深金色 *)
+          List.filter_map (fun (h : Db.highlight) ->
+            if h.Db.h_end_offset > h.Db.h_start_offset then begin
+              let (r, g, b) = hex_to_rgb h.Db.h_color in
+              let (r, g, b) =
+                if theme_mode = `Light && r > 190 && g > 170 && b < 140
+                then (198, 140, 0)
+                else (r, g, b)
+              in
+              Some (h.Db.h_start_offset, h.Db.h_end_offset, (r, g, b))
+            end else None) !page_highlights in
         let notes =
           List.map (fun (s, e) -> (s, e, accent)) (note_underline_ranges ()) in
         let pending =
@@ -517,12 +558,24 @@ let render_cur () =
            Engine.render_page canvas font page color
              ~x0:!Menubar.margin_left_ref ~y0:!Menubar.margin_top_ref
              ~char_spacing:!Menubar.char_spacing_ref
-             ~marks:selection ~underlines
+             ~marks:(selection @ flash) ~underlines
        | None -> ());
       let t1 = Unix.gettimeofday () in
       if t1 -. t0 > 0.05 then
         Printf.eprintf "[Render] render_cur: %.3fs page:%d\n%!" (t1 -. t0) !engine_cur_page
   | _ -> ()
+
+(** 短暂高亮一段原文（单击笔记/高亮卡片时提示对应段落） *)
+let flash_text_range (ch : int) (s : int) (e : int) =
+  (match !flash_timeout with
+   | Some t -> Bogue.Timeout.cancel t
+   | None -> ());
+  flash_range := Some (ch, s, e);
+  render_cur ();
+  flash_timeout := Some (Bogue.Timeout.add 1600 (fun () ->
+    flash_timeout := None;
+    flash_range := None;
+    render_cur ()))
 
 (** 把当前选区保存为高亮；保存后清除选区，高亮仍留在页面上 *)
 let save_selection_highlight () =
@@ -1061,6 +1114,47 @@ let note_html ~(text_rgb : int * int * int) (text : string) =
   Printf.sprintf {|<font color="#%02X%02X%02X">%s</font>|}
     r g b (Buffer.contents buf)
 
+(** 保存/取消编辑笔记 *)
+let save_note_edit (note_id : int) (input : Bogue.Widget.t) =
+  let text = String.trim (Bogue.Widget.get_text input) in
+  if text <> "" then begin
+    (match !db_ref with
+     | Some db -> (try Db.update_note db note_id text with _ -> ())
+     | None -> ());
+    editing_note_id := None;
+    refresh_page_notes ();
+    render_cur ();
+    !refresh_notes_ref ()
+  end
+
+let cancel_note_edit () =
+  editing_note_id := None;
+  !refresh_notes_ref ()
+
+(** 单击笔记：跳到所在页并短暂高亮对应原文；快速双击进入编辑 *)
+let handle_note_click (note : Db.note) =
+  let now = Unix.gettimeofday () in
+  match !last_note_click with
+  | Some (id, t) when id = note.Db.n_id && now -. t < 0.5 ->
+      last_note_click := None;
+      editing_note_id := Some note.Db.n_id;
+      !refresh_notes_ref ()
+  | _ ->
+      last_note_click := Some (note.Db.n_id, now);
+      let display_page = note_display_page note in
+      !go_page_abs_ref display_page;
+      if note.Db.n_chapter_index >= 0
+         && note.Db.n_char_end_offset > note.Db.n_char_offset then
+        flash_text_range note.Db.n_chapter_index
+          note.Db.n_char_offset note.Db.n_char_end_offset
+
+(** 单击高亮卡片：跳到所在页并短暂高亮对应原文 *)
+let handle_highlight_click (h : Db.highlight) =
+  let display_page = highlight_display_page h in
+  !go_page_abs_ref display_page;
+  if h.Db.h_chapter_index >= 0 && h.Db.h_end_offset > h.Db.h_start_offset then
+    flash_text_range h.Db.h_chapter_index h.Db.h_start_offset h.Db.h_end_offset
+
 (** 单条笔记卡片：页码（点击跳转）+ 删除按钮 + 自动换行的正文 *)
 let build_note_card ~(width : int) ~(card_rgb : int * int * int)
     ~(text_rgb : int * int * int) ~(accent_rgb : int * int * int)
@@ -1089,23 +1183,55 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       Layout.resident delete_btn;
     ] in
   let content_w = max 80 (width - 22) in
-  (* Bogue 的换行按空格切分，中文长句需要预先按显示宽度插入换行 *)
-  let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) note.Db.n_content in
-  let content =
-    Widget.html ~w:content_w (note_html ~text_rgb wrapped) in
-  (* 点击正文跳到笔记所在页 *)
-  Widget.add_connection content
-    (Widget.connect_main content content
-       (fun _ _ _ -> !go_page_abs_ref display_page)
-       Trigger.buttons_down);
-  (match Lazy.force hand_cursor with
-   | Some c -> Widget.set_cursor content (Some c)
-   | None -> ());
-  Layout.tower ~sep:2 ~margins:3
-    ~background:(Layout.opaque_bg card_rgb) [
-      header;
-      Layout.resident ~w:content_w content;
-    ]
+  match !editing_note_id with
+  | Some id when id = note.Db.n_id ->
+      (* 双击进入编辑：在当前笔记卡片位置显示输入框 + 保存/取消 *)
+      let input = Widget.text_input ~size:13 ~max_size:500
+          ~text:note.Db.n_content () in
+      let save () = save_note_edit note.Db.n_id input in
+      Widget.add_connection input
+        (Widget.connect_main input input
+           (fun _ _ ev ->
+             match Trigger.event_kind ev with
+             | `Key_down ->
+                 let key = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.keyboard_keycode in
+                 if key = Tsdl.Sdl.K.return || key = Tsdl.Sdl.K.kp_enter then save ()
+             | _ -> ())
+           [Trigger.key_down]);
+      let save_btn = Widget.button ~kind:Button.Trigger
+          (Locale.tr "notes.save") ~action:(fun _ -> save ()) in
+      let cancel_btn = Widget.button ~kind:Button.Trigger
+          (Locale.tr "notes.cancel") ~action:(fun _ -> cancel_note_edit ()) in
+      let input_box =
+        Layout.flat ~margins:0 ~background:(input_box_background ())
+          [Layout.resident ~w:content_w ~h:30 input] in
+      Layout.tower ~sep:4 ~margins:3
+        ~background:(Layout.opaque_bg card_rgb) [
+          header;
+          input_box;
+          Layout.flat ~sep:6 ~hmargin:2 ~vmargin:0 ~align:Draw.Min [
+            Layout.resident ~w:72 ~h:26 save_btn;
+            Layout.resident ~w:72 ~h:26 cancel_btn;
+          ];
+        ]
+  | _ ->
+      (* Bogue 的换行按空格切分，中文长句需要预先按显示宽度插入换行 *)
+      let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) note.Db.n_content in
+      let content =
+        Widget.html ~w:content_w (note_html ~text_rgb wrapped) in
+      (* 单击显示对应段落；双击编辑笔记 *)
+      Widget.add_connection content
+        (Widget.connect_main content content
+           (fun _ _ _ -> handle_note_click note)
+           Trigger.buttons_down);
+      (match Lazy.force hand_cursor with
+       | Some c -> Widget.set_cursor content (Some c)
+       | None -> ());
+      Layout.tower ~sep:2 ~margins:3
+        ~background:(Layout.opaque_bg card_rgb) [
+          header;
+          Layout.resident ~w:content_w content;
+        ]
 
 (** 单条高亮卡片：页码（点击跳转）+ 删除按钮 + 高亮原文 *)
 let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
@@ -1140,7 +1266,7 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
   let content = Widget.html ~w:content_w (note_html ~text_rgb wrapped) in
   Widget.add_connection content
     (Widget.connect_main content content
-       (fun _ _ _ -> !go_page_abs_ref display_page)
+       (fun _ _ _ -> handle_highlight_click h)
        Trigger.buttons_down);
   (match Lazy.force hand_cursor with
    | Some c -> Widget.set_cursor content (Some c)
@@ -1305,6 +1431,8 @@ let build_notes_panel () : Bogue.Layout.t =
       notes_input_ref := Some input;
       let input_room = Layout.resident ~w:(max 80 (w - 70)) ~h:30 input in
       notes_input_room_ref := Some input_room;
+      let input_box =
+        Layout.flat ~margins:0 ~background:(input_box_background ()) [input_room] in
       let submit () =
         let text = Widget.get_text input in
         Widget.set_text input "";
@@ -1321,7 +1449,7 @@ let build_notes_panel () : Bogue.Layout.t =
            (fun _ _ _ -> submit ())
            Trigger.buttons_down);
       Layout.flat ~sep:6 ~hmargin:6 ~vmargin:4 ~align:Draw.Center [
-          input_room;
+          input_box;
           Layout.resident ~w:52 ~h:30 add_btn;
         ]
     end
