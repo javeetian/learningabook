@@ -22,6 +22,10 @@ type t = {
   mutable cursor : int;  (* 字节偏移，始终在 UTF-8 字符边界 *)
   mutable scroll : int;  (* 第一个可见显示行 *)
   mutable room : Bogue.Layout.t option;
+  (* 当前光标/行在编辑器内的逻辑位置，用于设置 IME 候选框位置 *)
+  mutable caret_x : int;
+  mutable caret_y : int;
+  mutable caret_h : int;
   bg_rgb : int * int * int;
   fg_rgb : int * int * int;
   on_cancel : unit -> unit;
@@ -99,19 +103,21 @@ let find_cursor_line (lines : dline array) (cursor : int) : int =
   in
   if last < 0 then 0 else loop 0
 
-(** 告诉 SDL/IME 当前编辑框在窗口中的位置，Windows 下中文输入法候选词
-    窗口依赖这个矩形定位；不设置时不会弹出候选词窗口。 *)
+(** 告诉 SDL/IME 当前光标所在文字行的位置，Windows 下中文输入法候选词
+    窗口依赖这个矩形定位；候选框应出现在当前编辑文字下方。 *)
+let active_editor : t option ref = ref None
+
 let update_text_input_rect (t : t) : unit =
   match t.room with
   | Some r ->
       (try
-         let x = Bogue.Layout.xpos r in
-         let y = Bogue.Layout.ypos r in
-         let w = max 1 (Bogue.Layout.width r) in
-         let h = max 1 (Bogue.Layout.height r) in
+         let x = Bogue.Layout.xpos r + t.caret_x in
+         let y = Bogue.Layout.ypos r + t.caret_y in
          let px, py = Bogue.Draw.to_pixels (x, y) in
-         let pw, ph = Bogue.Draw.to_pixels (w, h) in
-         let rect = Tsdl.Sdl.Rect.create ~x:px ~y:py ~w:pw ~h:ph in
+         let pw, ph = Bogue.Draw.to_pixels (2, max 1 t.caret_h) in
+         let rect =
+           Tsdl.Sdl.Rect.create ~x:px ~y:py ~w:(max 1 pw) ~h:(max 1 ph)
+         in
          Tsdl.Sdl.set_text_input_rect (Some rect)
        with _ -> ())
   | None -> ()
@@ -160,6 +166,9 @@ let render (t : t) : unit =
   let prefix = String.sub cl.d_text 0 local in
   let cx = 6 + Engine.display_width t.font ~char_spacing:0 prefix in
   let cy = 4 + (max 0 (cline - scroll)) * line_h in
+  t.caret_x <- cx;
+  t.caret_y <- cy;
+  t.caret_h <- max 1 line_h;
   Bogue.Sdl_area.add t.area ~name:"cursor" (fun renderer ->
     ignore (Tsdl.Sdl.set_render_draw_color renderer fr fg fb 255);
     let rect = Tsdl.Sdl.Rect.create ~x:cx ~y:cy ~w:2 ~h:(max 1 (line_h - 2)) in
@@ -169,12 +178,18 @@ let render (t : t) : unit =
   update_text_input_rect t
 
 let focus (t : t) : unit =
+  active_editor := Some t;
   (match t.room with
    | Some r -> (try Bogue.Layout.claim_keyboard_focus r with _ -> ())
    | None -> ());
   update_text_input_rect t;
   (try Tsdl.Sdl.start_text_input () with _ -> ());
-  update_text_input_rect t
+  update_text_input_rect t;
+  (* 布局位置可能在本帧稍后才更新，再补一次候选框位置 *)
+  ignore (Bogue.Timeout.add 30 (fun () ->
+    match !active_editor with
+    | Some e when e == t -> update_text_input_rect t
+    | _ -> ()))
 
 (** 文本或光标改变后统一刷新：重绘、同步编辑草稿、行数变化时请求调整高度 *)
 let commit (t : t) : unit =
@@ -300,6 +315,9 @@ let create ~(width : int) ~(initial : string)
     cursor;
     scroll = max 0 scroll;
     room = None;
+    caret_x = 6;
+    caret_y = 4;
+    caret_h = line_height font;
     bg_rgb; fg_rgb; on_cancel; on_change; on_height_change;
   } in
   let handle _ _ ev =
