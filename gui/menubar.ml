@@ -38,16 +38,20 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
         (sep, (br, bg, bb), border)
     | `Light -> ((160, 160, 160), (255, 255, 255), (165, 165, 165))
   in
+  let (text_rgb, prompt_rgb) =
+    match theme with
+    | `Dark -> ((232, 232, 232), (140, 140, 140))
+    | `Paper -> ((48, 42, 34), (125, 108, 86))
+    | `Custom | `Ocean | `Forest ->
+        let th = Styles.get_theme theme in
+        let (tr, tg, tb) = th.Styles.text_color in
+        let (sr, sg, sb) = th.Styles.sidebar_bg in
+        let mix x y = max 0 (min 255 (int_of_float (float x *. 0.45 +. float y *. 0.55 +. 0.5))) in
+        ((tr, tg, tb), (mix tr sr, mix tg sg, mix tb sb))
+    | `Light -> ((30, 30, 30), (140, 140, 140))
+  in
   let control_h = 28 in
   let input_w = 48 in
-  (* 输入框带可见边框和底色，深色/浅色主题下都能看清边界 *)
-  let input_style =
-    Style.create
-      ~background:(Style.Solid (Draw.opaque input_bg))
-      ~border:(Style.mk_border
-                 (Style.mk_line ~color:(Draw.opaque input_border) ~width:1 ()))
-      ()
-  in
   (* Windows 风格的组间竖线（用 Label 绘制，窗口缩放后仍会重绘） *)
   let vsep () =
     Layout.resident ~name:"toolbar_sep" ~w:8 ~h:control_h
@@ -67,27 +71,26 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
   in
   let make_control label_text value_ref min_v max_v =
     let lbl = Widget.label ~size:14 label_text in
-    let input = Widget.text_input ~size:14
-        ~filter:Text_input.uint_filter ~max_size:4
-        ~text:(string_of_int !value_ref)
-        ~prompt:(string_of_int !value_ref) () in
-    (* 输入时实时写回引用；空值或超出范围的输入忽略，值变化时通知重排 *)
-    Widget.add_connection input
-      (Widget.connect_main input input
-         (fun _ _ _ ->
-           match int_of_string_opt (String.trim (Widget.get_text input)) with
-           | Some v when v >= min_v && v <= max_v ->
-               if !value_ref <> v then begin
-                 value_ref := v;
-                 !params_changed_cb ()
-               end
-           | _ -> ())
-         [Trigger.text_input; Trigger.key_down]);
-    (* 用带边框背景的容器包住 TextInput，形成可见的输入框 *)
+    let input =
+      Input_field.create ~font_size:14 ~width:input_w ~height:control_h
+        ~filter:Input_field.uint_filter ~max_chars:4
+        ~bg_rgb:input_bg ~fg_rgb:text_rgb ~prompt_rgb ~border_rgb:input_border
+        ~on_change:(fun inp ->
+          (* 输入时实时写回引用；空值或超出范围的输入忽略，值变化时通知重排 *)
+          match int_of_string_opt (String.trim (Input_field.get_text inp)) with
+          | Some v when v >= min_v && v <= max_v ->
+              if !value_ref <> v then begin
+                value_ref := v;
+                !params_changed_cb ()
+              end
+          | _ -> ())
+        (string_of_int !value_ref)
+    in
     let input_room =
-      Layout.flat ~margins:0 ~background:(Layout.style_bg input_style)
-        [Layout.resident ~w:input_w ~h:control_h input] in
-    Layout.set_size input_room ~w:input_w ~h:control_h;
+      match Input_field.layout input with
+      | Some r -> r
+      | None -> Layout.empty ~w:input_w ~h:control_h ()
+    in
     let group = Layout.flat ~sep:4 ~hmargin:1 ~vmargin:0 ~align:Draw.Center
         [Layout.resident ~w:(label_width label_text) ~h:control_h lbl;
          input_room] in
@@ -126,7 +129,7 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
 (* ── 菜单栏回调记录 ── *)
 
 type menu_callbacks = {
-  on_open_book : string -> unit;
+  on_open_book_dialog : unit -> unit;
   on_close : unit -> unit;
   on_switch_lang : Locale.lang -> unit;
   on_set_theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] -> unit;
@@ -155,13 +158,7 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
   let open Bogue in
   let file_menu : Menu.entry list = [
     { Menu.label = Menu.Text (Locale.tr "menu.open");
-      Menu.content = Menu.Action (fun () ->
-        let default_dir = callbacks.get_last_dir () in
-        (* 只显示 EPUB 文件（Bogue 根据扩展名映射为 application/epub+zip）；
-           显式指定较大的对话框尺寸，避免默认窗口过小 *)
-        File.select_file ~w:960 ~h:640 default_dir
-          ~mimetype:(Str.regexp "application/epub\\+zip")
-          (fun path -> callbacks.on_open_book path)) };
+      Menu.content = Menu.Action (fun () -> callbacks.on_open_book_dialog ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.close");
       Menu.content = Menu.Action (fun () -> callbacks.on_close ()) };
   ] in

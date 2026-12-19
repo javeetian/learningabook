@@ -2189,6 +2189,7 @@ let close_modal () =
        Bogue.Layout.hide ~duration:0 screen;
        modal_screen_ref := None
    | None -> ());
+  Input_field.clear_active ();
   let on_close = !modal_on_close_ref in
   modal_on_close_ref := (fun () -> ());
   on_close ()
@@ -2797,9 +2798,14 @@ let show_font_chooser () =
       let content = Layout.tower ~name:"font_list" ~sep:2 ~margins:4 rows in
       Layout.make_clip ~w:content_w ~h:list_h ~scrollbar:true content
     in
+    let search_changed : (unit -> unit) ref = ref (fun () -> ()) in
     let search_input =
-      Widget.text_input ~size:14 ~max_size:40
-        ~prompt:(Locale.tr "font.search_placeholder") ()
+      Input_field.create ~font_size:14 ~width:content_w ~height:30
+        ~prompt:(Locale.tr "font.search_placeholder")
+        ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text ~prompt_rgb:c.dc_muted
+        ~border_rgb:c.dc_input_border ~max_chars:40
+        ~on_change:(fun _ -> !search_changed ())
+        ""
     in
     let host = Layout.tower ~name:"font_list_host" ~sep:0 ~hmargin:0 ~vmargin:0
         [ make_clip "" ] in
@@ -2808,22 +2814,19 @@ let show_font_chooser () =
     let refresh_list () =
       if !active then
         try
-          let query = Widget.get_text search_input in
+          let query = Input_field.get_text search_input in
           let new_clip = make_clip query in
           if Layout.replace_room ~by:new_clip !current_clip then
             current_clip := new_clip
         with _ -> ()
     in
-    Widget.add_connection search_input
-      (Widget.connect_main search_input search_input
-         (fun _ _ _ ->
-           if !active then begin
-             cancel_search ();
-             search_timeout := Some (Timeout.add 80 (fun () ->
-               search_timeout := None;
-               refresh_list ()))
-           end)
-         [Trigger.text_input; Trigger.key_down]);
+    search_changed := (fun () ->
+      if !active then begin
+        cancel_search ();
+        search_timeout := Some (Timeout.add 80 (fun () ->
+          search_timeout := None;
+          refresh_list ()))
+      end);
     let title =
       Layout.resident ~w:content_w ~h:26
         (Widget.label ~size:18 ~align:Draw.Min
@@ -2835,19 +2838,11 @@ let show_font_chooser () =
            ~fg:(Draw.opaque c.dc_muted)
            (Locale.tr "font.current" ^ font_display_name_for_path current_path))
     in
-    let input_style =
-      Style.create
-        ~background:(Style.Solid (Draw.opaque c.dc_input_bg))
-        ~border:(Style.mk_border
-                   (Style.mk_line ~color:(Draw.opaque c.dc_input_border)
-                      ~width:1 ()))
-        ()
-    in
     let search_room =
-      Layout.flat ~margins:0 ~background:(Layout.style_bg input_style)
-        [Layout.resident ~w:content_w ~h:30 search_input]
+      match Input_field.layout search_input with
+      | Some r -> r
+      | None -> Layout.empty ~w:content_w ~h:30 ()
     in
-    Layout.set_size search_room ~w:content_w ~h:30;
     let preview_room =
       Layout.resident ~w:content_w ~h:preview_h (Engine.widget preview_canvas)
     in
@@ -3037,24 +3032,20 @@ let show_custom_theme_dialog () =
       ~fg:(Draw.opaque (if rgb_is_dark c.dc_card then (255, 140, 130)
                          else (190, 60, 50))) ""
   in
-  let make_input ?(max_size = 9) ?(width = input_w) initial =
-    let input =
-      Widget.text_input ~size:14 ~max_size ~text:initial ~prompt:initial ()
-    in
-    let style =
-      Style.create
-        ~background:(Style.Solid (Draw.opaque c.dc_input_bg))
-        ~border:(Style.mk_border
-                   (Style.mk_line ~color:(Draw.opaque c.dc_input_border)
-                      ~width:1 ()))
-        ()
+  let make_input ?(max_chars = 9) ?(width = input_w)
+      ?(on_change = fun _ -> ()) initial =
+    let inp =
+      Input_field.create ~font_size:14 ~width ~height:30
+        ~prompt:initial ~max_chars
+        ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text ~prompt_rgb:c.dc_muted
+        ~border_rgb:c.dc_input_border ~on_change initial
     in
     let room =
-      Layout.flat ~margins:0 ~background:(Layout.style_bg style)
-        [Layout.resident ~w:width ~h:30 input]
+      match Input_field.layout inp with
+      | Some r -> r
+      | None -> Layout.empty ~w:width ~h:30 ()
     in
-    Layout.set_size room ~w:width ~h:30;
-    (input, room)
+    (inp, room)
   in
   let make_swatch rgb =
     let w =
@@ -3067,39 +3058,40 @@ let show_custom_theme_dialog () =
     Box.set_style (Widget.get_box w) (Style.of_bg (Style.opaque_bg rgb));
     Widget.update w
   in
-  let name_in, name_room =
-    make_input ~max_size:40 ~width:(input_w + swatch_w + 10) initial_name
+  let clear_error () =
+    Widget.set_text error_label "";
+    Widget.update error_label
   in
-  let bg_in, bg_room = make_input (hex_of_rgb custom.Styles.bg_color) in
-  let text_in, text_room = make_input (hex_of_rgb custom.Styles.text_color) in
-  let side_in, side_room = make_input (hex_of_rgb custom.Styles.sidebar_bg) in
-  let accent_in, accent_room = make_input (hex_of_rgb custom.Styles.accent_color) in
   let bg_sw, bg_sw_room = make_swatch custom.Styles.bg_color in
   let text_sw, text_sw_room = make_swatch custom.Styles.text_color in
   let side_sw, side_sw_room = make_swatch custom.Styles.sidebar_bg in
   let accent_sw, accent_sw_room = make_swatch custom.Styles.accent_color in
-  Widget.add_connection name_in
-    (Widget.connect_main name_in name_in
-       (fun _ _ _ ->
-         Widget.set_text error_label "";
-         Widget.update error_label)
-       [Trigger.text_input; Trigger.key_down]);
-  let connect_swatch input swatch =
-    Widget.add_connection input
-      (Widget.connect_main input input
-         (fun _ _ _ ->
-           match parse_hex_color (Widget.get_text input) with
-           | Some rgb ->
-               set_swatch swatch rgb;
-               Widget.set_text error_label "";
-               Widget.update error_label
-           | None -> ())
-         [Trigger.text_input; Trigger.key_down])
+  let make_color_input initial swatch =
+    make_input
+      ~on_change:(fun inp ->
+        match parse_hex_color (Input_field.get_text inp) with
+        | Some rgb ->
+            set_swatch swatch rgb;
+            clear_error ()
+        | None -> ())
+      initial
   in
-  connect_swatch bg_in bg_sw;
-  connect_swatch text_in text_sw;
-  connect_swatch side_in side_sw;
-  connect_swatch accent_in accent_sw;
+  let name_in, name_room =
+    make_input ~max_chars:40 ~width:(input_w + swatch_w + 10)
+      ~on_change:(fun _ -> clear_error ()) initial_name
+  in
+  let bg_in, bg_room =
+    make_color_input (hex_of_rgb custom.Styles.bg_color) bg_sw
+  in
+  let text_in, text_room =
+    make_color_input (hex_of_rgb custom.Styles.text_color) text_sw
+  in
+  let side_in, side_room =
+    make_color_input (hex_of_rgb custom.Styles.sidebar_bg) side_sw
+  in
+  let accent_in, accent_room =
+    make_color_input (hex_of_rgb custom.Styles.accent_color) accent_sw
+  in
   let make_label key =
     Layout.resident ~w:label_w ~h:30
       (Widget.label ~size:14 ~align:Draw.Min
@@ -3121,15 +3113,15 @@ let show_custom_theme_dialog () =
     make_row "custom.accent" accent_room accent_sw_room;
   ] in
   let on_ok () =
-    let name = String.trim (Widget.get_text name_in) in
+    let name = String.trim (Input_field.get_text name_in) in
     if name = "" then begin
       Widget.set_text error_label (Locale.tr "custom.error_name");
       Widget.update error_label
     end else
-      match parse_hex_color (Widget.get_text bg_in),
-            parse_hex_color (Widget.get_text text_in),
-            parse_hex_color (Widget.get_text side_in),
-            parse_hex_color (Widget.get_text accent_in) with
+      match parse_hex_color (Input_field.get_text bg_in),
+            parse_hex_color (Input_field.get_text text_in),
+            parse_hex_color (Input_field.get_text side_in),
+            parse_hex_color (Input_field.get_text accent_in) with
       | Some bg, Some text, Some side, Some accent ->
           let th : Styles.theme =
             { Styles.bg_color = bg;
@@ -3288,31 +3280,44 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   (* 视图菜单切换目录栏/笔记栏显示：具体实现在 apply_window_layout 之后绑定 *)
   let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ()) in
   (* ── 菜单回调 ── *)
+  let get_last_dir () =
+    match !db_ref with
+    | Some db -> (match Db.load_setting db "last_dir" with
+        | Some d when Sys.file_exists d && Sys.is_directory d -> d
+        | _ -> (try Sys.getenv "HOME" with Not_found -> "/"))
+    | None -> (try Sys.getenv "HOME" with Not_found -> "/")
+  in
+  let open_book_from_path path =
+    let book : Plugin_intf.book_handle = {
+      Plugin_intf.id = Digest.to_hex (Digest.string path);
+      Plugin_intf.title = Filename.basename path;
+      Plugin_intf.author = Locale.tr "default.author";
+      Plugin_intf.file_path = path;
+      Plugin_intf.total_pages = 1;
+    } in
+    Kernel.open_book kernel book;
+    reset_selection ();
+    notes_scroll_ref := 0;
+    (match !db_ref with
+     | Some d ->
+         Db.save_setting d "last_file" path;
+         Db.save_setting d "last_dir" (Filename.dirname path)
+     | None -> ());
+    do_full_layout ~book_changed:true ();
+    render_cur ();
+    refresh_statusbar ();
+    refresh_toc ();
+    !refresh_notes_ref ();
+    (match !db_ref, (Kernel.get_ctx kernel).Plugin_intf.current_book with
+     | Some d, Some b -> (try Db.upsert_book d b with _ -> ())
+     | _ -> ())
+  in
   let menu_cbs : Menubar.menu_callbacks = {
-    on_open_book = (fun path ->
-        let book : Plugin_intf.book_handle = {
-          Plugin_intf.id = Digest.to_hex (Digest.string path);
-          Plugin_intf.title = Filename.basename path;
-          Plugin_intf.author = Locale.tr "default.author";
-          Plugin_intf.file_path = path;
-          Plugin_intf.total_pages = 1;
-        } in
-        Kernel.open_book kernel book;
-        reset_selection ();
-        notes_scroll_ref := 0;
-        (match !db_ref with
-         | Some d ->
-             Db.save_setting d "last_file" path;
-             Db.save_setting d "last_dir" (Filename.dirname path)
-         | None -> ());
-        do_full_layout ~book_changed:true ();
-        render_cur ();
-        refresh_statusbar ();
-        refresh_toc ();
-        !refresh_notes_ref ();
-        (match !db_ref, (Kernel.get_ctx kernel).Plugin_intf.current_book with
-         | Some d, Some b -> (try Db.upsert_book d b with _ -> ())
-         | _ -> ()));
+    on_open_book_dialog = (fun () ->
+      File_dialog.open_epub_dialog
+        ~theme:(current_theme_mode ())
+        ~initial_dir:(get_last_dir ())
+        ~on_open:open_book_from_path ());
     on_close = (fun () -> Kernel.shutdown kernel; exit 0);
     on_switch_lang = (fun lang ->
         Locale.set_lang lang;
@@ -3341,12 +3346,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     is_toc_visible = (fun () -> state.left_visible);
     is_notes_visible = (fun () -> state.right_visible);
     load_setting = (fun key -> match !db_ref with Some d -> Db.load_setting d key | None -> None);
-    get_last_dir = (fun () ->
-        match !db_ref with
-        | Some db -> (match Db.load_setting db "last_dir" with
-            | Some d when Sys.file_exists d && Sys.is_directory d -> d
-            | _ -> (try Sys.getenv "HOME" with Not_found -> "/"))
-        | None -> (try Sys.getenv "HOME" with Not_found -> "/"));
+    get_last_dir;
     get_home = (fun () -> try Sys.getenv "HOME" with Not_found -> "/");
   } in
   menu_cbs_ref := Some menu_cbs;
@@ -4329,5 +4329,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     set_window_icon layout;
     Palette.set_window_bg layout ~theme:(current_theme_mode ());
     ignore (set_dark_titlebar (theme_uses_dark_colors ())));
-  Main.run ~after_display:Note_editor.refresh_active_text_input_rect board;
+  Main.run ~after_display:(fun () ->
+    Note_editor.refresh_active_text_input_rect ();
+    Input_field.refresh_active_text_input_rect ()) board;
   Kernel.shutdown kernel
