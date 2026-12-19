@@ -46,25 +46,47 @@ let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 (* Windows 标题栏深色模式（win_dark_title.c） *)
 external set_dark_titlebar : bool -> bool = "caml_set_dark_titlebar"
 
-(** 当前是否为深色主题 *)
-let is_dark_mode () =
+let current_theme_mode () : [ `Light | `Dark | `Paper ] =
   match !kernel_ref with
-  | Some k -> (Kernel.get_ctx k).Plugin_intf.theme = `Dark
-  | None -> false
+  | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+  | None -> `Light
+
+(** 当前是否为深色主题 *)
+let is_dark_mode () = current_theme_mode () = `Dark
+let is_paper_mode () = current_theme_mode () = `Paper
 
 (** 菜单/工具栏/目录等界面框架的背景色 *)
-let chrome_bg_rgb () = if is_dark_mode () then (20, 20, 20) else (243, 243, 243)
-let chrome_line_rgb () = if is_dark_mode () then (54, 54, 54) else (150, 150, 150)
-let splitter_base_rgb () = if is_dark_mode () then (58, 58, 58) else (220, 220, 220)
-let splitter_hover_rgb () = if is_dark_mode () then (88, 88, 88) else (200, 200, 200)
+let chrome_bg_rgb () =
+  match current_theme_mode () with
+  | `Dark -> (20, 20, 20)
+  | `Paper -> (238, 229, 207)
+  | `Light -> (243, 243, 243)
+let chrome_line_rgb () =
+  match current_theme_mode () with
+  | `Dark -> (54, 54, 54)
+  | `Paper -> (177, 163, 137)
+  | `Light -> (150, 150, 150)
+let splitter_base_rgb () =
+  match current_theme_mode () with
+  | `Dark -> (58, 58, 58)
+  | `Paper -> (214, 202, 177)
+  | `Light -> (220, 220, 220)
+let splitter_hover_rgb () =
+  match current_theme_mode () with
+  | `Dark -> (88, 88, 88)
+  | `Paper -> (194, 180, 153)
+  | `Light -> (200, 200, 200)
 (* 刷新分隔线等不随房间替换重建的界面框颜色 *)
 let apply_chrome_theme_ref : (unit -> unit) ref = ref (fun () -> ())
 
 (** 输入框（带边框）的背景样式，跟随主题 *)
 let input_box_background () =
-  let dark = is_dark_mode () in
-  let bg = if dark then (36, 36, 36) else (255, 255, 255) in
-  let bd = if dark then (105, 105, 105) else (165, 165, 165) in
+  let (bg, bd) =
+    match current_theme_mode () with
+    | `Dark -> ((36, 36, 36), (105, 105, 105))
+    | `Paper -> ((252, 247, 236), (170, 155, 128))
+    | `Light -> ((255, 255, 255), (165, 165, 165))
+  in
   Bogue.Layout.style_bg
     (Bogue.Style.create
        ~background:(Bogue.Style.Solid (Bogue.Draw.opaque bg))
@@ -579,15 +601,12 @@ let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版�
 
 (** 当前页需要绘制的高亮/笔记下划线范围 *)
 let current_underlines () : (int * int * (int * int * int)) list =
-  let theme_mode = match !kernel_ref with
-    | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
-    | None -> `Light
-  in
+  let theme_mode = current_theme_mode () in
   (* 下划线颜色：高亮用金黄色，笔记用红色，两种都避开蓝色以免混淆 *)
   let highlight_underline_rgb =
-    if theme_mode = `Light then (210, 150, 0) else (255, 205, 0) in
+    if theme_mode = `Dark then (255, 205, 0) else (210, 150, 0) in
   let note_underline_rgb =
-    if theme_mode = `Light then (220, 65, 55) else (255, 125, 105) in
+    if theme_mode = `Dark then (255, 125, 105) else (220, 65, 55) in
   let highlights =
     List.filter_map (fun (h : Db.highlight) ->
       if h.Db.h_end_offset > h.Db.h_start_offset then
@@ -1161,11 +1180,19 @@ let topbar_ref : Bogue.Layout.t option ref = ref None
 (** 解析 TOC JSON 并构建带层级和折叠的目录 *)
 let build_toc () : Bogue.Layout.t =
   let open Bogue in
-  let dark = is_dark_mode () in
-  let toc_bg = if dark then (Styles.get_theme `Dark).Styles.sidebar_bg
-               else (240, 240, 240) in
-  let toc_fg = if dark then (138, 190, 240) else (91, 155, 213) in
-  let toc_placeholder_fg = if dark then (232, 232, 232) else (30, 30, 30) in
+  let theme_mode = current_theme_mode () in
+  let theme = Styles.get_theme theme_mode in
+  let toc_bg =
+    if theme_mode = `Light then (240, 240, 240)
+    else theme.Styles.sidebar_bg
+  in
+  let toc_fg =
+    match theme_mode with
+    | `Light -> (91, 155, 213)
+    | `Dark -> (138, 190, 240)
+    | `Paper -> theme.Styles.accent_color
+  in
+  let toc_placeholder_fg = theme.Styles.text_color in
   let items = match !kernel_ref with
     | Some kernel ->
         (match Kernel.request kernel "Reader" "get_toc" with
@@ -1283,19 +1310,29 @@ let refresh_toc () =
 
 let () = do_refresh_toc := refresh_toc
 
-(** 切换明暗主题：更新 Bogue 配色、窗口清屏色、标题栏，并重建菜单/工具栏/目录/笔记栏 *)
-let toggle_theme_now () =
+(** 设置主题（亮色 / 暗色 / 纸色）：更新 Bogue 配色、窗口清屏色、标题栏，
+    并重建菜单/工具栏/目录/笔记栏 *)
+let set_theme_now (theme : [ `Light | `Dark | `Paper ]) =
   match !kernel_ref with
   | None -> ()
   | Some kernel ->
       let open Bogue in
-      Kernel.toggle_theme kernel;
-      let dark = is_dark_mode () in
-      Palette.apply dark;
+      Kernel.set_theme kernel theme;
+      let theme = current_theme_mode () in
+      let dark = theme = `Dark in
+      Palette.apply theme;
       (match !root_layout_ref with
        | Some root ->
            Layout.set_background root (Some (Layout.opaque_bg (chrome_bg_rgb ())));
-           Palette.set_window_bg root ~dark
+           Palette.set_window_bg root ~theme
+       | None -> ());
+      (match !db_ref with
+       | Some db ->
+           Db.save_setting db "theme"
+             (match theme with
+              | `Light -> "light"
+              | `Dark -> "dark"
+              | `Paper -> "paper")
        | None -> ());
       !do_refresh_menubar ();
       !do_refresh_toolbar ();
@@ -1587,8 +1624,12 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
   match !editing_note_id with
   | Some id when id = note.Db.n_id ->
       (* 双击进入编辑：卡片位置显示多行编辑器（回车换行）+ 保存/取消 *)
-      let dark = is_dark_mode () in
-      let editor_bg = if dark then (36, 36, 36) else (255, 255, 255) in
+      let editor_bg =
+        match current_theme_mode () with
+        | `Dark -> (36, 36, 36)
+        | `Paper -> (252, 247, 236)
+        | `Light -> (255, 255, 255)
+      in
       let editor_font =
         try Engine.open_font ~size:14 (reader_font_path ())
         with _ -> Engine.open_font ~size:14 Engine.default_font_path in
@@ -1721,20 +1762,29 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
 (** 构建右侧笔记栏：标题/页码 + 可滚动笔记列表 + 添加输入框 *)
 let build_notes_panel () : Bogue.Layout.t =
   let open Bogue in
-  let theme_mode =
-    match !kernel_ref with
-    | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
-    | None -> `Light
-  in
+  let theme_mode = current_theme_mode () in
   let theme = Styles.get_theme theme_mode in
   let is_dark = theme_mode = `Dark in
+  let is_paper = theme_mode = `Paper in
   let (sr, sg, sb) = theme.Styles.sidebar_bg in
   let (tr, tg, tb) = theme.Styles.text_color in
   let accent_rgb = theme.Styles.accent_color in
   let text_rgb = (tr, tg, tb) in
-  let muted_rgb = if is_dark then (160, 160, 160) else (120, 120, 120) in
-  let card_rgb = if is_dark then (32, 32, 32) else (255, 255, 255) in
-  let line_rgb = if is_dark then (54, 54, 54) else (215, 215, 215) in
+  let muted_rgb =
+    if is_dark then (160, 160, 160)
+    else if is_paper then (120, 105, 85)
+    else (120, 120, 120)
+  in
+  let card_rgb =
+    if is_dark then (32, 32, 32)
+    else if is_paper then (249, 242, 228)
+    else (255, 255, 255)
+  in
+  let line_rgb =
+    if is_dark then (54, 54, 54)
+    else if is_paper then (205, 192, 168)
+    else (215, 215, 215)
+  in
   let w = max 120 !notes_width_ref in
   let h = max 240 !notes_panel_height in
   let book_id = current_book_id () in
@@ -1777,9 +1827,21 @@ let build_notes_panel () : Bogue.Layout.t =
          ~style:(Style.of_bg (Style.opaque_bg line_rgb)) ())
   in
   let card_w = max 90 (w - 12) in
-  let highlight_rgb = if is_dark then (56, 48, 20) else (255, 248, 210) in
-  let focus_note_rgb = if is_dark then (40, 62, 88) else (220, 235, 250) in
-  let focus_highlight_rgb = if is_dark then (66, 56, 24) else (255, 244, 180) in
+  let highlight_rgb =
+    if is_dark then (56, 48, 20)
+    else if is_paper then (240, 224, 170)
+    else (255, 248, 210)
+  in
+  let focus_note_rgb =
+    if is_dark then (40, 62, 88)
+    else if is_paper then (226, 210, 180)
+    else (220, 235, 250)
+  in
+  let focus_highlight_rgb =
+    if is_dark then (66, 56, 24)
+    else if is_paper then (234, 214, 150)
+    else (255, 244, 180)
+  in
   let is_focused_note (n : Db.note) =
     !focused_note_id = Some n.Db.n_id in
   let is_focused_highlight (h : Db.highlight) =
@@ -1996,33 +2058,38 @@ type dialog_colors = {
 }
 
 let dialog_colors () : dialog_colors =
-  let dark = is_dark_mode () in
-  let theme_mode =
-    match !kernel_ref with
-    | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
-    | None -> `Light
-  in
+  let theme_mode = current_theme_mode () in
   let theme = Styles.get_theme theme_mode in
   let text_rgb = theme.Styles.text_color in
   let accent_rgb = theme.Styles.accent_color in
-  if dark then
-    { dc_dark = true;
-      dc_card = (32, 32, 32); dc_text = text_rgb; dc_muted = (165, 165, 165);
-      dc_accent = accent_rgb; dc_line = (68, 68, 68);
-      dc_hover = (46, 46, 46); dc_press = (62, 62, 62);
-      dc_selected = (38, 68, 98); dc_selected_hover = (48, 82, 116);
-      dc_btn = (48, 48, 48); dc_btn_hover = (62, 62, 62);
-      dc_btn_press = (76, 76, 76);
-      dc_input_bg = (38, 38, 38); dc_input_border = (105, 105, 105) }
-  else
-    { dc_dark = false;
-      dc_card = (252, 252, 252); dc_text = text_rgb; dc_muted = (115, 115, 115);
-      dc_accent = accent_rgb; dc_line = (214, 214, 214);
-      dc_hover = (238, 238, 238); dc_press = (222, 222, 222);
-      dc_selected = (219, 234, 254); dc_selected_hover = (205, 225, 250);
-      dc_btn = (238, 238, 238); dc_btn_hover = (225, 225, 225);
-      dc_btn_press = (210, 210, 210);
-      dc_input_bg = (255, 255, 255); dc_input_border = (165, 165, 165) }
+  match theme_mode with
+  | `Dark ->
+      { dc_dark = true;
+        dc_card = (32, 32, 32); dc_text = text_rgb; dc_muted = (165, 165, 165);
+        dc_accent = accent_rgb; dc_line = (68, 68, 68);
+        dc_hover = (46, 46, 46); dc_press = (62, 62, 62);
+        dc_selected = (38, 68, 98); dc_selected_hover = (48, 82, 116);
+        dc_btn = (48, 48, 48); dc_btn_hover = (62, 62, 62);
+        dc_btn_press = (76, 76, 76);
+        dc_input_bg = (38, 38, 38); dc_input_border = (105, 105, 105) }
+  | `Paper ->
+      { dc_dark = false;
+        dc_card = (250, 244, 230); dc_text = text_rgb; dc_muted = (125, 108, 86);
+        dc_accent = accent_rgb; dc_line = (205, 190, 162);
+        dc_hover = (242, 233, 214); dc_press = (231, 220, 197);
+        dc_selected = (230, 213, 178); dc_selected_hover = (221, 201, 163);
+        dc_btn = (238, 227, 205); dc_btn_hover = (229, 216, 190);
+        dc_btn_press = (217, 202, 173);
+        dc_input_bg = (255, 250, 240); dc_input_border = (175, 155, 125) }
+  | `Light ->
+      { dc_dark = false;
+        dc_card = (252, 252, 252); dc_text = text_rgb; dc_muted = (115, 115, 115);
+        dc_accent = accent_rgb; dc_line = (214, 214, 214);
+        dc_hover = (238, 238, 238); dc_press = (222, 222, 222);
+        dc_selected = (219, 234, 254); dc_selected_hover = (205, 225, 250);
+        dc_btn = (238, 238, 238); dc_btn_hover = (225, 225, 225);
+        dc_btn_press = (210, 210, 210);
+        dc_input_bg = (255, 255, 255); dc_input_border = (165, 165, 165) }
 
 let dialog_card_background (c : dialog_colors) =
   let style =
@@ -2761,7 +2828,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         refresh_statusbar ();
         refresh_toc ();
         !refresh_notes_ref ());
-    on_toggle_theme = (fun () -> toggle_theme_now ());
+    on_set_theme = (fun theme -> set_theme_now theme);
+    current_theme = (fun () -> current_theme_mode ());
     on_show_font_chooser = (fun () -> show_font_chooser ());
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
@@ -2786,7 +2854,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   topbar_ref := Some menu;
 
   (* ── 第二行：工具栏（Windows 风格，控件紧凑左对齐） ── *)
-  let toolbar = Menubar.build_top_toolbar ~dark:(is_dark_mode ()) () in
+  let toolbar = Menubar.build_top_toolbar ~theme:(current_theme_mode ()) () in
   toolbar_room_ref := Some toolbar;
   let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2 ~align:Draw.Min
       ~background:(Layout.opaque_bg (chrome_bg_rgb ()))
@@ -3530,7 +3598,7 @@ let refresh_toolbar () =
   let open Bogue in
   match !toolbar_room_ref with
   | Some old_toolbar ->
-      let new_toolbar = Menubar.build_top_toolbar ~dark:(is_dark_mode ()) () in
+      let new_toolbar = Menubar.build_top_toolbar ~theme:(current_theme_mode ()) () in
       let _ = Layout.replace_room ~by:new_toolbar old_toolbar in
       toolbar_room_ref := Some new_toolbar;
       !relayout_ref ()
@@ -3653,7 +3721,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   Menubar.params_changed_cb := schedule_params_apply;
   (* 让 Bogue 内置控件（菜单/标签/输入框/按钮）先使用当前主题的颜色，
      再构建界面；之后切换主题时会重新应用并重建相关控件。 *)
-  Palette.apply (is_dark_mode ());
+  Palette.apply (current_theme_mode ());
   (* Bogue UI 字体使用系统字体（跨平台可靠），assets/fonts/ 内置字体仅供阅读区使用 *)
   Theme.set_label_font Engine.default_font_path;
   Theme.set_text_font Engine.default_font_path;
@@ -3732,7 +3800,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   (* 窗口创建后设置任务栏/标题栏图标 *)
   Sync.push (fun () ->
     set_window_icon layout;
-    Palette.set_window_bg layout ~dark:(is_dark_mode ());
+    Palette.set_window_bg layout ~theme:(current_theme_mode ());
     ignore (set_dark_titlebar (is_dark_mode ())));
   Main.run ~after_display:Note_editor.refresh_active_text_input_rect board;
   Kernel.shutdown kernel

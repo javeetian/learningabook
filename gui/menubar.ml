@@ -17,11 +17,25 @@ let params_changed_cb : (unit -> unit) ref = ref (fun () -> ())
 (* ── 工具栏 ── *)
 
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
-let build_top_toolbar ?(dark = false) () : Bogue.Layout.t =
+let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper ] = `Light) () : Bogue.Layout.t =
   let open Bogue in
-  let sep_rgb = if dark then (92, 92, 92) else (160, 160, 160) in
-  let input_bg = if dark then (36, 36, 36) else (255, 255, 255) in
-  let input_border = if dark then (105, 105, 105) else (165, 165, 165) in
+  let dark = theme = `Dark in
+  let paper = theme = `Paper in
+  let sep_rgb =
+    if dark then (92, 92, 92)
+    else if paper then (175, 162, 137)
+    else (160, 160, 160)
+  in
+  let input_bg =
+    if dark then (36, 36, 36)
+    else if paper then (252, 247, 236)
+    else (255, 255, 255)
+  in
+  let input_border =
+    if dark then (105, 105, 105)
+    else if paper then (170, 155, 128)
+    else (165, 165, 165)
+  in
   let control_h = 30 in
   let input_w = 64 in
   (* 输入框带可见边框和底色，深色/浅色主题下都能看清边界 *)
@@ -99,7 +113,8 @@ type menu_callbacks = {
   on_open_book : string -> unit;
   on_close : unit -> unit;
   on_switch_lang : Locale.lang -> unit;
-  on_toggle_theme : unit -> unit;
+  on_set_theme : [ `Light | `Dark | `Paper ] -> unit;
+  current_theme : unit -> [ `Light | `Dark | `Paper ];
   on_show_font_chooser : unit -> unit;
   on_show_help : unit -> unit;
   on_show_about : unit -> unit;
@@ -157,10 +172,18 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
       Menu.content = Menu.Tower [
-        { Menu.label = Menu.Text (Locale.tr "toolbar.light");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_theme ()) };
-        { Menu.label = Menu.Text (Locale.tr "toolbar.dark");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_theme ()) };
+        { Menu.label = Menu.Text
+              ((if callbacks.current_theme () = `Light then "● " else "○ ")
+               ^ Locale.tr "toolbar.light");
+          Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Light) };
+        { Menu.label = Menu.Text
+              ((if callbacks.current_theme () = `Dark then "● " else "○ ")
+               ^ Locale.tr "toolbar.dark");
+          Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Dark) };
+        { Menu.label = Menu.Text
+              ((if callbacks.current_theme () = `Paper then "● " else "○ ")
+               ^ Locale.tr "toolbar.paper");
+          Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Paper) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.settings");
       Menu.content = Menu.Tower [

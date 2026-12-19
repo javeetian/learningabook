@@ -174,7 +174,9 @@ let () =
        Dynamic_loader.scan_and_load plugin_dir);
 
   (match Db.load_setting db "theme" with
-   | Some "dark" -> Kernel.toggle_theme kernel
+   | Some "dark" -> Kernel.set_theme kernel `Dark
+   | Some "paper" -> Kernel.set_theme kernel `Paper
+   | Some "light" -> Kernel.set_theme kernel `Light
    | _ -> ());
 
   (* 复制内置字体到数据目录，供字体选择器和阅读区使用 *)

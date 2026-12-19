@@ -82,6 +82,10 @@ let select_text (k : t) (text : string) (start_off : int) (end_off : int) : unit
 let clear_selection (k : t) : unit =
   Context.clear_selection k.ctx
 
+(** 设置主题（亮色 / 暗色 / 纸色） *)
+let set_theme (k : t) (theme : [ `Light | `Dark | `Paper ]) : unit =
+  Context.set_theme k.ctx theme
+
 (** 切换主题 *)
 let toggle_theme (k : t) : unit =
   Context.toggle_theme k.ctx

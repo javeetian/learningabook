@@ -23,37 +23,51 @@ let orig_text = copy !(Bogue__B_draw.text_color)
 let orig_button_on = copy Bogue__B_button.color_on
 let orig_button_off = copy Bogue__B_button.color_off
 
-let apply (dark : bool) =
-  if dark then begin
-    set_rgb Bogue__B_draw.menu_bg_color (20, 20, 20);
-    set_rgb Bogue__B_draw.menu_hl_color (56, 56, 56);
-    set_rgb Bogue__B_draw.label_color (232, 232, 232);
-    set_rgb Bogue__B_draw.faint_color (120, 120, 120);
-    set_rgb Bogue__B_draw.sel_bg_color (58, 96, 140);
-    set_rgb Bogue__B_draw.sel_fg_color (255, 255, 255);
-    set_rgb Bogue__B_draw.cursor_color (232, 232, 232);
-    set_rgb Bogue__B_button.color_on (52, 52, 52);
-    set_rgb Bogue__B_button.color_off (38, 38, 38);
-    Bogue.Draw.set_text_color (232, 232, 232)
-  end else begin
-    set_rgb Bogue__B_draw.menu_bg_color orig_menu_bg;
-    set_rgb Bogue__B_draw.menu_hl_color orig_menu_hl;
-    set_rgb Bogue__B_draw.label_color orig_label;
-    set_rgb Bogue__B_draw.faint_color orig_faint;
-    set_rgb Bogue__B_draw.sel_bg_color orig_sel_bg;
-    set_rgb Bogue__B_draw.sel_fg_color orig_sel_fg;
-    set_rgb Bogue__B_draw.cursor_color orig_cursor;
-    set_rgb Bogue__B_button.color_on orig_button_on;
-    set_rgb Bogue__B_button.color_off orig_button_off;
-    Bogue.Draw.set_text_color orig_text
-  end
+let restore_light () =
+  set_rgb Bogue__B_draw.menu_bg_color orig_menu_bg;
+  set_rgb Bogue__B_draw.menu_hl_color orig_menu_hl;
+  set_rgb Bogue__B_draw.label_color orig_label;
+  set_rgb Bogue__B_draw.faint_color orig_faint;
+  set_rgb Bogue__B_draw.sel_bg_color orig_sel_bg;
+  set_rgb Bogue__B_draw.sel_fg_color orig_sel_fg;
+  set_rgb Bogue__B_draw.cursor_color orig_cursor;
+  set_rgb Bogue__B_button.color_on orig_button_on;
+  set_rgb Bogue__B_button.color_off orig_button_off;
+  Bogue.Draw.set_text_color orig_text
+
+let apply (mode : [ `Light | `Dark | `Paper ]) =
+  match mode with
+  | `Light -> restore_light ()
+  | `Dark ->
+      set_rgb Bogue__B_draw.menu_bg_color (20, 20, 20);
+      set_rgb Bogue__B_draw.menu_hl_color (56, 56, 56);
+      set_rgb Bogue__B_draw.label_color (232, 232, 232);
+      set_rgb Bogue__B_draw.faint_color (120, 120, 120);
+      set_rgb Bogue__B_draw.sel_bg_color (58, 96, 140);
+      set_rgb Bogue__B_draw.sel_fg_color (255, 255, 255);
+      set_rgb Bogue__B_draw.cursor_color (232, 232, 232);
+      set_rgb Bogue__B_button.color_on (52, 52, 52);
+      set_rgb Bogue__B_button.color_off (38, 38, 38);
+      Bogue.Draw.set_text_color (232, 232, 232)
+  | `Paper ->
+      (* 纸色主题：泛黄纸张背景 + 深棕墨迹文字 *)
+      set_rgb Bogue__B_draw.menu_bg_color (236, 225, 201);
+      set_rgb Bogue__B_draw.menu_hl_color (221, 207, 176);
+      set_rgb Bogue__B_draw.label_color (48, 42, 34);
+      set_rgb Bogue__B_draw.faint_color (132, 116, 92);
+      set_rgb Bogue__B_draw.sel_bg_color (190, 155, 108);
+      set_rgb Bogue__B_draw.sel_fg_color (255, 250, 240);
+      set_rgb Bogue__B_draw.cursor_color (48, 42, 34);
+      set_rgb Bogue__B_button.color_on (210, 190, 155);
+      set_rgb Bogue__B_button.color_off (228, 216, 192);
+      Bogue.Draw.set_text_color (48, 42, 34)
 
 
 (** 窗口清屏色（布局留白处/边距处的背景）。Bogue 的 canvas.fill 是
     不可变记录字段，这里直接改写其中的颜色元组，并立刻重绘背景。 *)
 let orig_window_fill : (int * int * int) option ref = ref None
 
-let set_window_bg (layout : Bogue.Layout.t) ~(dark : bool) : unit =
+let set_window_bg (layout : Bogue.Layout.t) ~(theme : [ `Light | `Dark | `Paper ]) : unit =
   try
     let room : Bogue__B_layout.room = Obj.magic layout in
     let canvas = Bogue__B_layout.get_canvas room in
@@ -68,10 +82,13 @@ let set_window_bg (layout : Bogue.Layout.t) ~(dark : bool) : unit =
              orig_window_fill := Some (r, g, b)
          | Some _ -> ());
         let (r, g, b) =
-          if dark then (20, 20, 20)
-          else match !orig_window_fill with
-            | Some rgb -> rgb
-            | None -> (243, 243, 243)
+          match theme with
+          | `Dark -> (20, 20, 20)
+          | `Paper -> (238, 229, 207)
+          | `Light ->
+              (match !orig_window_fill with
+               | Some rgb -> rgb
+               | None -> (243, 243, 243))
         in
         Obj.set_field o 0 (Obj.repr r);
         Obj.set_field o 1 (Obj.repr g);

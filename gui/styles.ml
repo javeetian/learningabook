@@ -26,10 +26,21 @@ let dark_theme = {
   highlight_colors = ["#B8860B"; "#CD5C5C"; "#228B22"; "#4682B4"];
 }
 
-let get_theme (mode : [`Light | `Dark]) : theme =
+let paper_theme = {
+  (* 纸色主题：略带泛黄的实体书纸张 + 深色墨迹文字 *)
+  bg_color       = (245, 236, 214);
+  text_color     = (48, 42, 34);
+  accent_color   = (150, 104, 56);
+  sidebar_bg     = (236, 225, 201);
+  statusbar_bg   = (236, 225, 201);
+  highlight_colors = ["#F0D98A"; "#E8B7A5"; "#C7D9A8"; "#B8D4E0"];
+}
+
+let get_theme (mode : [`Light | `Dark | `Paper]) : theme =
   match mode with
   | `Light -> light_theme
   | `Dark  -> dark_theme
+  | `Paper -> paper_theme
 
 (** 布局常量 *)
 let default_leftbar_width  = 200

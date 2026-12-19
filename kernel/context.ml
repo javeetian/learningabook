@@ -30,8 +30,14 @@ let clear_selection (ctx : context) =
   ctx.selected_text <- None;
   ctx.selection_range <- None
 
+let set_theme (ctx : context) (theme : [ `Light | `Dark | `Paper ]) =
+  ctx.theme <- theme
+
 let toggle_theme (ctx : context) =
-  ctx.theme <- (match ctx.theme with `Light -> `Dark | `Dark -> `Light)
+  ctx.theme <- (match ctx.theme with
+    | `Light -> `Dark
+    | `Dark -> `Paper
+    | `Paper -> `Light)
 
 let set_target_page (ctx : context) (page : page_number) =
   ctx.target_page <- Some page
