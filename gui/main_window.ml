@@ -79,7 +79,7 @@ let parse_hex_color (s : string) : (int * int * int) option =
 let hex_of_rgb ((r, g, b) : int * int * int) =
   Printf.sprintf "#%02X%02X%02X" (clamp_byte r) (clamp_byte g) (clamp_byte b)
 
-let current_theme_mode () : [ `Light | `Dark | `Paper | `Custom ] =
+let current_theme_mode () : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] =
   match !kernel_ref with
   | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
   | None -> `Light
@@ -91,7 +91,7 @@ let is_paper_mode () = current_theme_mode () = `Paper
 (** 当前主题是否属于深色底色（用于下划线、弹窗遮罩等细节） *)
 let theme_uses_dark_colors () =
   match current_theme_mode () with
-  | `Dark -> true
+  | `Dark | `Ocean | `Forest -> true
   | `Custom ->
       let (r, g, b) = (Styles.get_theme `Custom).Styles.bg_color in
       rgb_is_dark (r, g, b)
@@ -102,22 +102,23 @@ let chrome_bg_rgb () =
   match current_theme_mode () with
   | `Dark -> (20, 20, 20)
   | `Paper -> (238, 229, 207)
-  | `Custom -> (Styles.get_theme `Custom).Styles.sidebar_bg
+  | `Ocean | `Forest | `Custom ->
+      (Styles.get_theme (current_theme_mode ())).Styles.sidebar_bg
   | `Light -> (243, 243, 243)
 let chrome_line_rgb () =
   match current_theme_mode () with
   | `Dark -> (54, 54, 54)
   | `Paper -> (177, 163, 137)
-  | `Custom ->
-      let th = Styles.get_theme `Custom in
+  | `Ocean | `Forest | `Custom ->
+      let th = Styles.get_theme (current_theme_mode ()) in
       rgb_mix th.Styles.text_color th.Styles.sidebar_bg 0.25
   | `Light -> (150, 150, 150)
 let splitter_base_rgb () =
   match current_theme_mode () with
   | `Dark -> (58, 58, 58)
   | `Paper -> (214, 202, 177)
-  | `Custom ->
-      let th = Styles.get_theme `Custom in
+  | `Ocean | `Forest | `Custom ->
+      let th = Styles.get_theme (current_theme_mode ()) in
       rgb_shift th.Styles.sidebar_bg
         (if rgb_is_dark th.Styles.sidebar_bg then 22 else -18)
   | `Light -> (220, 220, 220)
@@ -125,8 +126,8 @@ let splitter_hover_rgb () =
   match current_theme_mode () with
   | `Dark -> (88, 88, 88)
   | `Paper -> (194, 180, 153)
-  | `Custom ->
-      let th = Styles.get_theme `Custom in
+  | `Ocean | `Forest | `Custom ->
+      let th = Styles.get_theme (current_theme_mode ()) in
       rgb_shift th.Styles.sidebar_bg
         (if rgb_is_dark th.Styles.sidebar_bg then 38 else -34)
   | `Light -> (200, 200, 200)
@@ -139,8 +140,8 @@ let input_box_background () =
     match current_theme_mode () with
     | `Dark -> ((36, 36, 36), (105, 105, 105))
     | `Paper -> ((252, 247, 236), (170, 155, 128))
-    | `Custom ->
-        let th = Styles.get_theme `Custom in
+    | `Ocean | `Forest | `Custom ->
+        let th = Styles.get_theme (current_theme_mode ()) in
         (th.Styles.bg_color, rgb_mix th.Styles.text_color th.Styles.sidebar_bg 0.42)
     | `Light -> ((255, 255, 255), (165, 165, 165))
   in
@@ -1346,7 +1347,7 @@ let build_toc () : Bogue.Layout.t =
     match theme_mode with
     | `Light -> (91, 155, 213)
     | `Dark -> (138, 190, 240)
-    | `Paper | `Custom -> theme.Styles.accent_color
+    | `Paper | `Ocean | `Forest | `Custom -> theme.Styles.accent_color
   in
   let toc_placeholder_fg = theme.Styles.text_color in
   let items = match !kernel_ref with
@@ -1468,7 +1469,7 @@ let () = do_refresh_toc := refresh_toc
 
 (** 设置主题（亮色 / 暗色 / 纸色）：更新 Bogue 配色、窗口清屏色、标题栏，
     并重建菜单/工具栏/目录/笔记栏 *)
-let set_theme_now (theme : [ `Light | `Dark | `Paper | `Custom ]) =
+let set_theme_now (theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ]) =
   match !kernel_ref with
   | None -> ()
   | Some kernel ->
@@ -1489,6 +1490,8 @@ let set_theme_now (theme : [ `Light | `Dark | `Paper | `Custom ]) =
               | `Light -> "light"
               | `Dark -> "dark"
               | `Paper -> "paper"
+              | `Ocean -> "ocean"
+              | `Forest -> "forest"
               | `Custom -> "custom");
            if theme = `Custom then
              Db.save_setting db "custom_selected"
@@ -1790,7 +1793,7 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
         match current_theme_mode () with
         | `Dark -> (36, 36, 36)
         | `Paper -> (252, 247, 236)
-        | `Custom -> (Styles.get_theme `Custom).Styles.bg_color
+        | `Ocean | `Forest | `Custom -> (Styles.get_theme (current_theme_mode ())).Styles.bg_color
         | `Light -> (255, 255, 255)
       in
       let editor_font =
@@ -1929,8 +1932,10 @@ let build_notes_panel () : Bogue.Layout.t =
   let theme = Styles.get_theme theme_mode in
   let is_dark = theme_mode = `Dark in
   let is_paper = theme_mode = `Paper in
-  let is_custom = theme_mode = `Custom in
-  let card_dark = if is_custom then theme_uses_dark_colors () else is_dark in
+  let is_derived =
+    theme_mode = `Custom || theme_mode = `Ocean || theme_mode = `Forest
+  in
+  let card_dark = if is_derived then theme_uses_dark_colors () else is_dark in
   let (sr, sg, sb) = theme.Styles.sidebar_bg in
   let (tr, tg, tb) = theme.Styles.text_color in
   let accent_rgb = theme.Styles.accent_color in
@@ -1938,19 +1943,19 @@ let build_notes_panel () : Bogue.Layout.t =
   let muted_rgb =
     if is_dark then (160, 160, 160)
     else if is_paper then (120, 105, 85)
-    else if is_custom then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
+    else if is_derived then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
     else (120, 120, 120)
   in
   let card_rgb =
     if is_dark then (32, 32, 32)
     else if is_paper then (249, 242, 228)
-    else if is_custom then rgb_mix theme.Styles.bg_color theme.Styles.sidebar_bg 0.8
+    else if is_derived then rgb_mix theme.Styles.bg_color theme.Styles.sidebar_bg 0.8
     else (255, 255, 255)
   in
   let line_rgb =
     if is_dark then (54, 54, 54)
     else if is_paper then (205, 192, 168)
-    else if is_custom then rgb_mix text_rgb theme.Styles.sidebar_bg 0.2
+    else if is_derived then rgb_mix text_rgb theme.Styles.sidebar_bg 0.2
     else (215, 215, 215)
   in
   let w = max 120 !notes_width_ref in
@@ -2252,7 +2257,7 @@ let dialog_colors () : dialog_colors =
         dc_btn = (238, 227, 205); dc_btn_hover = (229, 216, 190);
         dc_btn_press = (217, 202, 173);
         dc_input_bg = (255, 250, 240); dc_input_border = (175, 155, 125) }
-  | `Custom ->
+  | `Custom | `Ocean | `Forest ->
       let (sr, sg, sb) = theme.Styles.sidebar_bg in
       let sidebar = (sr, sg, sb) in
       let page = theme.Styles.bg_color in
@@ -4274,6 +4279,6 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   Sync.push (fun () ->
     set_window_icon layout;
     Palette.set_window_bg layout ~theme:(current_theme_mode ());
-    ignore (set_dark_titlebar (is_dark_mode ())));
+    ignore (set_dark_titlebar (theme_uses_dark_colors ())));
   Main.run ~after_display:Note_editor.refresh_active_text_input_rect board;
   Kernel.shutdown kernel

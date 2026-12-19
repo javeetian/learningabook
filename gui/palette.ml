@@ -35,7 +35,7 @@ let restore_light () =
   set_rgb Bogue__B_button.color_off orig_button_off;
   Bogue.Draw.set_text_color orig_text
 
-let apply (mode : [ `Light | `Dark | `Paper | `Custom ]) =
+let apply (mode : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ]) =
   match mode with
   | `Light -> restore_light ()
   | `Dark ->
@@ -61,8 +61,8 @@ let apply (mode : [ `Light | `Dark | `Paper | `Custom ]) =
       set_rgb Bogue__B_button.color_on (210, 190, 155);
       set_rgb Bogue__B_button.color_off (228, 216, 192);
       Bogue.Draw.set_text_color (48, 42, 34)
-  | `Custom ->
-      let th = Styles.get_theme `Custom in
+  | `Custom | `Ocean | `Forest ->
+      let th = Styles.get_theme mode in
       let (sr, sg, sb) = th.Styles.sidebar_bg in
       let (tr, tg, tb) = th.Styles.text_color in
       let (ar, ag, ab) = th.Styles.accent_color in
@@ -94,7 +94,7 @@ let apply (mode : [ `Light | `Dark | `Paper | `Custom ]) =
     不可变记录字段，这里直接改写其中的颜色元组，并立刻重绘背景。 *)
 let orig_window_fill : (int * int * int) option ref = ref None
 
-let set_window_bg (layout : Bogue.Layout.t) ~(theme : [ `Light | `Dark | `Paper | `Custom ]) : unit =
+let set_window_bg (layout : Bogue.Layout.t) ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ]) : unit =
   try
     let room : Bogue__B_layout.room = Obj.magic layout in
     let canvas = Bogue__B_layout.get_canvas room in
@@ -112,8 +112,8 @@ let set_window_bg (layout : Bogue.Layout.t) ~(theme : [ `Light | `Dark | `Paper 
           match theme with
           | `Dark -> (20, 20, 20)
           | `Paper -> (238, 229, 207)
-          | `Custom ->
-              let (r, g, b) = (Styles.get_theme `Custom).Styles.sidebar_bg in
+          | `Custom | `Ocean | `Forest ->
+              let (r, g, b) = (Styles.get_theme theme).Styles.sidebar_bg in
               (r, g, b)
           | `Light ->
               (match !orig_window_fill with

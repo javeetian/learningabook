@@ -36,6 +36,26 @@ let paper_theme = {
   highlight_colors = ["#F0D98A"; "#E8B7A5"; "#C7D9A8"; "#B8D4E0"];
 }
 
+let ocean_theme = {
+  (* 深海蓝：深蓝灰书页 + 浅蓝白文字 *)
+  bg_color       = (30, 36, 48);
+  text_color     = (224, 230, 240);
+  accent_color   = (111, 168, 220);
+  sidebar_bg     = (42, 50, 66);
+  statusbar_bg   = (42, 50, 66);
+  highlight_colors = ["#B8860B"; "#CD5C5C"; "#228B22"; "#4682B4"];
+}
+
+let forest_theme = {
+  (* 森林绿：深绿书页 + 浅绿白文字 *)
+  bg_color       = (30, 42, 32);
+  text_color     = (226, 238, 221);
+  accent_color   = (127, 185, 138);
+  sidebar_bg     = (38, 51, 41);
+  statusbar_bg   = (38, 51, 41);
+  highlight_colors = ["#B8860B"; "#CD5C5C"; "#228B22"; "#4682B4"];
+}
+
 (* 自定义主题默认配色：柔和护眼绿，可在「主题 → 自定义...」中修改 *)
 let default_custom_theme = {
   bg_color       = (226, 238, 221);
@@ -114,11 +134,13 @@ let delete_custom_theme (id : int) : bool =
   if !active_custom_id_ref = Some id then active_custom_id_ref := None;
   existed
 
-let get_theme (mode : [`Light | `Dark | `Paper | `Custom]) : theme =
+let get_theme (mode : [`Light | `Dark | `Paper | `Ocean | `Forest | `Custom]) : theme =
   match mode with
   | `Light -> light_theme
   | `Dark  -> dark_theme
   | `Paper -> paper_theme
+  | `Ocean -> ocean_theme
+  | `Forest -> forest_theme
   | `Custom -> !custom_theme_ref
 
 (** 布局常量 *)

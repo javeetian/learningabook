@@ -17,14 +17,14 @@ let params_changed_cb : (unit -> unit) ref = ref (fun () -> ())
 (* ── 工具栏 ── *)
 
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
-let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Custom ] = `Light) () : Bogue.Layout.t =
+let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] = `Light) () : Bogue.Layout.t =
   let open Bogue in
   let (sep_rgb, input_bg, input_border) =
     match theme with
     | `Dark -> ((92, 92, 92), (36, 36, 36), (105, 105, 105))
     | `Paper -> ((175, 162, 137), (252, 247, 236), (170, 155, 128))
-    | `Custom ->
-        let th = Styles.get_theme `Custom in
+    | `Custom | `Ocean | `Forest ->
+        let th = Styles.get_theme theme in
         let (sr, sg, sb) = th.Styles.sidebar_bg in
         let (tr, tg, tb) = th.Styles.text_color in
         let (br, bg, bb) = th.Styles.bg_color in
@@ -115,8 +115,8 @@ type menu_callbacks = {
   on_open_book : string -> unit;
   on_close : unit -> unit;
   on_switch_lang : Locale.lang -> unit;
-  on_set_theme : [ `Light | `Dark | `Paper | `Custom ] -> unit;
-  current_theme : unit -> [ `Light | `Dark | `Paper | `Custom ];
+  on_set_theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] -> unit;
+  current_theme : unit -> [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ];
   on_edit_custom_theme : unit -> unit;
   on_select_custom_theme : int -> unit;
   on_manage_custom_themes : unit -> unit;
@@ -171,6 +171,14 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
             ((if callbacks.current_theme () = `Paper then "● " else "○ ")
              ^ Locale.tr "toolbar.paper");
         Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Paper) };
+      { Menu.label = Menu.Text
+            ((if callbacks.current_theme () = `Ocean then "● " else "○ ")
+             ^ Locale.tr "theme.ocean");
+        Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Ocean) };
+      { Menu.label = Menu.Text
+            ((if callbacks.current_theme () = `Forest then "● " else "○ ")
+             ^ Locale.tr "theme.forest");
+        Menu.content = Menu.Action (fun () -> callbacks.on_set_theme `Forest) };
     ]
     @ custom_theme_entries
     @ [ { Menu.label = Menu.Text
