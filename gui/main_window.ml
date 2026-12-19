@@ -54,6 +54,14 @@ let is_dark_mode () =
 
 (** 菜单/工具栏/目录等界面框架的背景色 *)
 let chrome_bg_rgb () = if is_dark_mode () then (20, 20, 20) else (243, 243, 243)
+(* 阅读区页面背景色，用作正文行底色：侧栏隐藏时空白边槽与书页融为一体 *)
+let page_bg_rgb () =
+  let theme_mode =
+    match !kernel_ref with
+    | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+    | None -> `Light
+  in
+  (Styles.get_theme theme_mode).Styles.bg_color
 let chrome_line_rgb () = if is_dark_mode () then (54, 54, 54) else (150, 150, 150)
 let splitter_base_rgb () = if is_dark_mode () then (58, 58, 58) else (220, 220, 220)
 let splitter_hover_rgb () = if is_dark_mode () then (88, 88, 88) else (200, 200, 200)
@@ -3150,15 +3158,18 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       body_row ~w:root_w ~h:body_h;
     Layout.setx ~keep_resize:true body_row 0;
     Layout.sety ~keep_resize:true body_row (menu_h + menu_toolbar_line_h + toolbar_h);
+    (* 侧栏隐藏时保留的空白边槽使用页面底色，与阅读区融为一体 *)
+    Layout.set_background body_row (Some (Layout.opaque_bg (page_bg_rgb ())));
     (* 正文区横向布局：目录 | 分隔线 | 阅读区 | 分隔线 | 笔记 *)
     let content_h = max 20 (body_h - 2 * margin) in
     notes_width_ref := state.right_width;
     notes_panel_height := content_h;
+    (* 槽位宽度始终按目录栏/笔记栏已展开计算：显示或隐藏侧栏时
+       阅读区的 x/宽度保持不变，从而不触发整本书重排（隐藏栏留下空白边槽）。 *)
     let part_width = function
-      | "left"  -> if state.left_visible then state.left_width + 10 else 0
-      | "right" -> if state.right_visible then state.right_width else 0
-      | "handle" -> if state.left_visible then splitter_w else 0
-      | "rhandle" -> if state.right_visible then splitter_w else 0
+      | "left"  -> state.left_width + 10
+      | "right" -> state.right_width
+      | "handle" | "rhandle" -> splitter_w
       | _       -> 0
     in
     (* 目录栏会被 refresh_toc 用 replace_room 换成新房间，
@@ -3177,6 +3188,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let reader_w = max 120 (root_w - 2 * margin - fixed_w) in
     let x = ref margin in
     List.iter (fun (tag, room) ->
+      let w = if tag = "reader" then reader_w else part_width tag in
       let visible =
         match tag with
         | "left" | "handle" -> state.left_visible
@@ -3186,7 +3198,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       if not visible then
         Layout.set_show room false
       else begin
-        let w = if tag = "reader" then reader_w else part_width tag in
         Layout.set_show room true;
         if w > 0 then begin
           (* 阅读区尺寸未变时不重复 set_size，避免 Bogue 反复 unload/resize
@@ -3197,9 +3208,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
               room ~w ~h:content_h;
           Layout.setx ~keep_resize:true room !x;
           Layout.sety ~keep_resize:true room margin
-        end;
-        x := !x + w
-      end
+        end
+      end;
+      (* 即使侧栏隐藏也保留其槽位宽度，保证阅读区位置与宽度不变 *)
+      x := !x + w
     ) parts;
     (* 同步阅读引擎的逻辑尺寸，尺寸变化后防抖重排当前书 *)
     let rw = Layout.width reader_area in
@@ -3217,8 +3229,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           schedule_reflow ()
     | None -> ()
   in
-  (* 视图菜单切换目录栏/笔记栏显示：
-     apply_window_layout 会更新各栏可见性与宽度，并在阅读区尺寸变化后触发一次全书重排。 *)
+  (* 视图菜单切换目录栏/笔记栏显示：只切换两侧栏的显示状态；
+     阅读区槽位宽度与位置保持不变，不触发全书重排。 *)
   let toggle_sidebar (side : [ `Left | `Right ]) =
     (match side with
      | `Left -> state.left_visible <- not state.left_visible
