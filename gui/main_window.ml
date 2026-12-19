@@ -58,6 +58,8 @@ let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *
 let sel_cursor : (int * int) option ref = ref None
 let sel_dragging = ref false
 let sel_last_render = ref 0.0
+(* 鼠标滚轮翻页的节流时间戳，避免触控板一次滑动翻很多页 *)
+let last_wheel_turn = ref 0.0
 (* 当前页的高亮缓存（按锚点筛选，供渲染和笔记栏复用） *)
 let page_highlights : Db.highlight list ref = ref []
 (* 当前页的笔记缓存；build_notes_panel 和阅读区下划线共用 *)
@@ -1737,6 +1739,19 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            !refresh_notes_ref ()
          end)
        Trigger.buttons_up);
+  (* 鼠标滚轮翻页：指针在阅读区时，滚轮向下下一页，向上上一页 *)
+  Widget.add_connection reader_widget
+    (Widget.connect_main reader_widget reader_widget
+       (fun _ _ ev ->
+         if Trigger.event_kind ev = `Mouse_wheel then begin
+           let wy = Mouse.wheel_y ev in
+           let now = Unix.gettimeofday () in
+           if wy <> 0 && now -. !last_wheel_turn >= 0.2 then begin
+             last_wheel_turn := now;
+             go_page (if wy < 0 then 1 else -1)
+           end
+         end)
+       [Tsdl.Sdl.Event.mouse_wheel]);
   (* 分隔竖线：左侧为可拖动手柄，右侧仍为 1px *)
   let sep1 = Layout.resident ~name:"left_splitter" splitter_widget in
   let vsep_widget =

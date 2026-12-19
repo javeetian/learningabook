@@ -63,7 +63,7 @@
 | 5 | Reader 插件 UI 贡献点 | `sidebar_widget` / `toolbar_buttons` / `menu_items` 都是占位，真实 UI 在主窗口硬编码 | [plugins/reader/reader.ml](../plugins/reader/reader.ml) |
 | 6 | 书签管理 | 笔记、高亮已有列表和删除入口；书签仍无界面，数据库 CRUD 已有 | [storage/db.ml](../storage/db.ml)、[gui/main_window.ml](../gui/main_window.ml) |
 | 7 | 动态加载 | 只扫描预编译 `.cmo`；没有运行时编译、热重载、错误提示 UI；native `main.exe` 固定静态注册 | [loader/dynamic_loader.ml](../loader/dynamic_loader.ml)、[main/main.ml](../main/main.ml) |
-| 8 | 翻页输入 | 只有 PageUp/PageDown；方向键和滚轮未绑定 | [gui/main_window.ml](../gui/main_window.ml) |
+| 8 | 翻页输入 | 支持 PageUp/PageDown 与鼠标滚轮（指针在阅读区时向上上一页/向下下一页，0.2s 节流）；方向键未绑定 | [gui/main_window.ml](../gui/main_window.ml) |
 | 9 | 侧栏收起/展开 | 状态字段存在，但没有切换按钮/快捷键 | [gui/main_window.ml](../gui/main_window.ml) |
 | 10 | 测试 | 无单元测试、集成测试 | — |
 
@@ -87,7 +87,7 @@
 | 4 | ✅ | 左目录 + 阅读区 + 右笔记栏三栏可显示；右栏默认显示当前页笔记列表 |
 | 5 | ✅ | 文件 → 打开可加载 EPUB |
 | 6 | ✅ | 正文可渲染 |
-| 7 | ⚠️ | 仅 PageUp/PageDown；方向键/滚轮未接 |
+| 7 | ⚠️ | PageUp/PageDown + 鼠标滚轮可翻页；方向键未接 |
 | 8 | ✅ | 状态栏显示页码/总页数/书名 |
 | 9 | ✅ | 划词后右键弹出菜单（高亮/笔记/翻译/取消） |
 | 10 | ✅ | 划词保存高亮并持久化，翻页/重排后按锚点渲染，已高亮文字显示点状下划线 |
