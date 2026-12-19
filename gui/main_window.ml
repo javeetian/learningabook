@@ -1234,6 +1234,20 @@ let note_html ~(text_rgb : int * int * int) (text : string) =
   Printf.sprintf {|<font color="#%02X%02X%02X">%s</font>|}
     r g b (Buffer.contents buf)
 
+(** Bogue 的 html 控件未指定高度时默认使用 128px，导致卡片大面积留白；
+    按 wrap_cjk 预先折好的行数计算实际文本高度，使笔记/高亮卡片贴合内容。 *)
+let card_text_line_skip = lazy (
+  try
+    let f = Engine.open_font ~size:14 Engine.default_font_path in
+    max 1 f.Engine.line_skip
+  with _ -> 20)
+
+let card_html_height ~(wrapped : string) : int =
+  let lines =
+    1 + String.fold_left (fun n c -> if c = '\n' then n + 1 else n) 0 wrapped
+  in
+  lines * Lazy.force card_text_line_skip + 2
+
 (** 保存/取消编辑笔记（多行编辑器提供文本） *)
 let save_note_text (note_id : int) (raw : string) =
   let text = String.trim raw in
@@ -1367,7 +1381,8 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       (* Bogue 的换行按空格切分，中文长句需要预先按显示宽度插入换行 *)
       let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) note.Db.n_content in
       let content =
-        Widget.html ~w:content_w (note_html ~text_rgb wrapped) in
+        Widget.html ~w:content_w ~h:(card_html_height ~wrapped)
+          (note_html ~text_rgb wrapped) in
       (* 单击显示对应段落；双击编辑笔记 *)
       Widget.add_connection content
         (Widget.connect_main content content
@@ -1412,7 +1427,9 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
     ] in
   let content_w = max 80 (width - 22) in
   let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) h.Db.h_text in
-  let content = Widget.html ~w:content_w (note_html ~text_rgb wrapped) in
+  let content =
+    Widget.html ~w:content_w ~h:(card_html_height ~wrapped)
+      (note_html ~text_rgb wrapped) in
   Widget.add_connection content
     (Widget.connect_main content content
        (fun _ _ _ -> handle_highlight_click h)
