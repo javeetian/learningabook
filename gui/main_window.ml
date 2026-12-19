@@ -116,6 +116,10 @@ let menu_highlight_ref : Db.highlight option ref = ref None
 let menu_note_ref : Db.note option ref = ref None
 let selection_menu_highlight_btn : Bogue.Widget.t option ref = ref None
 let selection_menu_note_btn : Bogue.Widget.t option ref = ref None
+(* 右键菜单可见时的轮询：点击菜单外区域自动关闭菜单 *)
+let selection_menu_bounds : (int * int * int * int) option ref = ref None
+let selection_menu_armed = ref false
+let selection_menu_poll : Bogue.Timeout.t option ref = ref None
 
 (** 当前书籍 ID；没有打开书籍时返回空串 *)
 let current_book_id () =
@@ -766,15 +770,41 @@ let create_blank_note_for_range (ch : int) (s : int) (e : int)
 
 (* ── 右键菜单：高亮/取消高亮、笔记/删除笔记、翻译 ── *)
 
+let stop_selection_menu_poll () =
+  (match !selection_menu_poll with
+   | Some t -> Bogue.Timeout.cancel t
+   | None -> ());
+  selection_menu_poll := None;
+  selection_menu_bounds := None;
+  selection_menu_armed := false
+
 let close_selection_menu () =
+  stop_selection_menu_poll ();
   match !selection_menu_ref with
   | Some (popup, screen) ->
-      Bogue.Layout.hide popup;
-      Bogue.Layout.hide screen;
-      Bogue.Layout.fade_out ~hide:true screen
+      Bogue.Layout.hide ~duration:0 popup;
+      Bogue.Layout.hide ~duration:0 screen
   | None -> ()
 
 let () = close_selection_menu_ref := close_selection_menu
+
+let rec poll_selection_menu () =
+  match !selection_menu_bounds with
+  | None -> ()
+  | Some (bx, by, bw, bh) ->
+      let mask, _ = Tsdl.Sdl.get_mouse_state () in
+      let pressed = Int32.logand mask 7l <> 0l in
+      if not !selection_menu_armed then begin
+        (* 打开菜单的那次右键先松开，之后再检测下一次点击 *)
+        if not pressed then selection_menu_armed := true
+      end else if pressed then begin
+        let x, y = Bogue.Mouse.pos () in
+        if x < bx || x > bx + bw || y < by || y > by + bh then
+          close_selection_menu ()
+      end;
+      if !selection_menu_bounds <> None then
+        selection_menu_poll :=
+          Some (Bogue.Timeout.add 15 poll_selection_menu)
 
 let on_selection_menu_highlight () =
   let range = !menu_range_ref in
@@ -884,8 +914,8 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
              (if existing_note <> None then Locale.tr "menu.delete_note"
               else Locale.tr "menu.new_note")
        | None -> ());
-      Bogue.Layout.show popup;
-      Bogue.Layout.show screen;
+      Bogue.Layout.show ~duration:0 popup;
+      Bogue.Layout.show ~duration:0 screen;
       let rw = Bogue.Layout.width root in
       let rh = Bogue.Layout.height root in
       let pw = Bogue.Layout.width popup in
@@ -893,7 +923,11 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
       let px = max 4 (min x (max 4 (rw - pw - 4))) in
       let py = max 4 (min y (max 4 (rh - ph - 4))) in
       Bogue.Layout.setx popup px;
-      Bogue.Layout.sety popup py
+      Bogue.Layout.sety popup py;
+      stop_selection_menu_poll ();
+      selection_menu_bounds := Some (px, py, pw, ph);
+      selection_menu_poll :=
+        Some (Bogue.Timeout.add 15 poll_selection_menu)
 
 (** 按当前窗口宽度重新排版并绘制状态栏文本，返回状态栏所需高度。
     状态栏用阅读引擎排版，CJK 长标题也能逐字换行，而不是在右边缘被裁掉。 *)
