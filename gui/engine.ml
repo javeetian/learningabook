@@ -701,10 +701,6 @@ type canvas = {
   mutable marks : (int * int * (int * int * int)) list;
   (* 点状下划线（高亮/笔记）也放在缓存之上的叠加层，增删笔记时无需整页重绘 *)
   mutable underlines : (int * int * (int * int * int)) list;
-  (* 左右栏收起/展开图标状态：Some false 表示侧栏展开（点击收起），
-     Some true 表示侧栏已收起（点击展开），None 不显示图标 *)
-  mutable left_toggle : bool option;
-  mutable right_toggle : bool option;
 }
 
 let create_canvas ~(width : int) ~(height : int) () : canvas =
@@ -712,7 +708,7 @@ let create_canvas ~(width : int) ~(height : int) () : canvas =
   let w = Bogue.Widget.sdl_area ~w:width ~h:height ~style:bg () in
   let area = Bogue.Widget.get_sdl_area w in
   { widget = w; area; width; height; bg_color = (255, 255, 255);
-    marks = []; underlines = []; left_toggle = None; right_toggle = None }
+    marks = []; underlines = [] }
 
 let set_canvas_bg (c : canvas) (r : int) (g : int) (b : int) =
   c.bg_color <- (r, g, b)
@@ -728,76 +724,6 @@ let resize_canvas ~(width : int) ~(height : int) () : canvas =
 let glyph_cache : (int * string * int * int * int,
                    Tsdl.Sdl.texture * int * int) Hashtbl.t = Hashtbl.create 4096
 let glyph_cache_renderer : Tsdl.Sdl.renderer option ref = ref None
-
-(* ── 左右栏收起/展开按钮 ── *)
-let sidebar_toggle_size = 16
-let sidebar_toggle_margin = 2
-
-let sidebar_toggle_rect (c : canvas) (side : [ `Left | `Right ]) =
-  let y = 0 in
-  let s = sidebar_toggle_size in
-  match side with
-  | `Left -> (sidebar_toggle_margin, y, s, s)
-  | `Right ->
-      (max sidebar_toggle_margin (c.width - s - sidebar_toggle_margin), y, s, s)
-
-let hit_sidebar_toggle (c : canvas) ~(x : int) ~(y : int)
-    : [ `Left | `Right ] option =
-  let inside (rx, ry, rw, rh) =
-    x >= rx && x < rx + rw && y >= ry && y < ry + rh
-  in
-  match c.left_toggle, c.right_toggle with
-  | Some _, _ when inside (sidebar_toggle_rect c `Left) -> Some `Left
-  | _, Some _ when inside (sidebar_toggle_rect c `Right) -> Some `Right
-  | _ -> None
-
-let set_sidebar_toggles (c : canvas) ~(left : bool option) ~(right : bool option) =
-  if c.left_toggle <> left || c.right_toggle <> right then begin
-    c.left_toggle <- left;
-    c.right_toggle <- right;
-    Bogue.Sdl_area.update c.area;
-    Bogue.Widget.update c.widget
-  end
-
-let draw_sidebar_toggles renderer (c : canvas) =
-  let (br, bg, bb) = c.bg_color in
-  let light_bg = br + bg + bb > 380 in
-  let (fr, fg, fb, fa) =
-    if light_bg then (246, 246, 246, 225) else (42, 42, 42, 225)
-  in
-  let (er, eg, eb) = if light_bg then (188, 188, 188) else (88, 88, 88) in
-  let (cr, cg, cb) = if light_bg then (88, 88, 88) else (210, 210, 210) in
-  let draw_one side collapsed =
-    let x, y, w, h = sidebar_toggle_rect c side in
-    ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_blend);
-    ignore (Tsdl.Sdl.set_render_draw_color renderer fr fg fb fa);
-    let rect = Tsdl.Sdl.Rect.create ~x ~y ~w ~h in
-    ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
-    ignore (Tsdl.Sdl.set_render_draw_color renderer er eg eb 255);
-    ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect));
-    ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 255);
-    (* 侧栏展开时箭头指向外侧（收起），侧栏收起时箭头指向内侧（展开） *)
-    let dir =
-      match side with
-      | `Left -> if collapsed then 1 else -1
-      | `Right -> if collapsed then -1 else 1
-    in
-    let cx = x + (w / 2) and cy = y + (h / 2) in
-    let tip_x = cx + (dir * 3) and arm_x = cx - (dir * 3) in
-    let line x1 y1 x2 y2 =
-      ignore (Tsdl.Sdl.render_draw_line renderer x1 y1 x2 y2);
-      ignore (Tsdl.Sdl.render_draw_line renderer x1 (y1 + 1) x2 (y2 + 1))
-    in
-    line arm_x (cy - 4) tip_x cy;
-    line tip_x cy arm_x (cy + 4);
-    ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_blend)
-  in
-  (match c.left_toggle with
-   | Some collapsed -> draw_one `Left collapsed
-   | None -> ());
-  (match c.right_toggle with
-   | Some collapsed -> draw_one `Right collapsed
-   | None -> ())
 
 let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     ?(marks : (int * int * (int * int * int)) list = [])
@@ -1066,8 +992,7 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
         ) geoms
       ) c.underlines
     end;
-    draw_marks renderer c.marks;
-    draw_sidebar_toggles renderer c);
+    draw_marks renderer c.marks);
   Bogue.Sdl_area.update c.area;
   (* Sdl_area.update 只把绘制表标记为待执行，不会请求窗口重绘；
      必须再调用 Widget.update 才会把窗口标脏，下一次 flip 才会显示新内容。 *)

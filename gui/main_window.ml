@@ -2677,6 +2677,8 @@ let show_about_dialog () =
     ] *)
 let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
+  (* 视图菜单切换目录栏/笔记栏显示：具体实现在 apply_window_layout 之后绑定 *)
+  let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ()) in
   (* ── 菜单回调 ── *)
   let menu_cbs : Menubar.menu_callbacks = {
     on_open_book = (fun path ->
@@ -2718,6 +2720,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_show_font_chooser = (fun () -> show_font_chooser ());
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
+    on_toggle_toc = (fun () -> !toggle_sidebar_ref `Left);
+    on_toggle_notes = (fun () -> !toggle_sidebar_ref `Right);
+    is_toc_visible = (fun () -> state.left_visible);
+    is_notes_visible = (fun () -> state.right_visible);
     load_setting = (fun key -> match !db_ref with Some d -> Db.load_setting d key | None -> None);
     get_last_dir = (fun () ->
         match !db_ref with
@@ -2932,9 +2938,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     end
   in
   let reader_widget = Engine.widget canvas in
-  (* 点击阅读区角落收起图标时调用，具体实现在 layout 与 apply_window_layout 之后绑定 *)
-  let left_toggle_click : (unit -> unit) ref = ref (fun () -> ()) in
-  let right_toggle_click : (unit -> unit) ref = ref (fun () -> ()) in
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
        (fun _ _ ev ->
@@ -2945,27 +2948,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
            else 0
          in
-         let mx0, my0 = Mouse.pointer_pos ev in
-         let toggle_hit =
-           match !reader_room with
-           | Some room ->
-               let lx = mx0 - Layout.xpos room in
-               let ly = my0 - Layout.ypos room in
-               (match !engine_canvas with
-                | Some c -> Engine.hit_sidebar_toggle c ~x:lx ~y:ly
-                | None -> None)
-           | None -> None
-         in
-         match toggle_hit with
-         | Some side ->
-             (* 收起/展开图标：只响应左键按下，不启动划词选择 *)
-             if mouse_down && button = 1 then begin
-               last_reader_click := None;
-               match side with
-               | `Left -> !left_toggle_click ()
-               | `Right -> !right_toggle_click ()
-             end
-         | None ->
          if mouse_down && button = 3 then begin
            (* 右键：选区优先；没有选区时支持右键下划线/双击后的高亮范围 *)
            let mx, my = Mouse.pointer_pos ev in
@@ -3219,13 +3201,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         x := !x + w
       end
     ) parts;
-    (* 阅读区左右上角的侧栏收起/展开图标状态 *)
-    (match !engine_canvas with
-     | Some c ->
-         Engine.set_sidebar_toggles c
-           ~left:(Some (not state.left_visible))
-           ~right:(Some (not state.right_visible))
-     | None -> ());
     (* 同步阅读引擎的逻辑尺寸，尺寸变化后防抖重排当前书 *)
     let rw = Layout.width reader_area in
     let rh = Layout.height reader_area in
@@ -3242,20 +3217,21 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           schedule_reflow ()
     | None -> ()
   in
-  (* 点击阅读区左上/右上角图标：收起或展开对应侧栏。
+  (* 视图菜单切换目录栏/笔记栏显示：
      apply_window_layout 会更新各栏可见性与宽度，并在阅读区尺寸变化后触发一次全书重排。 *)
   let toggle_sidebar (side : [ `Left | `Right ]) =
     (match side with
      | `Left -> state.left_visible <- not state.left_visible
      | `Right -> state.right_visible <- not state.right_visible);
     apply_window_layout (Layout.width layout) (Layout.height layout);
-    (* 立即请求整窗重绘，侧栏收起/图标翻转不必等到重排结束 *)
+    (* 立即请求整窗重绘，侧栏显示/隐藏不必等到重排结束 *)
     (match !engine_canvas with
      | Some c -> Widget.update (Engine.widget c)
-     | None -> ())
+     | None -> ());
+    (* 重建菜单栏以刷新“视图”菜单里的勾选状态 *)
+    !do_refresh_menubar ()
   in
-  left_toggle_click := (fun () -> toggle_sidebar `Left);
-  right_toggle_click := (fun () -> toggle_sidebar `Right);
+  toggle_sidebar_ref := toggle_sidebar;
   ensure_notes_visible_ref := (fun () ->
     if not state.right_visible then toggle_sidebar `Right);
   (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
