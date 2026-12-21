@@ -1044,7 +1044,8 @@ let add_highlight_range (ch : int) (s : int) (e : int) =
       end
   | _ -> ()
 
-(** 为高亮范围新建空白笔记并立即进入编辑；若范围还没有高亮则自动补一个高亮 *)
+(** 为选区新建空白笔记并立即进入编辑；已有高亮时关联到该高亮，
+    未高亮时不自动创建高亮。 *)
 let create_blank_note_for_range (ch : int) (s : int) (e : int)
     (highlight_opt : Db.highlight option) =
   match !db_ref with
@@ -1054,20 +1055,7 @@ let create_blank_note_for_range (ch : int) (s : int) (e : int)
       let highlight_id =
         match highlight_opt with
         | Some h -> Some h.Db.h_id
-        | None ->
-            let text = selected_text ch s e in
-            if text = "" then None
-            else begin
-              try
-                let hid = Db.add_highlight ~chapter_index:ch db book_id
-                    (current_page_1 ()) s e text "#FFFF00" in
-                refresh_page_highlights ();
-                Some hid
-              with exn ->
-                Printf.eprintf "[Highlight] add failed: %s\n%!"
-                  (Printexc.to_string exn);
-                None
-            end
+        | None -> None
       in
       let nid =
         try
