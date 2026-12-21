@@ -163,6 +163,7 @@ let () =
   Book_format.register (module Epub_format);
   Book_format.register (module Mobi_format);
   Book_format.register (module Fb2_format);
+  Book_format.register (module Rtf_format);
 
   let kernel = Kernel.create () in
 
