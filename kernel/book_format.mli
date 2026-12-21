@@ -2,12 +2,14 @@
 
     每种书籍格式实现为一个静态插件（编译期链接进主程序），在 main.ml 中显式注册：
 
-      1. 新建一个库实现 [PARSER]；
+      1. 新建一个库实现 [PARSER]（可重排文本）或 [FIXED_PARSER]（固定版式页面）；
       2. 在 main/dune 的 libraries 中加入该库；
-      3. 在 main.ml 中调用 [register (module Your_format)]。
+      3. 在 main.ml 中调用 [register] / [register_fixed]。
 
     文件选择框与 Reader 会通过本模块按扩展名选择对应格式解析器，
     无需修改 GUI 或 Reader 主流程。 *)
+
+(** {2 可重排文本文档模型} *)
 
 type paragraph = {
   p_text : string;
@@ -32,7 +34,51 @@ type document = {
   cover_image : (string * string) option;  (* (扩展名如 ".jpg", 图片字节) *)
 }
 
-(** 格式解析器签名 —— 静态格式插件必须实现 *)
+(** {2 固定版式（PDF / CBZ 等）文档模型}
+
+    固定版式文档以“页”为最小单位，页面内容由格式插件按需渲染为位图。
+    Reader/GUI 不关心底层是 PDF 引擎还是压缩包图片，只通过下面的
+    [fixed_document] 读取页面元数据、书签目录并请求页面图像。 *)
+
+type fixed_outline_entry = {
+  fo_title : string;
+  fo_page : int;       (* 0-based 页索引 *)
+  fo_depth : int;      (* 目录层级，0 为顶级 *)
+}
+
+type fixed_page_info = {
+  fp_index : int;      (* 0-based 页索引 *)
+  fp_width : float;    (* 页面显示宽度，单位 pt（1/72 英寸） *)
+  fp_height : float;   (* 页面显示高度，单位 pt *)
+  fp_label : string;   (* 页面标签，如 "1" / "iv" / "封面" *)
+  fp_text : string;    (* 可选文本层，扫描版可为空串 *)
+}
+
+type fixed_page_image = {
+  fi_ext : string;     (* 图片扩展名，如 ".png" / ".jpg" *)
+  fi_data : string;    (* 编码后的图片字节 *)
+  fi_width : int;      (* 实际渲染像素宽度 *)
+  fi_height : int;     (* 实际渲染像素高度 *)
+}
+
+type fixed_document = {
+  fd_title : string;
+  fd_author : string;
+  fd_pages : fixed_page_info array;
+  fd_outline : fixed_outline_entry list;
+  fd_render_page :
+    page:int -> max_width:int -> max_height:int ->
+    (fixed_page_image, string) result;
+  (** 渲染第 [page] 页（0-based）。[max_width] / [max_height] 为期望的
+      像素包围盒，后端应保持页面宽高比并尽量适配该包围盒；返回图像实际
+      像素尺寸。同一页可能以不同尺寸多次请求，结果应可重复调用。 *)
+  fd_close : unit -> unit;
+  (** 关闭文档并释放后端资源；Reader 在换书/卸载时调用，必须幂等。 *)
+}
+
+(** {2 解析器接口} *)
+
+(** 可重排文本格式解析器签名 —— 静态格式插件必须实现 *)
 module type PARSER = sig
   val name : string
   val version : string
@@ -42,20 +88,46 @@ module type PARSER = sig
   val parse : string -> (document, string) result
 end
 
+(** 固定版式格式解析器签名 —— PDF / CBZ / CBR 等实现 *)
+module type FIXED_PARSER = sig
+  val name : string
+  val version : string
+  val description : string
+  (* 小写、带前导点的扩展名列表，例如 [".pdf"] *)
+  val extensions : string list
+  val open_document : string -> (fixed_document, string) result
+end
+
+type parsed_document =
+  | Reflow_document of document
+  | Fixed_document of fixed_document
+
+(** {2 注册表} *)
+
 val register : (module PARSER) -> unit
-(** 静态注册格式解析器；同名解析器后注册的会覆盖先注册的。 *)
+(** 静态注册可重排格式解析器；同名解析器后注册的会覆盖先注册的。 *)
+
+val register_fixed : (module FIXED_PARSER) -> unit
+(** 静态注册固定版式格式解析器；同名解析器后注册的会覆盖先注册的。 *)
 
 val parsers : unit -> (module PARSER) list
-(** 已注册的解析器列表（按注册顺序）。 *)
+(** 已注册的可重排解析器列表（按注册顺序）。 *)
+
+val fixed_parsers : unit -> (module FIXED_PARSER) list
+(** 已注册的固定版式解析器列表（按注册顺序）。 *)
 
 val supported_extensions : unit -> string list
-(** 所有已注册解析器支持的扩展名（小写、去重，按注册顺序）。 *)
+(** 所有已注册解析器（含固定版式）支持的扩展名（小写、去重，按注册顺序）。 *)
 
 val looks_like_supported : string -> bool
 (** 根据文件名/路径的扩展名判断是否支持。 *)
 
 val find_for_path : string -> (module PARSER) option
-(** 按路径扩展名选择解析器。 *)
+(** 按路径扩展名选择可重排解析器。 *)
 
 val parse_file : string -> (document, string) result
-(** 按扩展名选择解析器并解析文件；未知扩展名或解析异常返回 [Error]。 *)
+(** 按扩展名选择可重排解析器并解析文件；未知扩展名、固定版式格式或异常返回 [Error]。 *)
+
+val parse_file_any : string -> (parsed_document, string) result
+(** 按扩展名选择任意类型解析器并解析文件；Reader 使用此入口同时支持
+    可重排与固定版式文档。未知扩展名或解析异常返回 [Error]。 *)

@@ -4,6 +4,7 @@ open Book_format
 type state = {
   mutable db : Db.t option;
   mutable doc : document option;
+  mutable fixed_doc : fixed_document option;
   mutable highlights : Db.highlight list;
   mutable current_color : string;
   mutable book_id : string;
@@ -14,11 +15,15 @@ type state = {
   mutable cover_image_path : string option;  (* 封面图片临时文件路径 *)
   mutable cover_chapter_index : int option;  (* 封面所在章节索引 *)
   mutable cover_front_page : bool;  (* 封面作为第一章前的一页插入（无独立封面章节时） *)
+  mutable fixed_cache_dir : string option;  (* 固定版式页面图片临时缓存目录 *)
+  mutable fixed_cache : (string, string) Hashtbl.t;  (* key -> 临时图片路径 *)
+  mutable fixed_cache_order : string list;  (* LRU 顺序，最多保留一定数量 *)
 }
 
 let st = {
   db = None;
   doc = None;
+  fixed_doc = None;
   highlights = [];
   current_color = "#FFFF00";
   book_id = "";
@@ -29,7 +34,37 @@ let st = {
   cover_image_path = None;
   cover_chapter_index = None;
   cover_front_page = false;
+  fixed_cache_dir = None;
+  fixed_cache = Hashtbl.create 32;
+  fixed_cache_order = [];
 }
+
+let fixed_cache_max = 24
+
+let rec remove_tree path =
+  try
+    if Sys.file_exists path then begin
+      if Sys.is_directory path then begin
+        Array.iter (fun name ->
+          if name <> "." && name <> ".." then
+            remove_tree (Filename.concat path name)
+        ) (Sys.readdir path);
+        (try Unix.rmdir path with _ -> ())
+      end else
+        (try Sys.remove path with _ -> ())
+    end
+  with _ -> ()
+
+let close_fixed_document () =
+  (match st.fixed_doc with
+   | Some fd -> (try fd.fd_close () with _ -> ())
+   | None -> ());
+  st.fixed_doc <- None;
+  Hashtbl.clear st.fixed_cache;
+  st.fixed_cache_order <- [];
+  (match st.fixed_cache_dir with
+   | Some dir -> remove_tree dir; st.fixed_cache_dir <- None
+   | None -> ())
 
 (** 简单分页：每 ~8000 字符或 ~100 段切一页，同时记录章节起始页码 *)
 let repaginate () =
@@ -74,10 +109,23 @@ let repaginate () =
        | None -> ());
       st.current_page <- min st.current_page (max 1 (List.length !pages))
 
+let page_count () =
+  match st.fixed_doc with
+  | Some fd -> Array.length fd.fd_pages
+  | None -> List.length st.pages
+
 let get_page_text page_num =
-  match List.nth_opt st.pages (page_num - 1) with
-  | Some t -> t
-  | None -> "(empty page)"
+  match st.fixed_doc with
+  | Some fd ->
+      let n = Array.length fd.fd_pages in
+      if n = 0 then ""
+      else
+        let idx = max 0 (min (n - 1) (page_num - 1)) in
+        fd.fd_pages.(idx).fp_text
+  | None ->
+      (match List.nth_opt st.pages (page_num - 1) with
+       | Some t -> t
+       | None -> "(empty page)")
 
 let set_db (db : Db.t) = st.db <- Some db
 
@@ -99,6 +147,7 @@ let remove_cover_temp_file () =
 
 let on_unload () =
   remove_cover_temp_file ();
+  close_fixed_document ();
   st.doc <- None;
   st.highlights <- [];
   st.ctx <- None
@@ -118,51 +167,100 @@ let write_cover_image (book_id : string) (cover : (string * string) option) =
          Some path
        with _ -> None)
 
+let open_reflow_document (book : book_handle) (doc : document) (t0 : float) =
+  let t1 = Unix.gettimeofday () in
+  Printf.eprintf "[Reader] Book_format.parse_file: %.3fs\n%!" (t1 -. t0);
+  st.doc <- Some doc;
+  st.cover_image_path <- write_cover_image book.id doc.cover_image;
+  let rec find_cover i = function
+    | [] -> None
+    | ch :: rest ->
+        if ch.c_is_cover then Some i else find_cover (i + 1) rest
+  in
+  st.cover_chapter_index <-
+    (match st.cover_image_path with
+     | Some _ -> find_cover 0 doc.chapters
+     | None -> None);
+  (* 封面图片存在但没有对应的独立封面章节（例如封面 XHTML 在目录首个章节之前
+     被跳过，或只有 OPF cover 元数据）时，把它作为第一章前的一页显示 *)
+  st.cover_front_page <-
+    (st.cover_image_path <> None
+     && st.cover_chapter_index = None
+     && doc.chapters <> []);
+  repaginate ();
+  let t2 = Unix.gettimeofday () in
+  Printf.eprintf "[Reader] repaginate: %.3fs (total %.3fs)\n%!" (t2 -. t1) (t2 -. t0);
+  (match st.ctx with
+   | Some ctx ->
+       ctx.Plugin_intf.current_book <- Some {
+         book with
+         Plugin_intf.title = doc.title;
+         Plugin_intf.author = doc.author;
+         Plugin_intf.total_pages = 1
+       }
+   | None -> ());
+  (match st.db with
+   | Some db ->
+       let last_page = Db.get_progress db book.id in
+       if last_page > 1 then
+         st.current_page <- last_page
+   | None -> ())
+
+let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) =
+  let n = Array.length fd.fd_pages in
+  st.fixed_doc <- Some fd;
+  st.doc <- None;
+  st.pages <- [];
+  st.cover_image_path <- None;
+  st.cover_chapter_index <- None;
+  st.cover_front_page <- false;
+  st.chapter_pages <-
+    List.filter_map (fun (e : fixed_outline_entry) ->
+      if e.fo_page >= 0 && e.fo_page < n then
+        Some (e.fo_title, e.fo_page + 1, e.fo_depth)
+      else None
+    ) fd.fd_outline;
+  let dir = Filename.concat (Filename.get_temp_dir_name ())
+      ("learningabook_fixed_" ^ book.id) in
+  remove_tree dir;
+  (try Unix.mkdir dir 0o755 with _ -> ());
+  st.fixed_cache_dir <- Some dir;
+  Hashtbl.clear st.fixed_cache;
+  st.fixed_cache_order <- [];
+  st.current_page <- 1;
+  (match st.ctx with
+   | Some ctx ->
+       ctx.Plugin_intf.current_book <- Some {
+         book with
+         Plugin_intf.title = fd.fd_title;
+         Plugin_intf.author = fd.fd_author;
+         Plugin_intf.total_pages = n
+       }
+   | None -> ());
+  (match st.db with
+   | Some db ->
+       let last_page = Db.get_progress db book.id in
+       if last_page > 1 then
+         st.current_page <- min last_page (max 1 n)
+   | None -> ());
+  Printf.eprintf "[Reader] fixed document opened: pages=%d (total %.3fs)\n%!"
+    n (Unix.gettimeofday () -. t0)
+
 let on_book_open (book : book_handle) =
   st.book_id <- book.id;
   st.current_page <- 1;
   remove_cover_temp_file ();
+  close_fixed_document ();
+  st.doc <- None;
   let t0 = Unix.gettimeofday () in
-  (match Book_format.parse_file book.file_path with
-   | Ok doc ->
-       let t1 = Unix.gettimeofday () in
-       Printf.eprintf "[Reader] Book_format.parse_file: %.3fs\n%!" (t1 -. t0);
-       st.doc <- Some doc;
-       st.cover_image_path <- write_cover_image book.id doc.Book_format.cover_image;
-       let rec find_cover i = function
-         | [] -> None
-         | ch :: rest ->
-             if ch.c_is_cover then Some i else find_cover (i + 1) rest
-       in
-       st.cover_chapter_index <-
-         (match st.cover_image_path with
-          | Some _ -> find_cover 0 doc.Book_format.chapters
-          | None -> None);
-       (* 封面图片存在但没有对应的独立封面章节（例如封面 XHTML 在目录首个章节之前
-          被跳过，或只有 OPF cover 元数据）时，把它作为第一章前的一页显示 *)
-       st.cover_front_page <-
-         (st.cover_image_path <> None
-          && st.cover_chapter_index = None
-          && doc.Book_format.chapters <> []);
-       repaginate ();
-       let t2 = Unix.gettimeofday () in
-       Printf.eprintf "[Reader] repaginate: %.3fs (total %.3fs)\n%!" (t2 -. t1) (t2 -. t0);
-       (match st.ctx with
-        | Some ctx ->
-            ctx.Plugin_intf.current_book <- Some {
-              book with
-              Plugin_intf.title = doc.Book_format.title;
-              Plugin_intf.author = doc.Book_format.author;
-              Plugin_intf.total_pages = 1
-            }
-        | None -> ());
-       (match st.db with
-        | Some db ->
-            let last_page = Db.get_progress db book.id in
-            if last_page > 1 then
-              st.current_page <- last_page
-        | None -> ())
+  (match Book_format.parse_file_any book.file_path with
+   | Ok (Reflow_document doc) -> open_reflow_document book doc t0
+   | Ok (Fixed_document fd) -> open_fixed_document book fd t0
    | Error msg ->
+       st.doc <- None;
+       st.fixed_doc <- None;
+       st.pages <- [];
+       st.chapter_pages <- [];
        st.cover_image_path <- None;
        st.cover_chapter_index <- None;
        st.cover_front_page <- false;
@@ -183,6 +281,93 @@ let on_app_close () =
   (match st.db with
    | Some db -> Db.save_progress db st.book_id st.current_page
    | _ -> ())
+
+(* ── 固定版式页面渲染 ── *)
+
+let fixed_page_info_json (idx : int) : string =
+  match st.fixed_doc with
+  | None -> ""
+  | Some fd ->
+      let n = Array.length fd.fd_pages in
+      if n = 0 then ""
+      else
+        let idx = max 0 (min (n - 1) idx) in
+        let p = fd.fd_pages.(idx) in
+        let esc s =
+          let b = Buffer.create (String.length s) in
+          String.iter (function
+            | '"' -> Buffer.add_string b "\\\""
+            | '\\' -> Buffer.add_string b "\\\\"
+            | '\n' -> Buffer.add_string b "\\n"
+            | '\r' -> Buffer.add_string b "\\r"
+            | '\t' -> Buffer.add_string b "\\t"
+            | c when Char.code c < 32 -> Buffer.add_char b ' '
+            | c -> Buffer.add_char b c
+          ) s;
+          Buffer.contents b
+        in
+        Printf.sprintf
+          {|{"page":%d,"width":%.2f,"height":%.2f,"label":"%s"}|}
+          p.fp_index p.fp_width p.fp_height (esc p.fp_label)
+
+let fixed_render_path (page : int) (max_w : int) (max_h : int) : string =
+  match st.fixed_doc with
+  | None -> ""
+  | Some fd ->
+      let n = Array.length fd.fd_pages in
+      if n = 0 then ""
+      else begin
+        let idx = max 0 (min (n - 1) (page - 1)) in
+        let max_w = max 32 (min 4096 max_w) in
+        let max_h = max 32 (min 6144 max_h) in
+        let key = Printf.sprintf "%d_%d_%d" idx max_w max_h in
+        match Hashtbl.find_opt st.fixed_cache key with
+        | Some path when Sys.file_exists path -> path
+        | _ ->
+            (match fd.fd_render_page ~page:idx ~max_width:max_w ~max_height:max_h with
+             | Error msg ->
+                 Printf.eprintf "[Reader] fixed render page %d failed: %s\n%!"
+                   (idx + 1) msg;
+                 ""
+             | Ok img ->
+                 let dir =
+                   match st.fixed_cache_dir with
+                   | Some d -> d
+                   | None ->
+                       let d = Filename.concat (Filename.get_temp_dir_name ())
+                           ("learningabook_fixed_" ^ st.book_id) in
+                       (try Unix.mkdir d 0o755 with _ -> ());
+                       st.fixed_cache_dir <- Some d;
+                       d
+                 in
+                 let ext =
+                   if img.fi_ext = "" then ".png"
+                   else if img.fi_ext.[0] = '.' then img.fi_ext
+                   else "." ^ img.fi_ext
+                 in
+                 let path = Filename.concat dir (key ^ ext) in
+                 (try
+                    let oc = open_out_bin path in
+                    output_string oc img.fi_data;
+                    close_out oc;
+                    Hashtbl.replace st.fixed_cache key path;
+                    let order = key :: List.filter (fun k -> k <> key) st.fixed_cache_order in
+                    let rec trim keys =
+                      if List.length keys > fixed_cache_max then
+                        match List.rev keys with
+                        | oldest :: rest_rev ->
+                            (match Hashtbl.find_opt st.fixed_cache oldest with
+                             | Some old_path -> (try Sys.remove old_path with _ -> ())
+                             | None -> ());
+                            Hashtbl.remove st.fixed_cache oldest;
+                            trim (List.rev rest_rev)
+                        | [] -> []
+                      else keys
+                    in
+                    st.fixed_cache_order <- trim order;
+                    path
+                  with _ -> ""))
+      end
 
 (* ── UI ── *)
 
@@ -208,7 +393,9 @@ let menu_items () : (string * (unit -> unit)) list =
 let handle_request (req : string) : string option =
   match String.split_on_char ':' req with
   | ["get_current_page"] -> Some (string_of_int st.current_page)
-  | ["get_page_count"] -> Some (string_of_int (List.length st.pages))
+  | ["get_page_count"] -> Some (string_of_int (page_count ()))
+  | ["get_document_kind"] ->
+      Some (match st.fixed_doc with Some _ -> "fixed" | None -> "text")
   | ["get_cover_image"] ->
       Some (match st.cover_image_path with Some p -> p | None -> "")
   | ["get_cover_chapter"] ->
@@ -217,31 +404,56 @@ let handle_request (req : string) : string option =
             | None -> "")
   | ["get_cover_front"] ->
       Some (if st.cover_front_page then "1" else "0")
+  | ["get_fixed_page_count"] ->
+      Some (match st.fixed_doc with
+            | Some fd -> string_of_int (Array.length fd.fd_pages)
+            | None -> "0")
+  | ["get_fixed_page_info"; page_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:1 in
+      Some (fixed_page_info_json (max 0 (page - 1)))
+  | ["get_fixed_page_text"; page_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      Some (get_page_text page)
+  | ["get_fixed_page_render"; page_str; max_w_str; max_h_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      let max_w = int_of_string_opt max_w_str |> Option.value ~default:800 in
+      let max_h = int_of_string_opt max_h_str |> Option.value ~default:1200 in
+      Some (fixed_render_path page max_w max_h)
   | ["get_page_content"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       Some (get_page_text page)
   | ["get_chapter_texts"] ->
-      (match st.doc with
-       | None -> Some ""
-       | Some doc ->
-           let t0 = Unix.gettimeofday () in
-           let texts = List.map (fun ch ->
-             String.concat "\n\n" (List.map (fun p -> p.p_text) ch.c_paragraphs)
-           ) doc.chapters in
-           let result = String.concat "\x00" texts in
-           let t1 = Unix.gettimeofday () in
-           Printf.eprintf "[Reader] get_chapter_texts raw: %.3fs (len=%d, ch=%d)\n%!"
-             (t1 -. t0) (String.length result) (List.length texts);
-           Some result)
+      (match st.fixed_doc with
+       | Some fd ->
+           let texts = Array.to_list fd.fd_pages |> List.map (fun p -> p.fp_text) in
+           Some (String.concat "\x00" texts)
+       | None ->
+           (match st.doc with
+            | None -> Some ""
+            | Some doc ->
+                let t0 = Unix.gettimeofday () in
+                let texts = List.map (fun ch ->
+                  String.concat "\n\n" (List.map (fun p -> p.p_text) ch.c_paragraphs)
+                ) doc.chapters in
+                let result = String.concat "\x00" texts in
+                let t1 = Unix.gettimeofday () in
+                Printf.eprintf "[Reader] get_chapter_texts raw: %.3fs (len=%d, ch=%d)\n%!"
+                  (t1 -. t0) (String.length result) (List.length texts);
+                Some result))
   | ["get_all_text"] ->
-      (match st.doc with
-       | None -> Some ""
-       | Some doc ->
-           let parts = List.map (fun ch ->
-             let paras = List.map (fun p -> p.p_text) ch.c_paragraphs in
-             paras
-           ) doc.chapters in
-           Some (String.concat "\n\n" (List.concat parts)))
+      (match st.fixed_doc with
+       | Some fd ->
+           let parts = Array.to_list fd.fd_pages |> List.map (fun p -> p.fp_text) in
+           Some (String.concat "\n\n" parts)
+       | None ->
+           (match st.doc with
+            | None -> Some ""
+            | Some doc ->
+                let parts = List.map (fun ch ->
+                  let paras = List.map (fun p -> p.p_text) ch.c_paragraphs in
+                  paras
+                ) doc.chapters in
+                Some (String.concat "\n\n" (List.concat parts))))
   | ["get_toc"] ->
       let toc = List.map (fun (title, page, depth) ->
         Printf.sprintf {|{"title":"%s","page":%d,"depth":%d}|}

@@ -1,0 +1,5 @@
+(library
+  (name format_pdf)
+  (wrapped false)
+  (modules_without_implementation pdf_backend)
+  (libraries kernel))

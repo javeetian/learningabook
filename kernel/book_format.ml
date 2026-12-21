@@ -18,6 +18,38 @@ type document = {
   cover_image : (string * string) option;
 }
 
+type fixed_outline_entry = {
+  fo_title : string;
+  fo_page : int;
+  fo_depth : int;
+}
+
+type fixed_page_info = {
+  fp_index : int;
+  fp_width : float;
+  fp_height : float;
+  fp_label : string;
+  fp_text : string;
+}
+
+type fixed_page_image = {
+  fi_ext : string;
+  fi_data : string;
+  fi_width : int;
+  fi_height : int;
+}
+
+type fixed_document = {
+  fd_title : string;
+  fd_author : string;
+  fd_pages : fixed_page_info array;
+  fd_outline : fixed_outline_entry list;
+  fd_render_page :
+    page:int -> max_width:int -> max_height:int ->
+    (fixed_page_image, string) result;
+  fd_close : unit -> unit;
+}
+
 module type PARSER = sig
   val name : string
   val version : string
@@ -26,30 +58,73 @@ module type PARSER = sig
   val parse : string -> (document, string) result
 end
 
+module type FIXED_PARSER = sig
+  val name : string
+  val version : string
+  val description : string
+  val extensions : string list
+  val open_document : string -> (fixed_document, string) result
+end
+
+type parsed_document =
+  | Reflow_document of document
+  | Fixed_document of fixed_document
+
+type entry =
+  | Text_parser of (module PARSER)
+  | Fixed_parser of (module FIXED_PARSER)
+
 (** 已注册的静态格式插件（按注册顺序） *)
-let registered : (module PARSER) list ref = ref []
+let entries : entry list ref = ref []
+
+let entry_name = function
+  | Text_parser p ->
+      let module P = (val p : PARSER) in
+      P.name
+  | Fixed_parser p ->
+      let module P = (val p : FIXED_PARSER) in
+      P.name
+
+let register_entry (e : entry) : unit =
+  let name = entry_name e in
+  let kept = List.filter (fun q -> entry_name q <> name) !entries in
+  entries := kept @ [e]
 
 let register (p : (module PARSER)) : unit =
   let module P = (val p : PARSER) in
-  let kept =
-    List.filter (fun q ->
-      let module Q = (val q : PARSER) in
-      Q.name <> P.name
-    ) !registered
-  in
-  registered := kept @ [p];
+  register_entry (Text_parser p);
   Printf.eprintf "[Format] registered static plugin %s %s (%s): %s\n%!"
     P.name P.version (String.concat ", " P.extensions) P.description
 
-let parsers () : (module PARSER) list = !registered
+let register_fixed (p : (module FIXED_PARSER)) : unit =
+  let module P = (val p : FIXED_PARSER) in
+  register_entry (Fixed_parser p);
+  Printf.eprintf "[Format] registered static fixed plugin %s %s (%s): %s\n%!"
+    P.name P.version (String.concat ", " P.extensions) P.description
 
-let extensions_of (p : (module PARSER)) : string list =
-  let module P = (val p : PARSER) in
-  List.map String.lowercase_ascii P.extensions
+let parsers () : (module PARSER) list =
+  List.filter_map (function
+    | Text_parser p -> Some p
+    | Fixed_parser _ -> None
+  ) !entries
+
+let fixed_parsers () : (module FIXED_PARSER) list =
+  List.filter_map (function
+    | Fixed_parser p -> Some p
+    | Text_parser _ -> None
+  ) !entries
+
+let extensions_of_entry = function
+  | Text_parser p ->
+      let module P = (val p : PARSER) in
+      List.map String.lowercase_ascii P.extensions
+  | Fixed_parser p ->
+      let module P = (val p : FIXED_PARSER) in
+      List.map String.lowercase_ascii P.extensions
 
 let supported_extensions () : string list =
   let seen = Hashtbl.create 8 in
-  List.concat_map (fun p ->
+  List.concat_map (fun e ->
     List.filter_map (fun ext ->
       let ext = String.lowercase_ascii ext in
       if Hashtbl.mem seen ext then None
@@ -57,8 +132,8 @@ let supported_extensions () : string list =
         Hashtbl.add seen ext ();
         Some ext
       end
-    ) (extensions_of p)
-  ) !registered
+    ) (extensions_of_entry e)
+  ) !entries
 
 let extension_of_path (path : string) : string =
   String.lowercase_ascii (Filename.extension path)
@@ -67,19 +142,46 @@ let looks_like_supported (path : string) : bool =
   let ext = extension_of_path path in
   ext <> "" && List.mem ext (supported_extensions ())
 
-let find_for_path (path : string) : (module PARSER) option =
+let find_entry_for_path (path : string) : entry option =
   let ext = extension_of_path path in
   if ext = "" then None
   else
-    List.find_opt (fun p -> List.mem ext (extensions_of p)) !registered
+    List.find_opt (fun e -> List.mem ext (extensions_of_entry e)) !entries
+
+let find_for_path (path : string) : (module PARSER) option =
+  match find_entry_for_path path with
+  | Some (Text_parser p) -> Some p
+  | Some (Fixed_parser _) | None -> None
+
+let unsupported_error (path : string) : string =
+  let ext = Filename.extension path in
+  Printf.sprintf "Unsupported book format: %s"
+    (if ext = "" then "(no extension)" else ext)
 
 let parse_file (path : string) : (document, string) result =
-  match find_for_path path with
-  | None ->
-      let ext = Filename.extension path in
-      Error
-        (Printf.sprintf "Unsupported book format: %s"
-           (if ext = "" then "(no extension)" else ext))
-  | Some p ->
+  match find_entry_for_path path with
+  | None -> Error (unsupported_error path)
+  | Some (Fixed_parser p) ->
+      let module P = (val p : FIXED_PARSER) in
+      Error (Printf.sprintf "Fixed-layout book format (%s) requires parse_file_any" P.name)
+  | Some (Text_parser p) ->
       let module P = (val p : PARSER) in
       (try P.parse path with exn -> Error (Printexc.to_string exn))
+
+let parse_file_any (path : string) : (parsed_document, string) result =
+  match find_entry_for_path path with
+  | None -> Error (unsupported_error path)
+  | Some (Text_parser p) ->
+      let module P = (val p : PARSER) in
+      (try
+         match P.parse path with
+         | Ok doc -> Ok (Reflow_document doc)
+         | Error msg -> Error msg
+       with exn -> Error (Printexc.to_string exn))
+  | Some (Fixed_parser p) ->
+      let module P = (val p : FIXED_PARSER) in
+      (try
+         match P.open_document path with
+         | Ok doc -> Ok (Fixed_document doc)
+         | Error msg -> Error msg
+       with exn -> Error (Printexc.to_string exn))

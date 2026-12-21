@@ -1050,6 +1050,65 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
   if t1 -. t0 > 0.03 then
     eprintf "[Engine] render_page: %.3fs lines:%d\n%!" (t1 -. t0) (List.length page.lines)
 
+(** ── 固定版式页面渲染（PDF / CBZ 等） ──
+
+    固定版式文档由 Reader 插件按需渲染为图片文件，GUI 只负责把当前页图片
+    按适配模式绘制到阅读画布上。 *)
+
+type page_fit =
+  | Fit_page    (* 整页适配画布，居中显示 *)
+  | Fit_width   (* 按画布宽度适配，顶部对齐（可配合 offset_y 滚动） *)
+  | Fit_actual  (* 原始像素 1:1，居中显示 *)
+  | Fit_zoom of float  (* 指定缩放比例，居中显示 *)
+
+let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
+    ?(offset_y = 0) (c : canvas) (image_path : string) : unit =
+  let (br, bg, bb) = c.bg_color in
+  Bogue.Sdl_area.clear c.area;
+  Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
+    ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
+    ignore (Tsdl.Sdl.render_clear renderer));
+  if image_path <> "" && Sys.file_exists image_path then
+    Bogue.Sdl_area.add c.area ~name:"fixed_page" (fun renderer ->
+      (try
+         ensure_image_init ();
+         match Tsdl_image.Image.load image_path with
+         | Ok surface ->
+             let sw, sh = Tsdl.Sdl.get_surface_size surface in
+             (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+              | Ok tex ->
+                  let cw = max 1 c.width and ch = max 1 c.height in
+                  let swf = float (max 1 sw) and shf = float (max 1 sh) in
+                  let scale =
+                    match fit with
+                    | Fit_page -> min (float cw /. swf) (float ch /. shf)
+                    | Fit_width -> float cw /. swf
+                    | Fit_actual -> 1.0
+                    | Fit_zoom z -> max 0.05 (min 8.0 z)
+                  in
+                  let dw = max 1 (int_of_float (swf *. scale +. 0.5)) in
+                  let dh = max 1 (int_of_float (shf *. scale +. 0.5)) in
+                  let dx, dy =
+                    match fit with
+                    | Fit_width -> (offset_x, offset_y)
+                    | _ ->
+                        ((cw - dw) / 2 + offset_x,
+                         (ch - dh) / 2 + offset_y)
+                  in
+                  let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
+                  ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                  Tsdl.Sdl.destroy_texture tex
+              | Error _ -> ());
+             Tsdl.Sdl.free_surface surface
+         | Error (`Msg e) ->
+             eprintf "[Engine] fixed page image load failed (%s): %s\n%!"
+               image_path e
+       with e ->
+         eprintf "[Engine] fixed page render error (%s): %s\n%!"
+           image_path (Printexc.to_string e)));
+  Bogue.Sdl_area.update c.area;
+  Bogue.Widget.update c.widget
+
 (** 只更新选区/闪烁图层（复用缓存页内容），用于拖动划词时的实时反馈 *)
 let update_marks (c : canvas) (marks : (int * int * (int * int * int)) list) : unit =
   c.marks <- marks;

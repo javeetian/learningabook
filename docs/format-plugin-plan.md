@@ -1,6 +1,6 @@
 # 书籍格式静态插件工作计划
 
-**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML、MD、TXT 与 Org mode 静态格式插件已接入；阶段 4 中的固定版式格式（CBZ/CBR/PDF）待开始
+**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML、MD、TXT 与 Org mode 静态格式插件已接入；固定版式（PDF/CBZ/CBR）基础架构已就绪，PDF 具体渲染后端与解析器待接入
 **最后更新**：2026-12-21
 
 ## 一、目标
@@ -119,6 +119,35 @@ plugins/formats/epub/
 - 文件选择框的过滤条件改为 `Book_format.looks_like_supported`；默认打开对话框改为通用“打开电子书”，空状态/提示/i18n 文案同步去掉 EPUB 限定。
 - 现有排版（`Engine`）、分页、笔记、高亮、位置锚点、窗口/主题逻辑无需改动。
 
+### 3.5 固定版式文档架构（PDF / CBZ / CBR）
+
+PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因此在 `Book_format` 中与可重排模型并列新增固定版式模型，不改变现有 8 个文本格式与 Reader 文本阅读路径：
+
+- `Book_format` 新增：
+  - `fixed_outline_entry`（`fo_title` / `fo_page`（0-based）/ `fo_depth`）
+  - `fixed_page_info`（`fp_index` / `fp_width` / `fp_height`（pt）/ `fp_label` / `fp_text` 可选文本层）
+  - `fixed_page_image`（`fi_ext` / `fi_data` / `fi_width` / `fi_height`）
+  - `fixed_document`（`fd_title` / `fd_author` / `fd_pages` / `fd_outline` / 按需渲染闭包 `fd_render_page ~page ~max_width ~max_height` / `fd_close`）
+  - `parsed_document = Reflow_document of document | Fixed_document of fixed_document`
+  - `FIXED_PARSER` 接口（`open_document : string -> (fixed_document, string) result`）、`register_fixed`、`fixed_parsers`、`parse_file_any`
+  - 原 `PARSER` / `register` / `parse_file` 保持文本格式兼容；文件框通过统一 `supported_extensions` 自动识别固定版式扩展名。
+- 固定版式解析器契约：
+  - 解析阶段只读取元数据/页表/目录，不预渲染全部页面；
+  - 页面渲染按需惰性执行，`fd_render_page` 可被多次以不同包围盒调用并保持页面宽高比；
+  - `fd_close` 幂等释放原生后端资源。
+- Reader 固定版式模式（`plugins/reader/reader.ml`）：
+  - `on_book_open` 改用 `Book_format.parse_file_any`，按 `Reflow_document` / `Fixed_document` 分流；换书/卸载时调用 `fd_close` 并清理临时缓存；
+  - 固定模式以页为 `current_page`，进度保存/恢复复用现有数据库；`get_toc` 由 `fd_outline` 生成（页码 1-based）；
+  - 新增请求协议：`get_document_kind`（text/fixed）、`get_fixed_page_count`、`get_fixed_page_info:<page>`（JSON 尺寸/标签）、`get_fixed_page_text:<page>`、`get_fixed_page_render:<page>:<max_w>:<max_h>`（按需调用后端渲染并写入临时缓存目录 `learningabook_fixed_<book_id>`，LRU 保留最多 24 张，返回图片文件路径）。
+- GUI / Engine 固定页显示：
+  - `Engine.render_fixed_page` 负责把页面图片绘制到现有阅读画布，支持 `Fit_page` / `Fit_width` / `Fit_actual` / `Fit_zoom of float` 及偏移；
+  - `main_window` 打开固定版式书籍时进入固定模式（`fixed_mode_ref` / `fixed_page_count_ref` / `fixed_fit_ref`），`render_cur` 请求当前页图片并绘制；状态栏、目录栏、←/→ 翻页、滚轮、PageUp/PageDown 目录跳转、缩放窗口重绘与阅读进度均复用现有流程；文本划词/高亮在固定模式暂关闭（待文本层/坐标映射设计）。
+- PDF 插件架构（`plugins/formats/pdf/`）：
+  - `pdf_backend.mli` 定义 `Pdf_backend.S`：`type doc`、`name`、`available`、`open_document`、`page_count`、`page_info`、`outline`、`metadata`、`render_page`、`close`；
+  - `pdf_parser.ml` 将任意后端适配为 `Book_format.fixed_document`（补齐页索引、回退文件名/Unknown 元数据、异常时关闭资源、幂等 `fd_close`）；
+  - 具体后端待下一步接入（候选：Poppler DLL/CTypes、MuPDF、PDFium 或外部 `pdftoppm`），选定后新增 `pdf_backend_xxx.ml` 与 `pdf_format.ml`（实现 `Book_format.FIXED_PARSER`）并在 `main.ml` 调用 `register_fixed`，无需改动 Reader/GUI。
+- 固定版式架构验证（临时 `.fxt` 固定测试插件，验证后移除）：3 页图片按需渲染、目录层级/跳转、状态栏页码、←/→/PageUp/PageDown 翻页、窗口缩放重绘、重启恢复上次页、文本格式回归均正常。
+
 ## 四、分阶段工作计划
 
 ### 阶段 0：计划与文档（本次）
@@ -182,11 +211,11 @@ plugins/formats/epub/
 
 | 格式 | 说明 / 依赖 |
 |------|-------------|
-| CBZ | ZIP 内图片按页排序；已有 camlzip 可读包，需要“固定页面=图片”的文档模型与渲染路径 |
-| CBR | RAR 解包需引入库或外部工具；同上固定页面模型 |
-| PDF | 需要 MuPDF/PDFium/Poppler 等库做渲染或文本提取；固定页面、缩放/翻页/选区逻辑需独立设计 |
+| CBZ | 固定版式架构已就绪（`fixed_document` / Reader 固定页缓存 / Engine 固定页渲染）；ZIP 图片按页排序的解析器待接入（已有 camlzip 可读包） |
+| CBR | 固定版式架构已就绪；RAR 解包需引入库或外部工具，解析器待接入 |
+| PDF | 固定版式架构已就绪（`Pdf_backend.S` 后端抽象 + `Pdf_parser.open_with` 适配器 + Reader/GUI 固定页阅读）；具体渲染后端（Poppler/MuPDF/PDFium/外部 pdftoppm）与 `pdf_format` 注册待接入 |
 
-原则：**第一阶段只迁移 EPUB，不提前为固定版式格式改坏现有文档模型**；等文本类静态格式验证稳定后，再为固定版式设计 `Book_format.document` 的扩展页面类型。
+原则：固定版式采用**并列新增模型**，不改动现有 `document` 字段与 8 个文本格式插件；固定页渲染/缓存/目录/进度统一收敛在 `FIXED_PARSER` + Reader + `Engine.render_fixed_page` 边界内。
 
 ## 五、风险与注意事项
 

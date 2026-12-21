@@ -17,6 +17,11 @@ let engine_font : Engine.font option ref = ref None
 let engine_canvas : Engine.canvas option ref = ref None
 let engine_pages : Engine.page list ref = ref []
 let engine_cur_page : int ref = ref 0
+(* 固定版式文档（PDF/CBZ 等）模式；engine_pages 用空页占位数与页数一致 *)
+let fixed_mode_ref : bool ref = ref false
+let fixed_page_count_ref : int ref = ref 0
+let fixed_fit_ref : Engine.page_fit ref = ref Engine.Fit_page
+let fixed_render_path_ref : string ref = ref ""
 let kernel_ref : Kernel.t option ref = ref None
 let db_ref : Db.t option ref = ref None
 let statusbar_room : Bogue.Layout.t option ref = ref None
@@ -757,19 +762,21 @@ let save_current_anchor () =
            let book_id = book.Plugin_intf.id in
            Db.save_setting db ("page_" ^ book_id)
              (string_of_int !engine_cur_page);
-           (match anchor_of_page !engine_cur_page with
-            | Some (ch, off) ->
-                Db.save_setting db (anchor_setting_key book_id)
-                  (Printf.sprintf "%d:%d" ch off)
-            | None -> ());
-           let pos_json =
-             Yojson.Basic.to_string
-               (`Assoc [
-                   ("page", `Int !engine_cur_page);
-                   ("layout", `String (current_layout_signature ()));
-                 ])
-           in
-           Db.save_setting db (reading_pos_key book_id) pos_json
+           if not !fixed_mode_ref then begin
+             (match anchor_of_page !engine_cur_page with
+              | Some (ch, off) ->
+                  Db.save_setting db (anchor_setting_key book_id)
+                    (Printf.sprintf "%d:%d" ch off)
+              | None -> ());
+             let pos_json =
+               Yojson.Basic.to_string
+                 (`Assoc [
+                     ("page", `Int !engine_cur_page);
+                     ("layout", `String (current_layout_signature ()));
+                   ])
+             in
+             Db.save_setting db (reading_pos_key book_id) pos_json
+           end
        | None -> ())
   | _ -> ()
 
@@ -998,8 +1005,49 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
     | None -> load_saved_anchor () in
   match !kernel_ref with (* 检查内核引用是否可用 *)
   | Some kernel -> (* 内核可用 *)
-      refresh_cover_info kernel;
-      (match Kernel.request kernel "Reader" "get_chapter_texts" with (* 向 Reader 插件请求所有章节的文本 *)
+      let fixed =
+        match Kernel.request kernel "Reader" "get_document_kind" with
+        | Some "fixed" -> true
+        | _ -> false
+      in
+      if fixed then begin
+        (* 固定版式文档：用空页占位，页数/目录/页面图像由 Reader 管理 *)
+        let total =
+          match Kernel.request kernel "Reader" "get_fixed_page_count" with
+          | Some s -> (match int_of_string_opt s with Some n -> max 0 n | None -> 0)
+          | None ->
+              (match Kernel.request kernel "Reader" "get_page_count" with
+               | Some s -> int_of_string_opt s |> Option.value ~default:0
+               | None -> 0)
+        in
+        fixed_mode_ref := true;
+        fixed_page_count_ref := total;
+        refresh_cover_info kernel;
+        ch_texts_cache := [||];
+        ch_pages_cache := [||];
+        ch_page_offset := [||];
+        corrected_pages := [||];
+        engine_pages :=
+          List.init total (fun _ -> { Engine.lines = []; total_height = 0 });
+        let target =
+          if total <= 0 then 0
+          else if old_total > 0 && not book_changed then
+            max 0 (min !engine_cur_page (total - 1))
+          else
+            max 0 (min saved_page (total - 1))
+        in
+        engine_cur_page := target;
+        refresh_page_highlights ();
+        refresh_page_notes ();
+        Printf.eprintf "[Layout] do_full_layout fixed pages:%d page:%d total:%.3fs
+%!"
+          total (target + 1) (Unix.gettimeofday () -. t_total0);
+        if save_anchor then save_current_anchor ()
+      end else begin
+        fixed_mode_ref := false;
+        fixed_page_count_ref := 0;
+        refresh_cover_info kernel;
+        (match Kernel.request kernel "Reader" "get_chapter_texts" with (* 向 Reader 插件请求所有章节的文本 *)
        | Some raw -> (* 成功获取到原始文本数据 *)
            (try (* 捕获排版过程中可能出现的任何异常 *)
               let t_raw = Unix.gettimeofday () in (* 记录接收到原始文本的时间 *)
@@ -1051,6 +1099,7 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
            with e -> (* 捕获排版过程中的任何异常 *)
              Printf.eprintf "[Layout] do_full_layout ERROR: %s\n%!" (Printexc.to_string e)) (* 将异常信息输出到 stderr *)
        | None -> ()) (* Kernel.request 返回 None 表示获取章节文本失败，静默跳过 *)
+      end
   | None -> () (* kernel_ref 为 None 表示内核未初始化，静默跳过 *)
 
 
@@ -1074,8 +1123,45 @@ let current_underlines () : (int * int * (int * int * int)) list =
       (note_underline_ranges ()) in
   highlights @ notes
 
+(** 渲染固定版式当前页：向 Reader 请求页面图片后按适配模式绘制 *)
+let render_fixed_cur () =
+  match !engine_canvas with
+  | None -> ()
+  | Some canvas ->
+      let theme_mode = match !kernel_ref with
+        | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+        | None -> `Light
+      in
+      let theme = Styles.get_theme theme_mode in
+      let (br, bg, bb) = theme.Styles.bg_color in
+      (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
+      let page = !engine_cur_page + 1 in
+      let cw = max 1 canvas.Engine.width in
+      let ch = max 1 canvas.Engine.height in
+      (* 以 2 倍逻辑尺寸请求页面位图，保证放大/高 DPI 下的清晰度 *)
+      let max_w = max 200 (cw * 2) in
+      let max_h = max 200 (ch * 2) in
+      let path =
+        if !fixed_page_count_ref <= 0 then ""
+        else
+          match !kernel_ref with
+          | Some kernel ->
+              (match Kernel.request kernel "Reader"
+                 (Printf.sprintf "get_fixed_page_render:%d:%d:%d"
+                    page max_w max_h) with
+               | Some p -> p
+               | None -> "")
+          | None -> ""
+      in
+      fixed_render_path_ref := path;
+      Engine.render_fixed_page ~fit:!fixed_fit_ref canvas path;
+      if path = "" then
+        Printf.eprintf "[Render] fixed page %d render failed or empty\n%!" page
+
 (** 渲染当前页 *)
 let render_cur () =
+  if !fixed_mode_ref then render_fixed_cur ()
+  else
   match !engine_font, !engine_canvas with
   | Some font, Some canvas ->
       let t0 = Unix.gettimeofday () in
@@ -1118,12 +1204,16 @@ let render_cur () =
 
 (** 只刷新选区/闪烁图层，不重绘整页文字（拖动划词时使用，避免闪烁） *)
 let render_marks_only () =
+  if !fixed_mode_ref then ()
+  else
   match !engine_canvas with
   | Some canvas -> Engine.update_marks canvas (selection_flash_marks ())
   | None -> ()
 
 (** 只刷新高亮/笔记下划线图层，不重绘整页文字（增删笔记/高亮时避免闪烁） *)
 let render_underlines_only () =
+  if !fixed_mode_ref then ()
+  else
   match !engine_canvas with
   | Some canvas -> Engine.update_underlines canvas (current_underlines ())
   | None -> ()
@@ -1676,6 +1766,41 @@ let () = go_page_abs_ref := go_page_abs
 
 (** 章节切换：delta=1 下一章，delta=-1 上一章；跳到目标章节起始页 *)
 let go_chapter (delta : int) : unit =
+  if !fixed_mode_ref then begin
+    (* 固定版式：PageUp/PageDown 按目录（书签）条目跳转；无目录时逐页翻页 *)
+    let pages =
+      match !kernel_ref with
+      | Some kernel ->
+          (match Kernel.request kernel "Reader" "get_toc" with
+           | Some raw ->
+               (try
+                  match Yojson.Basic.from_string raw with
+                  | `List items ->
+                      items
+                      |> List.filter_map (function
+                           | `Assoc fields ->
+                               (match List.assoc_opt "page" fields with
+                                | Some (`Int p) when p > 0 -> Some p
+                                | _ -> None)
+                           | _ -> None)
+                      |> List.sort_uniq compare
+                  | _ -> []
+                with _ -> [])
+           | None -> [])
+      | None -> []
+    in
+    if pages = [] then go_page delta
+    else begin
+      let cur = !engine_cur_page + 1 in
+      let target =
+        if delta > 0 then List.find_opt (fun p -> p > cur) pages
+        else List.fold_left (fun acc p -> if p < cur then Some p else acc) None pages
+      in
+      match target with
+      | Some p -> go_page_abs p
+      | None -> ()
+    end
+  end else
   let nch = Array.length !ch_page_offset in
   if nch > 0 then begin
     let starts =
@@ -4219,6 +4344,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     loop 0 page.Engine.lines
   in
   let pos_to_anchor (ev : Tsdl.Sdl.event) : (int * int) option =
+    if !fixed_mode_ref then None else
     match !reader_room, !engine_font,
           List.nth_opt !engine_pages !engine_cur_page with
     | Some room, Some font, Some page ->
@@ -4590,8 +4716,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     (match !resize_timeout with Some t -> Timeout.cancel t | None -> ());
     resize_timeout := Some (Timeout.add 250 (fun () ->
       resize_timeout := None;
-      do_full_layout ();
-      render_cur ();
+      if !fixed_mode_ref then render_cur ()
+      else begin
+        do_full_layout ();
+        render_cur ()
+      end;
       refresh_statusbar ();
       refresh_toc ();
       !refresh_notes_ref ()))
@@ -5137,7 +5266,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
        | Some t -> Timeout.cancel t; resize_timeout := None
        | None -> ());
       let book_open =
-        Array.length !ch_texts_cache > 0 &&
+        (Array.length !ch_texts_cache > 0 || !fixed_mode_ref) &&
         (match !kernel_ref with
          | Some k -> (Kernel.get_ctx k).Plugin_intf.current_book <> None
          | None -> false)
