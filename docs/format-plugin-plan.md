@@ -1,6 +1,6 @@
 # 书籍格式静态插件工作计划
 
-**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2 与 RTF 静态格式插件已接入；其余阶段 4 格式待开始
+**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF 与 HTML 静态格式插件已接入；其余阶段 4 格式待开始
 **最后更新**：2026-12-21
 
 ## 一、目标
@@ -171,7 +171,7 @@ plugins/formats/epub/
 | 顺序 | 格式 | 说明 / 依赖 |
 |------|------|-------------|
 | 1 | TXT | 编码检测（UTF-8/UTF-16/GBK 等）、按章节标题或固定长度分章 |
-| 2 | HTML | 复用 `markup` 提取正文与标题，单文件多章节拆分 |
+| 2 | HTML | ✅ 已完成（`plugins/formats/html` 静态插件）：BOM/`<meta charset>` 字符集检测（UTF-8/UTF-16/GBK/GB18030/Big5/Shift-JIS/CP1251/1252 等，Windows API 转 UTF-8）、`<title>`/`<meta name="author">` 元数据、`h1`–`h6` 标题分章与层级、段落/列表/引用/表格/实体、本地相对/绝对路径与 `data:` base64 图片提取 |
 | 3 | MD | Markdown 转纯文本段落/标题 |
 | 4 | FB2 | ✅ 已完成（`plugins/formats/fb2` 静态插件）：XML 编码识别 UTF-8/UTF-16LE/BE/Windows-1251/Windows-1252、`title-info` 元数据与封面、嵌套 `section` 章节与层级、段落/诗歌/题记/引用/表格/注释 body、`<binary>` base64 内嵌封面与正文插图提取 |
 | 5 | RTF | ✅ 已完成（`plugins/formats/rtf` 静态插件）：分组/控制字/控制符号、`\uN` Unicode（含代理对与 `\ucN` 回退跳过）、`\ansicpg`/字体字符集代码页（Windows API 转 UTF-8，支持 GBK/CP936、CP1251 等）、`\info` 元数据（全 `?` 丢失时回退文件名）、`\sN`/`\outlinelevel` 标题分章、表格、`\pict` JPEG/PNG（hex/`\binN`）内嵌图片提取 |

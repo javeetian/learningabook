@@ -164,6 +164,7 @@ let () =
   Book_format.register (module Mobi_format);
   Book_format.register (module Fb2_format);
   Book_format.register (module Rtf_format);
+  Book_format.register (module Html_format);
 
   let kernel = Kernel.create () in
 

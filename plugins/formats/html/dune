@@ -1,0 +1,7 @@
+(library
+  (name format_html)
+  (wrapped false)
+  (libraries kernel)
+  (foreign_stubs
+    (language c)
+    (names html_encoding)))

@@ -2544,7 +2544,7 @@ let () = refresh_notes_ref := refresh_notes_panel
 (* ── 弹窗（帮助 / 关于 / 字体选择）通用管理 ── *)
 
 (* 与 packaging/store-identity.env 中的 STORE_VERSION 保持一致 *)
-let app_version = "1.0.3.0"
+let app_version = "1.1.0.0"
 
 let modal_popup_ref : Bogue.Layout.t option ref = ref None
 let modal_screen_ref : Bogue.Layout.t option ref = ref None
