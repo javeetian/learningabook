@@ -1,4 +1,4 @@
 (library
   (name reader)
   (wrapped false)
-  (libraries kernel storage camlzip markup))
+  (libraries kernel storage))

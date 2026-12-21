@@ -1,7 +1,7 @@
-(** 自定义「打开 EPUB」文件对话框（独立 Bogue 窗口）：
+(** 自定义「打开电子书」文件对话框（独立 Bogue 窗口）：
     - 顶部显示当前目录与「上一级」按钮
-    - 输入框实时按文件名过滤（目录与 .epub 文件）
-    - 单击文件夹进入目录，单击 EPUB 文件直接打开
+    - 输入框实时按文件名过滤（目录与已注册格式支持的电子书文件）
+    - 单击文件夹进入目录，单击电子书文件直接打开
     - 输入框使用 Input_field，带清晰竖线光标
     - 窗口尺寸 960×640，适配应用主题配色 *)
 
@@ -28,10 +28,7 @@ let contains_sub_ci (hay : string) (needle : string) : bool =
     in
     loop 0
 
-let looks_like_epub name =
-  let lower = String.lowercase_ascii name in
-  String.length lower > 5
-  && String.sub lower (String.length lower - 5) 5 = ".epub"
+let looks_like_book name = Book_format.looks_like_supported name
 
 let looks_like_theme name =
   let lower = String.lowercase_ascii name in
@@ -287,11 +284,11 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
       in
       ignore (Timeout.add 120 (fun () -> try_focus 30))
 
-let open_epub_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+let open_book_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
     ~(initial_dir : string) ~(on_open : string -> unit) () : unit =
   open_dialog ~theme ~initial_dir
     ~title_key:"file_open.title" ~empty_key:"file_open.empty"
-    ~hint_key:"file_open.hint" ~accept:looks_like_epub ~on_open ()
+    ~hint_key:"file_open.hint" ~accept:looks_like_book ~on_open ()
 
 let open_theme_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
     ~(initial_dir : string) ~(on_open : string -> unit) () : unit =

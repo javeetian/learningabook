@@ -513,7 +513,7 @@ let current_book_id () =
        | None -> "")
   | None -> ""
 
-(** 书籍 ID：EPUB 文件内容的 MD5，同一文件移动/复制到其他目录仍对应同一本书 *)
+(** 书籍 ID：书籍文件内容的 MD5，同一文件移动/复制到其他目录仍对应同一本书 *)
 let book_id_of_path (path : string) : string =
   try Digest.to_hex (Digest.file path)
   with _ -> Digest.to_hex (Digest.string path)
@@ -4091,7 +4091,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   let menu_cbs : Menubar.menu_callbacks = {
     on_open_book_dialog = (fun () ->
-      File_dialog.open_epub_dialog
+      File_dialog.open_book_dialog
         ~theme:(current_theme_mode ())
         ~initial_dir:(get_last_dir ())
         ~on_open:open_book_from_path ());

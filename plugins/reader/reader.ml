@@ -1,9 +1,9 @@
 open Plugin_intf
-open Epub_parser
+open Book_format
 
 type state = {
   mutable db : Db.t option;
-  mutable epub : epub_data option;
+  mutable doc : document option;
   mutable highlights : Db.highlight list;
   mutable current_color : string;
   mutable book_id : string;
@@ -18,7 +18,7 @@ type state = {
 
 let st = {
   db = None;
-  epub = None;
+  doc = None;
   highlights = [];
   current_color = "#FFFF00";
   book_id = "";
@@ -33,11 +33,11 @@ let st = {
 
 (** 简单分页：每 ~8000 字符或 ~100 段切一页，同时记录章节起始页码 *)
 let repaginate () =
-  match st.epub with
+  match st.doc with
   | None ->
       st.pages <- [];
       st.chapter_pages <- []
-  | Some epub ->
+  | Some doc ->
       let pages = ref [] in
       let buf = ref [] in
       let chars = ref 0 in
@@ -60,7 +60,7 @@ let repaginate () =
           if List.length !buf >= 100 then push ()
         ) ch.c_paragraphs;
         push ()  (* 章节之间强制分页 *)
-      ) epub.chapters;
+      ) doc.chapters;
       push ();
       st.pages <- List.rev !pages;
       st.chapter_pages <- List.rev !chapter_pages;
@@ -83,7 +83,7 @@ let set_db (db : Db.t) = st.db <- Some db
 
 let name = "Reader"
 let version = "0.1.0"
-let description = "EPUB ebook reader core plugin"
+let description = "Book reader core plugin (format-agnostic)"
 
 (* ── Lifecycle ── *)
 
@@ -99,7 +99,7 @@ let remove_cover_temp_file () =
 
 let on_unload () =
   remove_cover_temp_file ();
-  st.epub <- None;
+  st.doc <- None;
   st.highlights <- [];
   st.ctx <- None
 
@@ -123,12 +123,12 @@ let on_book_open (book : book_handle) =
   st.current_page <- 1;
   remove_cover_temp_file ();
   let t0 = Unix.gettimeofday () in
-  (match Epub_parser.parse book.file_path with
-   | Ok epub ->
+  (match Book_format.parse_file book.file_path with
+   | Ok doc ->
        let t1 = Unix.gettimeofday () in
-       Printf.eprintf "[Reader] Epub_parser.parse: %.3fs\n%!" (t1 -. t0);
-       st.epub <- Some epub;
-       st.cover_image_path <- write_cover_image book.id epub.cover_image;
+       Printf.eprintf "[Reader] Book_format.parse_file: %.3fs\n%!" (t1 -. t0);
+       st.doc <- Some doc;
+       st.cover_image_path <- write_cover_image book.id doc.Book_format.cover_image;
        let rec find_cover i = function
          | [] -> None
          | ch :: rest ->
@@ -136,14 +136,14 @@ let on_book_open (book : book_handle) =
        in
        st.cover_chapter_index <-
          (match st.cover_image_path with
-          | Some _ -> find_cover 0 epub.chapters
+          | Some _ -> find_cover 0 doc.Book_format.chapters
           | None -> None);
        (* 封面图片存在但没有对应的独立封面章节（例如封面 XHTML 在目录首个章节之前
           被跳过，或只有 OPF cover 元数据）时，把它作为第一章前的一页显示 *)
        st.cover_front_page <-
          (st.cover_image_path <> None
           && st.cover_chapter_index = None
-          && epub.chapters <> []);
+          && doc.Book_format.chapters <> []);
        repaginate ();
        let t2 = Unix.gettimeofday () in
        Printf.eprintf "[Reader] repaginate: %.3fs (total %.3fs)\n%!" (t2 -. t1) (t2 -. t0);
@@ -151,8 +151,8 @@ let on_book_open (book : book_handle) =
         | Some ctx ->
             ctx.Plugin_intf.current_book <- Some {
               book with
-              Plugin_intf.title = epub.Epub_parser.title;
-              Plugin_intf.author = epub.Epub_parser.author;
+              Plugin_intf.title = doc.Book_format.title;
+              Plugin_intf.author = doc.Book_format.author;
               Plugin_intf.total_pages = 1
             }
         | None -> ());
@@ -166,8 +166,7 @@ let on_book_open (book : book_handle) =
        st.cover_image_path <- None;
        st.cover_chapter_index <- None;
        st.cover_front_page <- false;
-       Printf.eprintf "[Reader] failed to parse EPUB: %s
-%!" msg)
+       Printf.eprintf "[Reader] failed to parse book: %s\n%!" msg)
 
 let on_page_change (page : page_number) =
   st.current_page <- page;
@@ -222,26 +221,26 @@ let handle_request (req : string) : string option =
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       Some (get_page_text page)
   | ["get_chapter_texts"] ->
-      (match st.epub with
+      (match st.doc with
        | None -> Some ""
-       | Some epub ->
+       | Some doc ->
            let t0 = Unix.gettimeofday () in
            let texts = List.map (fun ch ->
              String.concat "\n\n" (List.map (fun p -> p.p_text) ch.c_paragraphs)
-           ) epub.chapters in
+           ) doc.chapters in
            let result = String.concat "\x00" texts in
            let t1 = Unix.gettimeofday () in
            Printf.eprintf "[Reader] get_chapter_texts raw: %.3fs (len=%d, ch=%d)\n%!"
              (t1 -. t0) (String.length result) (List.length texts);
            Some result)
   | ["get_all_text"] ->
-      (match st.epub with
+      (match st.doc with
        | None -> Some ""
-       | Some epub ->
+       | Some doc ->
            let parts = List.map (fun ch ->
              let paras = List.map (fun p -> p.p_text) ch.c_paragraphs in
              paras
-           ) epub.chapters in
+           ) doc.chapters in
            Some (String.concat "\n\n" (List.concat parts)))
   | ["get_toc"] ->
       let toc = List.map (fun (title, page, depth) ->

@@ -1,0 +1,4 @@
+(library
+  (name format_epub)
+  (wrapped false)
+  (libraries kernel camlzip markup))

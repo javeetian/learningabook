@@ -1,25 +1,5 @@
 open Printf
-
-(** EPUB 解析结果 *)
-type epub_data = {
-  title       : string;
-  author      : string;
-  chapters    : chapter list;
-  total_chars : int;
-  cover_image : (string * string) option;  (* (扩展名如 ".jpg", 图片字节) *)
-}
-
-and chapter = {
-  c_title   : string;
-  c_paragraphs : paragraph list;
-  c_depth   : int;  (* 0 = 顶级, 1 = 子章节, ... *)
-  c_is_cover : bool;  (* 是否为封面页章节 *)
-}
-
-and paragraph = {
-  p_text : string;
-  p_tag  : string;
-}
+open Book_format
 
 (* ── XML 辅助 ── *)
 
@@ -389,7 +369,7 @@ let has_prop_word (props : string) (word : string) : bool =
 (* ── EPUB 解析 ── *)
 
 (** 解析 EPUB 文件 *)
-let parse (file_path : string) : (epub_data, string) result =
+let parse (file_path : string) : (Book_format.document, string) result =
   try
     let t0 = Unix.gettimeofday () in
     (* 1. 打开 ZIP *)
@@ -889,7 +869,7 @@ let parse (file_path : string) : (epub_data, string) result =
       Printf.eprintf "[EPUB] extract chapters: %.3fs (total %.3fs)
 %!" (t6 -. t5) (t6 -. t0);
 
-      let data = {
+      let data : Book_format.document = {
         title = !title;
         author = !author;
         chapters;

@@ -1,4 +1,4 @@
-open Epub_parser
+open Book_format
 
 type page = {
   page_num : int;
