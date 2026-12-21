@@ -12,8 +12,9 @@ let light_theme = {
   bg_color       = (255, 255, 255);
   text_color     = (30, 30, 30);
   accent_color   = (70, 130, 180);
-  sidebar_bg     = (245, 245, 245);
-  statusbar_bg   = (240, 240, 240);
+  (* 淡蓝顶栏/侧栏：与浅色主题的蓝色强调色呼应，避免默认灰色顶栏 *)
+  sidebar_bg     = (226, 237, 250);
+  statusbar_bg   = (222, 234, 248);
   highlight_colors = ["#FFFF00"; "#FFB6C1"; "#90EE90"; "#87CEEB"];
 }
 

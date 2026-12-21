@@ -10,34 +10,22 @@ let set_rgb (target : int * int * int) ((r, g, b) : int * int * int) =
   Obj.set_field o 1 (Obj.repr g);
   Obj.set_field o 2 (Obj.repr b)
 
-let copy (r, g, b) = (r, g, b)
-
-let orig_menu_bg = copy Bogue__B_draw.menu_bg_color
-let orig_menu_hl = copy Bogue__B_draw.menu_hl_color
-let orig_label = copy Bogue__B_draw.label_color
-let orig_faint = copy Bogue__B_draw.faint_color
-let orig_sel_bg = copy Bogue__B_draw.sel_bg_color
-let orig_sel_fg = copy Bogue__B_draw.sel_fg_color
-let orig_cursor = copy Bogue__B_draw.cursor_color
-let orig_text = copy !(Bogue__B_draw.text_color)
-let orig_button_on = copy Bogue__B_button.color_on
-let orig_button_off = copy Bogue__B_button.color_off
-
-let restore_light () =
-  set_rgb Bogue__B_draw.menu_bg_color orig_menu_bg;
-  set_rgb Bogue__B_draw.menu_hl_color orig_menu_hl;
-  set_rgb Bogue__B_draw.label_color orig_label;
-  set_rgb Bogue__B_draw.faint_color orig_faint;
-  set_rgb Bogue__B_draw.sel_bg_color orig_sel_bg;
-  set_rgb Bogue__B_draw.sel_fg_color orig_sel_fg;
-  set_rgb Bogue__B_draw.cursor_color orig_cursor;
-  set_rgb Bogue__B_button.color_on orig_button_on;
-  set_rgb Bogue__B_button.color_off orig_button_off;
-  Bogue.Draw.set_text_color orig_text
+let apply_light () =
+  (* 亮色主题使用淡蓝顶栏/控件，和页面强调色呼应，不再使用 Bogue 默认灰色 *)
+  set_rgb Bogue__B_draw.menu_bg_color (226, 237, 250);
+  set_rgb Bogue__B_draw.menu_hl_color (206, 223, 244);
+  set_rgb Bogue__B_draw.label_color (30, 30, 30);
+  set_rgb Bogue__B_draw.faint_color (112, 125, 142);
+  set_rgb Bogue__B_draw.sel_bg_color (70, 130, 180);
+  set_rgb Bogue__B_draw.sel_fg_color (255, 255, 255);
+  set_rgb Bogue__B_draw.cursor_color (30, 30, 30);
+  set_rgb Bogue__B_button.color_on (200, 220, 241);
+  set_rgb Bogue__B_button.color_off (226, 236, 249);
+  Bogue.Draw.set_text_color (30, 30, 30)
 
 let apply (mode : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ]) =
   match mode with
-  | `Light -> restore_light ()
+  | `Light -> apply_light ()
   | `Dark ->
       set_rgb Bogue__B_draw.menu_bg_color (20, 20, 20);
       set_rgb Bogue__B_draw.menu_hl_color (56, 56, 56);

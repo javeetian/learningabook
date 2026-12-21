@@ -116,7 +116,7 @@ let chrome_bg_rgb () =
   | `Paper -> (238, 229, 207)
   | `Ocean | `Forest | `Custom ->
       (Styles.get_theme (current_theme_mode ())).Styles.sidebar_bg
-  | `Light -> (243, 243, 243)
+  | `Light -> (Styles.get_theme `Light).Styles.sidebar_bg
 let chrome_line_rgb () =
   match current_theme_mode () with
   | `Dark -> (54, 54, 54)
@@ -124,7 +124,7 @@ let chrome_line_rgb () =
   | `Ocean | `Forest | `Custom ->
       let th = Styles.get_theme (current_theme_mode ()) in
       rgb_mix th.Styles.text_color th.Styles.sidebar_bg 0.25
-  | `Light -> (150, 150, 150)
+  | `Light -> (196, 214, 236)
 
 let titlebar_colors_for_theme () =
   let bg = chrome_bg_rgb () in
@@ -148,7 +148,7 @@ let splitter_base_rgb () =
       let th = Styles.get_theme (current_theme_mode ()) in
       rgb_shift th.Styles.sidebar_bg
         (if rgb_is_dark th.Styles.sidebar_bg then 22 else -18)
-  | `Light -> (220, 220, 220)
+  | `Light -> (212, 223, 237)
 let splitter_hover_rgb () =
   match current_theme_mode () with
   | `Dark -> (88, 88, 88)
@@ -157,7 +157,7 @@ let splitter_hover_rgb () =
       let th = Styles.get_theme (current_theme_mode ()) in
       rgb_shift th.Styles.sidebar_bg
         (if rgb_is_dark th.Styles.sidebar_bg then 38 else -34)
-  | `Light -> (200, 200, 200)
+  | `Light -> (190, 205, 224)
 (* 刷新分隔线等不随房间替换重建的界面框颜色 *)
 let apply_chrome_theme_ref : (unit -> unit) ref = ref (fun () -> ())
 
