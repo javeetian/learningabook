@@ -153,11 +153,13 @@ type menu_callbacks = {
   on_show_about : unit -> unit;
   on_show_classroom_pending : unit -> unit;
   on_toggle_menubar : unit -> unit;
+  on_toggle_fullscreen : unit -> unit;
   on_toggle_toc : unit -> unit;
   on_toggle_notes : unit -> unit;
   on_toggle_toolbar : unit -> unit;
   on_toggle_statusbar : unit -> unit;
   is_menubar_visible : unit -> bool;
+  is_fullscreen : unit -> bool;
   is_toc_visible : unit -> bool;
   is_notes_visible : unit -> bool;
   is_toolbar_visible : unit -> bool;
@@ -236,8 +238,12 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text
               ((if callbacks.is_menubar_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_menubar");
+               ^ Locale.tr "menu.view_menubar" ^ "  F10");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_menubar ()) };
+        { Menu.label = Menu.Text
+              ((if callbacks.is_fullscreen () then "● " else "○ ")
+               ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
+          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) };
         { Menu.label = Menu.Text
               ((if callbacks.is_toc_visible () then "● " else "○ ")
                ^ Locale.tr "menu.view_toc");

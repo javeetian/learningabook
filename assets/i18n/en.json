@@ -17,6 +17,7 @@
   "menu.language": "Language",
   "menu.view": "View",
   "menu.view_menubar": "Menu Bar",
+  "menu.view_fullscreen": "Fullscreen",
   "menu.view_toc": "TOC Sidebar",
   "menu.view_notes": "Notes Sidebar",
   "menu.view_toolbar": "Toolbar",
