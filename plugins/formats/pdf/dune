@@ -1,5 +1,14 @@
+(rule
+  (targets stb_image_write.h)
+  (deps ../../../third_party/stb_image_write.h)
+  (action (copy %{deps} %{targets})))
+
 (library
   (name format_pdf)
   (wrapped false)
   (modules_without_implementation pdf_backend)
-  (libraries kernel))
+  (libraries kernel)
+  (foreign_stubs
+    (language c)
+    (names pdfium_stub)
+    (extra_deps stb_image_write.h)))

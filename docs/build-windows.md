@@ -85,12 +85,13 @@ cp "$CACHE/SDL2_image.dll" \
    "$CACHE/libtiff-5.dll" \
    "$CACHE/libwebp-7.dll" \
    "$CACHE/libwebpdemux-2.dll" \
+   "$CACHE/pdfium.dll" \
    "$BUILD/"
 
-ls "$BUILD"/*.dll   # 应看到 12 个
+ls "$BUILD"/*.dll   # 应看到 13 个（含 pdfium.dll）
 ```
 
-如果 `$CACHE` 里缺少 SDL2_image / SDL2_ttf 相关文件，先运行一次 `tools/build.sh` 的下载部分，或从 SDL2_image / SDL2_ttf 官方 Windows 包中解压。脚本见 [tools/build.sh](../tools/build.sh)。
+如果 `$CACHE` 里缺少 SDL2_image / SDL2_ttf 相关文件，先运行一次 `tools/build.sh` 的下载部分，或从 SDL2_image / SDL2_ttf 官方 Windows 包中解压。脚本见 [tools/build.sh](../tools/build.sh)。缺少 `pdfium.dll` 时运行 `bash tools/fetch-pdfium.sh` 自动下载固定版本 PDFium（Chromium 161 / build 8218）并校验 SHA256。
 
 ## 4. 运行
 
@@ -144,7 +145,8 @@ CACHE="$WINHOME/.cache/learningabook"
 cp "$MINGW"/SDL2.dll "$MINGW"/libsqlite3-0.dll "$MINGW"/zlib1.dll \
    "$MINGW"/libpng16-16.dll "$MINGW"/libfreetype-6.dll "$MINGW"/libjpeg-8.dll "$BUILD"/
 cp "$CACHE"/SDL2_image.dll "$CACHE"/SDL2_ttf.dll "$CACHE"/libavif-16.dll \
-   "$CACHE"/libtiff-5.dll "$CACHE"/libwebp-7.dll "$CACHE"/libwebpdemux-2.dll "$BUILD"/
+   "$CACHE"/libtiff-5.dll "$CACHE"/libwebp-7.dll "$CACHE"/libwebpdemux-2.dll 
+   "$CACHE"/pdfium.dll "$BUILD"/
 
 echo "OK: $BUILD/main.exe (DLLs: $(ls "$BUILD"/*.dll | wc -l))"
 ```

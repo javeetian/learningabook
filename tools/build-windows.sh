@@ -45,8 +45,15 @@ for dll in SDL2.dll libsqlite3-0.dll zlib1.dll \
     cp "$MINGW/$dll" "$BUILD/"
 done
 
-for dll in SDL2_image.dll SDL2_ttf.dll libavif-16.dll \
-           libtiff-5.dll libwebp-7.dll libwebpdemux-2.dll; do
+if [ ! -f "$CACHE/pdfium.dll" ]; then
+    bash "$PWD/tools/fetch-pdfium.sh"
+fi
+
+for dll in SDL2_image.dll SDL2_ttf.dll libavif-16.dll libtiff-5.dll libwebp-7.dll libwebpdemux-2.dll pdfium.dll; do
+    if [ ! -f "$CACHE/$dll" ]; then
+        echo "ERROR: missing cached DLL: $CACHE/$dll" >&2
+        exit 1
+    fi
     cp "$CACHE/$dll" "$BUILD/"
 done
 

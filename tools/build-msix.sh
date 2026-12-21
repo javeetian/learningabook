@@ -69,6 +69,7 @@ cp "$BUILD/main.exe" "$STAGE/"
 cp "$BUILD"/*.dll "$STAGE/"
 cp assets/i18n/*.json "$STAGE/assets/i18n/"
 cp assets/icons/app.png assets/icons/app.ico "$STAGE/assets/icons/"
+cp licenses/PDFIUM_LICENSE.txt "$STAGE/PDFIUM_LICENSE.txt"
 
 # 字体：只打包实际使用的 LXGW（NotoSansSC 在 SDL_ttf 下显示异常且默认未用，省 ~3.3 MB）
 for f in assets/fonts/*; do
