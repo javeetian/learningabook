@@ -40,6 +40,13 @@ CAMLprim value caml_set_dark_titlebar(value v_dark) {
   SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
                SWP_FRAMECHANGED);
+  /* Windows 10 often delays repainting the caption (until minimize/restore)
+     even after DwmSetWindowAttribute; a synthetic non-client activate cycle
+     followed by a forced frame redraw makes the new color appear at once. */
+  SendMessageW(hwnd, WM_NCACTIVATE, FALSE, 0);
+  SendMessageW(hwnd, WM_NCACTIVATE, TRUE, 0);
+  RedrawWindow(hwnd, NULL, NULL,
+               RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
   FreeLibrary(dwm);
   return Val_bool(SUCCEEDED(hr));
 }
