@@ -414,6 +414,96 @@ let load_setting (db : t) (key : string) : string option =
   _finalize stmt;
   !result
 
+(** ── 书籍 ID 迁移 ── *)
+
+let _exec_bound (db : t) (sql : string) (bind : Sqlite3.stmt -> unit) : unit =
+  let stmt = Sqlite3.prepare db sql in
+  bind stmt;
+  _step stmt;
+  _finalize stmt
+
+let _query_int (db : t) (sql : string) (bind : Sqlite3.stmt -> unit) : int option =
+  let stmt = Sqlite3.prepare db sql in
+  bind stmt;
+  let result =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        (match Sqlite3.column stmt 0 with
+         | Sqlite3.Data.INT n -> Some (Int64.to_int n)
+         | _ -> Some 0)
+    | _ -> None
+  in
+  _finalize stmt;
+  result
+
+let _book_exists (db : t) (book_id : string) : bool =
+  _query_int db "SELECT 1 FROM books WHERE id = ?"
+    (fun stmt -> _bind stmt 1 (Sqlite3.Data.TEXT book_id)) <> None
+
+let _delete_setting (db : t) (key : string) : unit =
+  _exec_bound db "DELETE FROM settings WHERE key = ?"
+    (fun stmt -> _bind stmt 1 (Sqlite3.Data.TEXT key))
+
+(** 把旧书籍 ID（旧版按文件路径 MD5）下的书籍、高亮、笔记、书签、
+    阅读进度与锚点迁移到新 ID（文件内容 MD5）。新 ID 已有记录时合并：
+    笔记/高亮/书签全部并入，阅读进度与锚点保留新 ID 已保存的值。 *)
+let migrate_book_id (db : t) (old_id : string) (new_id : string) : unit =
+  if old_id <> "" && new_id <> "" && old_id <> new_id then begin
+    ignore (_exec db "BEGIN IMMEDIATE;");
+    (try
+       let old_exists = _book_exists db old_id in
+       let new_exists = _book_exists db new_id in
+       if old_exists && not new_exists then begin
+         _exec_bound db
+           {sql|
+             INSERT INTO books (id, title, author, file_path, total_pages, last_page, added_at)
+             SELECT ?, title, author, file_path, total_pages, last_page, added_at
+             FROM books WHERE id = ?
+           |sql}
+           (fun stmt ->
+              _bind stmt 1 (Sqlite3.Data.TEXT new_id);
+              _bind stmt 2 (Sqlite3.Data.TEXT old_id))
+       end else if old_exists && new_exists then begin
+         let old_page =
+           match _query_int db "SELECT last_page FROM books WHERE id = ?"
+                   (fun stmt -> _bind stmt 1 (Sqlite3.Data.TEXT old_id)) with
+           | Some p -> p | None -> 1
+         in
+         let new_page =
+           match _query_int db "SELECT last_page FROM books WHERE id = ?"
+                   (fun stmt -> _bind stmt 1 (Sqlite3.Data.TEXT new_id)) with
+           | Some p -> p | None -> 1
+         in
+         if old_page > new_page && old_page > 1 then
+           _exec_bound db "UPDATE books SET last_page = ? WHERE id = ?" (fun stmt ->
+             _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int old_page));
+             _bind stmt 2 (Sqlite3.Data.TEXT new_id))
+       end;
+       List.iter (fun table ->
+         _exec_bound db
+           (Printf.sprintf "UPDATE %s SET book_id = ? WHERE book_id = ?" table)
+           (fun stmt ->
+              _bind stmt 1 (Sqlite3.Data.TEXT new_id);
+              _bind stmt 2 (Sqlite3.Data.TEXT old_id))
+       ) ["highlights"; "notes"; "bookmarks"];
+       if old_exists then
+         _exec_bound db "DELETE FROM books WHERE id = ?"
+           (fun stmt -> _bind stmt 1 (Sqlite3.Data.TEXT old_id));
+       List.iter (fun prefix ->
+         let old_key = prefix ^ old_id in
+         let new_key = prefix ^ new_id in
+         (match load_setting db old_key with
+          | Some v when load_setting db new_key = None ->
+              save_setting db new_key v
+          | _ -> ());
+         _delete_setting db old_key
+       ) ["anchor_"; "page_"];
+       ignore (_exec db "COMMIT;")
+     with e ->
+       ignore (_exec db "ROLLBACK;");
+       raise e)
+  end
+
 (** 关闭数据库 *)
 let close (db : t) : unit =
   ignore (Sqlite3.db_close db)

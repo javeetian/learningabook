@@ -377,6 +377,30 @@ let current_book_id () =
        | None -> "")
   | None -> ""
 
+(** 书籍 ID：EPUB 文件内容的 MD5，同一文件移动/复制到其他目录仍对应同一本书 *)
+let book_id_of_path (path : string) : string =
+  try Digest.to_hex (Digest.file path)
+  with _ -> Digest.to_hex (Digest.string path)
+
+(** 构建书籍句柄；打开时把旧版按路径哈希保存的笔记/进度迁移到内容哈希 ID *)
+let make_book_handle (path : string) : Plugin_intf.book_handle =
+  let id = book_id_of_path path in
+  let legacy_id = Digest.to_hex (Digest.string path) in
+  (match !db_ref with
+   | Some db when legacy_id <> id ->
+       (try Db.migrate_book_id db legacy_id id
+        with e ->
+          Printf.eprintf "[Db] book id migration failed: %s\n%!"
+            (Printexc.to_string e))
+   | _ -> ());
+  {
+    Plugin_intf.id = id;
+    Plugin_intf.title = Filename.basename path;
+    Plugin_intf.author = Locale.tr "default.author";
+    Plugin_intf.file_path = path;
+    Plugin_intf.total_pages = 1;
+  }
+
 (** 阅读区显示的 1-based 页码 *)
 let current_page_1 () = !engine_cur_page + 1
 
@@ -3506,13 +3530,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     | None -> (try Sys.getenv "HOME" with Not_found -> "/")
   in
   let open_book_from_path path =
-    let book : Plugin_intf.book_handle = {
-      Plugin_intf.id = Digest.to_hex (Digest.string path);
-      Plugin_intf.title = Filename.basename path;
-      Plugin_intf.author = Locale.tr "default.author";
-      Plugin_intf.file_path = path;
-      Plugin_intf.total_pages = 1;
-    } in
+    let book = make_book_handle path in
     Kernel.open_book kernel book;
     reset_selection ();
     notes_scroll_ref := 0;
@@ -4804,13 +4822,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据 *)
   let has_book = match Db.load_setting db "last_file" with
     | Some path when Sys.file_exists path ->
-        let book : Plugin_intf.book_handle = {
-          Plugin_intf.id = Digest.to_hex (Digest.string path);
-          Plugin_intf.title = Filename.basename path;
-          Plugin_intf.author = Locale.tr "default.author";
-          Plugin_intf.file_path = path;
-          Plugin_intf.total_pages = 1;
-        } in
+        let book = make_book_handle path in
         Kernel.open_book kernel book;
         reset_selection ();
         notes_scroll_ref := 0;
