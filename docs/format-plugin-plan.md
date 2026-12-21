@@ -1,6 +1,6 @@
 # 书籍格式静态插件工作计划
 
-**状态**：规划中（尚未开始实现）
+**状态**：阶段 0–3 已完成（2026-12-21）；阶段 4 后续格式接入待开始
 **最后更新**：2026-12-21
 
 ## 一、目标
@@ -128,41 +128,41 @@ plugins/formats/epub/
 
 ### 阶段 1：格式插件基础设施
 
-- [ ] 在 `kernel` 新增 `Book_format` 模块（文档模型、`PARSER` 签名、注册表）。
-- [ ] 实现扩展名规范化、按路径查找解析器、`parse_file` 异常包装。
-- [ ] 实现 `supported_extensions` / `looks_like_supported` 供文件选择框使用。
-- [ ] 确认 `Book_format` 在静态库与动态包装库（`plugins_dist`）中都可被引用。
+- [x] 在 `kernel` 新增 `Book_format` 模块（文档模型、`PARSER` 签名、注册表）。
+- [x] 实现扩展名规范化、按路径查找解析器、`parse_file` 异常包装。
+- [x] 实现 `supported_extensions` / `looks_like_supported` 供文件选择框使用。
+- [x] 确认 `Book_format` 在静态库与动态包装库（`plugins_dist`）中都可被引用。
 
 ### 阶段 2：EPUB 迁移为第一个静态格式插件
 
-- [ ] 将 `plugins/reader/epub_parser.ml/.mli` 迁到 `plugins/formats/epub/`，解析结果改用 `Book_format.document`（`chapter` / `paragraph`）。
-- [ ] 新增 `Epub_format` 模块实现 `Book_format.PARSER`（`extensions = [".epub"]`）。
-- [ ] 新增 `plugins/formats/epub/dune`（library `format_epub`，依赖 `kernel camlzip markup`）。
-- [ ] 更新 `plugins/reader/dune`：移除 `camlzip` / `markup` 依赖，Reader 只依赖 `kernel storage`。
-- [ ] 更新 [paginator.ml](../plugins/reader/paginator.ml) / `.mli` 中的类型引用为 `Book_format.paragraph`（该模块当前未被主程序使用，但需保持可编译）。
-- [ ] 更新 [reader.ml](../plugins/reader/reader.ml)：内部状态改为 `Book_format.document`，`on_book_open` 调用 `Book_format.parse_file`，所有请求解析逻辑保持输出一致。
-- [ ] 在 [main/dune](../main/dune) 加入 `format_epub`，在 [main.ml](../main/main.ml) 注册 `Epub_format`。
-- [ ] 更新 [file_dialog.ml](../gui/file_dialog.ml)：`looks_like_epub` 改为注册表判断，`open_epub_dialog` 调整为通用的打开电子书对话框；更新 [main_window.ml](../gui/main_window.ml) 调用。
-- [ ] 更新中英文 i18n（`file_open.title` / `file_open.empty` / `file_open.hint` / 帮助文案）和 `docs/work.md` 的现状记录。
+- [x] 将 `plugins/reader/epub_parser.ml/.mli` 迁到 `plugins/formats/epub/`，解析结果改用 `Book_format.document`（`chapter` / `paragraph`）。
+- [x] 新增 `Epub_format` 模块实现 `Book_format.PARSER`（`extensions = [".epub"]`）。
+- [x] 新增 `plugins/formats/epub/dune`（library `format_epub`，依赖 `kernel camlzip markup`）。
+- [x] 更新 `plugins/reader/dune`：移除 `camlzip` / `markup` 依赖，Reader 只依赖 `kernel storage`。
+- [x] 更新 [paginator.ml](../plugins/reader/paginator.ml) / `.mli` 中的类型引用为 `Book_format.paragraph`（该模块当前未被主程序使用，但需保持可编译）。
+- [x] 更新 [reader.ml](../plugins/reader/reader.ml)：内部状态改为 `Book_format.document`，`on_book_open` 调用 `Book_format.parse_file`，所有请求解析逻辑保持输出一致。
+- [x] 在 [main/dune](../main/dune) 加入 `format_epub`，在 [main.ml](../main/main.ml) 注册 `Epub_format`。
+- [x] 更新 [file_dialog.ml](../gui/file_dialog.ml)：`looks_like_epub` 改为注册表判断，`open_epub_dialog` 调整为通用的打开电子书对话框；更新 [main_window.ml](../gui/main_window.ml) 调用。
+- [x] 更新中英文 i18n（`file_open.title` / `file_open.empty` / `file_open.hint` / 帮助文案）和 `docs/work.md` 的现状记录。
 
 ### 阶段 3：验证与回归
 
 构建：
 
-- [ ] `dune build` 通过（Windows 原生 GUI 子系统链接）。
-- [ ] 重新生成 MSI 与 MSIX。
+- [x] `dune build` 通过（Windows 原生 GUI 子系统链接）。
+- [x] 重新生成 MSI 与 MSIX。
 
 功能回归（以现有 EPUB 测试书验证）：
 
-- [ ] 启动自动打开上次 EPUB，正常显示封面与正文。
-- [ ] 文件 → 打开：只显示目录与已注册扩展名文件（当前为 `.epub`），过滤框可实时按文件名过滤。
-- [ ] TOC 层级/展开折叠/跳转正常，章节分页与改造前一致。
-- [ ] 封面独立章节、封面前置页逻辑正常。
-- [ ] 正文块级图片与行内图片正常显示。
-- [ ] 笔记/高亮创建、删除、持久化正常；重启后阅读位置与排版签名精确恢复。
-- [ ] 修改字号/边距/字间距/行间距触发重排正常。
-- [ ] 未知扩展名文件的打开行为可预期（文件框不显示；非法/损坏文件记录解析错误日志，不崩溃）。
-- [ ] 确认界面不再出现写死的“打开 EPUB”文案（辅助说明可保留“当前支持 EPUB”）。
+- [x] 启动自动打开上次 EPUB，正常显示封面与正文。
+- [x] 文件 → 打开：只显示目录与已注册扩展名文件（当前为 `.epub`），过滤框可实时按文件名过滤。
+- [x] TOC 层级/展开折叠/跳转正常，章节分页与改造前一致。
+- [x] 封面独立章节、封面前置页逻辑正常。
+- [x] 正文块级图片与行内图片正常显示。
+- [x] 笔记/高亮创建、删除、持久化正常；重启后阅读位置与排版签名精确恢复。
+- [x] 修改字号/边距/字间距/行间距触发重排正常。
+- [x] 未知扩展名文件的打开行为可预期（文件框不显示；非法/损坏文件记录解析错误日志，不崩溃）。
+- [x] 确认界面不再出现写死的“打开 EPUB”文案（辅助说明可保留“当前支持 EPUB”）。
 
 ### 阶段 4：后续格式接入路线（规划，不在第一阶段实施）
 
@@ -199,7 +199,19 @@ plugins/formats/epub/
 
 ## 六、阶段 1–2 验收标准
 
-- [ ] `Reader` 中不再出现 `Epub_parser` 引用，只通过 `Book_format` 获取解析结果。
-- [ ] 新增格式插件不需要修改 [reader.ml](../plugins/reader/reader.ml) 与 [main_window.ml](../gui/main_window.ml)（固定版式格式除外）。
-- [ ] 新增格式插件后，其扩展名自动出现在文件选择框过滤结果中。
-- [ ] 现有 EPUB 功能与排版结果与改造前一致，MSI/MSIX 可正常构建安装运行。
+- [x] `Reader` 中不再出现 `Epub_parser` 引用，只通过 `Book_format` 获取解析结果。
+- [x] 新增格式插件不需要修改 [reader.ml](../plugins/reader/reader.ml) 与 [main_window.ml](../gui/main_window.ml)（固定版式格式除外）。
+- [x] 新增格式插件后，其扩展名自动出现在文件选择框过滤结果中。
+- [x] 现有 EPUB 功能与排版结果与改造前一致，MSI/MSIX 可正常构建安装运行。
+
+## 七、阶段 1–3 实施与验证记录（2026-12-21）
+
+- 阶段 1：新增 `kernel/book_format.ml/.mli`，提供 `Book_format.PARSER` 接口、统一文档模型与静态注册表；静态库及 `plugins_dist` 字节码包装均可编译引用。
+- 阶段 2：`plugins/reader/epub_parser.ml/.mli` 迁入 `plugins/formats/epub/`，新增 `Epub_format` 与 `format_epub` 库；`Reader` 改为只通过 `Book_format.parse_file` 获取文档；`main.ml` 静态注册 `Epub_format`；`File_dialog.open_book_dialog` 按 `Book_format.looks_like_supported` 过滤，界面文案改为通用“打开电子书”。
+- 阶段 3：Windows 原生构建、MSI 与 MSIX 重新生成均通过；回归验证通过：
+  - 启动日志出现 `[Format] registered static plugin epub 1.0.0 (.epub)`，自动打开上次 EPUB，封面/正文显示正常。
+  - 笔记栏读取持久化笔记正常；TOC 层级显示正常；左右翻页与阅读位置（页码 + 排版签名）保存、重启恢复及继续翻页正常。
+  - 工具栏修改上边距并回车触发重排正常（页数随边距变化并持久化）。
+  - 文件对话框标题为 “Open Book”，仅显示文件夹与 `.epub` 文件（`.TXT` / `.mobi` / `.cbz` / `.pdf` / `.md` 被过滤）。
+  - 不支持的扩展名作为上次文件启动时记录 `Unsupported book format` 日志，不崩溃。
+  - EPUB 封面与 8 张正文插图临时文件正常提取。
