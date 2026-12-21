@@ -3062,6 +3062,7 @@ let show_help_dialog () =
     `L "help.line_open";
     `L "help.line_page";
     `L "help.line_sidebar";
+    `L "help.line_window";
     `H "help.section_note";
     `L "help.line_select";
     `L "help.line_highlight";
