@@ -85,14 +85,26 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
         ~filter:Input_field.uint_filter ~max_chars:4
         ~bg_rgb:input_bg ~fg_rgb:text_rgb ~prompt_rgb ~border_rgb:input_border
         ~on_change:(fun inp ->
-          (* 输入时实时写回引用；空值或超出范围的输入忽略，值变化时通知重排 *)
-          match int_of_string_opt (String.trim (Input_field.get_text inp)) with
-          | Some v when v >= min_v && v <= max_v ->
-              if !value_ref <> v then begin
-                value_ref := v;
-                !params_changed_cb ()
+          (* 输入时实时写回引用；清空输入框按该项的最小值处理
+             （边距/间距最小值为 0，字号最小值为 8），超出范围的其他输入忽略，
+             值变化时通知重排 *)
+          let raw = String.trim (Input_field.get_text inp) in
+          let parsed =
+            if raw = "" then Some 0 else int_of_string_opt raw
+          in
+          match parsed with
+          | Some v ->
+              let v =
+                if raw = "" then max min_v (min max_v v) else v
+              in
+              if v >= min_v && v <= max_v then begin
+                let changed = !value_ref <> v in
+                if changed then value_ref := v;
+                if raw = "" then
+                  (try Input_field.set_text inp (string_of_int v) with _ -> ());
+                if changed then !params_changed_cb ()
               end
-          | _ -> ())
+          | None -> ())
         (string_of_int !value_ref)
     in
     toolbar_inputs := input :: !toolbar_inputs;
