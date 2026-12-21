@@ -1,0 +1,4 @@
+(library
+  (name format_fb2)
+  (wrapped false)
+  (libraries kernel))

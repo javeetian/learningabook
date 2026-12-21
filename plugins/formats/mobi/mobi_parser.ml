@@ -119,6 +119,22 @@ let find_last_sub_ci (hay : string) (needle : string) : int option =
     loop (n - m)
   end
 
+let utf8_char_length c =
+  if c < 0x80 then 1
+  else if c < 0xE0 then 2
+  else if c < 0xF0 then 3
+  else 4
+
+let truncate_utf8_chars (s : string) (max_chars : int) : string =
+  let n = String.length s in
+  let i = ref 0 and count = ref 0 in
+  while !i < n && !count < max_chars do
+    let len = utf8_char_length (Char.code s.[!i]) in
+    i := min n (!i + max 1 len);
+    incr count
+  done;
+  if !i >= n then s else String.sub s 0 !i ^ "…"
+
 let collapse_spaces (s : string) : string =
   let buf = Buffer.create (String.length s) in
   let last_space = ref true in
@@ -1142,8 +1158,7 @@ let parse_mobi6_html ~(info : mobi_info) ~(raw : string)
                   match paras with
                   | p :: _ ->
                       let t = collapse_spaces p.p_text in
-                      if String.length t > 30 then String.sub t 0 30 ^ "…"
-                      else if t <> "" then t
+                      if t <> "" then truncate_utf8_chars t 20
                       else Printf.sprintf "Chapter %d" (idx + 1)
                   | [] -> Printf.sprintf "Chapter %d" (idx + 1)
                 in
