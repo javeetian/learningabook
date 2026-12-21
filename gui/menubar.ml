@@ -255,9 +255,13 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     { Menu.label = Menu.Text (Locale.tr "menu.view");
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text
-              ((if callbacks.is_menubar_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_menubar" ^ "  F10");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_menubar ()) };
+              ((if callbacks.is_toolbar_visible () then "● " else "○ ")
+               ^ Locale.tr "menu.view_toolbar" ^ "  F6");
+          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toolbar ()) };
+        { Menu.label = Menu.Text
+              ((if callbacks.is_statusbar_visible () then "● " else "○ ")
+               ^ Locale.tr "menu.view_statusbar" ^ "  F7");
+          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_statusbar ()) };
         { Menu.label = Menu.Text
               ((if callbacks.is_toc_visible () then "● " else "○ ")
                ^ Locale.tr "menu.view_toc" ^ "  F8");
@@ -267,13 +271,9 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
                ^ Locale.tr "menu.view_notes" ^ "  F9");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_notes ()) };
         { Menu.label = Menu.Text
-              ((if callbacks.is_toolbar_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_toolbar" ^ "  F6");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toolbar ()) };
-        { Menu.label = Menu.Text
-              ((if callbacks.is_statusbar_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_statusbar" ^ "  F7");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_statusbar ()) };
+              ((if callbacks.is_menubar_visible () then "● " else "○ ")
+               ^ Locale.tr "menu.view_menubar" ^ "  F10");
+          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_menubar ()) };
         { Menu.label = Menu.Text
               ((if callbacks.is_fullscreen () then "● " else "○ ")
                ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
