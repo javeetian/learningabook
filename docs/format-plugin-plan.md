@@ -1,0 +1,205 @@
+# 书籍格式静态插件工作计划
+
+**状态**：规划中（尚未开始实现）
+**最后更新**：2026-12-21
+
+## 一、目标
+
+把书籍格式解析从当前写死在 Reader 插件里的 EPUB 解析，改造成**编译期静态注册的格式插件**机制：
+
+1. 第一阶段只迁移现有 EPUB 解析器，不新增格式、不改变现有 EPUB 阅读体验。
+2. 以后新增可重排文本类格式（TXT / HTML / FB2 / RTF / MD、MOBI / AZW / KF8 的文本抽取等）时，只需新增格式插件库并在入口注册，不再修改 Reader 与 GUI 主流程。
+3. 文件选择框按格式注册表过滤扩展名，新增格式后自动可被选中打开。
+4. 保留未来接入动态加载的可能：动态插件仍可实现同一套格式接口，但本阶段不做动态加载。
+
+## 二、现状与问题
+
+- `plugins/reader` 与 `plugins/notes` 是**应用插件**，实现 [plugin_intf.mli](../kernel/plugin_intf.mli) 的 `PLUGIN` 接口（生命周期、侧边栏、菜单、请求响应）。
+- 当前 [main.ml](../main/main.ml) 在 native 构建下静态注册 `Reader` 和 `Notes`；字节码 `.cmo` 动态加载只是未随发行版构建的遗留骨架。
+- [reader.ml](../plugins/reader/reader.ml) 的 `on_book_open` 无条件调用 `Epub_parser.parse`，没有格式分派。
+- [main_window.ml](../gui/main_window.ml) 固定向名为 `"Reader"` 的插件发送 `get_chapter_texts`、`get_all_text`、`get_toc`、`get_cover_image`、`get_cover_chapter`、`get_cover_front` 请求。
+- [file_dialog.ml](../gui/file_dialog.ml) 的 `looks_like_epub` 只接受 `.epub`，界面文案也写死为“打开 EPUB”。
+
+因此目前不改代码无法加入新格式。先做静态格式插件，是在当前 native exe + MSI/MSIX 发布方式下改动最小、最稳定的方案。
+
+## 三、总体设计
+
+### 3.1 两层插件
+
+| 层次 | 接口 | 作用 | 注册方式 |
+|------|------|------|----------|
+| 应用插件 | `Plugin_intf.PLUGIN` | Reader / Notes 等应用服务，负责生命周期、请求和 UI | 编译期静态注册到 `Kernel` |
+| 格式插件 | `Book_format.PARSER`（新增） | 每种书籍格式的解析器，输出统一文档模型 | 编译期静态注册到 `Book_format` 注册表 |
+
+### 3.2 格式插件接口（草案）
+
+在 `kernel` 中新增 `Book_format` 模块（`book_format.mli` / `book_format.ml`），提供统一文档模型、解析器签名与注册表：
+
+```ocaml
+type paragraph = {
+  p_text : string;
+  p_tag : string;
+}
+
+type chapter = {
+  c_title : string;
+  c_paragraphs : paragraph list;
+  c_depth : int;       (* 目录层级，0 为顶级 *)
+  c_is_cover : bool;   (* 是否为独立封面章节 *)
+}
+
+type document = {
+  title : string;
+  author : string;
+  chapters : chapter list;
+  total_chars : int;
+  cover_image : (string * string) option;  (* (扩展名, 图片字节) *)
+}
+
+module type PARSER = sig
+  val name : string
+  val version : string
+  val description : string
+  val extensions : string list  (* 小写、带前导点，如 [".epub"] *)
+  val parse : string -> (document, string) result
+end
+
+val register : (module PARSER) -> unit
+val parsers : unit -> (module PARSER) list
+val supported_extensions : unit -> string list
+val looks_like_supported : string -> bool
+val find_for_path : string -> (module PARSER) option
+val parse_file : string -> (document, string) result
+```
+
+约定：
+
+- 段落正文继续兼容现有图片约定：
+  - `\001IMG:路径\002`：块级图片，前后由换行包围；
+  - `\001IMGI:路径\002`：随文字排列的行内图片。
+- 解析器只负责读取文件并返回 `document`，不访问 GUI、数据库、Reader 状态；异常由注册表捕获并转成 `Error`。
+- 扩展名匹配统一转为小写；同名解析器后注册的覆盖先注册的。
+- 同一本书记忆/笔记使用文件内容 MD5 作为 ID（现有 `make_book_handle` 逻辑不变，与格式无关）。
+
+### 3.3 静态插件组织与注册
+
+每个格式一个独立目录和 dune library，例如：
+
+```
+plugins/formats/epub/
+  dune              # library format_epub，wrapped false
+  epub_parser.ml    # 现有解析实现（从 plugins/reader 迁入）
+  epub_parser.mli
+  epub_format.ml    # 实现 Book_format.PARSER，extensions = [".epub"]
+```
+
+入口注册流程（`main.ml`）：
+
+1. `Book_format.register (module Epub_format)`
+2. 创建 kernel
+3. 设置数据库并注册 `Reader` / `Notes` 应用插件
+4. 启动 GUI
+
+新增格式时需要触碰的位置固定为：
+
+- 新增 `plugins/formats/<格式>/` 库；
+- 在 [main/dune](../main/dune) 的 `libraries` 加入该库；
+- 在 [main.ml](../main/main.ml) 增加一行 `Book_format.register (module Xxx_format)`。
+
+### 3.4 Reader 与 GUI 边界
+
+- Reader 内部状态从 `epub_data` 改为通用的 `Book_format.document`。
+- `Reader.on_book_open` 改为调用 `Book_format.parse_file book.file_path`，按扩展名自动选择格式解析器；解析失败只记录日志，保持现有容错方式。
+- Reader 对 GUI 的请求协议保持不变：
+  - `get_chapter_texts`：NUL 分隔的各章文本（各段用空行连接）；
+  - `get_all_text`：全书纯文本；
+  - `get_toc`：章节标题、起始页、深度的 JSON 数组；
+  - 封面相关请求：`get_cover_image` / `get_cover_chapter` / `get_cover_front`。
+- 封面临时文件写入与清理仍由 Reader 负责，格式解析器只返回 `cover_image` 字节。
+- 文件选择框的过滤条件改为 `Book_format.looks_like_supported`；默认打开对话框改为通用“打开电子书”，空状态/提示/i18n 文案同步去掉 EPUB 限定。
+- 现有排版（`Engine`）、分页、笔记、高亮、位置锚点、窗口/主题逻辑无需改动。
+
+## 四、分阶段工作计划
+
+### 阶段 0：计划与文档（本次）
+
+- [x] 编写本工作计划并链接到 `docs/work.md`。
+- [x] 明确接口草案、迁移范围、验证清单与后续格式路线。
+
+### 阶段 1：格式插件基础设施
+
+- [ ] 在 `kernel` 新增 `Book_format` 模块（文档模型、`PARSER` 签名、注册表）。
+- [ ] 实现扩展名规范化、按路径查找解析器、`parse_file` 异常包装。
+- [ ] 实现 `supported_extensions` / `looks_like_supported` 供文件选择框使用。
+- [ ] 确认 `Book_format` 在静态库与动态包装库（`plugins_dist`）中都可被引用。
+
+### 阶段 2：EPUB 迁移为第一个静态格式插件
+
+- [ ] 将 `plugins/reader/epub_parser.ml/.mli` 迁到 `plugins/formats/epub/`，解析结果改用 `Book_format.document`（`chapter` / `paragraph`）。
+- [ ] 新增 `Epub_format` 模块实现 `Book_format.PARSER`（`extensions = [".epub"]`）。
+- [ ] 新增 `plugins/formats/epub/dune`（library `format_epub`，依赖 `kernel camlzip markup`）。
+- [ ] 更新 `plugins/reader/dune`：移除 `camlzip` / `markup` 依赖，Reader 只依赖 `kernel storage`。
+- [ ] 更新 [paginator.ml](../plugins/reader/paginator.ml) / `.mli` 中的类型引用为 `Book_format.paragraph`（该模块当前未被主程序使用，但需保持可编译）。
+- [ ] 更新 [reader.ml](../plugins/reader/reader.ml)：内部状态改为 `Book_format.document`，`on_book_open` 调用 `Book_format.parse_file`，所有请求解析逻辑保持输出一致。
+- [ ] 在 [main/dune](../main/dune) 加入 `format_epub`，在 [main.ml](../main/main.ml) 注册 `Epub_format`。
+- [ ] 更新 [file_dialog.ml](../gui/file_dialog.ml)：`looks_like_epub` 改为注册表判断，`open_epub_dialog` 调整为通用的打开电子书对话框；更新 [main_window.ml](../gui/main_window.ml) 调用。
+- [ ] 更新中英文 i18n（`file_open.title` / `file_open.empty` / `file_open.hint` / 帮助文案）和 `docs/work.md` 的现状记录。
+
+### 阶段 3：验证与回归
+
+构建：
+
+- [ ] `dune build` 通过（Windows 原生 GUI 子系统链接）。
+- [ ] 重新生成 MSI 与 MSIX。
+
+功能回归（以现有 EPUB 测试书验证）：
+
+- [ ] 启动自动打开上次 EPUB，正常显示封面与正文。
+- [ ] 文件 → 打开：只显示目录与已注册扩展名文件（当前为 `.epub`），过滤框可实时按文件名过滤。
+- [ ] TOC 层级/展开折叠/跳转正常，章节分页与改造前一致。
+- [ ] 封面独立章节、封面前置页逻辑正常。
+- [ ] 正文块级图片与行内图片正常显示。
+- [ ] 笔记/高亮创建、删除、持久化正常；重启后阅读位置与排版签名精确恢复。
+- [ ] 修改字号/边距/字间距/行间距触发重排正常。
+- [ ] 未知扩展名文件的打开行为可预期（文件框不显示；非法/损坏文件记录解析错误日志，不崩溃）。
+- [ ] 确认界面不再出现写死的“打开 EPUB”文案（辅助说明可保留“当前支持 EPUB”）。
+
+### 阶段 4：后续格式接入路线（规划，不在第一阶段实施）
+
+优先接可重排文本类格式（直接复用当前章节段落排版与笔记锚点）：
+
+| 顺序 | 格式 | 说明 / 依赖 |
+|------|------|-------------|
+| 1 | TXT | 编码检测（UTF-8/UTF-16/GBK 等）、按章节标题或固定长度分章 |
+| 2 | HTML | 复用 `markup` 提取正文与标题，单文件多章节拆分 |
+| 3 | MD | Markdown 转纯文本段落/标题 |
+| 4 | FB2 | XML 解析 metadata、sections、cover 与插图 |
+| 5 | RTF | RTF 控制字解析为文本段落 |
+| 6 | MOBI / AZW / KF8 | 仅支持无 DRM 文件；解析 PalmDB/MOBI header、文本记录与图片记录 |
+
+固定版式 / 图片页格式单独设计扩展模型（当前 `document` 章节纯文本+图片 token 模型不足以表达）：
+
+| 格式 | 说明 / 依赖 |
+|------|-------------|
+| CBZ | ZIP 内图片按页排序；已有 camlzip 可读包，需要“固定页面=图片”的文档模型与渲染路径 |
+| CBR | RAR 解包需引入库或外部工具；同上固定页面模型 |
+| PDF | 需要 MuPDF/PDFium/Poppler 等库做渲染或文本提取；固定页面、缩放/翻页/选区逻辑需独立设计 |
+
+原则：**第一阶段只迁移 EPUB，不提前为固定版式格式改坏现有文档模型**；等文本类静态格式验证稳定后，再为固定版式设计 `Book_format.document` 的扩展页面类型。
+
+## 五、风险与注意事项
+
+1. **接口稳定性**：`Book_format` 一旦接入 Reader/GUI，后续格式都会依赖它；字段命名和图片 token 约定先按现有 EPUB 行为冻结，扩展固定版式时采用新增类型而非改动旧字段。
+2. **封面临时文件**：当前 EPUB 解析与 Reader 都会在临时目录写图片文件；迁移时保持现有清理逻辑（`remove_cover_temp_file`），避免泄漏。
+3. **解析失败处理**：不支持的格式或损坏文件返回 `Error`，Reader 当前仅打印日志；后续可考虑在状态栏/弹窗提示用户（不属于第一阶段）。
+4. **扩展名与内容识别**：第一阶段只按扩展名匹配；后续如需识别伪装扩展名/无扩展名文件，可在 `PARSER` 中增加文件头魔数匹配而不破坏现有注册表。
+5. **依赖体积与许可**：静态链接意味着引入的解析库都会增大 exe/MSI/MSIX 体积；PDF/CBR 等库需额外评估许可证与跨平台打包。
+6. **DRM**：MOBI/AZW/KF8 的商业 DRM 文件不能直接解析；文档和帮助中需明确仅支持无 DRM 文件。
+7. **动态加载兼容**：本阶段明确采用静态注册；未来若启用原生动态加载，可使用 `.cmxs` 实现同一个 `Book_format.PARSER` 接口，不需要改 Reader/GUI 请求协议。
+
+## 六、阶段 1–2 验收标准
+
+- [ ] `Reader` 中不再出现 `Epub_parser` 引用，只通过 `Book_format` 获取解析结果。
+- [ ] 新增格式插件不需要修改 [reader.ml](../plugins/reader/reader.ml) 与 [main_window.ml](../gui/main_window.ml)（固定版式格式除外）。
+- [ ] 新增格式插件后，其扩展名自动出现在文件选择框过滤结果中。
+- [ ] 现有 EPUB 功能与排版结果与改造前一致，MSI/MSIX 可正常构建安装运行。

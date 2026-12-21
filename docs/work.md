@@ -70,6 +70,7 @@
 
 ### 未开始
 
+- 多格式解析（静态格式插件）：先完成格式注册表 + EPUB 静态插件化 + 文件框按注册表过滤，再逐步接入 TXT/HTML/MD/FB2/RTF、MOBI/AZW/KF8 与固定版式格式；详细计划见 [format-plugin-plan.md](format-plugin-plan.md)
 - PDF 支持（阶段二 PoC-B 尚未做）
 - 插件市场、插件下载、SHA256 校验、版本管理（阶段三）
 - 课堂同步（WebSocket）、AI 助手、Quiz（阶段四）
