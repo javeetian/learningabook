@@ -1537,6 +1537,7 @@ let go_chapter (delta : int) : unit =
 
 (** TOC 条目 *)
 type toc_item = {
+  toc_index : int;  (* 在原始 TOC 中的稳定索引，用于折叠状态 *)
   toc_title : string;
   toc_page  : int;
   toc_depth : int;
@@ -1602,7 +1603,7 @@ let build_toc () : Bogue.Layout.t =
                           let real_page =
                             if i < Array.length !corrected_pages then !corrected_pages.(i)
                             else !page in
-                          Some { toc_title = !title; toc_page = real_page;
+                          Some { toc_index = i; toc_title = !title; toc_page = real_page;
                                  toc_depth = !depth; toc_has_children = false }
                       | _ -> None
                     ) chapters in
@@ -1623,7 +1624,7 @@ let build_toc () : Bogue.Layout.t =
                       if i >= List.length entries then List.rev acc
                       else
                         let e = List.nth entries i in
-                        let is_collapsed = match Hashtbl.find_opt toc_collapsed i with
+                        let is_collapsed = match Hashtbl.find_opt toc_collapsed e.toc_index with
                           | Some true -> true | _ -> false in
                         if is_collapsed then begin
                           (* 跳过所有更深层的子条目 *)
@@ -1639,11 +1640,15 @@ let build_toc () : Bogue.Layout.t =
                     in
                     let visible_entries = visible [] 0 entries in
                     (* 构建控件 *)
-                    List.mapi (fun vi e ->
+                    List.map (fun e ->
                       let indent_str = String.make (e.toc_depth * 2) ' ' in
+                      let collapsed =
+                        Hashtbl.find_opt toc_collapsed e.toc_index
+                        |> Option.value ~default:false
+                      in
                       let prefix = if e.toc_has_children then
-                        (if Hashtbl.find_opt toc_collapsed vi |> Option.value ~default:false
-                        then "▶ " else "▼ ")
+                        (* msyh/宋体等 UI 字体不含 ▶，收起/展开统一使用 ▼/▽ *)
+                        (if collapsed then "▽ " else "▼ ")
                       else indent_str in
                       let label = prefix ^ e.toc_title in
                       let btn = Widget.button ~kind:Button.Trigger label
@@ -1654,14 +1659,12 @@ let build_toc () : Bogue.Layout.t =
                         ~bg_over:None
                         ~action:(fun _ ->
                           if e.toc_has_children then begin
-                            Hashtbl.replace toc_collapsed vi
-                              (not (Hashtbl.find_opt toc_collapsed vi
-                                    |> Option.value ~default:false));
+                            Hashtbl.replace toc_collapsed e.toc_index (not collapsed);
                             !do_refresh_toc ()
                           end else
                             go_page_abs e.toc_page
                         ) in
-                      Layout.resident ~name:("toc_item_" ^ string_of_int vi) btn
+                      Layout.resident ~name:("toc_item_" ^ string_of_int e.toc_index) btn
                     ) visible_entries
                 | _ -> []
               with _ -> [])
@@ -1687,7 +1690,11 @@ let refresh_toc () =
       toc_layout_ref := Some new_toc;
       (* replace_room 不会复制旧房间的尺寸，新目录按 build_toc 的默认宽高创建；
          立即按当前窗口布局重新套用一次，避免目录停留在旧尺寸/旧位置。 *)
-      !relayout_ref ()
+      !relayout_ref ();
+      (* 更新新房间的 current_geom：Bogue 的鼠标命中检测使用 current_geom，
+         而它通常要等下一帧显示才刷新。折叠/展开目录后若立即再次点击，
+         旧的几何位置会把点击落到其它行（例如点第 1 行却触发第 3 行）。 *)
+      (try Bogue__B_layout.update_current_geom (Obj.magic new_toc) with _ -> ())
   | None -> ()
 
 let () = do_refresh_toc := refresh_toc
