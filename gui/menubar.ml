@@ -155,9 +155,11 @@ type menu_callbacks = {
   on_toggle_toc : unit -> unit;
   on_toggle_notes : unit -> unit;
   on_toggle_toolbar : unit -> unit;
+  on_toggle_statusbar : unit -> unit;
   is_toc_visible : unit -> bool;
   is_notes_visible : unit -> bool;
   is_toolbar_visible : unit -> bool;
+  is_statusbar_visible : unit -> bool;
   load_setting : string -> string option;
   get_last_dir : unit -> string;
   get_home : unit -> string;
@@ -242,6 +244,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
               ((if callbacks.is_toolbar_visible () then "● " else "○ ")
                ^ Locale.tr "menu.view_toolbar");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toolbar ()) };
+        { Menu.label = Menu.Text
+              ((if callbacks.is_statusbar_visible () then "● " else "○ ")
+               ^ Locale.tr "menu.view_statusbar");
+          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_statusbar ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
       Menu.content = Menu.Tower theme_entries };
