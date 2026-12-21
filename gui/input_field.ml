@@ -19,6 +19,8 @@ type t = {
   mutable text : string;
   mutable cursor : int;   (* 字节偏移，始终在 UTF-8 字符边界 *)
   mutable offset : int;   (* 水平滚动像素 *)
+  mutable sel_anchor : int option;  (* 鼠标拖选的起点（字节偏移） *)
+  mutable dragging : bool;  (* 是否正在鼠标拖选 *)
   mutable room : Bogue.Layout.t option;
   mutable caret_x : int;
   mutable caret_y : int;
@@ -57,6 +59,21 @@ let count_chars (s : string) : int =
     incr c
   done;
   !c
+
+(** 当前鼠标拖选范围（字节偏移），无选区时返回 None *)
+let selection_range (t : t) : (int * int) option =
+  match t.sel_anchor with
+  | Some anchor when anchor <> t.cursor ->
+      let n = String.length t.text in
+      let norm p = Engine.clamp_utf8_boundary t.text (max 0 (min n p)) in
+      let s = norm (min anchor t.cursor) in
+      let e = norm (max anchor t.cursor) in
+      if e > s then Some (s, e) else None
+  | _ -> None
+
+let motion_left_pressed ev =
+  let state = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_motion_state in
+  Int32.logand state Tsdl.Sdl.Button.lmask <> 0l
 
 (** 通知 SDL/IME 当前光标位置（中文候选框跟随输入框） *)
 let update_text_input_rect (t : t) : unit =
@@ -119,6 +136,29 @@ let render (t : t) : unit =
     ignore (Tsdl.Sdl.set_render_draw_color renderer er eg eb 255);
     let rect = Tsdl.Sdl.Rect.create ~x:0 ~y:0 ~w:t.width ~h:t.height in
     ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect)));
+  (* 鼠标拖选的背景高亮（在文字下方绘制） *)
+  (match selection_range t with
+   | Some (s, e) ->
+       let sub p =
+         Engine.display_width t.font ~char_spacing:0
+           (String.sub t.text 0 (max 0 (min (String.length t.text) p)))
+       in
+       let x0 = max 0 (6 + sub s - offset) in
+       let x1 = min t.width (6 + sub e - offset) in
+       if x1 > x0 then begin
+         let (br, bg, bb) = t.bg_rgb in
+         let (sr, sg, sb) =
+           if br + bg + bb < 360 then (58, 96, 140) else (184, 212, 240)
+         in
+         Bogue.Sdl_area.add t.area ~name:"selection" (fun renderer ->
+             ignore (Tsdl.Sdl.set_render_draw_color renderer sr sg sb 255);
+             let rect =
+               Tsdl.Sdl.Rect.create ~x:x0 ~y:2 ~w:(x1 - x0)
+                 ~h:(max 1 (t.height - 4))
+             in
+             ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect)))
+       end
+   | None -> ());
   if draw_text <> "" then
     Bogue.Sdl_area.add t.area ~name:"text" (fun renderer ->
       match Tsdl_ttf.Ttf.render_utf8_blended t.font.Engine.ttf draw_text color with
@@ -175,7 +215,10 @@ let focus (t : t) : unit =
   let prev = !active_input in
   active_input := Some t;
   (match prev with
-   | Some p when p != t -> render p
+   | Some p when p != t ->
+       p.dragging <- false;
+       p.sel_anchor <- None;
+       render p
    | _ -> ());
   (match t.room with
    | Some r -> (try Bogue.Layout.claim_keyboard_focus r with _ -> ())
@@ -197,11 +240,26 @@ let clear_active () : unit =
   (match !active_input with
    | Some t ->
        active_input := None;
+       t.dragging <- false;
+       t.sel_anchor <- None;
        render t
    | None -> ());
   (try Tsdl.Sdl.stop_text_input () with _ -> ())
 
+let delete_selection (t : t) : bool =
+  match selection_range t with
+  | None -> false
+  | Some (s, e) ->
+      let n = String.length t.text in
+      t.text <- String.sub t.text 0 s ^ String.sub t.text e (n - e);
+      t.cursor <- s;
+      t.sel_anchor <- None;
+      t.dragging <- false;
+      true
+
 let insert_text (t : t) (s : string) : unit =
+  (* 有选区时先删除选中文字，再在光标处插入 *)
+  let had_sel = delete_selection t in
   (* 过滤输入字符（如数字输入框只接受数字），并限制最大字符数 *)
   let buf = Buffer.create (String.length s) in
   let count = ref (count_chars t.text) in
@@ -223,10 +281,12 @@ let insert_text (t : t) (s : string) : unit =
     t.text <- String.sub t.text 0 c ^ ins ^ String.sub t.text c (ntext - c);
     t.cursor <- c + String.length ins;
     commit t
-  end
+  end else if had_sel then
+    commit t
 
 let delete_prev (t : t) : unit =
-  if t.cursor > 0 then begin
+  if delete_selection t then commit t
+  else if t.cursor > 0 then begin
     let p = prev_utf8 t.text t.cursor in
     let n = String.length t.text in
     t.text <- String.sub t.text 0 p ^ String.sub t.text t.cursor (n - t.cursor);
@@ -235,33 +295,83 @@ let delete_prev (t : t) : unit =
   end
 
 let delete_next (t : t) : unit =
-  let n = String.length t.text in
-  if t.cursor < n then begin
-    let next = Engine.utf8_next_pos t.text t.cursor in
-    t.text <- String.sub t.text 0 t.cursor ^ String.sub t.text next (n - next);
-    commit t
-  end
+  if delete_selection t then commit t
+  else
+    let n = String.length t.text in
+    if t.cursor < n then begin
+      let next = Engine.utf8_next_pos t.text t.cursor in
+      t.text <- String.sub t.text 0 t.cursor ^ String.sub t.text next (n - next);
+      commit t
+    end
 
 let move_left (t : t) : unit =
-  if t.cursor > 0 then begin
-    t.cursor <- prev_utf8 t.text t.cursor;
-    render t
-  end
+  (match selection_range t with
+   | Some (s, _) ->
+       t.cursor <- s;
+       t.sel_anchor <- None;
+       t.dragging <- false;
+       render t
+   | None ->
+       t.sel_anchor <- None;
+       if t.cursor > 0 then begin
+         t.cursor <- prev_utf8 t.text t.cursor;
+         render t
+       end)
 
 let move_right (t : t) : unit =
-  let n = String.length t.text in
-  if t.cursor < n then begin
-    t.cursor <- Engine.utf8_next_pos t.text t.cursor;
-    render t
-  end
+  (match selection_range t with
+   | Some (_, e) ->
+       t.cursor <- e;
+       t.sel_anchor <- None;
+       t.dragging <- false;
+       render t
+   | None ->
+       t.sel_anchor <- None;
+       let n = String.length t.text in
+       if t.cursor < n then begin
+         t.cursor <- Engine.utf8_next_pos t.text t.cursor;
+         render t
+       end)
 
 let move_home (t : t) : unit =
+  t.sel_anchor <- None;
+  t.dragging <- false;
   t.cursor <- 0;
   render t
 
 let move_end (t : t) : unit =
+  t.sel_anchor <- None;
+  t.dragging <- false;
   t.cursor <- String.length t.text;
   render t
+
+let select_all (t : t) : unit =
+  let n = String.length t.text in
+  if n > 0 then begin
+    t.sel_anchor <- Some 0;
+    t.cursor <- n;
+    render t
+  end
+
+let copy_selection (t : t) : unit =
+  match selection_range t with
+  | Some (s, e) ->
+      let text = String.sub t.text s (e - s) in
+      if text <> "" then
+        (try ignore (Tsdl.Sdl.set_clipboard_text text) with _ -> ())
+  | None -> ()
+
+let cut_selection (t : t) : unit =
+  match selection_range t with
+  | Some _ ->
+      copy_selection t;
+      if delete_selection t then commit t
+  | None -> ()
+
+let paste_clipboard (t : t) : unit =
+  match Tsdl.Sdl.get_clipboard_text () with
+  | Ok s -> insert_text t s
+  | Error _ -> ()
 
 let key_down (t : t) (key : int) : unit =
   if key = Tsdl.Sdl.K.backspace then delete_prev t
@@ -276,6 +386,8 @@ let set_text (t : t) (s : string) : unit =
   t.text <- s;
   t.cursor <- String.length s;
   t.offset <- 0;
+  t.sel_anchor <- None;
+  t.dragging <- false;
   render t;
   t.on_change t
 let widget (t : t) : Bogue.Widget.t = t.widget
@@ -308,6 +420,8 @@ let create ?(font_size = 14) ?(prompt = "") ?(filter = fun _ -> true)
     text = initial;
     cursor = String.length initial;
     offset = 0;
+    sel_anchor = None;
+    dragging = false;
     room = None;
     caret_x = 6; caret_y = 4; caret_h = max 8 (font.Engine.line_skip - 2);
   } in
@@ -318,20 +432,68 @@ let create ?(font_size = 14) ?(prompt = "") ?(filter = fun _ -> true)
         insert_text t s
     | `Key_down ->
         let key = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.keyboard_keycode in
-        key_down t key
+        let mods = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.keyboard_keymod in
+        let ctrl =
+          mods land (Tsdl.Sdl.Kmod.ctrl lor Tsdl.Sdl.Kmod.gui) <> 0
+        in
+        if ctrl then begin
+          if key = Tsdl.Sdl.K.a then select_all t
+          else if key = Tsdl.Sdl.K.c then copy_selection t
+          else if key = Tsdl.Sdl.K.x then cut_selection t
+          else if key = Tsdl.Sdl.K.v then paste_clipboard t
+        end else
+          key_down t key
     | `Mouse_button_down | `Finger_down ->
-        focus t;
-        (match t.room with
-         | Some r ->
-             let mx, _ = Bogue.Mouse.pointer_pos ev in
-             set_cursor_from_x t (mx - Bogue.Layout.xpos r)
-         | None -> ())
+        let is_left =
+          match Bogue.Trigger.event_kind ev with
+          | `Mouse_button_down ->
+              Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button = 1
+          | _ -> true
+        in
+        if is_left then begin
+          focus t;
+          t.sel_anchor <- None;
+          t.dragging <- true;
+          (match t.room with
+           | Some r ->
+               let mx, _ = Bogue.Mouse.pointer_pos ev in
+               set_cursor_from_x t (mx - Bogue.Layout.xpos r)
+           | None -> ());
+          t.sel_anchor <- Some t.cursor;
+          render t
+        end
+    | `Mouse_motion ->
+        if t.dragging then begin
+          if motion_left_pressed ev then begin
+            match t.room with
+            | Some r ->
+                let mx, _ = Bogue.Mouse.pointer_pos ev in
+                set_cursor_from_x t (mx - Bogue.Layout.xpos r)
+            | None -> ()
+          end else begin
+            t.dragging <- false;
+            (match t.sel_anchor with
+             | Some a when a = t.cursor -> t.sel_anchor <- None
+             | _ -> ());
+            render t
+          end
+        end
+    | `Mouse_button_up | `Finger_up ->
+        if t.dragging then begin
+          t.dragging <- false;
+          (match t.sel_anchor with
+           | Some a when a = t.cursor -> t.sel_anchor <- None
+           | _ -> ());
+          render t
+        end
     | _ -> ()
   in
   Bogue.Widget.add_connection widget
     (Bogue.Widget.connect_main widget widget handle
        ([Bogue.Trigger.text_input; Bogue.Trigger.key_down]
-        @ Bogue.Trigger.buttons_down));
+        @ Bogue.Trigger.buttons_down
+        @ Bogue.Trigger.buttons_up
+        @ Bogue.Trigger.pointer_motion));
   let room =
     Bogue.Layout.resident ~w:width ~h:height ~keyboard_focus:true widget
   in
