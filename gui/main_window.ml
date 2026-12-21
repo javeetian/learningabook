@@ -189,6 +189,114 @@ let input_box_background () =
                   (Bogue.Style.mk_line ~color:(Bogue.Draw.opaque bd) ~width:1 ()))
        ())
 
+(* ── 本地主题文件（导出/导入） ── *)
+
+let custom_theme_file_dir () : string =
+  let dir = Filename.concat (Engine.get_data_dir ()) "themes" in
+  let rec mkdir_p p =
+    if Sys.file_exists p then ()
+    else begin
+      let parent = Filename.dirname p in
+      if parent <> p then mkdir_p parent;
+      (try Unix.mkdir p 0o755 with _ -> ())
+    end
+  in
+  mkdir_p dir;
+  dir
+
+let safe_theme_file_stem (name : string) : string =
+  let buf = Buffer.create (String.length name) in
+  String.iter (fun ch ->
+    let code = Char.code ch in
+    if code < 32 || List.mem ch ['/'; '\\'; ':'; '*'; '?'; '"'; '<'; '>'; '|']
+    then Buffer.add_char buf '_'
+    else Buffer.add_char buf ch
+  ) name;
+  let s = String.trim (Buffer.contents buf) in
+  let s = if s = "" then "theme" else s in
+  let n = ref (String.length s) in
+  while !n > 0 && (s.[!n - 1] = '.' || s.[!n - 1] = ' ') do decr n done;
+  let s = if !n = 0 then "theme" else String.sub s 0 !n in
+  if String.length s > 80 then String.sub s 0 80 else s
+
+let theme_file_path (name : string) : string =
+  Filename.concat (custom_theme_file_dir ())
+    (safe_theme_file_stem name ^ ".json")
+
+let custom_theme_file_json ~(name : string) (th : Styles.theme) : Yojson.Basic.t =
+  `Assoc [
+    ("type", `String "learningabook-theme");
+    ("version", `Int 1);
+    ("name", `String name);
+    ("bg", `String (hex_of_rgb th.Styles.bg_color));
+    ("text", `String (hex_of_rgb th.Styles.text_color));
+    ("sidebar", `String (hex_of_rgb th.Styles.sidebar_bg));
+    ("accent", `String (hex_of_rgb th.Styles.accent_color));
+  ]
+
+let save_theme_file ~(name : string) (th : Styles.theme) : unit =
+  try
+    let path = theme_file_path name in
+    let oc = open_out_bin path in
+    output_string oc
+      (Yojson.Basic.pretty_to_string (custom_theme_file_json ~name th));
+    output_char oc '\n';
+    close_out oc
+  with e ->
+    Printf.eprintf "[Theme] save file failed: %s\n%!" (Printexc.to_string e)
+
+let delete_theme_file (name : string) : unit =
+  try Sys.remove (theme_file_path name) with _ -> ()
+
+let read_theme_file (path : string) : (string * Styles.theme) option =
+  try
+    let ic = open_in_bin path in
+    let n = in_channel_length ic in
+    let content = really_input_string ic n in
+    close_in ic;
+    match Yojson.Basic.from_string content with
+    | `Assoc fields ->
+        let str_keys keys =
+          List.find_map (fun k ->
+            match List.assoc_opt k fields with
+            | Some (`String v) -> Some v
+            | _ -> None) keys
+        in
+        let fallback_name =
+          let base = Filename.basename path in
+          let base =
+            try Filename.chop_extension base with Invalid_argument _ -> base
+          in
+          if base = "" then "Imported Theme" else base
+        in
+        let name =
+          match str_keys ["name"] with
+          | Some n when String.trim n <> "" -> String.trim n
+          | _ -> fallback_name
+        in
+        (match str_keys ["bg"; "bg_color"],
+               str_keys ["text"; "text_color"],
+               str_keys ["sidebar"; "sidebar_bg"],
+               str_keys ["accent"; "accent_color"] with
+         | Some bg_s, Some tx_s, Some side_s, Some ac_s ->
+             (match parse_hex_color bg_s, parse_hex_color tx_s,
+                    parse_hex_color side_s, parse_hex_color ac_s with
+              | Some bg, Some text, Some side, Some accent ->
+                  let th : Styles.theme =
+                    { Styles.bg_color = bg;
+                      text_color = text;
+                      accent_color = accent;
+                      sidebar_bg = side;
+                      statusbar_bg = side;
+                      highlight_colors =
+                        (Styles.get_custom_theme ()).Styles.highlight_colors }
+                  in
+                  Some (name, th)
+              | _ -> None)
+         | _ -> None)
+    | _ -> None
+  with _ -> None
+
 let save_custom_themes (db : Db.t) =
   let entries =
     List.map (fun (e : Styles.custom_theme_entry) ->
@@ -204,7 +312,10 @@ let save_custom_themes (db : Db.t) =
     ) (Styles.get_custom_themes ())
   in
   Db.save_setting db "custom_themes"
-    (Yojson.Basic.to_string (`List entries))
+    (Yojson.Basic.to_string (`List entries));
+  List.iter (fun (e : Styles.custom_theme_entry) ->
+      save_theme_file ~name:e.Styles.ct_name e.Styles.ct_theme
+    ) (Styles.get_custom_themes ())
 
 let parse_custom_theme_entry (json : Yojson.Basic.t)
     : Styles.custom_theme_entry option =
@@ -245,6 +356,9 @@ let load_custom_theme_colors (db : Db.t) =
         with _ -> []
       in
       Styles.set_custom_themes entries;
+      List.iter (fun (e : Styles.custom_theme_entry) ->
+          save_theme_file ~name:e.Styles.ct_name e.Styles.ct_theme
+        ) entries;
       (match Db.load_setting db "custom_selected" with
        | Some s ->
            (match int_of_string_opt s with
@@ -3230,13 +3344,41 @@ let show_classroom_pending_dialog () =
   show_modal popup
 
 (** 自定义主题弹窗：编辑页面背景、文字、侧栏/界面背景与强调色（#RRGGBB） *)
+type custom_color_target = Custom_bg | Custom_text | Custom_sidebar | Custom_accent
+
+let show_info_dialog (message : string) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 300 in
+  let msg =
+    Layout.resident ~w ~h:32
+      (Widget.label ~size:14 ~align:Draw.Center
+         ~fg:(Draw.opaque c.dc_text) message)
+  in
+  let close_btn =
+    make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "font.close")
+      ~primary:true ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"info_footer" ~sep:0 ~margins:0 [
+      Layout.empty ~w:(w - 96) ~h:30 ();
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"info_popup" ~sep:10 ~hmargin:20 ~vmargin:16
+      ~align:Draw.Center ~background:(dialog_card_background c) [msg; footer]
+  in
+  show_modal popup
+
 let show_custom_theme_dialog () =
   let open Bogue in
   let c = dialog_colors () in
   let content_w = 460 in
-  let label_w = 150 in
-  let input_w = 200 in
+  let label_w = 170 in
+  let input_w = 180 in
   let swatch_w = 30 in
+  let preview_h = 160 in
   let active_entry =
     match Styles.get_active_custom_id () with
     | Some id -> Styles.find_custom_theme id
@@ -3296,16 +3438,117 @@ let show_custom_theme_dialog () =
     Widget.set_text error_label "";
     Widget.update error_label
   in
+  let bg_rgb_ref = ref custom.Styles.bg_color in
+  let text_rgb_ref = ref custom.Styles.text_color in
+  let side_rgb_ref = ref custom.Styles.sidebar_bg in
+  let accent_rgb_ref = ref custom.Styles.accent_color in
+  (* ── 实时效果预览（样片） ── *)
+  let preview_widget =
+    Widget.sdl_area ~w:content_w ~h:preview_h
+      ~style:(Style.of_bg (Style.opaque_bg custom.Styles.bg_color)) ()
+  in
+  let preview_area = Widget.get_sdl_area preview_widget in
+  let preview_room = Layout.resident ~w:content_w ~h:preview_h preview_widget in
+  let preview_title_font =
+    try Engine.open_font ~size:17 (reader_font_path ())
+    with _ -> Engine.open_font ~size:17 Engine.default_font_path
+  in
+  let preview_body_font =
+    try Engine.open_font ~size:13 (reader_font_path ())
+    with _ -> Engine.open_font ~size:13 Engine.default_font_path
+  in
+  let render_preview () =
+    let (br, bg, bb) = !bg_rgb_ref in
+    let (tr, tg, tb) = !text_rgb_ref in
+    let (sr, sg, sb) = !side_rgb_ref in
+    let (ar, ag, ab) = !accent_rgb_ref in
+    let (or_, og, ob) = c.dc_line in
+    let sidebar_w = 108 in
+    Sdl_area.clear preview_area;
+    Sdl_area.add preview_area ~name:"preview" (fun renderer ->
+        let fill (r, g, b) x y w h =
+          ignore (Tsdl.Sdl.set_render_draw_color renderer r g b 255);
+          let rect = Tsdl.Sdl.Rect.create ~x ~y ~w ~h in
+          ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+        in
+        let draw_text (font : Engine.font) x y text (r, g, b) =
+          let color = Tsdl.Sdl.Color.create ~r ~g ~b ~a:255 in
+          match Tsdl_ttf.Ttf.render_utf8_blended font.Engine.ttf text color with
+          | Ok surface ->
+              (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+               | Ok tex ->
+                   (match Tsdl.Sdl.query_texture tex with
+                    | Ok (_, _, (tw, th)) ->
+                        let dst = Tsdl.Sdl.Rect.create ~x ~y ~w:tw ~h:th in
+                        ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+                    | Error _ -> ());
+                   Tsdl.Sdl.destroy_texture tex
+               | Error _ -> ());
+              Tsdl.Sdl.free_surface surface
+          | Error _ -> ()
+        in
+        let line_color = rgb_mix (ar, ag, ab) (sr, sg, sb) 0.35 in
+        let item_bg = rgb_mix (ar, ag, ab) (sr, sg, sb) 0.22 in
+        (* 页面背景 + 侧栏/界面背景 *)
+        fill (br, bg, bb) 0 0 content_w preview_h;
+        fill (sr, sg, sb) 0 0 sidebar_w preview_h;
+        fill line_color sidebar_w 0 1 preview_h;
+        fill item_bg 4 38 (sidebar_w - 8) 24;
+        draw_text preview_body_font 10 10
+          (Locale.tr "custom.preview_sidebar") (ar, ag, ab);
+        for i = 0 to 2 do
+          let label = Locale.tr "custom.preview_item" ^ " " ^ string_of_int (i + 1) in
+          draw_text preview_body_font 10 (40 + i * 26) label (ar, ag, ab)
+        done;
+        (* 正文文字 *)
+        let px = sidebar_w + 16 in
+        draw_text preview_title_font px 14
+          (Locale.tr "custom.preview_title") (tr, tg, tb);
+        draw_text preview_body_font px 48
+          (Locale.tr "custom.preview_body") (tr, tg, tb);
+        (* 强调色按钮与强调线 *)
+        let btn_w = 88 and btn_h = 28 and btn_y = 80 in
+        fill (ar, ag, ab) px btn_y btn_w btn_h;
+        let button_fg =
+          if rgb_is_dark (ar, ag, ab) then (255, 255, 255) else (24, 24, 24)
+        in
+        let button_text = Locale.tr "custom.preview_button" in
+        let (tw, th) =
+          match Tsdl_ttf.Ttf.size_utf8 preview_body_font.Engine.ttf button_text with
+          | Ok (w, h) -> (w, h)
+          | Error _ -> (0, 0)
+        in
+        draw_text preview_body_font
+          (px + max 4 ((btn_w - tw) / 2))
+          (btn_y + max 2 ((btn_h - th) / 2))
+          button_text button_fg;
+        fill (ar, ag, ab) px 122 72 3;
+        (* 底部状态栏同样使用侧栏背景色 *)
+        let status_y = preview_h - 20 in
+        fill (sr, sg, sb) 0 status_y content_w 20;
+        fill line_color 0 status_y content_w 1;
+        draw_text preview_body_font 10 (status_y + 2)
+          (Locale.tr "custom.preview_status") (tr, tg, tb);
+        (* 预览边框 *)
+        ignore (Tsdl.Sdl.set_render_draw_color renderer or_ og ob 255);
+        let border = Tsdl.Sdl.Rect.create ~x:0 ~y:0 ~w:content_w ~h:preview_h in
+        ignore (Tsdl.Sdl.render_draw_rect renderer (Some border))
+      );
+    Sdl_area.update preview_area;
+    Widget.update preview_widget
+  in
   let bg_sw, bg_sw_room = make_swatch custom.Styles.bg_color in
   let text_sw, text_sw_room = make_swatch custom.Styles.text_color in
   let side_sw, side_sw_room = make_swatch custom.Styles.sidebar_bg in
   let accent_sw, accent_sw_room = make_swatch custom.Styles.accent_color in
-  let make_color_input initial swatch =
+  let make_color_input initial target_ref swatch =
     make_input
       ~on_change:(fun inp ->
         match parse_hex_color (Input_field.get_text inp) with
         | Some rgb ->
+            target_ref := rgb;
             set_swatch swatch rgb;
+            render_preview ();
             clear_error ()
         | None -> ())
       initial
@@ -3315,17 +3558,18 @@ let show_custom_theme_dialog () =
       ~on_change:(fun _ -> clear_error ()) initial_name
   in
   let bg_in, bg_room =
-    make_color_input (hex_of_rgb custom.Styles.bg_color) bg_sw
+    make_color_input (hex_of_rgb custom.Styles.bg_color) bg_rgb_ref bg_sw
   in
   let text_in, text_room =
-    make_color_input (hex_of_rgb custom.Styles.text_color) text_sw
+    make_color_input (hex_of_rgb custom.Styles.text_color) text_rgb_ref text_sw
   in
   let side_in, side_room =
-    make_color_input (hex_of_rgb custom.Styles.sidebar_bg) side_sw
+    make_color_input (hex_of_rgb custom.Styles.sidebar_bg) side_rgb_ref side_sw
   in
   let accent_in, accent_room =
-    make_color_input (hex_of_rgb custom.Styles.accent_color) accent_sw
+    make_color_input (hex_of_rgb custom.Styles.accent_color) accent_rgb_ref accent_sw
   in
+  render_preview ();
   let make_label key =
     Layout.resident ~w:label_w ~h:30
       (Widget.label ~size:14 ~align:Draw.Min
@@ -3346,6 +3590,210 @@ let show_custom_theme_dialog () =
     make_row "custom.sidebar" side_room side_sw_room;
     make_row "custom.accent" accent_room accent_sw_room;
   ] in
+  (* ── 色盘选色 ── *)
+  let picker_pair_ref : (Layout.t * Layout.t) option ref = ref None in
+  let picker_bounds_ref : (int * int * int * int) option ref = ref None in
+  let picker_target_ref = ref Custom_bg in
+  let close_picker () =
+    (match !picker_pair_ref with
+     | Some (popup, screen) ->
+         Layout.hide ~duration:0 popup;
+         Layout.hide ~duration:0 screen
+     | None -> ());
+    picker_bounds_ref := None
+  in
+  let palette_colors = [|
+    (0,0,0); (26,26,26); (51,51,51); (77,77,77); (102,102,102);
+    (128,128,128); (153,153,153); (179,179,179); (217,217,217); (255,255,255);
+    (139,0,0); (178,34,34); (220,20,60); (255,69,0); (255,99,71);
+    (255,140,0); (255,165,0); (255,215,0); (255,255,0); (255,250,205);
+    (92,64,51); (139,69,19); (160,82,45); (205,133,63); (222,184,135);
+    (245,222,179); (210,180,140); (192,160,128); (230,210,181); (250,235,215);
+    (0,77,0); (0,100,0); (34,139,34); (46,139,87); (60,179,113);
+    (107,142,35); (143,188,143); (144,238,144); (199,217,168); (230,242,214);
+    (0,0,128); (0,0,139); (30,58,95); (47,79,79); (70,130,180);
+    (100,149,237); (135,206,235); (173,216,230); (176,224,230); (224,242,247);
+    (75,0,130); (106,90,205); (138,43,226); (147,112,219); (186,85,211);
+    (218,112,214); (221,160,221); (255,182,193); (240,230,140); (232,183,165);
+  |] in
+  let palette_cols = 10 in
+  let cell = 24 in
+  let gap = 4 in
+  let palette_rows = Array.length palette_colors / palette_cols in
+  let palette_w = palette_cols * cell + (palette_cols - 1) * gap in
+  let palette_h = palette_rows * cell + (palette_rows - 1) * gap in
+  let apply_palette_color target rgb =
+    let inp =
+      match target with
+      | Custom_bg -> bg_in
+      | Custom_text -> text_in
+      | Custom_sidebar -> side_in
+      | Custom_accent -> accent_in
+    in
+    close_picker ();
+    Input_field.set_text inp (hex_of_rgb rgb)
+  in
+  let build_picker_popup () : Layout.t =
+    let grid_widget =
+      Widget.sdl_area ~w:palette_w ~h:palette_h
+        ~style:(Style.of_bg (Style.opaque_bg c.dc_card)) ()
+    in
+    let grid_area = Widget.get_sdl_area grid_widget in
+    let grid_room = Layout.resident ~w:palette_w ~h:palette_h grid_widget in
+    let (lr, lg, lb) = c.dc_line in
+    Sdl_area.clear grid_area;
+    Sdl_area.add grid_area ~name:"palette" (fun renderer ->
+        Array.iteri (fun i (r, g, b) ->
+            let col = i mod palette_cols in
+            let row = i / palette_cols in
+            let x = col * (cell + gap) in
+            let y = row * (cell + gap) in
+            let rect = Tsdl.Sdl.Rect.create ~x ~y ~w:cell ~h:cell in
+            ignore (Tsdl.Sdl.set_render_draw_color renderer r g b 255);
+            ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
+            ignore (Tsdl.Sdl.set_render_draw_color renderer lr lg lb 255);
+            ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect))
+          ) palette_colors);
+    Sdl_area.update grid_area;
+    Widget.add_connection grid_widget
+      (Widget.connect_main grid_widget grid_widget
+         (fun _ _ ev ->
+           let kind = Trigger.event_kind ev in
+           let button =
+             if kind = `Mouse_button_down
+             then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
+             else 0
+           in
+           if kind = `Finger_down || button = 1 then begin
+             let mx, my = Mouse.pointer_pos ev in
+             let x = mx - Layout.xpos grid_room in
+             let y = my - Layout.ypos grid_room in
+             let col = x / (cell + gap) in
+             let row = y / (cell + gap) in
+             let rx = x - col * (cell + gap) in
+             let ry = y - row * (cell + gap) in
+             if col >= 0 && col < palette_cols
+                && row >= 0 && row < palette_rows
+                && rx < cell && ry < cell then begin
+               let idx = row * palette_cols + col in
+               if idx < Array.length palette_colors then
+                 apply_palette_color !picker_target_ref palette_colors.(idx)
+             end
+           end)
+         Trigger.buttons_down);
+    let title_room =
+      Layout.resident ~w:(palette_w - 74) ~h:26
+        (Widget.label ~size:14 ~align:Draw.Min
+           ~fg:(Draw.opaque c.dc_text) (Locale.tr "custom.palette_title"))
+    in
+    let close_btn =
+      make_dialog_button ~w:66 ~h:24 ~text:(Locale.tr "font.close")
+        ~primary:false ~action:(fun () -> close_picker ())
+    in
+    let header =
+      Layout.flat ~name:"picker_header" ~sep:8 ~margins:0 ~align:Draw.Min
+        [title_room; close_btn]
+    in
+    Layout.tower ~name:"theme_color_picker" ~sep:8 ~hmargin:12 ~vmargin:10
+      ~align:Draw.Min ~background:(dialog_card_background c) [
+      header; grid_room;
+    ]
+  in
+  let ensure_picker () =
+    match !picker_pair_ref with
+    | Some pair -> Some pair
+    | None ->
+        (match !root_layout_ref with
+         | None -> None
+         | Some root ->
+             let popup = build_picker_popup () in
+             let screen = Popup.attach ~show:false root popup in
+             Layout.disable_resize popup;
+             let screen_widget = Layout.widget screen in
+             Widget.add_connection screen_widget
+               (Widget.connect_main screen_widget screen_widget
+                  (fun _ _ ev ->
+                    let kind = Trigger.event_kind ev in
+                    let button =
+                      if kind = `Mouse_button_down
+                      then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
+                      else 0
+                    in
+                    if kind = `Finger_down || button = 1 then begin
+                      let x, y =
+                        try Mouse.pointer_pos ev with _ -> Mouse.pos ()
+                      in
+                      match !picker_bounds_ref with
+                      | Some (bx, by, bw, bh)
+                        when x >= bx && x <= bx + bw && y >= by && y <= by + bh -> ()
+                      | Some _ -> close_picker ()
+                      | None -> ()
+                    end)
+                  Trigger.buttons_down);
+             let pair = (popup, screen) in
+             picker_pair_ref := Some pair;
+             Some pair)
+  in
+  let open_picker target =
+    Input_field.clear_active ();
+    match ensure_picker () with
+    | None -> ()
+    | Some (popup, screen) ->
+        close_picker ();
+        picker_target_ref := target;
+        Layout.show ~duration:0 screen;
+        Layout.show ~duration:0 popup;
+        (match !root_layout_ref with
+         | Some root ->
+             let rw = Layout.width root in
+             let rh = Layout.height root in
+             let pw = Layout.width popup in
+             let ph = Layout.height popup in
+             let px = max 8 ((rw - pw) / 2) in
+             let py = max 8 ((rh - ph) / 2) in
+             Layout.setx popup px;
+             Layout.sety popup py;
+             picker_bounds_ref := Some (px, py, pw, ph);
+             (try Bogue__B_layout.update_current_geom (Obj.magic popup) with _ -> ())
+         | None -> ())
+  in
+  let connect_swatch target sw =
+    Widget.add_connection sw
+      (Widget.connect_main sw sw
+         (fun _ _ ev ->
+           let kind = Trigger.event_kind ev in
+           let button =
+             if kind = `Mouse_button_down
+             then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
+             else 0
+           in
+           if kind = `Finger_down || button = 1 then open_picker target)
+         Trigger.buttons_down)
+  in
+  connect_swatch Custom_bg bg_sw;
+  connect_swatch Custom_text text_sw;
+  connect_swatch Custom_sidebar side_sw;
+  connect_swatch Custom_accent accent_sw;
+  let destroy_picker () =
+    close_picker ();
+    (match !picker_pair_ref, !root_layout_ref with
+     | Some (popup, screen), Some root ->
+         (try
+            let rooms = Layout.get_rooms root in
+            let same_room a b =
+              Bogue__B_layout.equal
+                (Obj.magic a : Bogue__B_layout.room)
+                (Obj.magic b : Bogue__B_layout.room)
+            in
+            let kept =
+              List.filter (fun r ->
+                  not (same_room r popup) && not (same_room r screen)) rooms
+            in
+            Layout.set_rooms root ~sync:false kept
+          with _ -> ())
+     | _ -> ());
+    picker_pair_ref := None
+  in
   let on_ok () =
     let name = String.trim (Input_field.get_text name_in) in
     if name = "" then begin
@@ -3366,7 +3814,8 @@ let show_custom_theme_dialog () =
               highlight_colors =
                 (Styles.get_custom_theme ()).Styles.highlight_colors }
           in
-          ignore (Styles.upsert_custom_theme ~name th);
+          let entry = Styles.upsert_custom_theme ~name th in
+          save_theme_file ~name:entry.Styles.ct_name entry.Styles.ct_theme;
           (match !db_ref with
            | Some db -> save_custom_themes db
            | None -> ());
@@ -3375,6 +3824,28 @@ let show_custom_theme_dialog () =
       | _ ->
           Widget.set_text error_label (Locale.tr "custom.error");
           Widget.update error_label
+  in
+  let on_import () =
+    close_modal ();
+    File_dialog.open_theme_dialog
+      ~theme:(current_theme_mode ())
+      ~initial_dir:(custom_theme_file_dir ())
+      ~on_open:(fun path ->
+        match read_theme_file path with
+        | Some (name, th) ->
+            let entry = Styles.upsert_custom_theme ~name th in
+            save_theme_file ~name:entry.Styles.ct_name entry.Styles.ct_theme;
+            (match !db_ref with
+             | Some db -> save_custom_themes db
+             | None -> ());
+            set_theme_now `Custom
+        | None ->
+            show_info_dialog (Locale.tr "custom.import_error"))
+      ()
+  in
+  let import_btn =
+    make_dialog_button ~w:86 ~h:30 ~text:(Locale.tr "custom.import")
+      ~primary:false ~action:on_import
   in
   let ok_btn =
     make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "custom.ok")
@@ -3386,7 +3857,8 @@ let show_custom_theme_dialog () =
   in
   let footer =
     Layout.flat ~name:"custom_footer" ~sep:8 ~margins:0 [
-      Layout.empty ~w:(content_w - 96 - 96 - 8) ~h:30 ();
+      import_btn;
+      Layout.empty ~w:(content_w - 86 - 96 - 96 - 24) ~h:30 ();
       cancel_btn;
       ok_btn;
     ]
@@ -3410,12 +3882,13 @@ let show_custom_theme_dialog () =
       title;
       dialog_separator ~w:content_w ~color:c.dc_line;
       hint;
+      preview_room;
       Layout.tower ~name:"custom_rows" ~sep:8 ~margins:0 rows;
       error_room;
       footer;
     ]
   in
-  show_modal popup
+  show_modal ~on_close:destroy_picker popup
 
 let select_custom_theme (id : int) =
   match Styles.find_custom_theme id with
@@ -3450,6 +3923,7 @@ let show_manage_custom_themes_dialog () =
                 Styles.get_active_custom_id () = Some e.Styles.ct_id
               in
               ignore (Styles.delete_custom_theme e.Styles.ct_id);
+              delete_theme_file e.Styles.ct_name;
               (match !db_ref with
                | Some db -> save_custom_themes db
                | None -> ());

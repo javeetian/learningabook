@@ -272,6 +272,12 @@ let key_down (t : t) (key : int) : unit =
   else if key = Tsdl.Sdl.K.kend then move_end t
 
 let get_text (t : t) : string = t.text
+let set_text (t : t) (s : string) : unit =
+  t.text <- s;
+  t.cursor <- String.length s;
+  t.offset <- 0;
+  render t;
+  t.on_change t
 let widget (t : t) : Bogue.Widget.t = t.widget
 let layout (t : t) : Bogue.Layout.t option = t.room
 let height (t : t) : int = t.height

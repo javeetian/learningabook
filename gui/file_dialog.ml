@@ -33,6 +33,14 @@ let looks_like_epub name =
   String.length lower > 5
   && String.sub lower (String.length lower - 5) 5 = ".epub"
 
+let looks_like_theme name =
+  let lower = String.lowercase_ascii name in
+  let ends_with suffix =
+    let ll = String.length lower and ls = String.length suffix in
+    ll >= ls && String.sub lower (ll - ls) ls = suffix
+  in
+  ends_with ".json" || ends_with ".labtheme"
+
 let active_dialog : Layout.t option ref = ref None
 
 let make_button ~w ~h ~text ~bg ~hover ~press ~fg ~border ~action =
@@ -61,7 +69,8 @@ let make_row_button ~w ~h ~text ~fg ~bg ~hover ~press ~border ~action =
   in
   Layout.resident ~w ~h btn
 
-let read_entries (dir : string) (query : string) : (bool * string * string) list =
+let read_entries ~(accept : string -> bool) (dir : string) (query : string)
+    : (bool * string * string) list =
   let q = String.lowercase_ascii (String.trim query) in
   let names = try Sys.readdir dir |> Array.to_list with _ -> [] in
   let items =
@@ -74,7 +83,7 @@ let read_entries (dir : string) (query : string) : (bool * string * string) list
         let name_matches = q = "" || contains_sub_ci lower q in
         if is_dir then
           if name_matches then Some (true, name, path) else None
-        else if looks_like_epub name then
+        else if accept name then
           if name_matches then Some (false, name, path) else None
         else None
     ) names
@@ -84,8 +93,10 @@ let read_entries (dir : string) (query : string) : (bool * string * string) list
     else String.compare (String.lowercase_ascii n1) (String.lowercase_ascii n2)
   ) items
 
-let open_epub_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
-    ~(initial_dir : string) ~(on_open : string -> unit) () : unit =
+let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    ~(initial_dir : string) ~(title_key : string) ~(empty_key : string)
+    ~(hint_key : string) ~(accept : string -> bool)
+    ~(on_open : string -> unit) () : unit =
   match !active_dialog with
   | Some l when Layout.window_opt l <> None ->
       Layout.show_window l
@@ -170,13 +181,13 @@ let open_epub_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `C
         | None -> Layout.empty ~w:content_w ~h:34 ()
       in
       let make_clip (query : string) : Layout.t =
-        let entries = read_entries !current_dir query in
+        let entries = read_entries ~accept !current_dir query in
         let rows =
           if entries = [] then
             [ Layout.resident ~w:row_w ~h:48
                 (Widget.label ~size:13 ~align:Draw.Min
                    ~fg:(Draw.opaque muted_rgb)
-                   (Locale.tr "file_open.empty")) ]
+                   (Locale.tr empty_key)) ]
           else
             List.map (fun (is_dir, name, path) ->
               let display = if is_dir then name ^ "/" else name in
@@ -242,14 +253,14 @@ let open_epub_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `C
       let hint_room =
         Layout.resident ~w:(content_w - 96 - 10) ~h:34
           (Widget.label ~size:12 ~align:Draw.Min
-             ~fg:(Draw.opaque muted_rgb) (Locale.tr "file_open.hint"))
+             ~fg:(Draw.opaque muted_rgb) (Locale.tr hint_key))
       in
       let footer =
         Layout.flat ~name:"file_footer" ~sep:10 ~margins:0 ~align:Draw.Min
           [hint_room; cancel_btn]
       in
       let root =
-        Layout.tower ~name:(Locale.tr "file_open.title") ~sep:8
+        Layout.tower ~name:(Locale.tr title_key) ~sep:8
           ~hmargin:16 ~vmargin:12 ~align:Draw.Min
           ~background:(Layout.opaque_bg panel_bg)
           [path_row; search_room; host; footer]
@@ -275,3 +286,15 @@ let open_epub_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `C
         end
       in
       ignore (Timeout.add 120 (fun () -> try_focus 30))
+
+let open_epub_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    ~(initial_dir : string) ~(on_open : string -> unit) () : unit =
+  open_dialog ~theme ~initial_dir
+    ~title_key:"file_open.title" ~empty_key:"file_open.empty"
+    ~hint_key:"file_open.hint" ~accept:looks_like_epub ~on_open ()
+
+let open_theme_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    ~(initial_dir : string) ~(on_open : string -> unit) () : unit =
+  open_dialog ~theme ~initial_dir
+    ~title_key:"theme.import_title" ~empty_key:"theme.import_empty"
+    ~hint_key:"theme.import_hint" ~accept:looks_like_theme ~on_open ()
