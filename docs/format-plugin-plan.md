@@ -1,6 +1,6 @@
 # 书籍格式静态插件工作计划
 
-**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML、MD 与 TXT 静态格式插件已接入；阶段 4 中的固定版式格式（CBZ/CBR/PDF）待开始
+**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML、MD、TXT 与 Org mode 静态格式插件已接入；阶段 4 中的固定版式格式（CBZ/CBR/PDF）待开始
 **最后更新**：2026-12-21
 
 ## 一、目标
@@ -176,6 +176,7 @@ plugins/formats/epub/
 | 4 | FB2 | ✅ 已完成（`plugins/formats/fb2` 静态插件）：XML 编码识别 UTF-8/UTF-16LE/BE/Windows-1251/Windows-1252、`title-info` 元数据与封面、嵌套 `section` 章节与层级、段落/诗歌/题记/引用/表格/注释 body、`<binary>` base64 内嵌封面与正文插图提取 |
 | 5 | RTF | ✅ 已完成（`plugins/formats/rtf` 静态插件）：分组/控制字/控制符号、`\uN` Unicode（含代理对与 `\ucN` 回退跳过）、`\ansicpg`/字体字符集代码页（Windows API 转 UTF-8，支持 GBK/CP936、CP1251 等）、`\info` 元数据（全 `?` 丢失时回退文件名）、`\sN`/`\outlinelevel` 标题分章、表格、`\pict` JPEG/PNG（hex/`\binN`）内嵌图片提取 |
 | 6 | MOBI / AZW / KF8 | ✅ 已完成（`plugins/formats/mobi` 静态插件）：仅支持无 DRM 文件；PalmDB/BOOKMOBI header、PalmDOC 无压缩/LZ77、UTF-8/Windows-1252、EXTH 元数据与封面、MOBI 6 HTML 目录分章与图片 `recindex`、KF8/AZW3 FDST + SKEL/DIV 重建 XHTML 与 NCX 目录；DRM 与 HUFF/CDIC 返回错误 |
+| 7 | Org mode | ✅ 已完成（`plugins/formats/org` 静态插件）：UTF-8/UTF-16LE/BE、`#+TITLE`/`#+AUTHOR` 元数据、`*` 多级标题分章与层级（清理 TODO/优先级/标签）、段落/列表/表格/块（SRC/EXAMPLE/VERSE/QUOTE/CENTER/COMMENT）、跳过抽屉与计划行、Org 链接与本地 `file:` 图片显示 |
 
 固定版式 / 图片页格式单独设计扩展模型（当前 `document` 章节纯文本+图片 token 模型不足以表达）：
 
