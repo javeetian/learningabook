@@ -16,9 +16,17 @@ let params_changed_cb : (unit -> unit) ref = ref (fun () -> ())
 
 (* ── 工具栏 ── *)
 
+(** 工具栏输入框引用：窗口尺寸变化后 Bogue 可能重建纹理，需要重新绘制以保持可见 *)
+let toolbar_inputs : Input_field.t list ref = ref []
+
+let refresh_toolbar_inputs () =
+  List.iter (fun (inp : Input_field.t) ->
+    try Input_field.render inp with _ -> ()) !toolbar_inputs
+
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
 let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] = `Light) () : Bogue.Layout.t =
   let open Bogue in
+  toolbar_inputs := [];
   let (sep_rgb, input_bg, input_border) =
     match theme with
     | `Dark -> ((92, 92, 92), (36, 36, 36), (105, 105, 105))
@@ -86,6 +94,7 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
           | _ -> ())
         (string_of_int !value_ref)
     in
+    toolbar_inputs := input :: !toolbar_inputs;
     let input_room =
       match Input_field.layout input with
       | Some r -> r

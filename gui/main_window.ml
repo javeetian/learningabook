@@ -3872,6 +3872,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     (* 同步阅读引擎的逻辑尺寸，尺寸变化后防抖重排当前书 *)
     let rw = Layout.width reader_area in
     let rh = Layout.height reader_area in
+    (* 窗口尺寸变化会重建渲染纹理：重新绘制工具栏输入框，避免输入框消失 *)
+    (match Layout.window_opt layout with
+     | Some _ -> Menubar.refresh_toolbar_inputs ()
+     | None -> ());
     match !engine_canvas with
     | Some c when c.Engine.width = rw && c.Engine.height = rh -> ()
     | Some c ->
