@@ -241,10 +241,6 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
                ^ Locale.tr "menu.view_menubar" ^ "  F10");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_menubar ()) };
         { Menu.label = Menu.Text
-              ((if callbacks.is_fullscreen () then "● " else "○ ")
-               ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) };
-        { Menu.label = Menu.Text
               ((if callbacks.is_toc_visible () then "● " else "○ ")
                ^ Locale.tr "menu.view_toc");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toc ()) };
@@ -260,6 +256,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
               ((if callbacks.is_statusbar_visible () then "● " else "○ ")
                ^ Locale.tr "menu.view_statusbar");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_statusbar ()) };
+        { Menu.label = Menu.Text
+              ((if callbacks.is_fullscreen () then "● " else "○ ")
+               ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
+          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
       Menu.content = Menu.Tower theme_entries };

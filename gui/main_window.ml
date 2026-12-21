@@ -330,6 +330,28 @@ let context_range_ref : (int * int * int) option ref = ref None
 let cleanup_new_note_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 根布局，用于挂载右键菜单/提示弹窗 *)
 let root_layout_ref : Bogue.Layout.t option ref = ref None
+
+(** 把 Bogue 下拉菜单项文字改为左对齐（Bogue 默认在整行宽度内居中）。
+    菜单项布局名称为 "menu entry label"，文字是其中的 Label 控件；
+    这里直接将其 align 字段改为 Draw.Min。 *)
+let left_align_menu_labels () =
+  match !root_layout_ref with
+  | None -> ()
+  | Some root ->
+      let rec visit (room : Bogue__B_layout.room) =
+        (match room.Bogue__B_layout.name with
+         | Some "menu entry label" ->
+             Bogue__B_layout.iter_widgets (fun (w : Bogue__B_widget.t) ->
+               match w.Bogue__B_widget.kind with
+               | Bogue__B_widget.Label l ->
+                   Obj.set_field (Obj.repr l) 1 (Obj.repr Bogue.Draw.Min)
+               | _ -> ()) room
+         | _ -> ());
+        match room.Bogue__B_layout.content with
+        | Bogue__B_layout.Rooms rooms -> List.iter visit rooms
+        | Bogue__B_layout.Resident _ -> ()
+      in
+      (try visit (Obj.magic root : Bogue__B_layout.room) with _ -> ())
 (* reuse the right-click menu popup/screen *)
 let selection_menu_ref : (Bogue.Layout.t * Bogue.Layout.t) option ref = ref None
 let close_selection_menu_ref : (unit -> unit) ref = ref (fun () -> ())
@@ -4630,6 +4652,8 @@ let refresh_menubar () =
       let new_menu = Menubar.build_menubar cbs in
       let _ = Layout.replace_room ~by:new_menu old_menu in
       menubar_ref := Some new_menu;
+      (* 新菜单的弹出层由 Bogue Menu 延迟到 Sync 初始化；在其后统一下拉项左对齐 *)
+      Sync.push (fun () -> left_align_menu_labels ());
       !relayout_ref ()
   | _ -> ()
 
@@ -4885,6 +4909,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   Sync.push (fun () ->
     set_window_icon layout;
     Palette.set_window_bg layout ~theme:(current_theme_mode ());
+    left_align_menu_labels ();
     ensure_titlebar_init ());
   Main.run ~after_display:(fun () ->
     ensure_titlebar_init ();
