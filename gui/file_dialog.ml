@@ -3,7 +3,7 @@
     - 输入框实时按文件名过滤（目录与已注册格式支持的电子书文件）
     - 单击文件夹进入目录，单击电子书文件直接打开
     - 输入框使用 Input_field，带清晰竖线光标
-    - 窗口尺寸 960×640，适配应用主题配色 *)
+    - 窗口尺寸 960×640，缩放窗口时按新尺寸重建内容并刷新主题配色 *)
 
 open Bogue
 
@@ -119,14 +119,49 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
       let closed = ref false in
       let root_ref : Layout.t option ref = ref None in
       let close_ref : (unit -> unit) ref = ref (fun () -> ()) in
-      let refresh_ref : (unit -> unit) ref = ref (fun () -> ()) in
+      let update_path_ref : (unit -> unit) ref = ref (fun () -> ()) in
+      let refresh_list_ref : (unit -> unit) ref = ref (fun () -> ()) in
       let navigate_ref : (string -> unit) ref = ref (fun _ -> ()) in
       let file_ref : (string -> unit) ref = ref (fun _ -> ()) in
+      let search_ref : Input_field.t option ref = ref None in
+      let current_clip : Layout.t option ref = ref None in
+      let current_content : Layout.t option ref = ref None in
       let current_dir = ref dir in
-      let content_w = 928 in
-      let list_h = 490 in
-      let row_w = content_w - 20 in
-      let path_w = content_w - 84 - 10 in
+      let dialog_layer_ref = ref None in
+      (* 被 replace_room 分离的旧房间，其图层/纹理可能仍被本轮渲染队列引用。
+         保留到后续帧再显式卸载纹理并移除旧控件连接，避免 GC finalizer
+         在渲染过程中释放仍被引用的纹理导致 “Parameter 'texture' is invalid”。 *)
+      let keep_content : Layout.t list ref = ref [] in
+      let keep_clips : Layout.t list ref = ref [] in
+      let release_old_rooms () =
+        let release lst =
+          List.iter (fun old ->
+            (try
+               List.iter Bogue__B_widget.remove_active_connections
+                 (Bogue__B_layout.get_widgets (Obj.magic old))
+             with _ -> ());
+            (try Bogue__B_layout.delete_textures (Obj.magic old)
+             with _ -> ())
+          ) lst
+        in
+        let cs = !keep_clips and cc = !keep_content in
+        keep_clips := [];
+        keep_content := [];
+        release cs;
+        release cc
+      in
+      let rec release_old_tick () =
+        if not !closed then begin
+          release_old_rooms ();
+          ignore (Timeout.add 300 (fun () -> release_old_tick ()))
+        end
+      in
+      ignore (Timeout.add 300 (fun () -> release_old_tick ()));
+      let with_layer layer f =
+        let prev = Bogue__B_draw.get_current_layer () in
+        Bogue__B_draw.set_current_layer layer;
+        Fun.protect ~finally:(fun () -> Bogue__B_draw.set_current_layer prev) f
+      in
       let measure_font =
         try Some (Engine.open_font ~size:14 Engine.default_font_path)
         with _ -> None
@@ -156,119 +191,205 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
               String.sub s 0 !last ^ ell
             end
       in
-      let path_label =
-        Widget.label ~size:13 ~align:Draw.Min
-          ~fg:(Draw.opaque text_rgb) (truncate_width path_w !current_dir)
-      in
-      let update_path_label () =
-        Widget.set_text path_label (truncate_width path_w !current_dir);
-        Widget.update path_label
-      in
-      let search_input =
-        Input_field.create ~font_size:14 ~width:content_w ~height:34
-          ~prompt:(Locale.tr "file_open.filter_placeholder")
-          ~bg_rgb:page_bg ~fg_rgb:text_rgb ~prompt_rgb:muted_rgb
-          ~border_rgb:line_rgb ~max_chars:80
-          ~on_change:(fun _ -> !refresh_ref ())
-          ""
-      in
-      let search_room =
-        match Input_field.layout search_input with
-        | Some r -> r
-        | None -> Layout.empty ~w:content_w ~h:34 ()
-      in
-      let make_clip (query : string) : Layout.t =
-        let entries = read_entries ~accept !current_dir query in
-        let rows =
-          if entries = [] then
-            [ Layout.resident ~w:row_w ~h:48
-                (Widget.label ~size:13 ~align:Draw.Min
-                   ~fg:(Draw.opaque muted_rgb)
-                   (Locale.tr empty_key)) ]
-          else
-            List.map (fun (is_dir, name, path) ->
-              let display = if is_dir then name ^ "/" else name in
-              let display = truncate_width (row_w - 12) display in
-              let fg = if is_dir then accent_rgb else text_rgb in
-              make_row_button ~w:row_w ~h:28 ~text:display ~fg
-                ~bg:page_bg ~hover:hover_rgb ~press:press_rgb ~border:line_rgb
-                ~action:(fun () ->
-                  if is_dir then !navigate_ref path else !file_ref path)
-            ) entries
-        in
-        let content =
-          Layout.tower ~name:"file_list" ~sep:2 ~margins:4
-            ~background:(Layout.opaque_bg page_bg) rows
-        in
-        Layout.make_clip ~w:content_w ~h:list_h ~scrollbar:true content
-      in
-      let host =
-        Layout.tower ~name:"file_list_host" ~sep:0 ~margins:0 [make_clip ""]
-      in
-      Layout.disable_resize host;
-      let current_clip = ref (List.hd (Layout.get_rooms host)) in
-      let refresh_list () =
-        if not !closed then
-          try
-            let query = Input_field.get_text search_input in
-            let new_clip = make_clip query in
-            if Layout.replace_room ~by:new_clip !current_clip then
-              current_clip := new_clip
-          with _ -> ()
-      in
-      refresh_ref := refresh_list;
       let navigate path =
         if Sys.file_exists path && Sys.is_directory path then begin
           current_dir := path;
-          update_path_label ();
-          refresh_list ()
+          !update_path_ref ();
+          !refresh_list_ref ()
         end
       in
       navigate_ref := navigate;
       file_ref := (fun path -> !close_ref (); on_open path);
-      let up_btn =
-        make_button ~w:84 ~h:34 ~text:(Locale.tr "file_open.up")
-          ~bg:btn_bg ~hover:btn_hover ~press:btn_press ~fg:text_rgb
-          ~border:line_rgb
-          ~action:(fun () ->
-            let p = Filename.dirname !current_dir in
-            if p <> !current_dir then navigate p)
+      let rebuild_ref : (int -> int -> unit) ref = ref (fun _ _ -> ()) in
+      (* 顶层房间自身不会收到 Bogue 的窗口缩放回调；真正被调用的是顶层
+         布局的子房间 resize 函数，因此把回调挂在内容房间上。 *)
+      let attach_resize_room room =
+        Layout.disable_resize room;
+        Layout.on_resize room (fun () ->
+          match !root_ref with
+          | Some root ->
+              let w, h = Layout.get_size root in
+              !rebuild_ref w h
+          | None -> ())
       in
-      let path_room =
-        Layout.resident ~w:path_w ~h:34 path_label
+      (* 构建完整对话框内容；窗口缩放时按新尺寸重建，避免 Bogue 缓存纹理
+         缩放后颜色/边框丢失。返回值即内容根房间。 *)
+      let build_content ~(width : int) ~(height : int) ~(query : string)
+          : Layout.t =
+        let content_w = max 280 (width - 32) in
+        let list_h = max 60 (height - 150) in
+        let row_w = max 180 (content_w - 20) in
+        let path_w = max 100 (content_w - 94) in
+        let path_label =
+          Widget.label ~size:13 ~align:Draw.Min
+            ~fg:(Draw.opaque text_rgb) (truncate_width path_w !current_dir)
+        in
+        update_path_ref := (fun () ->
+          Widget.set_text path_label (truncate_width path_w !current_dir);
+          Widget.update path_label);
+        let search_input =
+          Input_field.create ~font_size:14 ~width:content_w ~height:34
+            ~prompt:(Locale.tr "file_open.filter_placeholder")
+            ~bg_rgb:page_bg ~fg_rgb:text_rgb ~prompt_rgb:muted_rgb
+            ~border_rgb:line_rgb ~max_chars:80
+            ~on_change:(fun _ -> !refresh_list_ref ())
+            query
+        in
+        search_ref := Some search_input;
+        let search_room =
+          match Input_field.layout search_input with
+          | Some r -> r
+          | None -> Layout.empty ~w:content_w ~h:34 ()
+        in
+        let make_clip (q : string) : Layout.t =
+          let entries = read_entries ~accept !current_dir q in
+          let rows =
+            if entries = [] then
+              [ Layout.resident ~w:row_w ~h:48
+                  (Widget.label ~size:13 ~align:Draw.Min
+                     ~fg:(Draw.opaque muted_rgb)
+                     (Locale.tr empty_key)) ]
+            else
+              List.map (fun (is_dir, name, path) ->
+                let display = if is_dir then name ^ "/" else name in
+                let display = truncate_width (row_w - 12) display in
+                let fg = if is_dir then accent_rgb else text_rgb in
+                make_row_button ~w:row_w ~h:28 ~text:display ~fg
+                  ~bg:page_bg ~hover:hover_rgb ~press:press_rgb ~border:line_rgb
+                  ~action:(fun () ->
+                    if is_dir then !navigate_ref path else !file_ref path)
+              ) entries
+          in
+          let content =
+            Layout.tower ~name:"file_list" ~sep:2 ~margins:4
+              ~background:(Layout.opaque_bg page_bg) rows
+          in
+          Layout.make_clip ~w:(max 100 (content_w - 10)) ~h:list_h ~scrollbar:true content
+        in
+        let host =
+          Layout.tower ~name:"file_list_host" ~sep:0 ~margins:0 [make_clip query]
+        in
+        Layout.disable_resize host;
+        let initial_clip =
+          try Some (List.hd (Layout.get_rooms host)) with _ -> None
+        in
+        current_clip := initial_clip;
+        let refresh_list () =
+          if not !closed then
+            try
+              let q = Input_field.get_text search_input in
+              let new_clip =
+                match !dialog_layer_ref with
+                | Some layer -> with_layer layer (fun () -> make_clip q)
+                | None -> make_clip q
+              in
+              match !current_clip with
+              | Some old when Layout.replace_room ~by:new_clip old ->
+                  keep_clips := old :: !keep_clips;
+                  current_clip := Some new_clip
+              | _ -> ()
+            with _ -> ()
+        in
+        refresh_list_ref := refresh_list;
+        let up_btn =
+          make_button ~w:84 ~h:34 ~text:(Locale.tr "file_open.up")
+            ~bg:btn_bg ~hover:btn_hover ~press:btn_press ~fg:text_rgb
+            ~border:line_rgb
+            ~action:(fun () ->
+              let p = Filename.dirname !current_dir in
+              if p <> !current_dir then navigate p)
+        in
+        let path_room =
+          Layout.resident ~w:path_w ~h:34 path_label
+        in
+        let path_row =
+          Layout.flat ~name:"file_path_row" ~sep:10 ~margins:0 ~align:Draw.Min
+            [up_btn; path_room]
+        in
+        let cancel_btn =
+          make_button ~w:96 ~h:34 ~text:(Locale.tr "file_open.cancel")
+            ~bg:btn_bg ~hover:btn_hover ~press:btn_press ~fg:text_rgb
+            ~border:line_rgb
+            ~action:(fun () -> !close_ref ())
+        in
+        let hint_room =
+          Layout.resident ~w:(content_w - 96 - 10) ~h:34
+            (Widget.label ~size:12 ~align:Draw.Min
+               ~fg:(Draw.opaque muted_rgb) (Locale.tr hint_key))
+        in
+        let footer =
+          Layout.flat ~name:"file_footer" ~sep:10 ~margins:0 ~align:Draw.Min
+            [hint_room; cancel_btn]
+        in
+        let content =
+          Layout.tower ~name:"file_dialog_content" ~sep:8
+            ~hmargin:16 ~vmargin:12 ~align:Draw.Min
+            ~background:(Layout.opaque_bg panel_bg)
+            [path_row; search_room; host; footer]
+        in
+        attach_resize_room content;
+        content
       in
-      let path_row =
-        Layout.flat ~name:"file_path_row" ~sep:10 ~margins:0 ~align:Draw.Min
-          [up_btn; path_room]
-      in
-      let cancel_btn =
-        make_button ~w:96 ~h:34 ~text:(Locale.tr "file_open.cancel")
-          ~bg:btn_bg ~hover:btn_hover ~press:btn_press ~fg:text_rgb
-          ~border:line_rgb
-          ~action:(fun () -> !close_ref ())
-      in
-      let hint_room =
-        Layout.resident ~w:(content_w - 96 - 10) ~h:34
-          (Widget.label ~size:12 ~align:Draw.Min
-             ~fg:(Draw.opaque muted_rgb) (Locale.tr hint_key))
-      in
-      let footer =
-        Layout.flat ~name:"file_footer" ~sep:10 ~margins:0 ~align:Draw.Min
-          [hint_room; cancel_btn]
-      in
+      (* 独立窗口必须使用独立的 layer stack；否则对话框的 blit 会混入主窗口
+         的 layer，关闭对话框释放纹理后主窗口重绘会引用已释放纹理。 *)
+      let prev_layer = Bogue__B_draw.get_current_layer () in
+      Draw.use_new_layer ();
+      let initial_content = build_content ~width:960 ~height:640 ~query:"" in
+      current_content := Some initial_content;
       let root =
-        Layout.tower ~name:(Locale.tr title_key) ~sep:8
-          ~hmargin:16 ~vmargin:12 ~align:Draw.Min
+        Layout.tower ~name:(Locale.tr title_key) ~sep:0
+          ~hmargin:0 ~vmargin:0 ~align:Draw.Min
           ~background:(Layout.opaque_bg panel_bg)
-          [path_row; search_room; host; footer]
+          ~resize:Layout.Resize.Disable
+          [initial_content]
       in
+      dialog_layer_ref := Some (Bogue__B_layout.get_layer (Obj.magic root));
+      Bogue__B_draw.set_current_layer prev_layer;
       root_ref := Some root;
+      (* root 以 Resize.Disable 构造时会把子房间的 resize 函数清空，这里重新挂上 *)
+      attach_resize_room initial_content;
+      let rebuild width height =
+        if not !closed then begin
+          let width = max 320 width in
+          let height = max 220 height in
+          let query =
+            match !search_ref with
+            | Some s -> Input_field.get_text s
+            | None -> ""
+          in
+          (match !search_ref with
+           | Some s when Input_field.is_active s -> Input_field.clear_active ()
+           | _ -> ());
+          let new_content =
+            match !dialog_layer_ref with
+            | Some layer ->
+                with_layer layer (fun () ->
+                  build_content ~width ~height ~query)
+            | None -> build_content ~width ~height ~query
+          in
+          match !current_content with
+          | Some old when Layout.replace_room ~by:new_content old ->
+              keep_content := old :: !keep_content;
+              current_content := Some new_content;
+              Layout.set_background root (Some (Layout.opaque_bg panel_bg));
+              (try
+                 Bogue__B_layout.update_current_geom (Obj.magic new_content)
+               with _ -> ());
+              (match !search_ref with
+               | Some s -> Input_field.focus s
+               | None -> ())
+          | _ -> ()
+        end
+      in
+      rebuild_ref := rebuild;
       let close () =
         if not !closed then begin
           closed := true;
           Input_field.clear_active ();
           (try Layout.destroy_window root with _ -> ());
-          active_dialog := None
+          active_dialog := None;
+          (* 等对话框窗口真正销毁并完成当前帧后再释放旧房间引用 *)
+          ignore (Timeout.add 500 (fun () -> release_old_rooms ()))
         end
       in
       close_ref := close;
@@ -277,7 +398,9 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
       let rec try_focus n =
         if not !closed then begin
           if Layout.window_opt root <> None then begin
-            Input_field.focus search_input
+            match !search_ref with
+            | Some s -> Input_field.focus s
+            | None -> ()
           end else if n > 0 then
             ignore (Timeout.add 100 (fun () -> try_focus (n - 1)))
         end
