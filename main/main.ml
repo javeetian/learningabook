@@ -161,6 +161,7 @@ let () =
 
   (* 注册静态书籍格式插件：以后新增格式只需实现 Book_format.PARSER 并在此注册 *)
   Book_format.register (module Epub_format);
+  Book_format.register (module Mobi_format);
 
   let kernel = Kernel.create () in
 

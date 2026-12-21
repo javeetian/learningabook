@@ -1,0 +1,4 @@
+(library
+  (name format_mobi)
+  (wrapped false)
+  (libraries kernel))

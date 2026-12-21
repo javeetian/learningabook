@@ -1,6 +1,6 @@
 # 书籍格式静态插件工作计划
 
-**状态**：阶段 0–3 已完成（2026-12-21）；阶段 4 后续格式接入待开始
+**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8 静态格式插件已接入；其余阶段 4 格式待开始
 **最后更新**：2026-12-21
 
 ## 一、目标
@@ -175,7 +175,7 @@ plugins/formats/epub/
 | 3 | MD | Markdown 转纯文本段落/标题 |
 | 4 | FB2 | XML 解析 metadata、sections、cover 与插图 |
 | 5 | RTF | RTF 控制字解析为文本段落 |
-| 6 | MOBI / AZW / KF8 | 仅支持无 DRM 文件；解析 PalmDB/MOBI header、文本记录与图片记录 |
+| 6 | MOBI / AZW / KF8 | ✅ 已完成（`plugins/formats/mobi` 静态插件）：仅支持无 DRM 文件；PalmDB/BOOKMOBI header、PalmDOC 无压缩/LZ77、UTF-8/Windows-1252、EXTH 元数据与封面、MOBI 6 HTML 目录分章与图片 `recindex`、KF8/AZW3 FDST + SKEL/DIV 重建 XHTML 与 NCX 目录；DRM 与 HUFF/CDIC 返回错误 |
 
 固定版式 / 图片页格式单独设计扩展模型（当前 `document` 章节纯文本+图片 token 模型不足以表达）：
 
