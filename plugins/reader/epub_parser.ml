@@ -275,7 +275,7 @@ let extract_paragraphs ~zip ~base_path (xml : string) : paragraph list =
       match signal with
       | `Start_element ((_, tag), attrs) ->
           stack := tag :: !stack;
-          if tag = "script" || tag = "style" then incr skip
+          if tag = "script" || tag = "style" || tag = "head" then incr skip
           else if !skip = 0 && (tag = "img" || tag = "image") then begin
             let src = ref None in
             List.iter (fun ((_, k), v) ->
@@ -299,7 +299,7 @@ let extract_paragraphs ~zip ~base_path (xml : string) : paragraph list =
           (match !stack with
            | tag :: rest ->
                stack := rest;
-               if tag = "script" || tag = "style" then decr skip
+               if tag = "script" || tag = "style" || tag = "head" then decr skip
                else if tag = "p" then begin
                  match !para_stack with
                  | (seen, imgs) :: rest_p ->
