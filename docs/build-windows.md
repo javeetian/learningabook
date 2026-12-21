@@ -51,7 +51,7 @@ rm -f _build/default/main/main.exe
 dune build
 ```
 
-`FLEXLINKFLAGS="-subsystem windows"` 让 `main.exe` 以 Windows GUI 子系统链接，从资源管理器、MSI 或 MSIX 启动时不会额外弹出黑色控制台窗口；由于 dune 不会因环境变量变化自动重新链接，已有构建目录需先删除旧的 `_build/default/main/main.exe`（`tools/build-windows.sh` 已自动处理）。
+`FLEXLINKFLAGS="-subsystem windows"` 让 `main.exe` 以 Windows GUI 子系统链接，从资源管理器、MSI 或 MSIX 启动时不会额外弹出黑色控制台窗口；由于 dune 不会因环境变量变化自动重新链接，已有构建目录需先删除旧的 `_build/default/main/main.exe`（`tools/build-windows.sh` 已自动处理）。GUI 子系统从资源管理器启动时没有标准句柄，`win_dark_title.c` 会在启动早期把缺失的 stdin/stdout/stderr 绑定到 NUL（终端/重定向的句柄保持不变），避免 OCaml 输出失败导致启动直接退出。
 
 **PATH 顺序是关键**：opam 的 bin 必须在最前面，Cygwin 第二；否则 dune 会误用 Git/MSYS2 的 gcc 或 Cygwin 自带的 ocamlc，报下面的错：
 

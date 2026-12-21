@@ -9,6 +9,41 @@
 
 #include <windows.h>
 #include <string.h>
+#include <io.h>
+#include <fcntl.h>
+
+/* A GUI-subsystem process started from Explorer / Start Menu / MSI shortcut
+   has no standard handles. OCaml's stdout/stderr then refer to invalid file
+   descriptors and any output makes the program exit before creating its
+   window. Bind missing standard handles to NUL before the OCaml runtime
+   starts; redirected handles (terminal, pipe, log file) are left intact. */
+static void bind_nul_if_missing(int fd, DWORD std_id, const wchar_t *name,
+                                DWORD access) {
+  HANDLE cur = GetStdHandle(std_id);
+  if (cur != NULL && cur != INVALID_HANDLE_VALUE) return;
+  SECURITY_ATTRIBUTES sa;
+  sa.nLength = sizeof(sa);
+  sa.lpSecurityDescriptor = NULL;
+  sa.bInheritHandle = TRUE;
+  HANDLE h = CreateFileW(name, access, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (h == INVALID_HANDLE_VALUE) return;
+  SetStdHandle(std_id, h);
+  int nfd = _open_osfhandle((intptr_t)h, 0);
+  if (nfd == -1) {
+    CloseHandle(h);
+    return;
+  }
+  _dup2(nfd, fd);
+  _close(nfd);
+}
+
+__attribute__((constructor))
+static void init_std_handles(void) {
+  bind_nul_if_missing(0, STD_INPUT_HANDLE, L"NUL", GENERIC_READ);
+  bind_nul_if_missing(1, STD_OUTPUT_HANDLE, L"NUL", GENERIC_WRITE);
+  bind_nul_if_missing(2, STD_ERROR_HANDLE, L"NUL", GENERIC_WRITE);
+}
 
 #ifndef GET_X_LPARAM
 #define GET_X_LPARAM(lp) ((int)(short)LOWORD(lp))
