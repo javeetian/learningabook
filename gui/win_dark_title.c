@@ -1,8 +1,7 @@
 /* Windows title bar helpers:
-   - dark/light immersive mode and (Windows 11) caption/text colors;
-   - custom borderless title bar support for Windows 10 (removes the native
-     caption and handles hit-testing so the app-drawn title bar can follow the
-     application theme colors). */
+   - custom borderless title bar (removes the native caption and handles
+     hit-testing so the app-drawn title bar follows the application theme);
+   - DWM dark-mode attribute for the remaining window frame/border. */
 
 #include <caml/mlvalues.h>
 
@@ -40,32 +39,6 @@ static HWND find_app_window(void) {
   return hwnd;
 }
 
-typedef struct {
-  DWORD dwOSVersionInfoSize;
-  DWORD dwMajorVersion;
-  DWORD dwMinorVersion;
-  DWORD dwBuildNumber;
-  DWORD dwPlatformId;
-  WCHAR szCSDVersion[128];
-} RtlOsVersionInfo;
-
-typedef LONG (WINAPI *RtlGetVersionFn)(RtlOsVersionInfo *);
-
-static DWORD os_build_number(void) {
-  HMODULE ntdll = GetModuleHandleA("ntdll.dll");
-  if (ntdll) {
-    RtlGetVersionFn fn =
-      (RtlGetVersionFn)GetProcAddress(ntdll, "RtlGetVersion");
-    if (fn) {
-      RtlOsVersionInfo vi;
-      memset(&vi, 0, sizeof(vi));
-      vi.dwOSVersionInfoSize = sizeof(vi);
-      if (fn(&vi) == 0) return vi.dwBuildNumber;
-    }
-  }
-  return 0;
-}
-
 static void force_caption_repaint(HWND hwnd) {
   SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
@@ -84,16 +57,10 @@ CAMLprim value caml_titlebar_window_ready(value v_unit) {
   return Val_bool(find_app_window() != NULL);
 }
 
-CAMLprim value caml_native_titlebar_color_supported(value v_unit) {
-  (void)v_unit;
-  return Val_bool(os_build_number() >= 22000);
-}
-
-CAMLprim value caml_set_titlebar_theme(value v_dark, value v_bg, value v_fg) {
+CAMLprim value caml_set_dark_titlebar(value v_dark) {
   HWND hwnd = find_app_window();
   if (!hwnd) return Val_bool(0);
   int dark = Bool_val(v_dark) ? 1 : 0;
-  int supported = 0;
   HMODULE dwm = LoadLibraryA("dwmapi.dll");
   if (!dwm) return Val_bool(0);
   DwmSetWindowAttributeFn fn =
@@ -102,28 +69,12 @@ CAMLprim value caml_set_titlebar_theme(value v_dark, value v_bg, value v_fg) {
   /* DWMWA_USE_IMMERSIVE_DARK_MODE: 20 on Windows 10 2004+, 19 on 1809-1909 */
   HRESULT hr = fn(hwnd, 20, &dark, sizeof(dark));
   if (FAILED(hr)) hr = fn(hwnd, 19, &dark, sizeof(dark));
-  /* Windows 11 supports arbitrary caption/text colors. */
-  if (os_build_number() >= 22000) {
-    long bg = Long_val(v_bg);
-    long fg = Long_val(v_fg);
-    COLORREF cap = RGB((bg >> 16) & 255, (bg >> 8) & 255, bg & 255);
-    COLORREF txt = RGB((fg >> 16) & 255, (fg >> 8) & 255, fg & 255);
-    if (SUCCEEDED(fn(hwnd, 35, &cap, sizeof(cap)))) {
-      fn(hwnd, 36, &txt, sizeof(txt));
-      supported = 1;
-    }
-  }
   if (g_custom_hwnd != hwnd) force_caption_repaint(hwnd);
   FreeLibrary(dwm);
-  return Val_bool(supported);
+  return Val_bool(SUCCEEDED(hr));
 }
 
-CAMLprim value caml_set_dark_titlebar(value v_dark) {
-  int dark = Bool_val(v_dark) ? 1 : 0;
-  return caml_set_titlebar_theme(Val_bool(dark), Val_int(0), Val_int(0));
-}
-
-/* ── Custom title bar (Windows 10) ── */
+/* ── Custom title bar ── */
 
 static WNDPROC g_custom_old_proc = NULL;
 static int g_titlebar_logical_h = 30;
@@ -240,16 +191,6 @@ CAMLprim value caml_set_window_exact_size(value v_w, value v_h) {
 
 CAMLprim value caml_titlebar_window_ready(value v_unit) {
   (void)v_unit;
-  return Val_bool(0);
-}
-
-CAMLprim value caml_native_titlebar_color_supported(value v_unit) {
-  (void)v_unit;
-  return Val_bool(1);
-}
-
-CAMLprim value caml_set_titlebar_theme(value v_dark, value v_bg, value v_fg) {
-  (void)v_dark; (void)v_bg; (void)v_fg;
   return Val_bool(0);
 }
 

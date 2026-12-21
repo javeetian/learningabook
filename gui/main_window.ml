@@ -45,18 +45,14 @@ let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 
-(* Windows 标题栏主题色/自绘标题栏（win_dark_title.c） *)
-external native_titlebar_color_supported : unit -> bool = "caml_native_titlebar_color_supported"
-external set_titlebar_theme :
-  bool -> int -> int -> bool = "caml_set_titlebar_theme"
+(* Windows 标题栏深色模式与自绘标题栏（win_dark_title.c） *)
+external set_dark_titlebar : bool -> bool = "caml_set_dark_titlebar"
 external enable_custom_titlebar : int -> int -> bool = "caml_enable_custom_titlebar"
 external titlebar_window_ready : unit -> bool = "caml_titlebar_window_ready"
 external set_window_exact_size : int -> int -> bool = "caml_set_window_exact_size"
 
-(* 是否使用应用内自绘标题栏：Windows 10 的原生标题栏只支持黑/白，
-   Windows 11 可直接用 DWM 设置主题色，无需自绘 *)
-let use_custom_titlebar () =
-  Sys.win32 && not (native_titlebar_color_supported ())
+(* Windows 统一使用应用内自绘标题栏（Win10/Win11 行为一致，跟随主题颜色） *)
+let use_custom_titlebar () = Sys.win32
 
 let titlebar_obj_ref : Title_bar.t option ref = ref None
 let titlebar_room_ref : Bogue.Layout.t option ref = ref None
@@ -135,15 +131,10 @@ let titlebar_colors_for_theme () =
   let fg = (Styles.get_theme (current_theme_mode ())).Styles.text_color in
   (bg, fg)
 
-(** 同步窗口标题栏颜色：Win11 直接设置 DWM 标题栏颜色，Win10 更新自绘标题栏 *)
+(** 同步窗口标题栏颜色：设置 DWM 深色属性（窗口边框/阴影），
+    并更新自绘标题栏的主题配色 *)
 let apply_titlebar_theme () =
-  let dark = theme_uses_dark_colors () in
-  let (bg_r, bg_g, bg_b) = chrome_bg_rgb () in
-  let (fg_r, fg_g, fg_b) =
-    (Styles.get_theme (current_theme_mode ())).Styles.text_color in
-  let bg_rgb = (bg_r lsl 16) lor (bg_g lsl 8) lor bg_b in
-  let fg_rgb = (fg_r lsl 16) lor (fg_g lsl 8) lor fg_b in
-  ignore (set_titlebar_theme dark bg_rgb fg_rgb);
+  ignore (set_dark_titlebar (theme_uses_dark_colors ()));
   match !titlebar_obj_ref with
   | Some tb ->
       let (bg, fg) = titlebar_colors_for_theme () in
@@ -3859,7 +3850,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let statusbar = Layout.flat ~name:"statusbar" ~sep:0 [status_label_room] in
   statusbar_room := Some statusbar;
 
-  (* ── 自绘标题栏（Windows 10 原生标题栏只支持黑白）── *)
+  (* ── 自绘标题栏（Windows 统一使用，跟随主题颜色）── *)
   let custom_titlebar = use_custom_titlebar () in
   let titlebar_h = if custom_titlebar then Title_bar.height else 0 in
   custom_titlebar_active_ref := custom_titlebar;
