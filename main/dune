@@ -1,4 +1,4 @@
 (executable
   (name main)
   (modes exe)
-  (libraries preload dynlink kernel reader notes gui storage loader format_epub format_mobi format_fb2 format_rtf format_html format_md))
+  (libraries preload dynlink kernel reader notes gui storage loader format_epub format_mobi format_fb2 format_rtf format_html format_md format_txt))

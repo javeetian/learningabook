@@ -1,0 +1,7 @@
+(library
+  (name format_txt)
+  (wrapped false)
+  (libraries kernel)
+  (foreign_stubs
+    (language c)
+    (names txt_encoding)))

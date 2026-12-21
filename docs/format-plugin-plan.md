@@ -1,6 +1,6 @@
 # 书籍格式静态插件工作计划
 
-**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML 与 MD 静态格式插件已接入；其余阶段 4 格式待开始
+**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML、MD 与 TXT 静态格式插件已接入；阶段 4 中的固定版式格式（CBZ/CBR/PDF）待开始
 **最后更新**：2026-12-21
 
 ## 一、目标
@@ -170,7 +170,7 @@ plugins/formats/epub/
 
 | 顺序 | 格式 | 说明 / 依赖 |
 |------|------|-------------|
-| 1 | TXT | 编码检测（UTF-8/UTF-16/GBK 等）、按章节标题或固定长度分章 |
+| 1 | TXT | ✅ 已完成（`plugins/formats/txt` 静态插件）：UTF-8/UTF-16LE/BE/GBK/CP936/CP1251 等编码检测与转换、中文章节（第…章/节/回、卷/部/篇/集与序章/楔子/尾声/后记/番外等）及英文章节（Chapter/Part/Book/Volume 等）识别、卷章层级、空白行分段、中文软换行无空格合并、无标题单章回退 |
 | 2 | HTML | ✅ 已完成（`plugins/formats/html` 静态插件）：BOM/`<meta charset>` 字符集检测（UTF-8/UTF-16/GBK/GB18030/Big5/Shift-JIS/CP1251/1252 等，Windows API 转 UTF-8）、`<title>`/`<meta name="author">` 元数据、`h1`–`h6` 标题分章与层级、段落/列表/引用/表格/实体、本地相对/绝对路径与 `data:` base64 图片提取 |
 | 3 | MD | ✅ 已完成（`plugins/formats/md` 静态插件）：UTF-8/UTF-16LE/BE、YAML front matter、ATX/Setext 标题分章与层级、中文软换行智能合并、列表/引用/围栏代码/GFM 表格/行内格式/链接与实体、本地路径/`data:` base64/引用式图片 |
 | 4 | FB2 | ✅ 已完成（`plugins/formats/fb2` 静态插件）：XML 编码识别 UTF-8/UTF-16LE/BE/Windows-1251/Windows-1252、`title-info` 元数据与封面、嵌套 `section` 章节与层级、段落/诗歌/题记/引用/表格/注释 body、`<binary>` base64 内嵌封面与正文插图提取 |
