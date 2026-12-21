@@ -48,6 +48,10 @@ let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_fullscreen_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 窗口/视图状态持久化：build_layout 安装实现，run_app 在窗口就绪后恢复 *)
+let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
+let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
+let ui_state_ready_ref = ref false
 
 (* Windows 标题栏深色模式与自绘标题栏（win_dark_title.c） *)
 external set_dark_titlebar : bool -> bool = "caml_set_dark_titlebar"
@@ -100,6 +104,21 @@ let parse_hex_color (s : string) : (int * int * int) option =
 
 let hex_of_rgb ((r, g, b) : int * int * int) =
   Printf.sprintf "#%02X%02X%02X" (clamp_byte r) (clamp_byte g) (clamp_byte b)
+
+let load_bool_setting (db : Db.t) (key : string) (default : bool) : bool =
+  match Db.load_setting db key with
+  | Some "1" -> true
+  | Some "0" -> false
+  | _ -> default
+
+let load_int_setting (db : Db.t) (key : string) (default : int)
+    (lo : int) (hi : int) : int =
+  match Db.load_setting db key with
+  | Some s ->
+      (match int_of_string_opt s with
+       | Some v when v >= lo && v <= hi -> v
+       | _ -> default)
+  | None -> default
 
 let current_theme_mode () : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] =
   match !kernel_ref with
@@ -4022,7 +4041,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         ~theme:(current_theme_mode ())
         ~initial_dir:(get_last_dir ())
         ~on_open:open_book_from_path ());
-    on_close = (fun () -> Kernel.shutdown kernel; exit 0);
+    on_close = (fun () -> !save_ui_state_ref (); Kernel.shutdown kernel; exit 0);
     on_switch_lang = (fun lang ->
         Locale.set_lang lang;
         reset_selection_menu ();
@@ -4441,6 +4460,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         | None -> ()
       in
       let on_close () =
+        !save_ui_state_ref ();
         match !root_layout_ref with
         | Some l -> Layout.push_close l
         | None -> ()
@@ -4499,7 +4519,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     if state.statusbar_visible then status_h_default else 0
   in
   let default_h =
-    titlebar_h + default_reader_h + menu_h + toolbar_extra_h + status_extra_h
+    let menu_default_h = if state.menu_visible then menu_h else 0 in
+    titlebar_h + default_reader_h + menu_default_h + toolbar_extra_h + status_extra_h
     + 2 * margin
   in
   Layout.set_size ~keep_resize:true layout ~w:default_w ~h:default_h;
@@ -4768,6 +4789,63 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     else
       Tsdl.Sdl.set_window_position win ~x ~y
   in
+  (* 持久化窗口大小/位置、最大化/全屏和视图菜单开关、侧栏宽度 *)
+  let ui_signature () =
+    match Layout.window_opt layout with
+    | None -> None
+    | Some win ->
+        let sdl_w, sdl_h = Tsdl.Sdl.get_window_size win in
+        let flags = Tsdl.Sdl.get_window_flags win in
+        let maximized = Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized in
+        let x, y = get_window_pos_exact win in
+        Some (state.menu_visible, state.left_visible, state.right_visible,
+              state.toolbar_visible, state.statusbar_visible, state.fullscreen,
+              state.left_width, state.right_width, sdl_w, sdl_h, x, y, maximized)
+  in
+  let last_ui_sig = ref None in
+  let save_ui_state () =
+    if !ui_state_ready_ref then
+      match !db_ref with
+      | None -> ()
+      | Some db ->
+          (try
+             let b v = if v then "1" else "0" in
+             Db.save_setting db "view_menu_visible" (b state.menu_visible);
+             Db.save_setting db "view_toc_visible" (b state.left_visible);
+             Db.save_setting db "view_notes_visible" (b state.right_visible);
+             Db.save_setting db "view_toolbar_visible" (b state.toolbar_visible);
+             Db.save_setting db "view_statusbar_visible" (b state.statusbar_visible);
+             Db.save_setting db "sidebar_left_width" (string_of_int state.left_width);
+             Db.save_setting db "sidebar_right_width" (string_of_int state.right_width);
+             Db.save_setting db "window_fullscreen" (b state.fullscreen);
+             (match Layout.window_opt layout with
+              | Some win ->
+                  let flags = Tsdl.Sdl.get_window_flags win in
+                  let maximized =
+                    Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized
+                  in
+                  Db.save_setting db "window_maximized" (b maximized);
+                  if not state.fullscreen && not maximized then begin
+                    let sdl_w, sdl_h = Tsdl.Sdl.get_window_size win in
+                    let lw = max 320 (logical_width_of_sdl sdl_w) in
+                    let lh = max 160 (logical_height_of_sdl sdl_h) in
+                    Db.save_setting db "window_w" (string_of_int lw);
+                    Db.save_setting db "window_h" (string_of_int lh);
+                    let x, y = get_window_pos_exact win in
+                    Db.save_setting db "window_x" (string_of_int x);
+                    Db.save_setting db "window_y" (string_of_int y)
+                  end
+              | None -> ());
+             last_ui_sig := ui_signature ()
+           with _ -> ())
+  in
+  save_ui_state_ref := save_ui_state;
+  let autosave_ui_state () =
+    if !ui_state_ready_ref then begin
+      let sig_now = ui_signature () in
+      if sig_now <> !last_ui_sig then save_ui_state ()
+    end
+  in
   (* 视图菜单切换目录栏/笔记栏显示：
      阅读区宽度保持不变，通过增减窗口宽度在书内容两侧显示/隐藏两栏
      （隐藏左侧目录栏时移动窗口左边缘，让书内容在屏幕上位置不变），
@@ -4822,7 +4900,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     !relayout_ref ();
     (* 窗口尺寸变化后 Bogue 会重建渲染纹理；用现有分页重新绘制当前页即可
        恢复内容显示（不重新排版、不改变页码） *)
-    render_cur ()
+    render_cur ();
+    save_ui_state ()
   in
   toggle_sidebar_ref := (fun side -> if not state.fullscreen then toggle_sidebar side);
   (* 视图菜单切换工具栏显示：书内容高度与排版保持不变，通过上下调整窗口
@@ -4865,7 +4944,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          apply_window_layout (Layout.width layout) (Layout.height layout));
     !do_refresh_menubar ();
     !relayout_ref ();
-    render_cur ()
+    render_cur ();
+    save_ui_state ()
   in
   toggle_toolbar_ref := (fun () -> if not state.fullscreen then toggle_toolbar ());
   (* 视图菜单切换状态栏显示：书内容高度与排版保持不变，窗口顶部位置不变，
@@ -4903,7 +4983,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          apply_window_layout (Layout.width layout) (Layout.height layout));
     !do_refresh_menubar ();
     !relayout_ref ();
-    render_cur ()
+    render_cur ();
+    save_ui_state ()
   in
   toggle_statusbar_ref := (fun () -> if not state.fullscreen then toggle_statusbar ());
   (* F10：显示/隐藏菜单栏（内容区大小与屏幕位置保持不变，窗口从顶部收拢/展开） *)
@@ -4944,7 +5025,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
        | None ->
            apply_window_layout (Layout.width layout) (Layout.height layout));
       !relayout_ref ();
-      render_cur ()
+      render_cur ();
+      save_ui_state ()
     end
   in
   toggle_menubar_ref := toggle_menubar;
@@ -4976,12 +5058,81 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
             refresh_toc ();
             !refresh_notes_ref ()
           end else
-            render_cur ()
+            render_cur ();
+          save_ui_state ()
         end
   in
   toggle_fullscreen_ref := toggle_fullscreen;
   ensure_notes_visible_ref := (fun () ->
     if (not state.fullscreen) && not state.right_visible then toggle_sidebar `Right);
+  (* 启动时恢复上次的窗口大小/位置、最大化/全屏、视图开关和侧栏宽度 *)
+  let restore_window_state () =
+    ui_state_ready_ref := false;
+    (match !db_ref, Layout.window_opt layout with
+     | Some db, Some win ->
+         let saved_fs = load_bool_setting db "window_fullscreen" false in
+         let saved_max = load_bool_setting db "window_maximized" false in
+         let saved_w = load_int_setting db "window_w" 0 320 10000 in
+         let saved_h = load_int_setting db "window_h" 0 160 10000 in
+         let saved_x =
+           match Db.load_setting db "window_x" with
+           | Some s -> int_of_string_opt s
+           | None -> None
+         in
+         let saved_y =
+           match Db.load_setting db "window_y" with
+           | Some s -> int_of_string_opt s
+           | None -> None
+         in
+         if saved_w > 0 && saved_h > 0 then begin
+           let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
+           let old_lw = max 1 (logical_width_of_sdl old_sdl_w) in
+           let old_lh = max 1 (logical_height_of_sdl old_sdl_h) in
+           let target_sdl_w = sdl_width_for_logical saved_w old_sdl_w old_lw in
+           let target_sdl_h = sdl_height_for_logical saved_h old_sdl_h old_lh in
+           (match saved_x, saved_y with
+            | Some x, Some y -> set_window_pos_exact_named win ~x ~y
+            | _ -> ());
+           set_window_size_exact win ~w:target_sdl_w ~h:target_sdl_h;
+           Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+           let actual_w = Layout.width layout in
+           let actual_h = Layout.height layout in
+           if actual_w <> saved_w || actual_h <> saved_h then begin
+             Layout.set_size ~keep_resize:true ~check_window:false layout
+               ~w:saved_w ~h:saved_h;
+             apply_window_layout saved_w saved_h
+           end else
+             apply_window_layout actual_w actual_h;
+           (match !engine_canvas with
+            | Some c -> Widget.update (Engine.widget c)
+            | None -> ());
+           render_cur ()
+         end;
+         if saved_fs then begin
+           if not state.fullscreen then toggle_fullscreen ()
+         end else if saved_max then begin
+           Tsdl.Sdl.maximize_window win;
+           ignore (Timeout.add 180 (fun () ->
+             (try
+                Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+                apply_window_layout (Layout.width layout) (Layout.height layout);
+                (match !engine_canvas with
+                 | Some c -> Widget.update (Engine.widget c)
+                 | None -> ());
+                render_cur ()
+              with _ -> ())))
+         end;
+         ui_state_ready_ref := true;
+         save_ui_state ();
+         let rec autosave_loop () =
+           ignore (Timeout.add 400 (fun () ->
+             (try autosave_ui_state () with _ -> ());
+             autosave_loop ()))
+         in
+         autosave_loop ()
+     | _ -> ())
+  in
+  restore_window_state_ref := restore_window_state;
   (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
      因此把重排挂在正文行上：根布局每次缩放都会先调用它的 resize。 *)
   Layout.on_resize body_row (fun () ->
@@ -5025,7 +5176,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       stop_drag ();
       splitter_dragging := false;
       (* 松开后做一次全书重排，保证页码/总页数与新宽度一致 *)
-      schedule_reflow ()
+      schedule_reflow ();
+      save_ui_state ()
     end
   in
   Widget.add_connection splitter_widget
@@ -5080,7 +5232,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     end else begin
       stop_drag ();
       splitter_dragging := false;
-      schedule_reflow ()
+      schedule_reflow ();
+      save_ui_state ()
     end
   in
   Widget.add_connection rsplitter_widget
@@ -5316,15 +5469,20 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   if has_book then do_full_layout ();
   let state = {
     mode = Reading;
-    menu_visible = true;
-    left_visible = false;
-    right_visible = false;
-    toolbar_visible = false;
-    statusbar_visible = false;
+    menu_visible = load_bool_setting db "view_menu_visible" true;
+    left_visible = load_bool_setting db "view_toc_visible" false;
+    right_visible = load_bool_setting db "view_notes_visible" false;
+    toolbar_visible = load_bool_setting db "view_toolbar_visible" false;
+    statusbar_visible = load_bool_setting db "view_statusbar_visible" false;
     fullscreen = false;
-    left_width = 200;
-    right_width = Styles.default_rightbar_width;
+    left_width =
+      load_int_setting db "sidebar_left_width" 200
+        Styles.min_sidebar_width Styles.max_sidebar_width;
+    right_width =
+      load_int_setting db "sidebar_right_width" Styles.default_rightbar_width
+        Styles.min_sidebar_width Styles.max_sidebar_width;
   } in
+  ui_state_ready_ref := false;
   let layout = build_layout kernel state in
   let text_editing_active () =
     !editing_note_id <> None || !new_note_editing_id <> None
@@ -5382,7 +5540,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   (* 窗口创建后设置任务栏/标题栏图标，并启用自绘标题栏/主题色 *)
   let titlebar_init_done = ref false in
   let ensure_titlebar_init () =
-    if (not !titlebar_init_done) && titlebar_window_ready () then begin
+    if (not !titlebar_init_done)
+       && ((not !custom_titlebar_active_ref) || titlebar_window_ready ())
+    then begin
       let custom_ok =
         if !custom_titlebar_active_ref then
           enable_custom_titlebar Title_bar.height Title_bar.button_width
@@ -5391,6 +5551,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       if custom_ok then begin
         titlebar_init_done := true;
         apply_titlebar_theme ();
+        !restore_window_state_ref ();
         if !custom_titlebar_active_ref then begin
           !relayout_ref ();
           (match !engine_canvas with
@@ -5409,4 +5570,5 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     ensure_titlebar_init ();
     Note_editor.refresh_active_text_input_rect ();
     Input_field.refresh_active_text_input_rect ()) board;
+  !save_ui_state_ref ();
   Kernel.shutdown kernel
