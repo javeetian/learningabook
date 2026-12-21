@@ -5512,13 +5512,28 @@ let apply_layout_params () =
   !refresh_notes_ref ()
 
 let params_timeout : Bogue.Timeout.t option ref = ref None
+let params_pending = ref false
+let flush_params_apply () =
+  (match !params_timeout with
+   | Some t -> Bogue.Timeout.cancel t; params_timeout := None
+   | None -> ());
+  if !params_pending then begin
+    params_pending := false;
+    apply_layout_params ()
+  end
 let schedule_params_apply () =
+  params_pending := true;
   (match !params_timeout with
    | Some t -> Bogue.Timeout.cancel t
    | None -> ());
-  params_timeout := Some (Bogue.Timeout.add 300 (fun () ->
+  (* 排版是同步的整书重排，耗时可达数百毫秒；等用户停止输入约 1 秒后再执行，
+     避免输入多位数字途中突然重排导致下一个数字卡住；回车或失焦立即应用 *)
+  params_timeout := Some (Bogue.Timeout.add 1000 (fun () ->
     params_timeout := None;
-    apply_layout_params ()))
+    if !params_pending then begin
+      params_pending := false;
+      apply_layout_params ()
+    end))
 
 (** 启动时从数据库读取上次的工具栏排版参数 *)
 let load_layout_params (db : Db.t) =
@@ -5554,6 +5569,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     Db.save_setting db "theme" "light"
   end;
   Menubar.params_changed_cb := schedule_params_apply;
+  Menubar.params_commit_cb := flush_params_apply;
   (* 让 Bogue 内置控件（菜单/标签/输入框/按钮）先使用当前主题的颜色，
      再构建界面；之后切换主题时会重新应用并重建相关控件。 *)
   Palette.apply (current_theme_mode ());

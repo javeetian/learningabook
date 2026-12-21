@@ -12,8 +12,11 @@ let char_spacing_ref  : int ref = ref 0
 let line_spacing_ref  : int ref = ref 0
 let font_size_ref     : int ref = ref 18
 
-(** 任一排版参数变化后由主窗口设置，用于触发重排 *)
+(** 任一排版参数变化后由主窗口设置，用于触发延迟重排 *)
 let params_changed_cb : (unit -> unit) ref = ref (fun () -> ())
+
+(** 按回车或输入框失焦时由主窗口设置，用于立即应用待处理的排版参数 *)
+let params_commit_cb : (unit -> unit) ref = ref (fun () -> ())
 
 (* ── 工具栏 ── *)
 
@@ -84,10 +87,11 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
       Input_field.create ~font_size:14 ~width:input_w ~height:control_h
         ~filter:Input_field.uint_filter ~max_chars:4
         ~bg_rgb:input_bg ~fg_rgb:text_rgb ~prompt_rgb ~border_rgb:input_border
+        ~on_submit:(fun _ -> !params_commit_cb ())
         ~on_change:(fun inp ->
           (* 输入时实时写回引用；清空输入框按该项的最小值处理
              （边距/间距最小值为 0，字号最小值为 8），超出范围的其他输入忽略，
-             值变化时通知重排 *)
+             值变化时通知主窗口延迟重排，避免输入多位数字中途重排卡住输入 *)
           let raw = String.trim (Input_field.get_text inp) in
           let parsed =
             if raw = "" then Some 0 else int_of_string_opt raw

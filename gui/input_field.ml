@@ -16,6 +16,7 @@ type t = {
   prompt_rgb : int * int * int;
   border_rgb : int * int * int;
   on_change : t -> unit;
+  on_submit : t -> unit;  (* 按回车或失去焦点时触发，用于提交延迟重排 *)
   mutable text : string;
   mutable cursor : int;   (* 字节偏移，始终在 UTF-8 字符边界 *)
   mutable offset : int;   (* 水平滚动像素 *)
@@ -254,6 +255,7 @@ let focus (t : t) : unit =
   active_input := Some t;
   (match prev with
    | Some p when p != t ->
+       p.on_submit p;
        p.dragging <- false;
        p.sel_anchor <- None;
        cancel_blink p;
@@ -284,7 +286,8 @@ let clear_active () : unit =
        t.sel_anchor <- None;
        cancel_blink t;
        t.caret_visible <- true;
-       render t
+       render t;
+       t.on_submit t
    | None -> ());
   (try Tsdl.Sdl.stop_text_input () with _ -> ())
 
@@ -439,7 +442,8 @@ let paste_clipboard (t : t) : unit =
   | Error _ -> ()
 
 let key_down ?(shift = false) (t : t) (key : int) : unit =
-  if key = Tsdl.Sdl.K.backspace then delete_prev t
+  if key = Tsdl.Sdl.K.return || key = Tsdl.Sdl.K.kp_enter then t.on_submit t
+  else if key = Tsdl.Sdl.K.backspace then delete_prev t
   else if key = Tsdl.Sdl.K.delete then delete_next t
   else if key = Tsdl.Sdl.K.left then move_left ~select:shift t
   else if key = Tsdl.Sdl.K.right then move_right ~select:shift t
@@ -465,6 +469,7 @@ let create ?(font_size = 14) ?(prompt = "") ?(filter = fun _ -> true)
     ?(max_chars = 256) ?(bg_rgb = (255, 255, 255))
     ?(fg_rgb = (30, 30, 30)) ?(prompt_rgb = (140, 140, 140))
     ?(border_rgb = (180, 180, 180)) ?(on_change = fun _ -> ())
+    ?(on_submit = fun _ -> ())
     ~(width : int) ~(height : int) (initial : string) : t =
   let font =
     try Engine.open_font ~size:font_size Engine.default_font_path
@@ -481,7 +486,7 @@ let create ?(font_size = 14) ?(prompt = "") ?(filter = fun _ -> true)
   let t = {
     widget; area; width; height; font;
     prompt; filter; max_chars;
-    bg_rgb; fg_rgb; prompt_rgb; border_rgb; on_change;
+    bg_rgb; fg_rgb; prompt_rgb; border_rgb; on_change; on_submit;
     text = initial;
     cursor = String.length initial;
     offset = 0;
