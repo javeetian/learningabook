@@ -142,6 +142,7 @@ type menu_callbacks = {
   on_show_font_chooser : unit -> unit;
   on_show_help : unit -> unit;
   on_show_about : unit -> unit;
+  on_show_classroom_pending : unit -> unit;
   on_toggle_toc : unit -> unit;
   on_toggle_notes : unit -> unit;
   is_toc_visible : unit -> bool;
@@ -214,7 +215,7 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
         { Menu.label = Menu.Text (Locale.tr "mode.reading");
           Menu.content = Menu.Action (fun () -> ()) };
         { Menu.label = Menu.Text (Locale.tr "mode.classroom");
-          Menu.content = Menu.Action (fun () -> ()) };
+          Menu.content = Menu.Action (fun () -> callbacks.on_show_classroom_pending ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.view");
       Menu.content = Menu.Tower [
