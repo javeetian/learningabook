@@ -1047,6 +1047,16 @@ let rec poll_selection_menu () =
         selection_menu_poll :=
           Some (Bogue.Timeout.add 15 poll_selection_menu)
 
+let on_selection_menu_copy () =
+  let range = !menu_range_ref in
+  close_selection_menu ();
+  match range with
+  | Some (ch, s, e) ->
+      let text = selected_text ch s e in
+      if text <> "" then
+        (try ignore (Tsdl.Sdl.set_clipboard_text text) with _ -> ())
+  | None -> ()
+
 let on_selection_menu_highlight () =
   let range = !menu_range_ref in
   let existing = !menu_highlight_ref in
@@ -1108,6 +1118,8 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
   selection_menu_note_btn := Some note_btn;
   let popup = Layout.tower ~name:"selection_menu" ~sep:2 ~margins:6
       ~background:(Layout.opaque_bg (r, g, b)) [
+        item (Locale.tr "menu.copy")
+          (fun _ -> on_selection_menu_copy ());
         Layout.resident ~w:120 ~h:30 highlight_btn;
         Layout.resident ~w:120 ~h:30 note_btn;
         item (Locale.tr "menu.translate")
