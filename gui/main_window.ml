@@ -1647,8 +1647,7 @@ let build_toc () : Bogue.Layout.t =
                         |> Option.value ~default:false
                       in
                       let prefix = if e.toc_has_children then
-                        (* msyh/宋体等 UI 字体不含 ▶，收起/展开统一使用 ▼/▽ *)
-                        (if collapsed then "▽ " else "▼ ")
+                        (if collapsed then "+ " else "- ")
                       else indent_str in
                       let label = prefix ^ e.toc_title in
                       let btn = Widget.button ~kind:Button.Trigger label
