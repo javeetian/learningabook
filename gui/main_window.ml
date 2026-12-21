@@ -1033,6 +1033,33 @@ let close_selection_menu () =
 
 let () = close_selection_menu_ref := close_selection_menu
 
+(** 主题/语言变化后销毁旧的右键菜单，下次右键时按当前配色和文案重新创建 *)
+let reset_selection_menu () =
+  close_selection_menu ();
+  match !selection_menu_ref with
+  | None -> ()
+  | Some (popup, screen) ->
+      (match !root_layout_ref with
+       | Some root ->
+           (try
+              let rooms = Bogue.Layout.get_rooms root in
+              let same_room a b =
+                Bogue__B_layout.equal
+                  (Obj.magic a : Bogue__B_layout.room)
+                  (Obj.magic b : Bogue__B_layout.room)
+              in
+              let kept =
+                List.filter (fun r ->
+                    not (same_room r popup)
+                    && not (same_room r screen)) rooms
+              in
+              Bogue.Layout.set_rooms root ~sync:false kept
+            with _ -> ())
+       | None -> ());
+      selection_menu_ref := None;
+      selection_menu_highlight_btn := None;
+      selection_menu_note_btn := None
+
 let rec poll_selection_menu gen =
   if gen <> !selection_menu_gen then ()
   else match !selection_menu_bounds with
@@ -1558,6 +1585,7 @@ let set_theme_now (theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custo
       let theme = current_theme_mode () in
       let dark = theme_uses_dark_colors () in
       Palette.apply theme;
+      reset_selection_menu ();
       (match !root_layout_ref with
        | Some root ->
            Layout.set_background root (Some (Layout.opaque_bg (chrome_bg_rgb ())));
@@ -3417,6 +3445,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_close = (fun () -> Kernel.shutdown kernel; exit 0);
     on_switch_lang = (fun lang ->
         Locale.set_lang lang;
+        reset_selection_menu ();
         (match !db_ref with Some d ->
            Db.save_setting d "language" (Locale.lang_to_string lang)
          | None -> ());
