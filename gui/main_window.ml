@@ -4,6 +4,7 @@ type window_state = {
   mutable mode : layout_mode;
   mutable left_visible : bool;
   mutable right_visible : bool;
+  mutable toolbar_visible : bool;
   mutable left_width : int;
   mutable right_width : int;
 }
@@ -3317,6 +3318,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   (* 视图菜单切换目录栏/笔记栏显示：具体实现在 apply_window_layout 之后绑定 *)
   let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ()) in
+  let toggle_toolbar_ref : (unit -> unit) ref = ref (fun () -> ()) in
   (* ── 菜单回调 ── *)
   let get_last_dir () =
     match !db_ref with
@@ -3382,8 +3384,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_show_classroom_pending = (fun () -> show_classroom_pending_dialog ());
     on_toggle_toc = (fun () -> !toggle_sidebar_ref `Left);
     on_toggle_notes = (fun () -> !toggle_sidebar_ref `Right);
+    on_toggle_toolbar = (fun () -> !toggle_toolbar_ref ());
     is_toc_visible = (fun () -> state.left_visible);
     is_notes_visible = (fun () -> state.right_visible);
+    is_toolbar_visible = (fun () -> state.toolbar_visible);
     load_setting = (fun key -> match !db_ref with Some d -> Db.load_setting d key | None -> None);
     get_last_dir;
     get_home = (fun () -> try Sys.getenv "HOME" with Not_found -> "/");
@@ -3760,9 +3764,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     + (if state.right_visible then state.right_width + splitter_w else 0)
   in
   let default_w = default_reader_w + fixed_side_w + 2 * margin in
+  let toolbar_extra_h =
+    if state.toolbar_visible then menu_toolbar_line_h + toolbar_h else 0
+  in
   let default_h =
-    default_reader_h + menu_h + menu_toolbar_line_h + toolbar_h
-    + status_h_default + 2 * margin
+    default_reader_h + menu_h + toolbar_extra_h + status_h_default + 2 * margin
   in
   Layout.set_size ~keep_resize:true layout ~w:default_w ~h:default_h;
   let resize_timeout : Timeout.t option ref = ref None in
@@ -3786,25 +3792,34 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     status_width_ref := root_w;
     let status_content_h = update_status_canvas () in
     status_height_ref := status_content_h;
-    let body_h = max 80 (root_h - menu_h - menu_toolbar_line_h - toolbar_h - status_content_h) in
-    (* 固定行：菜单 / 分隔线 / 工具栏 / 状态栏 *)
+    let toolbar_visible = state.toolbar_visible in
+    let chrome_line_h = if toolbar_visible then menu_toolbar_line_h else 0 in
+    let toolbar_eff_h = if toolbar_visible then toolbar_h else 0 in
+    let body_h =
+      max 80 (root_h - menu_h - chrome_line_h - toolbar_eff_h - status_content_h)
+    in
+    (* 固定行：菜单 / 分隔线（工具栏可见时）/ 工具栏 / 状态栏 *)
     Layout.set_size ~keep_resize:true ~check_window:false
       menu ~w:root_w ~h:menu_h;
     Layout.setx ~keep_resize:true menu 0;
     Layout.sety ~keep_resize:true menu 0;
-    Layout.set_size ~keep_resize:true ~check_window:false
-      menu_toolbar_line ~w:root_w ~h:menu_toolbar_line_h;
-    Layout.setx ~keep_resize:true menu_toolbar_line 0;
-    Layout.sety ~keep_resize:true menu_toolbar_line menu_h;
-    Layout.set_size ~keep_resize:true ~check_window:false
-      toolbar_bar ~w:root_w ~h:toolbar_h;
-    (* Bogue 的布局背景纹理在窗口缩放后可能失效，重新设置以强制重绘 *)
-    Layout.set_background toolbar_bar (Some (Layout.opaque_bg (chrome_bg_rgb ())));
+    Layout.set_show menu_toolbar_line toolbar_visible;
+    Layout.set_show toolbar_bar toolbar_visible;
+    if toolbar_visible then begin
+      Layout.set_size ~keep_resize:true ~check_window:false
+        menu_toolbar_line ~w:root_w ~h:menu_toolbar_line_h;
+      Layout.setx ~keep_resize:true menu_toolbar_line 0;
+      Layout.sety ~keep_resize:true menu_toolbar_line menu_h;
+      Layout.set_size ~keep_resize:true ~check_window:false
+        toolbar_bar ~w:root_w ~h:toolbar_h;
+      (* Bogue 的布局背景纹理在窗口缩放后可能失效，重新设置以强制重绘 *)
+      Layout.set_background toolbar_bar (Some (Layout.opaque_bg (chrome_bg_rgb ())));
+      Layout.setx ~keep_resize:true toolbar_bar 0;
+      Layout.sety ~keep_resize:true toolbar_bar (menu_h + menu_toolbar_line_h)
+    end;
     (match !menubar_ref with
      | Some m -> Layout.unload_background m
      | None -> ());
-    Layout.setx ~keep_resize:true toolbar_bar 0;
-    Layout.sety ~keep_resize:true toolbar_bar (menu_h + menu_toolbar_line_h);
     Layout.set_size ~keep_resize:true ~check_window:false
       statusbar ~w:root_w ~h:status_content_h;
     Layout.setx ~keep_resize:true statusbar 0;
@@ -3817,7 +3832,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     Layout.set_size ~keep_resize:true ~check_window:false
       body_row ~w:root_w ~h:body_h;
     Layout.setx ~keep_resize:true body_row 0;
-    Layout.sety ~keep_resize:true body_row (menu_h + menu_toolbar_line_h + toolbar_h);
+    Layout.sety ~keep_resize:true body_row (menu_h + chrome_line_h + toolbar_eff_h);
     (* 正文区横向布局：目录 | 分隔线 | 阅读区 | 分隔线 | 笔记 *)
     let content_h = max 20 (body_h - 2 * margin) in
     notes_width_ref := state.right_width;
@@ -3926,6 +3941,38 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         done;
         !best
   in
+  let logical_height_of_sdl s =
+    let dpi = !Bogue__B_draw.dpi_yscale in
+    let scale = !Bogue__B_theme.scale in
+    let phys = int_of_float (Float.round (float s *. dpi)) in
+    int_of_float (Float.round (float phys /. scale))
+  in
+  let sdl_height_for_logical target_h old_sdl_h old_logical_h =
+    let guess =
+      int_of_float
+        (Float.round
+           (float target_h *. float old_sdl_h /. float (max 1 old_logical_h)))
+    in
+    let found = ref None in
+    let rec try_offset k =
+      if k <= 8 then begin
+        let s1 = guess - k and s2 = guess + k in
+        if s1 >= 1 && logical_height_of_sdl s1 = target_h then found := Some s1
+        else if s2 >= 1 && logical_height_of_sdl s2 = target_h then found := Some s2
+        else try_offset (k + 1)
+      end
+    in
+    try_offset 0;
+    match !found with
+    | Some s -> s
+    | None ->
+        let best = ref guess and best_diff = ref max_int in
+        for s = max 1 (guess - 8) to guess + 8 do
+          let d = abs (logical_height_of_sdl s - target_h) in
+          if d < !best_diff then begin best := s; best_diff := d end
+        done;
+        !best
+  in
   (* 视图菜单切换目录栏/笔记栏显示：
      阅读区宽度保持不变，通过增减窗口宽度在书内容两侧显示/隐藏两栏
      （隐藏左侧目录栏时移动窗口左边缘，让书内容在屏幕上位置不变），
@@ -3983,6 +4030,49 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     render_cur ()
   in
   toggle_sidebar_ref := toggle_sidebar;
+  (* 视图菜单切换工具栏显示：书内容高度与排版保持不变，通过上下调整窗口
+     高度（并同步移动窗口顶边）显示/隐藏工具栏，不触发重排 *)
+  let toggle_toolbar () =
+    let slot_h = menu_toolbar_line_h + toolbar_h in
+    let was_visible = state.toolbar_visible in
+    state.toolbar_visible <- not was_visible;
+    let delta = if was_visible then -slot_h else slot_h in
+    (match Layout.window_opt layout with
+     | Some win ->
+         let flags = Tsdl.Sdl.get_window_flags win in
+         if Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized then
+           Tsdl.Sdl.restore_window win;
+         let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
+         let old_logical_h = max 1 (logical_height_of_sdl old_sdl_h) in
+         let target_h = max 160 (old_logical_h + delta) in
+         let old_x, old_y = Tsdl.Sdl.get_window_position win in
+         let new_sdl_h =
+           sdl_height_for_logical target_h old_sdl_h old_logical_h
+         in
+         (* 保持窗口底边（正文/状态栏）在屏幕上的位置不变 *)
+         let new_y = max 0 (old_y + old_sdl_h - new_sdl_h) in
+         if new_y <> old_y then
+           Tsdl.Sdl.set_window_position win ~x:old_x ~y:new_y;
+         Tsdl.Sdl.set_window_size win ~w:old_sdl_w ~h:new_sdl_h;
+         Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+         let actual_w = Layout.width layout in
+         let actual_h = Layout.height layout in
+         if actual_h <> target_h then begin
+           Layout.set_size ~keep_resize:true ~check_window:false layout
+             ~w:actual_w ~h:target_h;
+           apply_window_layout actual_w target_h
+         end else
+           apply_window_layout actual_w actual_h;
+         (match !engine_canvas with
+          | Some c -> Widget.update (Engine.widget c)
+          | None -> ())
+     | None ->
+         apply_window_layout (Layout.width layout) (Layout.height layout));
+    !do_refresh_menubar ();
+    !relayout_ref ();
+    render_cur ()
+  in
+  toggle_toolbar_ref := toggle_toolbar;
   ensure_notes_visible_ref := (fun () ->
     if not state.right_visible then toggle_sidebar `Right);
   (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
@@ -4324,6 +4414,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     mode = Reading;
     left_visible = false;
     right_visible = false;
+    toolbar_visible = false;
     left_width = 200;
     right_width = Styles.default_rightbar_width;
   } in
