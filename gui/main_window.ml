@@ -362,9 +362,10 @@ let layout_chapter ?(log = true) (i : int) : unit =
         let max_w = max 100 (canvas.Engine.width - margin_l - margin_r) in
         let vp_h = max 40 (canvas.Engine.height - margin_t - margin_b) in
         let text = !ch_texts_cache.(i) in
+        let image_reserve = 2 * font.Engine.line_skip + 8 in
         let lines = Engine.layout_text
             ~char_spacing:!Menubar.char_spacing_ref
-            ~max_image_height:(max 40 (vp_h - 16)) font ~max_width:max_w text in
+            ~max_image_height:(max 40 (vp_h - image_reserve)) font ~max_width:max_w text in
         let t1 = Unix.gettimeofday () in
         let pages = Engine.paginate ~lines ~viewport_height:vp_h in
         let pages =
