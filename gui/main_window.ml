@@ -4517,9 +4517,20 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       refresh_toc ();
       !refresh_notes_ref ()))
   in
+  let rec unload_backgrounds room =
+    Layout.unload_background room;
+    match Layout.get_content room with
+    | Layout.Rooms rooms -> List.iter unload_backgrounds rooms
+    | Layout.Resident _ -> ()
+  in
+  (* 窗口尺寸变化后 Bogue 缓存的纯色背景纹理可能失效（透明/变黑），
+     卸载后由下一帧按新尺寸重新生成（含根布局与目录/笔记等子房间）。 *)
+  let last_layout_size = ref (Layout.width layout, Layout.height layout) in
   let apply_window_layout root_w root_h =
     let root_w = max 320 root_w in
     let root_h = max 160 root_h in
+    let size_changed = (root_w, root_h) <> !last_layout_size in
+    if size_changed then last_layout_size := (root_w, root_h);
     (* 状态栏先按窗口宽度重新分行；行数决定状态栏高度，再决定正文行高度 *)
     status_width_ref := root_w;
     let status_content_h = update_status_canvas () in
@@ -4644,6 +4655,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     (* 同步阅读引擎的逻辑尺寸，尺寸变化后防抖重排当前书 *)
     let rw = Layout.width reader_area in
     let rh = Layout.height reader_area in
+    if size_changed then
+      (try unload_backgrounds layout with _ -> ());
     (* 窗口尺寸变化会重建渲染纹理：重新绘制工具栏输入框，避免输入框消失 *)
     (match Layout.window_opt layout with
      | Some _ -> Menubar.refresh_toolbar_inputs ()
