@@ -9,6 +9,7 @@ let margin_bottom_ref : int ref = ref 10
 let margin_left_ref   : int ref = ref 10
 let margin_right_ref  : int ref = ref 10
 let char_spacing_ref  : int ref = ref 0
+let line_spacing_ref  : int ref = ref 0
 let font_size_ref     : int ref = ref 18
 
 (** 任一排版参数变化后由主窗口设置，用于触发重排 *)
@@ -115,6 +116,7 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
   ] in
   let text_controls = [
     make_control (Locale.tr "toolbar.char_spacing") char_spacing_ref  0 20;
+    make_control (Locale.tr "toolbar.line_spacing") line_spacing_ref  0 60;
     make_control (Locale.tr "toolbar.font_size") font_size_ref     8 72;
   ] in
   (* 控件组之间插入 1px 竖线 *)

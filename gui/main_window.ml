@@ -581,9 +581,11 @@ let layout_chapter ?(log = true) (i : int) : unit =
         let max_w = max 100 (canvas.Engine.width - margin_l - margin_r) in
         let vp_h = max 40 (canvas.Engine.height - margin_t - margin_b) in
         let text = !ch_texts_cache.(i) in
-        let image_reserve = 2 * font.Engine.line_skip + 8 in
+        let line_h = font.Engine.line_skip + !Menubar.line_spacing_ref in
+        let image_reserve = 2 * line_h + 8 in
         let lines = Engine.layout_text
             ~char_spacing:!Menubar.char_spacing_ref
+            ~line_spacing:!Menubar.line_spacing_ref
             ~max_image_height:(max 40 (vp_h - image_reserve)) font ~max_width:max_w text in
         let t1 = Unix.gettimeofday () in
         let pages = Engine.paginate ~lines ~viewport_height:vp_h in
@@ -718,11 +720,12 @@ let current_layout_signature () : string =
         | Some f -> f.Engine.size
         | None -> !Menubar.font_size_ref
       in
-      Printf.sprintf "%dx%d|%d,%d,%d,%d|%d|%d|%s"
+      Printf.sprintf "%dx%d|%d,%d,%d,%d|%d|%d|%d|%s"
         c.Engine.width c.Engine.height
         !Menubar.margin_left_ref !Menubar.margin_top_ref
         !Menubar.margin_right_ref !Menubar.margin_bottom_ref
-        font_size !Menubar.char_spacing_ref (reader_font_path ())
+        font_size !Menubar.char_spacing_ref !Menubar.line_spacing_ref
+        (reader_font_path ())
 
 let parse_reading_pos (s : string) : (int * string) option =
   try
@@ -5499,7 +5502,8 @@ let apply_layout_params () =
        Db.save_setting db "margin_bottom" (string_of_int !Menubar.margin_bottom_ref);
        Db.save_setting db "margin_left" (string_of_int !Menubar.margin_left_ref);
        Db.save_setting db "margin_right" (string_of_int !Menubar.margin_right_ref);
-       Db.save_setting db "char_spacing" (string_of_int !Menubar.char_spacing_ref)
+       Db.save_setting db "char_spacing" (string_of_int !Menubar.char_spacing_ref);
+       Db.save_setting db "line_spacing" (string_of_int !Menubar.line_spacing_ref)
    | None -> ());
   do_full_layout ();
   render_cur ();
@@ -5531,7 +5535,8 @@ let load_layout_params (db : Db.t) =
   load_int "margin_bottom" 0 100 Menubar.margin_bottom_ref;
   load_int "margin_left" 0 100 Menubar.margin_left_ref;
   load_int "margin_right" 0 100 Menubar.margin_right_ref;
-  load_int "char_spacing" 0 20 Menubar.char_spacing_ref
+  load_int "char_spacing" 0 20 Menubar.char_spacing_ref;
+  load_int "line_spacing" 0 60 Menubar.line_spacing_ref
 
 let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in

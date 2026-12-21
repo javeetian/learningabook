@@ -343,9 +343,11 @@ let load_image_size (path : string) : (int * int) option =
          | Error _ -> None
        with _ -> None)
 
-let layout_text ?(char_spacing = 0) ?(max_image_height = 100000)
+let layout_text ?(char_spacing = 0) ?(line_spacing = 0)
+    ?(max_image_height = 100000)
     (f : font) ~(max_width : int) (text : string) : line list =
   let width s = display_width f ~char_spacing s in
+  let line_h = max 1 (f.line_skip + line_spacing) in
   let lines = ref [] in
   let cur_buf = Buffer.create 256 in
   let cur_width = ref 0 in
@@ -357,7 +359,7 @@ let layout_text ?(char_spacing = 0) ?(max_image_height = 100000)
     if Buffer.length cur_buf > 0 then begin
       let s = Buffer.contents cur_buf in
       let start_off = if !cur_start >= 0 then !cur_start else !cur_end in
-      lines := { text = s; width = width s; height = f.line_skip;
+      lines := { text = s; width = width s; height = line_h;
                  start_off; end_off = !cur_end; image = None; parts = [] } :: !lines
     end;
     Buffer.clear cur_buf;
@@ -493,7 +495,7 @@ let layout_text ?(char_spacing = 0) ?(max_image_height = 100000)
           |> String.concat ""
         in
         lines :=
-          { text = txt; width = !lwidth; height = f.line_skip;
+          { text = txt; width = !lwidth; height = line_h;
             start_off = !lstart; end_off = !lend; image = None; parts }
           :: !lines;
         line_parts := [];
@@ -589,7 +591,7 @@ let layout_text ?(char_spacing = 0) ?(max_image_height = 100000)
       | None ->
           let ph = "[图片]" in
           lines :=
-            { text = ph; width = width ph; height = f.line_skip;
+            { text = ph; width = width ph; height = line_h;
               start_off = pstart; end_off = pend; image = None; parts = [] }
             :: !lines
     end else if contains_inline_token seg then
@@ -800,7 +802,7 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
                 let alpha = if light_bg then 255 else 90 in
                 ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb alpha);
                 let rect = Tsdl.Sdl.Rect.create ~x:x_a ~y:line_y
-                    ~w:(x_b - x_a) ~h:(max 1 (l.height - 1)) in
+                    ~w:(x_b - x_a) ~h:(max 1 (min l.height f.line_skip - 1)) in
                 ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
               end
             end
@@ -978,7 +980,7 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
               let x_b = margin + text_w (String.sub l.text 0 lb) in
               if x_b > x_a then begin
                 ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 255);
-                let yline = line_y + max 1 (l.height - 2) in
+                let yline = line_y + max 1 (f.line_skip - 2) in
                 let px = ref x_a in
                 while !px < x_b do
                   let w = min 2 (x_b - !px) in
