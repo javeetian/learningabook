@@ -286,15 +286,60 @@ let measure_width (f : font) (text : string) : int =
        | Ok (w, _) -> w
        | Error _ -> String.length text * (f.size / 2))
 
-(** UTF-8 字符个数（用于字符间距计算） *)
+(** UTF-8 字符个数 *)
 let utf8_char_count (s : string) : int =
   let n = ref 0 in
   String.iter (fun c -> if Char.code c land 0xC0 <> 0x80 then incr n) s;
   !n
 
-(** 带字符间距的显示宽度 *)
+(** 解码从字节偏移 [i] 开始的 UTF-8 字符，返回 (码点, 字节长度)。 *)
+let utf8_codepoint_at (s : string) (i : int) : int * int =
+  let n = String.length s in
+  let b0 = Char.code s.[i] in
+  if b0 < 0x80 then (b0, 1)
+  else if b0 land 0xE0 = 0xC0 && i + 1 < n then
+    (((b0 land 0x1F) lsl 6) lor (Char.code s.[i + 1] land 0x3F), 2)
+  else if b0 land 0xF0 = 0xE0 && i + 2 < n then
+    (((b0 land 0x0F) lsl 12)
+     lor ((Char.code s.[i + 1] land 0x3F) lsl 6)
+     lor (Char.code s.[i + 2] land 0x3F), 3)
+  else if b0 land 0xF8 = 0xF0 && i + 3 < n then
+    (((b0 land 0x07) lsl 18)
+     lor ((Char.code s.[i + 1] land 0x3F) lsl 12)
+     lor ((Char.code s.[i + 2] land 0x3F) lsl 6)
+     lor (Char.code s.[i + 3] land 0x3F), 4)
+  else (b0, 1)
+
+let is_space_codepoint cp =
+  cp = 0x20 || cp = 0x09 || cp = 0x0A || cp = 0x0D || cp = 0x00A0
+  || cp = 0x3000 || (cp >= 0x2000 && cp <= 0x200A)
+
+(** 中日韩文字与全角/中文标点：这些字符按“字间距”拉开。 *)
+let is_cjk_codepoint cp =
+  (cp >= 0x2E80 && cp <= 0x9FFF)
+  || (cp >= 0xF900 && cp <= 0xFAFF)
+  || (cp >= 0xFE30 && cp <= 0xFE4F)
+  || (cp >= 0xFF00 && cp <= 0xFFEF)
+  || (cp >= 0x20000 && cp <= 0x2FA1F)
+
+(** 字间距只作用于汉字/全角标点以及单词之间的空格；
+    英文等拉丁文字母之间不额外加间距。 *)
+let is_spacing_codepoint cp =
+  is_space_codepoint cp || is_cjk_codepoint cp
+
+let spacing_slot_count (s : string) : int =
+  let n = String.length s in
+  let i = ref 0 and count = ref 0 in
+  while !i < n do
+    let cp, len = utf8_codepoint_at s !i in
+    if is_spacing_codepoint cp then incr count;
+    i := !i + max 1 len
+  done;
+  !count
+
+(** 带字间距（中文按字、英文按单词空格）的显示宽度 *)
 let display_width (f : font) ~(char_spacing : int) (s : string) : int =
-  measure_width f s + char_spacing * utf8_char_count s
+  measure_width f s + char_spacing * spacing_slot_count s
 
 (* ── Line Layout ── *)
 
@@ -873,6 +918,33 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
         ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
     | None -> ()
   in
+  (* 带字间距绘制：拉丁单词整体绘制（保持字形间距），
+     仅在中文/全角字符之后和空格之后追加 char_spacing。 *)
+  let draw_text_spaced renderer x y text =
+    if char_spacing <= 0 || text = "" then draw_text renderer x y text
+    else begin
+      let n = String.length text in
+      let i = ref 0 in
+      let cx = ref x in
+      while !i < n do
+        let start = !i in
+        let ends_spacing = ref false in
+        let keep_going = ref true in
+        while !i < n && !keep_going do
+          let cp, len = utf8_codepoint_at text !i in
+          i := !i + max 1 len;
+          if is_spacing_codepoint cp then begin
+            ends_spacing := true;
+            keep_going := false
+          end
+        done;
+        let chunk = String.sub text start (!i - start) in
+        draw_glyph renderer !cx y chunk;
+        cx := !cx + measure_width f chunk
+              + (if !ends_spacing then char_spacing else 0)
+      done
+    end
+  in
   List.iter (fun (l, line_y) ->
     match l.image with
     | Some path ->
@@ -906,20 +978,8 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
             let cx = ref margin in
             List.iter (function
               | LText s ->
-                  if char_spacing = 0 then begin
-                    draw_text renderer !cx line_y s;
-                    cx := !cx + text_w s
-                  end else begin
-                    let n = String.length s in
-                    let i = ref 0 in
-                    while !i < n do
-                      let next = utf8_next_pos s !i in
-                      let sub = String.sub s !i (next - !i) in
-                      draw_glyph renderer !cx line_y sub;
-                      cx := !cx + text_w sub + char_spacing;
-                      i := next
-                    done
-                  end
+                  draw_text_spaced renderer !cx line_y s;
+                  cx := !cx + text_w s
               | LImage (path, iw, ih) ->
                   (try
                      ensure_image_init ();
@@ -943,20 +1003,7 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
           let x = margin in
           let text = l.text in
           Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
-            if char_spacing = 0 then draw_text renderer x line_y text
-            else begin
-              (* 逐字符绘制，字符之间加 char_spacing 像素 *)
-              let n = String.length text in
-              let i = ref 0 in
-              let cx = ref x in
-              while !i < n do
-                let next = utf8_next_pos text !i in
-                let sub = String.sub text !i (next - !i) in
-                draw_glyph renderer !cx line_y sub;
-                cx := !cx + text_w sub + char_spacing;
-                i := next
-              done
-            end)
+            draw_text_spaced renderer x line_y text)
         end
   ) geoms;
   (* 把背景和正文缓存成静态纹理；下划线、选区/闪烁放在缓存之后的叠加层，
