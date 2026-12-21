@@ -24,8 +24,14 @@ if [ -z "${WINHOME:-}" ]; then
     fi
 fi
 export PATH="$WINHOME/AppData/Local/opam/default/bin:/c/cygwin64/bin:$PATH"
+# Link as a Windows GUI subsystem executable so launching from Explorer,
+# MSI or MSIX does not open an extra console window.
+export FLEXLINKFLAGS="${FLEXLINKFLAGS:+$FLEXLINKFLAGS }-subsystem windows"
 
 echo "=== Building... ==="
+# Remove the previous exe so dune relinks even though FLEXLINKFLAGS is not
+# tracked in dune's action digest.
+rm -f "$PWD/_build/default/main/main.exe"
 dune build
 
 BUILD="$PWD/_build/default/main"

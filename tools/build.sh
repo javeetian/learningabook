@@ -13,6 +13,8 @@ OPAM_CYG_BIN="$(cygpath -w "$HOME/AppData/Local/opam/.cygwin/root/usr/bin" 2>/de
 export PATH="$OPAM_CYG_BIN:$PATH"
 
 echo "=== Building... ==="
+export FLEXLINKFLAGS="${FLEXLINKFLAGS:+$FLEXLINKFLAGS }-subsystem windows"
+rm -f "$PROJECT_DIR/_build/default/main/main.exe"
 dune build
 
 # ---- 2. Download official SDL2_image & SDL2_ttf (fewer dependencies than MinGW builds) ----

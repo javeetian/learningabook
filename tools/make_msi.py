@@ -227,7 +227,10 @@ def build_msi(stage_dir, output_path, version, manufacturer):
     output_path = os.path.abspath(output_path)
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-    product_code = deterministic_guid("product:" + version)
+    # ProductCode changes on every build; UpgradeCode stays fixed and the
+    # inclusive Upgrade range replaces older builds, including rebuilds of
+    # the same version.
+    product_code = msilib.gen_uuid()
     components = collect_components(stage_dir)
 
     db = msilib.init_database(
@@ -379,8 +382,10 @@ def build_msi(stage_dir, output_path, version, manufacturer):
         )
 
         # ── Upgrades ──
-        # 257 = MigrateFeatures (1) + VersionMinInclusive (256);
-        # VersionMax is exclusive, so strictly older versions are replaced.
+        # 769 = MigrateFeatures (1) + VersionMinInclusive (256)
+        #       + VersionMaxInclusive (512);
+        # matches any installed build up to and including this version,
+        # so rebuilding the same version also replaces the previous install.
         msilib.add_data(
             db,
             "Upgrade",
@@ -390,7 +395,7 @@ def build_msi(stage_dir, output_path, version, manufacturer):
                     "0.0.0",
                     version,
                     None,
-                    257,
+                    769,
                     "ALL",
                     "UPGRADEFOUND",
                 )

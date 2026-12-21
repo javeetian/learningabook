@@ -38,7 +38,7 @@
 
 | 模块 | 实现 |
 |------|------|
-| 构建与运行 | Windows 原生 exe 可编译运行；步骤见 [build-windows.md](build-windows.md) |
+| 构建与运行 | Windows 原生 exe 可编译运行；使用 GUI 子系统链接（`FLEXLINKFLAGS="-subsystem windows"`），从资源管理器/MSI/MSIX 启动不弹出控制台窗口；步骤见 [build-windows.md](build-windows.md) |
 | Kernel | 插件接口、Context、EventBus、生命周期、请求/响应 |
 | Storage | SQLite 表结构与 CRUD（书籍、高亮、笔记、书签、设置、进度）；本次新增 `delete_note`；书籍 ID 使用 EPUB 文件内容 MD5（同一本书移动/复制到其他目录仍对应同一份笔记与进度），打开书籍时自动把旧版按路径 MD5 保存的书籍/高亮/笔记/书签/进度/锚点迁移并合并到内容哈希 ID |
 | Reader | EPUB 解包、OPF/NCX/NAV 目录、章节正文提取、封面图片及正文插图识别与提取（EPUB3 cover-image / EPUB2 meta cover / guide / 正文 img/image 标签，相对路径含 .. 规范化；封面 XHTML 位于目录首个章节之前或被跳过时，自动作为第一章前的一页显示，不改变章节索引与阅读锚点）、阅读进度恢复 |

@@ -45,9 +45,13 @@ cd /path/to/learningabook
 
 export WINHOME="/c/Users/<用户名>"
 export PATH="$WINHOME/AppData/Local/opam/default/bin:/c/cygwin64/bin:$PATH"
+export FLEXLINKFLAGS="-subsystem windows"
+rm -f _build/default/main/main.exe
 
 dune build
 ```
+
+`FLEXLINKFLAGS="-subsystem windows"` 让 `main.exe` 以 Windows GUI 子系统链接，从资源管理器、MSI 或 MSIX 启动时不会额外弹出黑色控制台窗口；由于 dune 不会因环境变量变化自动重新链接，已有构建目录需先删除旧的 `_build/default/main/main.exe`（`tools/build-windows.sh` 已自动处理）。
 
 **PATH 顺序是关键**：opam 的 bin 必须在最前面，Cygwin 第二；否则 dune 会误用 Git/MSYS2 的 gcc 或 Cygwin 自带的 ocamlc，报下面的错：
 
@@ -128,6 +132,8 @@ if [ -z "${WINHOME:-}" ]; then
     fi
 fi
 export PATH="$WINHOME/AppData/Local/opam/default/bin:/c/cygwin64/bin:$PATH"
+export FLEXLINKFLAGS="${FLEXLINKFLAGS:+$FLEXLINKFLAGS }-subsystem windows"
+rm -f "$PWD/_build/default/main/main.exe"
 
 dune build
 

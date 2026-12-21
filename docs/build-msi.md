@@ -59,16 +59,18 @@ msiexec /i "$(cygpath -w _build/msi/LearningABook_1.0.3.0_x64.msi)"
 
 ```bash
 msiexec /i "$(cygpath -w _build/msi/LearningABook_1.0.3.0_x64.msi)" /qn
-msiexec /x "$(cygpath -w _build/msi/LearningABook_1.0.3.0_x64.msi)" /qn
+msiexec /x "{ProductCode}" /qn
 ```
+
+`{ProductCode}` 在生成安装包时由脚本输出（每次打包都会变化；同版本重新打包后旧的 MSI 文件包代码不同，卸载请用当前的 `{ProductCode}` 或到“设置 → 应用”中卸载）。
 
 安装信息：
 
 - 按当前用户安装，无需管理员权限：`%LOCALAPPDATA%\Programs\LearningABook`
 - 开始菜单快捷方式：`Learning A Book`
-- 卸载：Windows「设置 → 应用 → 已安装的应用」中卸载，或 `msiexec /x`
+- 卸载：Windows「设置 → 应用 → 已安装的应用」中卸载，或 `msiexec /x "{ProductCode}"`
 - 可选覆盖安装目录：`msiexec /i package.msi INSTALLDIR="D:\Apps\LearningABook"`
-- 使用固定的 `UpgradeCode`，新版本 MSI 会先卸载旧版本再安装（同版本重装使用同一 `ProductCode`，不同版本自动生成不同 `ProductCode`）
+- 使用固定的 `UpgradeCode`，每次打包生成新的 `ProductCode`；升级表匹配 `<= 当前版本`（含同版本），因此升级到新版本或同版本重新打包后安装，都会先卸载旧版本再安装新版本
 - 应用数据目录不变（默认 `%LOCALAPPDATA%\LearningABook` 或已有旧数据目录），升级/重装不会影响书籍、笔记与高亮
 
 ## 4. 打包内容与实现
