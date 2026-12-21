@@ -48,6 +48,9 @@ let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_fullscreen_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ())
+let toggle_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_statusbar_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 窗口/视图状态持久化：build_layout 安装实现，run_app 在窗口就绪后恢复 *)
 let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
@@ -4005,9 +4008,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     int_of_float (float default_reader_w *. 297. /. 210. +. 0.5)
   in
   (* 视图菜单切换目录栏/笔记栏显示：具体实现在 apply_window_layout 之后绑定 *)
-  let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ()) in
-  let toggle_toolbar_ref : (unit -> unit) ref = ref (fun () -> ()) in
-  let toggle_statusbar_ref : (unit -> unit) ref = ref (fun () -> ()) in
   (* ── 菜单回调 ── *)
   let get_last_dir () =
     match !db_ref with
@@ -4041,7 +4041,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         ~theme:(current_theme_mode ())
         ~initial_dir:(get_last_dir ())
         ~on_open:open_book_from_path ());
-    on_close = (fun () -> !save_ui_state_ref (); Kernel.shutdown kernel; exit 0);
+    on_close = (fun () ->
+        !save_ui_state_ref ();
+        (try save_current_anchor () with _ -> ());
+        Kernel.shutdown kernel; exit 0);
     on_switch_lang = (fun lang ->
         Locale.set_lang lang;
         reset_selection_menu ();
@@ -4461,6 +4464,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       in
       let on_close () =
         !save_ui_state_ref ();
+        (try save_current_anchor () with _ -> ());
         match !root_layout_ref with
         | Some l -> Layout.push_close l
         | None -> ()
@@ -5497,6 +5501,14 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       if not (text_editing_active ()) then go_chapter (-1)) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ ->
       if not (text_editing_active ()) then go_chapter 1) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f6 (fun _ ->
+      !toggle_toolbar_ref ()) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f7 (fun _ ->
+      !toggle_statusbar_ref ()) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f8 (fun _ ->
+      !toggle_sidebar_ref `Left) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f9 (fun _ ->
+      !toggle_sidebar_ref `Right) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f10 (fun _ ->
       !toggle_menubar_ref ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f11 (fun _ ->
@@ -5571,4 +5583,5 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     Note_editor.refresh_active_text_input_rect ();
     Input_field.refresh_active_text_input_rect ()) board;
   !save_ui_state_ref ();
+  (try save_current_anchor () with _ -> ());
   Kernel.shutdown kernel
