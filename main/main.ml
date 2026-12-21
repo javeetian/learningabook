@@ -165,6 +165,7 @@ let () =
   Book_format.register (module Fb2_format);
   Book_format.register (module Rtf_format);
   Book_format.register (module Html_format);
+  Book_format.register (module Md_format);
 
   let kernel = Kernel.create () in
 
