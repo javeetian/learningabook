@@ -1,0 +1,111 @@
+#!/bin/bash
+# Build a local Windows Installer (.msi) package for Learning A Book.
+#
+# Usage (from anywhere):
+#   ./tools/build-msi.sh
+#
+# Environment:
+#   SKIP_BUILD=1          skip tools/build-windows.sh and package existing build
+#   BUILD_DIR=<dir>       directory containing main.exe and runtime DLLs
+#                         (default: _build/default/main)
+#   STORE_VERSION=1.2.3.4 override version from packaging/store-identity.env
+#   STORE_PUBLISHER_DISPLAY_NAME=... override manufacturer shown in MSI
+#   MSI_PYTHON=python     Python 3.12 (or older) executable with msilib
+#
+# Output:
+#   _build/msi/LearningABook_<version>_x64.msi
+
+set -e
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+
+ENV_VERSION="${STORE_VERSION:-}"
+ENV_MANUFACTURER="${STORE_PUBLISHER_DISPLAY_NAME:-}"
+if [ -f packaging/store-identity.env ]; then
+    # shellcheck disable=SC1091
+    . packaging/store-identity.env
+fi
+
+VERSION="${ENV_VERSION:-${STORE_VERSION:-1.0.0.0}}"
+MANUFACTURER="${ENV_MANUFACTURER:-${STORE_PUBLISHER_DISPLAY_NAME:-iLifeiTech}}"
+
+if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "ERROR: STORE_VERSION must have 4 numeric segments, e.g. 1.0.3.0 (got '$VERSION')" >&2
+    exit 1
+fi
+
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+    ./tools/build-windows.sh
+fi
+
+BUILD="${BUILD_DIR:-$ROOT/_build/default/main}"
+OUT="$ROOT/_build/msi"
+STAGE="$OUT/stage"
+MSI="$OUT/LearningABook_${VERSION}_x64.msi"
+
+if [ ! -f "$BUILD/main.exe" ]; then
+    echo "ERROR: $BUILD/main.exe not found (run ./tools/build-windows.sh first)" >&2
+    exit 1
+fi
+
+find_python_with_msilib() {
+    if [ -n "${MSI_PYTHON:-}" ]; then
+        if "$MSI_PYTHON" -c 'import warnings; warnings.simplefilter("ignore"); import msilib' >/dev/null 2>&1; then
+            echo "$MSI_PYTHON"
+            return 0
+        fi
+        return 1
+    fi
+    for py in python python3; do
+        if command -v "$py" >/dev/null 2>&1 && \
+           "$py" -c 'import warnings; warnings.simplefilter("ignore"); import msilib' >/dev/null 2>&1; then
+            echo "$py"
+            return 0
+        fi
+    done
+    if command -v py >/dev/null 2>&1; then
+        for ver in -3.12 -3.11 -3.10; do
+            if py "$ver" -c 'import warnings; warnings.simplefilter("ignore"); import msilib' >/dev/null 2>&1; then
+                echo "py $ver"
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
+PYTHON_BIN="$(find_python_with_msilib || true)"
+if [ -z "$PYTHON_BIN" ]; then
+    echo "ERROR: Python 3.12 or older with msilib is required to author the MSI." >&2
+    echo "       Python 3.13+ removed msilib; set MSI_PYTHON to a Python 3.12 executable." >&2
+    exit 1
+fi
+
+echo "=== Staging package contents ==="
+rm -rf "$STAGE"
+mkdir -p "$STAGE/assets/fonts" "$STAGE/assets/i18n" "$STAGE/assets/icons"
+
+cp "$BUILD/main.exe" "$STAGE/"
+cp "$BUILD"/*.dll "$STAGE/"
+cp assets/i18n/*.json "$STAGE/assets/i18n/"
+cp assets/icons/app.png assets/icons/app.ico "$STAGE/assets/icons/"
+if [ -f LICENSE ]; then
+    cp LICENSE "$STAGE/"
+fi
+
+for f in assets/fonts/*; do
+    base="$(basename "$f")"
+    case "$base" in
+        NotoSansSC-Regular.ttf|.gitkeep) ;;
+        *) cp "$f" "$STAGE/assets/fonts/" ;;
+    esac
+done
+find "$STAGE" -name .gitkeep -delete
+
+echo "=== Building MSI ==="
+# shellcheck disable=SC2086
+$PYTHON_BIN "$ROOT/tools/make_msi.py" "$STAGE" "$MSI" "$VERSION" "$MANUFACTURER"
+
+echo "OK: $MSI"
+echo "Version: $VERSION | Manufacturer: $MANUFACTURER"
+ls -lh "$MSI"

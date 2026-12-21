@@ -51,6 +51,7 @@
 | 调试能力 | F12 或 `EBOOK_SNAPSHOT_FILE`/`EBOOK_SNAPSHOT_MS` 用 Bogue 离屏渲染把完整 UI 保存为 PNG（F12 默认保存到数据目录 `snapshot.png`，避免 MSIX 当前目录只读导致失败）；不依赖桌面截图，锁屏时已验证仍可导出 |
 | Windows 打包辅助 | DLL 预加载、DLL 复制流程；`tools/build-windows.sh` 可用 |
 | Microsoft Store 打包 | `tools/build-msix.sh` 生成全信任 MSIX（`main.exe` + 12 DLL + 字体/i18n/图标）；`packaging/AppxManifest.xml.template`；商店图标/截图（`packaging/Assets`、`packaging/screenshots`）；exe 相对路径解析资源、新用户数据目录改用 `%LOCALAPPDATA%\LearningABook`（旧数据目录兼容）；步骤见 [store-publish.md](store-publish.md)；正式提交需 Partner Center App identity |
+| 本地 MSI 安装包 | `tools/build-msi.sh` + `tools/make_msi.py` 生成按当前用户安装的 MSI（`_build/msi/LearningABook_<版本>_x64.msi`，安装到 `%LOCALAPPDATA%\Programs\LearningABook`，带开始菜单快捷方式、最小安装界面、升级/卸载支持，无需管理员权限）；步骤见 [build-msi.md](build-msi.md) |
 
 ### 未完成 / 占位
 

@@ -150,6 +150,8 @@ echo "OK: $BUILD/main.exe (DLLs: $(ls "$BUILD"/*.dll | wc -l))"
 ./_build/default/main/main.exe
 ```
 
+需要本地安装包（MSI）时见 [build-msi.md](build-msi.md)。
+
 ## 6. 常见错误
 
 | 现象 | 原因 | 解决 |
