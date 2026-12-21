@@ -2,10 +2,12 @@ type layout_mode = Reading | NoteTaking | Classroom
 
 type window_state = {
   mutable mode : layout_mode;
+  mutable menu_visible : bool;
   mutable left_visible : bool;
   mutable right_visible : bool;
   mutable toolbar_visible : bool;
   mutable statusbar_visible : bool;
+  mutable fullscreen : bool;
   mutable left_width : int;
   mutable right_width : int;
 }
@@ -44,12 +46,20 @@ let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
 let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
+let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_fullscreen_ref : (unit -> unit) ref = ref (fun () -> ())
 
 (* Windows 标题栏深色模式与自绘标题栏（win_dark_title.c） *)
 external set_dark_titlebar : bool -> bool = "caml_set_dark_titlebar"
 external enable_custom_titlebar : int -> int -> bool = "caml_enable_custom_titlebar"
 external titlebar_window_ready : unit -> bool = "caml_titlebar_window_ready"
 external set_window_exact_size : int -> int -> bool = "caml_set_window_exact_size"
+external get_window_pos_x : unit -> int = "caml_get_window_pos_x"
+external get_window_pos_y : unit -> int = "caml_get_window_pos_y"
+external set_window_pos_exact : int -> int -> bool = "caml_set_window_pos_exact"
+(* 全屏进入/退出：返回打包的客户端逻辑尺寸 (w lsl 16 lor h)，失败返回 -1 *)
+external enter_fullscreen : unit -> int = "caml_enter_fullscreen"
+external exit_fullscreen : unit -> int = "caml_exit_fullscreen"
 
 (* Windows 统一使用应用内自绘标题栏（Win10/Win11 行为一致，跟随主题颜色） *)
 let use_custom_titlebar () = Sys.win32
@@ -1439,6 +1449,43 @@ let go_page_abs page =
   end
 
 let () = go_page_abs_ref := go_page_abs
+
+(** 章节切换：delta=1 下一章，delta=-1 上一章；跳到目标章节起始页 *)
+let go_chapter (delta : int) : unit =
+  let nch = Array.length !ch_page_offset in
+  if nch > 0 then begin
+    let starts =
+      List.init nch (fun i ->
+        let off = !ch_page_offset.(i) in
+        let corrected =
+          if i < Array.length !corrected_pages then !corrected_pages.(i)
+          else off + 1
+        in
+        (i, max 0 (corrected - 1)))
+      |> List.filter (fun (i, _) ->
+        match Array.get !ch_pages_cache i with
+        | Some (_ :: _) -> true
+        | _ -> false)
+    in
+    let cur_page = !engine_cur_page in
+    let cur_ch = chapter_of_page cur_page in
+    let target =
+      if is_front_cover_page cur_page then
+        if delta > 0 then
+          (match List.find_opt (fun (i, _) -> i = 0) starts with
+           | Some (_, s) -> Some s
+           | None -> (match starts with (_, s) :: _ -> Some s | [] -> None))
+        else None
+      else if delta > 0 then
+        List.find_map (fun (i, s) -> if i > cur_ch then Some s else None) starts
+      else
+        List.fold_left (fun acc (i, s) ->
+          if i < cur_ch then Some s else acc) None starts
+    in
+    match target with
+    | Some page0 -> go_page_abs (page0 + 1)
+    | None -> ()
+  end
 
 (* ── 目录栏 ── *)
 
@@ -3491,10 +3538,12 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
     on_show_classroom_pending = (fun () -> show_classroom_pending_dialog ());
+    on_toggle_menubar = (fun () -> !toggle_menubar_ref ());
     on_toggle_toc = (fun () -> !toggle_sidebar_ref `Left);
     on_toggle_notes = (fun () -> !toggle_sidebar_ref `Right);
     on_toggle_toolbar = (fun () -> !toggle_toolbar_ref ());
     on_toggle_statusbar = (fun () -> !toggle_statusbar_ref ());
+    is_menubar_visible = (fun () -> state.menu_visible);
     is_toc_visible = (fun () -> state.left_visible);
     is_notes_visible = (fun () -> state.right_visible);
     is_toolbar_visible = (fun () -> state.toolbar_visible);
@@ -3966,14 +4015,18 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     status_height_ref := status_content_h;
     let toolbar_visible = state.toolbar_visible in
     let statusbar_visible = state.statusbar_visible in
+    let menu_visible = state.menu_visible && not state.fullscreen in
+    let titlebar_eff_h = if state.fullscreen then 0 else titlebar_h in
+    let menu_eff_h = if menu_visible then menu_h else 0 in
     let chrome_line_h = if toolbar_visible then menu_toolbar_line_h else 0 in
     let toolbar_eff_h = if toolbar_visible then toolbar_h else 0 in
     let status_eff_h = if statusbar_visible then status_content_h else 0 in
     let body_h =
-      max 80 (root_h - titlebar_h - menu_h - chrome_line_h - toolbar_eff_h - status_eff_h)
+      max 80 (root_h - titlebar_eff_h - menu_eff_h - chrome_line_h - toolbar_eff_h - status_eff_h)
     in
     (match !titlebar_room_ref with
      | Some tb_room ->
+         Layout.set_show tb_room (not state.fullscreen);
          Layout.set_size ~keep_resize:true ~check_window:false
            tb_room ~w:root_w ~h:titlebar_h;
          Layout.setx ~keep_resize:true tb_room 0;
@@ -3988,24 +4041,25 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let menu_room =
       match !menubar_ref with Some m -> m | None -> menu
     in
+    Layout.set_show menu_room menu_visible;
     Layout.set_size ~keep_resize:true ~check_window:false
       menu_room ~w:root_w ~h:menu_h;
     Layout.setx ~keep_resize:true menu_room 0;
-    Layout.sety ~keep_resize:true menu_room titlebar_h;
+    Layout.sety ~keep_resize:true menu_room titlebar_eff_h;
     Layout.set_show menu_toolbar_line toolbar_visible;
     Layout.set_show toolbar_bar toolbar_visible;
     if toolbar_visible then begin
       Layout.set_size ~keep_resize:true ~check_window:false
         menu_toolbar_line ~w:root_w ~h:menu_toolbar_line_h;
       Layout.setx ~keep_resize:true menu_toolbar_line 0;
-      Layout.sety ~keep_resize:true menu_toolbar_line (titlebar_h + menu_h);
+      Layout.sety ~keep_resize:true menu_toolbar_line (titlebar_eff_h + menu_eff_h);
       Layout.set_size ~keep_resize:true ~check_window:false
         toolbar_bar ~w:root_w ~h:toolbar_h;
       (* Bogue 的布局背景纹理在窗口缩放后可能失效，重新设置以强制重绘 *)
       Layout.set_background toolbar_bar (Some (Layout.opaque_bg (chrome_bg_rgb ())));
       Layout.setx ~keep_resize:true toolbar_bar 0;
       Layout.sety ~keep_resize:true toolbar_bar
-        (titlebar_h + menu_h + menu_toolbar_line_h)
+        (titlebar_eff_h + menu_eff_h + menu_toolbar_line_h)
     end;
     (match !menubar_ref with
      | Some m -> Layout.unload_background m
@@ -4024,7 +4078,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       body_row ~w:root_w ~h:body_h;
     Layout.setx ~keep_resize:true body_row 0;
     Layout.sety ~keep_resize:true body_row
-      (titlebar_h + menu_h + chrome_line_h + toolbar_eff_h);
+      (titlebar_eff_h + menu_eff_h + chrome_line_h + toolbar_eff_h);
     (* 正文区横向布局：目录 | 分隔线 | 阅读区 | 分隔线 | 笔记 *)
     let content_h = max 20 (body_h - 2 * margin) in
     notes_width_ref := state.right_width;
@@ -4178,6 +4232,18 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     else
       Tsdl.Sdl.set_window_size win ~w ~h
   in
+  let get_window_pos_exact win =
+    if !custom_titlebar_active_ref then
+      (get_window_pos_x (), get_window_pos_y ())
+    else
+      Tsdl.Sdl.get_window_position win
+  in
+  let set_window_pos_exact_named win ~x ~y =
+    if !custom_titlebar_active_ref then
+      ignore (set_window_pos_exact x y)
+    else
+      Tsdl.Sdl.set_window_position win ~x ~y
+  in
   (* 视图菜单切换目录栏/笔记栏显示：
      阅读区宽度保持不变，通过增减窗口宽度在书内容两侧显示/隐藏两栏
      （隐藏左侧目录栏时移动窗口左边缘，让书内容在屏幕上位置不变），
@@ -4201,7 +4267,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          let old_logical_w = max 1 (logical_width_of_sdl old_sdl_w) in
          let old_logical_h = max 1 (logical_width_of_sdl old_sdl_h) in
          let target_w = max 320 (old_logical_w + delta) in
-         let old_x, old_y = Tsdl.Sdl.get_window_position win in
+         let old_x, old_y = get_window_pos_exact win in
          let new_sdl_w =
            sdl_width_for_logical target_w old_sdl_w old_logical_w
          in
@@ -4211,7 +4277,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            | `Right -> old_x
          in
          if new_x <> old_x then
-           Tsdl.Sdl.set_window_position win ~x:new_x ~y:old_y;
+           set_window_pos_exact_named win ~x:new_x ~y:old_y;
          set_window_size_exact win ~w:new_sdl_w ~h:old_sdl_h;
          (* 按新窗口尺寸更新 Bogue 布局；若 SDL 尚未立即反映尺寸则手动兜底 *)
          Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
@@ -4234,7 +4300,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
        恢复内容显示（不重新排版、不改变页码） *)
     render_cur ()
   in
-  toggle_sidebar_ref := toggle_sidebar;
+  toggle_sidebar_ref := (fun side -> if not state.fullscreen then toggle_sidebar side);
   (* 视图菜单切换工具栏显示：书内容高度与排版保持不变，通过上下调整窗口
      高度（并同步移动窗口顶边）显示/隐藏工具栏，不触发重排 *)
   let toggle_toolbar () =
@@ -4250,14 +4316,14 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
          let old_logical_h = max 1 (logical_height_of_sdl old_sdl_h) in
          let target_h = max 160 (old_logical_h + delta) in
-         let old_x, old_y = Tsdl.Sdl.get_window_position win in
+         let old_x, old_y = get_window_pos_exact win in
          let new_sdl_h =
            sdl_height_for_logical target_h old_sdl_h old_logical_h
          in
          (* 保持窗口底边（正文/状态栏）在屏幕上的位置不变 *)
          let new_y = max 0 (old_y + old_sdl_h - new_sdl_h) in
          if new_y <> old_y then
-           Tsdl.Sdl.set_window_position win ~x:old_x ~y:new_y;
+           set_window_pos_exact_named win ~x:old_x ~y:new_y;
          set_window_size_exact win ~w:old_sdl_w ~h:new_sdl_h;
          Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
          let actual_w = Layout.width layout in
@@ -4277,7 +4343,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     !relayout_ref ();
     render_cur ()
   in
-  toggle_toolbar_ref := toggle_toolbar;
+  toggle_toolbar_ref := (fun () -> if not state.fullscreen then toggle_toolbar ());
   (* 视图菜单切换状态栏显示：书内容高度与排版保持不变，窗口顶部位置不变，
      仅从底部收拢/展开状态栏高度，不触发重排 *)
   let toggle_statusbar () =
@@ -4315,9 +4381,83 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     !relayout_ref ();
     render_cur ()
   in
-  toggle_statusbar_ref := toggle_statusbar;
+  toggle_statusbar_ref := (fun () -> if not state.fullscreen then toggle_statusbar ());
+  (* F10：显示/隐藏菜单栏（内容区大小与屏幕位置保持不变，窗口从顶部收拢/展开） *)
+  let toggle_menubar () =
+    if not state.fullscreen then begin
+      let slot_h = menu_h in
+      let was_visible = state.menu_visible in
+      state.menu_visible <- not was_visible;
+      let delta = if was_visible then -slot_h else slot_h in
+      (match Layout.window_opt layout with
+       | Some win ->
+           let flags = Tsdl.Sdl.get_window_flags win in
+           if Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized then
+             Tsdl.Sdl.restore_window win;
+           let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
+           let old_logical_h = max 1 (logical_height_of_sdl old_sdl_h) in
+           let target_h = max 160 (old_logical_h + delta) in
+           let old_x, old_y = get_window_pos_exact win in
+           let new_sdl_h =
+             sdl_height_for_logical target_h old_sdl_h old_logical_h
+           in
+           let new_y = max 0 (old_y + old_sdl_h - new_sdl_h) in
+           if new_y <> old_y then
+             set_window_pos_exact_named win ~x:old_x ~y:new_y;
+           set_window_size_exact win ~w:old_sdl_w ~h:new_sdl_h;
+           Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+           let actual_w = Layout.width layout in
+           let actual_h = Layout.height layout in
+           if actual_h <> target_h then begin
+             Layout.set_size ~keep_resize:true ~check_window:false layout
+               ~w:actual_w ~h:target_h;
+             apply_window_layout actual_w target_h
+           end else
+             apply_window_layout actual_w actual_h;
+           (match !engine_canvas with
+            | Some c -> Widget.update (Engine.widget c)
+            | None -> ())
+       | None ->
+           apply_window_layout (Layout.width layout) (Layout.height layout));
+      !relayout_ref ();
+      render_cur ()
+    end
+  in
+  toggle_menubar_ref := toggle_menubar;
+  (* F11：全屏切换（隐藏标题栏与菜单栏，铺满整个屏幕；退出时恢复原窗口位置与大小） *)
+  let toggle_fullscreen () =
+    match Layout.window_opt layout with
+    | None -> ()
+    | Some _win ->
+        close_selection_menu ();
+        let entering = not state.fullscreen in
+        state.fullscreen <- entering;
+        let packed = if entering then enter_fullscreen () else exit_fullscreen () in
+        if packed < 0 then
+          state.fullscreen <- not entering
+        else begin
+          let w = (packed lsr 16) land 0xFFFF in
+          let h = packed land 0xFFFF in
+          Layout.set_size ~keep_resize:true ~check_window:false layout ~w ~h;
+          apply_window_layout w h;
+          (match !engine_canvas with
+           | Some c -> Widget.update (Engine.widget c)
+           | None -> ());
+          !do_refresh_menubar ();
+          !relayout_ref ();
+          if Array.length !ch_texts_cache > 0 then begin
+            do_full_layout ();
+            render_cur ();
+            refresh_statusbar ();
+            refresh_toc ();
+            !refresh_notes_ref ()
+          end else
+            render_cur ()
+        end
+  in
+  toggle_fullscreen_ref := toggle_fullscreen;
   ensure_notes_visible_ref := (fun () ->
-    if not state.right_visible then toggle_sidebar `Right);
+    if (not state.fullscreen) && not state.right_visible then toggle_sidebar `Right);
   (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
      因此把重排挂在正文行上：根布局每次缩放都会先调用它的 resize。 *)
   Layout.on_resize body_row (fun () ->
@@ -4656,21 +4796,37 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   if has_book then do_full_layout ();
   let state = {
     mode = Reading;
+    menu_visible = true;
     left_visible = false;
     right_visible = false;
     toolbar_visible = false;
     statusbar_visible = false;
+    fullscreen = false;
     left_width = 200;
     right_width = Styles.default_rightbar_width;
   } in
   let layout = build_layout kernel state in
+  let text_editing_active () =
+    !editing_note_id <> None || !new_note_editing_id <> None
+    || Input_field.any_active () || Note_editor.any_active ()
+  in
   let shortcuts = Main.shortcuts_empty () in
-  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pageup (fun _ -> go_page (-1)) in
-  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ -> go_page 1) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.left (fun _ ->
+      if not (text_editing_active ()) then go_page (-1)) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.right (fun _ ->
+      if not (text_editing_active ()) then go_page 1) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pageup (fun _ ->
+      if not (text_editing_active ()) then go_chapter (-1)) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ ->
+      if not (text_editing_active ()) then go_chapter 1) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f10 (fun _ ->
+      !toggle_menubar_ref ()) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f11 (fun _ ->
+      !toggle_fullscreen_ref ()) in
   let snapshot_path () =
     match Sys.getenv_opt "EBOOK_SNAPSHOT_FILE" with
     | Some p -> p
-    | None -> "snapshot.png" in
+    | None -> Filename.concat (Engine.get_data_dir ()) "snapshot.png" in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f12 (fun _ ->
       save_window_snapshot layout (snapshot_path ())) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.escape (fun _ ->

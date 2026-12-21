@@ -195,6 +195,11 @@ let refresh_active_text_input_rect () : unit =
 
 let clear_active_editor () : unit = active_editor := None
 
+let any_active () : bool =
+  match !active_editor with
+  | Some t -> editor_has_focus t
+  | None -> false
+
 let focus (t : t) : unit =
   active_editor := Some t;
   (match t.room with

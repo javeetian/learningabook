@@ -188,6 +188,11 @@ let focus (t : t) : unit =
     | Some e when e == t && has_keyboard_focus t -> update_text_input_rect t
     | _ -> ()))
 
+let any_active () : bool =
+  match !active_input with
+  | Some t -> is_active t && has_keyboard_focus t
+  | None -> false
+
 let clear_active () : unit =
   (match !active_input with
    | Some t ->

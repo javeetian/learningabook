@@ -79,6 +79,9 @@ CAMLprim value caml_set_dark_titlebar(value v_dark) {
 static WNDPROC g_custom_old_proc = NULL;
 static int g_titlebar_logical_h = 30;
 static int g_button_logical_w = 42;
+static int g_fullscreen = 0;
+static WINDOWPLACEMENT g_saved_placement;
+static int g_saved_placement_valid = 0;
 
 static LRESULT CALLBACK custom_titlebar_proc(HWND hwnd, UINT msg,
                                              WPARAM wParam, LPARAM lParam) {
@@ -98,6 +101,7 @@ static LRESULT CALLBACK custom_titlebar_proc(HWND hwnd, UINT msg,
       }
       break;
     case WM_NCHITTEST: {
+      if (g_fullscreen) return HTCLIENT;
       POINT pt;
       pt.x = GET_X_LPARAM(lParam);
       pt.y = GET_Y_LPARAM(lParam);
@@ -187,6 +191,84 @@ CAMLprim value caml_set_window_exact_size(value v_w, value v_h) {
   return Val_bool(1);
 }
 
+CAMLprim value caml_get_window_pos_x(value v_unit) {
+  (void)v_unit;
+  HWND hwnd = find_app_window();
+  if (!hwnd) return Val_int(0);
+  RECT wr;
+  GetWindowRect(hwnd, &wr);
+  return Val_int(wr.left);
+}
+
+CAMLprim value caml_get_window_pos_y(value v_unit) {
+  (void)v_unit;
+  HWND hwnd = find_app_window();
+  if (!hwnd) return Val_int(0);
+  RECT wr;
+  GetWindowRect(hwnd, &wr);
+  return Val_int(wr.top);
+}
+
+CAMLprim value caml_set_window_pos_exact(value v_x, value v_y) {
+  HWND hwnd = find_app_window();
+  if (!hwnd) return Val_bool(0);
+  SetWindowPos(hwnd, NULL, Int_val(v_x), Int_val(v_y), 0, 0,
+               SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  return Val_bool(1);
+}
+
+static int pack_client_size(HWND hwnd) {
+  RECT cr;
+  GetClientRect(hwnd, &cr);
+  int w = cr.right - cr.left;
+  int h = cr.bottom - cr.top;
+  if (w < 0 || h < 0 || w > 32767 || h > 32767) return -1;
+  return (w << 16) | (h & 0xFFFF);
+}
+
+/* Toggle fullscreen: cover the whole monitor (topmost, including taskbar)
+   and restore the previous window placement when leaving fullscreen.
+   Returns packed client logical size, or -1 on failure. */
+CAMLprim value caml_enter_fullscreen(value v_unit) {
+  (void)v_unit;
+  HWND hwnd = find_app_window();
+  if (!hwnd || g_fullscreen) return Val_int(-1);
+  g_saved_placement.length = sizeof(WINDOWPLACEMENT);
+  if (!GetWindowPlacement(hwnd, &g_saved_placement)) return Val_int(-1);
+  g_saved_placement_valid = 1;
+  HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi;
+  mi.cbSize = sizeof(mi);
+  if (!GetMonitorInfoW(mon, &mi)) {
+    g_saved_placement_valid = 0;
+    return Val_int(-1);
+  }
+  if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+  g_fullscreen = 1;
+  SetWindowPos(hwnd, HWND_TOPMOST,
+               mi.rcMonitor.left, mi.rcMonitor.top,
+               mi.rcMonitor.right - mi.rcMonitor.left,
+               mi.rcMonitor.bottom - mi.rcMonitor.top,
+               SWP_SHOWWINDOW);
+  return Val_int(pack_client_size(hwnd));
+}
+
+CAMLprim value caml_exit_fullscreen(value v_unit) {
+  (void)v_unit;
+  HWND hwnd = find_app_window();
+  if (!hwnd || !g_fullscreen) return Val_int(-1);
+  g_fullscreen = 0;
+  if (g_saved_placement_valid) {
+    SetWindowPlacement(hwnd, &g_saved_placement);
+    g_saved_placement_valid = 0;
+  } else {
+    ShowWindow(hwnd, SW_RESTORE);
+  }
+  SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  return Val_int(pack_client_size(hwnd));
+}
+
 #else
 
 CAMLprim value caml_titlebar_window_ready(value v_unit) {
@@ -212,6 +294,31 @@ CAMLprim value caml_is_custom_titlebar_enabled(value v_unit) {
 CAMLprim value caml_set_window_exact_size(value v_w, value v_h) {
   (void)v_w; (void)v_h;
   return Val_bool(0);
+}
+
+CAMLprim value caml_get_window_pos_x(value v_unit) {
+  (void)v_unit;
+  return Val_int(0);
+}
+
+CAMLprim value caml_get_window_pos_y(value v_unit) {
+  (void)v_unit;
+  return Val_int(0);
+}
+
+CAMLprim value caml_set_window_pos_exact(value v_x, value v_y) {
+  (void)v_x; (void)v_y;
+  return Val_bool(0);
+}
+
+CAMLprim value caml_enter_fullscreen(value v_unit) {
+  (void)v_unit;
+  return Val_int(-1);
+}
+
+CAMLprim value caml_exit_fullscreen(value v_unit) {
+  (void)v_unit;
+  return Val_int(-1);
 }
 
 #endif
