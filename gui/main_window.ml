@@ -308,6 +308,8 @@ let selection_menu_note_btn : Bogue.Widget.t option ref = ref None
 let selection_menu_bounds : (int * int * int * int) option ref = ref None
 let selection_menu_armed = ref false
 let selection_menu_poll : Bogue.Timeout.t option ref = ref None
+let selection_menu_opened_at = ref 0.0
+let selection_menu_gen = ref 0
 
 (** 当前书籍 ID；没有打开书籍时返回空串 *)
 let current_book_id () =
@@ -1013,6 +1015,7 @@ let create_blank_note_for_range (ch : int) (s : int) (e : int)
 (* ── 右键菜单：高亮/取消高亮、笔记/删除笔记、翻译 ── *)
 
 let stop_selection_menu_poll () =
+  incr selection_menu_gen;
   (match !selection_menu_poll with
    | Some t -> Bogue.Timeout.cancel t
    | None -> ());
@@ -1030,23 +1033,28 @@ let close_selection_menu () =
 
 let () = close_selection_menu_ref := close_selection_menu
 
-let rec poll_selection_menu () =
-  match !selection_menu_bounds with
+let rec poll_selection_menu gen =
+  if gen <> !selection_menu_gen then ()
+  else match !selection_menu_bounds with
   | None -> ()
   | Some (bx, by, bw, bh) ->
       let mask, _ = Tsdl.Sdl.get_mouse_state () in
-      let pressed = Int32.logand mask 7l <> 0l in
-      if not !selection_menu_armed then begin
-        (* 打开菜单的那次右键先松开，之后再检测下一次点击 *)
-        if not pressed then selection_menu_armed := true
-      end else if pressed then begin
-        let x, y = Bogue.Mouse.pos () in
-        if x < bx || x > bx + bw || y < by || y > by + bh then
-          close_selection_menu ()
+      (* 只响应左键：右键用于打开/重新定位菜单，避免按住或快速连点右键时误关 *)
+      let left_pressed = Int32.logand mask Tsdl.Sdl.Button.lmask <> 0l in
+      let elapsed = Unix.gettimeofday () -. !selection_menu_opened_at in
+      if elapsed >= 0.12 then begin
+        if not !selection_menu_armed then begin
+          (* 打开菜单的那次点击先松开，之后再检测下一次点击 *)
+          if not left_pressed then selection_menu_armed := true
+        end else if left_pressed then begin
+          let x, y = Bogue.Mouse.pos () in
+          if x < bx || x > bx + bw || y < by || y > by + bh then
+            close_selection_menu ()
+        end
       end;
-      if !selection_menu_bounds <> None then
+      if gen = !selection_menu_gen && !selection_menu_bounds <> None then
         selection_menu_poll :=
-          Some (Bogue.Timeout.add 15 poll_selection_menu)
+          Some (Bogue.Timeout.add 15 (fun () -> poll_selection_menu gen))
 
 let on_selection_menu_copy () =
   let range = !menu_range_ref in
@@ -1128,9 +1136,40 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
       ] in
   let screen = Popup.attach root popup in
   Layout.disable_resize popup;
-  (* 点击菜单外任意区域（由全屏透明遮罩接收）自动关闭菜单 *)
-  Widget.on_click ~click:(fun _ -> close_selection_menu ())
-    (Layout.widget screen);
+  (* 点击菜单外任意区域（由全屏透明遮罩接收）自动关闭菜单；
+     刚打开时短暂免疫，避免快速连点右键/点击穿透把菜单误关；
+     点在菜单范围内的空白边距/分隔线上也不关闭 *)
+  let screen_widget = Layout.widget screen in
+  Widget.add_connection screen_widget
+    (Widget.connect_main screen_widget screen_widget
+       (fun _ _ ev ->
+         let kind = Trigger.event_kind ev in
+         let elapsed = Unix.gettimeofday () -. !selection_menu_opened_at in
+         let button =
+           if kind = `Mouse_button_down
+           then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
+           else 0
+         in
+         let allowed =
+           match kind with
+           | `Mouse_button_down when button = 1 -> elapsed >= 0.12
+           | `Mouse_button_down when button = 3 -> elapsed >= 0.5
+           | `Finger_down -> elapsed >= 0.12
+           | _ -> false
+         in
+         if allowed then begin
+           let x, y =
+             try Mouse.pointer_pos ev with _ -> Mouse.pos ()
+           in
+           let inside =
+             match !selection_menu_bounds with
+             | Some (bx, by, bw, bh) ->
+                 x >= bx && x <= bx + bw && y >= by && y <= by + bh
+             | None -> false
+           in
+           if not inside then close_selection_menu ()
+         end)
+       Trigger.buttons_down);
   (popup, screen)
 
 let show_selection_menu (x : int) (y : int) (range : int * int * int) =
@@ -1170,6 +1209,7 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
        | None -> ());
       Bogue.Layout.show ~duration:0 popup;
       Bogue.Layout.show ~duration:0 screen;
+      selection_menu_opened_at := Unix.gettimeofday ();
       let rw = Bogue.Layout.width root in
       let rh = Bogue.Layout.height root in
       let pw = Bogue.Layout.width popup in
@@ -1180,8 +1220,9 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
       Bogue.Layout.sety popup py;
       stop_selection_menu_poll ();
       selection_menu_bounds := Some (px, py, pw, ph);
+      let gen = !selection_menu_gen in
       selection_menu_poll :=
-        Some (Bogue.Timeout.add 15 poll_selection_menu)
+        Some (Bogue.Timeout.add 15 (fun () -> poll_selection_menu gen))
 
 (** 状态栏最多显示两行且高度固定：避免窗口宽度因侧栏显示/隐藏变化时
     状态栏换行数变化，进而带动正文区高度变化触发全书重排。
@@ -3623,26 +3664,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
            else 0
          in
-         if mouse_down && button = 3 then begin
-           (* 右键：选区优先；没有选区时支持右键下划线/双击后的高亮范围 *)
-           let mx, my = Mouse.pointer_pos ev in
-           let range =
-             match selection_range () with
-             | Some r -> Some r
-             | None ->
-                 let from_pos =
-                   match underline_at_pos mx my with
-                   | Some target -> target_range target
-                   | None -> None
-                 in
-                 match from_pos with
-                 | Some _ as r -> r
-                 | None -> !context_range_ref
-           in
-           (match range with
-            | Some r -> show_selection_menu mx my r
-            | None -> ())
-         end else if (not mouse_down) || button = 1 then begin
+         if (not mouse_down) || button = 1 then begin
            let mx, my = Mouse.pointer_pos ev in
            let now = Unix.gettimeofday () in
            let is_double_click =
@@ -3685,8 +3707,32 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
        Trigger.pointer_motion);
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
-       (fun _ _ _ ->
-         if !sel_dragging then begin
+       (fun _ _ ev ->
+         let kind = Trigger.event_kind ev in
+         let right_up =
+           kind = `Mouse_button_up
+           && Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button = 3
+         in
+         if right_up then begin
+           (* 右键松开时弹出菜单：选区优先；没有选区时支持右键下划线/双击后的高亮范围 *)
+           let mx, my = Mouse.pointer_pos ev in
+           let range =
+             match selection_range () with
+             | Some r -> Some r
+             | None ->
+                 let from_pos =
+                   match underline_at_pos mx my with
+                   | Some target -> target_range target
+                   | None -> None
+                 in
+                 match from_pos with
+                 | Some _ as r -> r
+                 | None -> !context_range_ref
+           in
+           match range with
+           | Some r -> show_selection_menu mx my r
+           | None -> ()
+         end else if !sel_dragging then begin
            sel_dragging := false;
            (match selection_range () with
             | Some (ch, s, e) ->
