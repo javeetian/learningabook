@@ -243,8 +243,18 @@ let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) 
        if last_page > 1 then
          st.current_page <- min last_page (max 1 n)
    | None -> ());
-  Printf.eprintf "[Reader] fixed document opened: pages=%d (total %.3fs)\n%!"
-    n (Unix.gettimeofday () -. t0)
+  let text_pages = ref 0 and text_chars = ref 0 in
+  Array.iter (fun (p : fixed_page_info) ->
+    let len = String.length p.fp_text in
+    if len > 0 then begin
+      incr text_pages;
+      text_chars := !text_chars + len
+    end
+  ) fd.fd_pages;
+  Printf.eprintf
+    "[Reader] fixed document opened: pages=%d text_pages=%d text_chars=%d (total %.3fs)
+%!"
+    n !text_pages !text_chars (Unix.gettimeofday () -. t0)
 
 let on_book_open (book : book_handle) =
   st.book_id <- book.id;

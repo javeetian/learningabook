@@ -44,6 +44,10 @@ typedef void *(*fn_bookmark_action_t)(void *);
 typedef unsigned long (*fn_action_type_t)(void *);
 typedef void *(*fn_action_dest_t)(void *, void *);
 typedef int (*fn_dest_page_t)(void *, void *);
+typedef void *(*fn_text_load_page_t)(void *);
+typedef void (*fn_text_close_page_t)(void *);
+typedef int (*fn_text_count_chars_t)(void *);
+typedef int (*fn_text_get_text_t)(void *, int, int, unsigned short *);
 
 static HMODULE g_pdfium = NULL;
 static int g_load_state = 0; /* 0 = not tried, 1 = loaded, -1 = unavailable */
@@ -70,6 +74,10 @@ static fn_bookmark_action_t pBookmarkGetAction = NULL;
 static fn_action_type_t pActionGetType = NULL;
 static fn_action_dest_t pActionGetDest = NULL;
 static fn_dest_page_t pDestGetDestPageIndex = NULL;
+static fn_text_load_page_t pTextLoadPage = NULL;
+static fn_text_close_page_t pTextClosePage = NULL;
+static fn_text_count_chars_t pTextCountChars = NULL;
+static fn_text_get_text_t pTextGetText = NULL;
 
 #define LOAD_REQ(var, type, name) \
   do { \
@@ -99,6 +107,10 @@ static int load_symbols(void) {
   LOAD_REQ(pActionGetType, fn_action_type_t, "FPDFAction_GetType");
   LOAD_REQ(pActionGetDest, fn_action_dest_t, "FPDFAction_GetDest");
   LOAD_REQ(pDestGetDestPageIndex, fn_dest_page_t, "FPDFDest_GetDestPageIndex");
+  LOAD_REQ(pTextLoadPage, fn_text_load_page_t, "FPDFText_LoadPage");
+  LOAD_REQ(pTextClosePage, fn_text_close_page_t, "FPDFText_ClosePage");
+  LOAD_REQ(pTextCountChars, fn_text_count_chars_t, "FPDFText_CountChars");
+  LOAD_REQ(pTextGetText, fn_text_get_text_t, "FPDFText_GetText");
   pGetPageLabel = (fn_page_label_t)GetProcAddress(g_pdfium, "FPDF_GetPageLabel");
   return 1;
 }
@@ -292,6 +304,42 @@ CAMLprim value lab_pdfium_bookmark_page(value vdoc, value vbm) {
   CAMLreturn(Val_int(page < 0 ? -1 : page));
 }
 
+CAMLprim value lab_pdfium_page_text(value vdoc, value vpage) {
+  CAMLparam2(vdoc, vpage);
+  ensure_loaded_or_fail();
+  void *doc = ptr_of_value(vdoc);
+  int page_index = Int_val(vpage);
+  void *page = pLoadPage(doc, page_index);
+  if (!page) CAMLreturn(caml_alloc_string(0));
+  void *text_page = pTextLoadPage(page);
+  if (!text_page) {
+    pClosePage(page);
+    CAMLreturn(caml_alloc_string(0));
+  }
+  int count = pTextCountChars(text_page);
+  if (count <= 0) {
+    pTextClosePage(text_page);
+    pClosePage(page);
+    CAMLreturn(caml_alloc_string(0));
+  }
+  /* Guard against pathological pages. */
+  if (count > 2000000) count = 2000000;
+  unsigned short *buf = (unsigned short *)malloc(((size_t)count + 1) * sizeof(unsigned short));
+  if (!buf) {
+    pTextClosePage(text_page);
+    pClosePage(page);
+    caml_failwith("Out of memory while extracting PDF text");
+  }
+  memset(buf, 0, ((size_t)count + 1) * sizeof(unsigned short));
+  int written = pTextGetText(text_page, 0, count, buf);
+  if (written < 0) written = 0;
+  value res = alloc_utf8_from_utf16le(buf, (size_t)written * sizeof(unsigned short));
+  free(buf);
+  pTextClosePage(text_page);
+  pClosePage(page);
+  CAMLreturn(res);
+}
+
 CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vmaxh) {
   CAMLparam4(vdoc, vpage, vmaxw, vmaxh);
   CAMLlocal3(res, s, s2);
@@ -407,6 +455,9 @@ CAMLprim value lab_pdfium_bookmark_title(value vbm) {
 }
 CAMLprim value lab_pdfium_bookmark_page(value vdoc, value vbm) {
   (void)vdoc; (void)vbm; return Val_int(-1);
+}
+CAMLprim value lab_pdfium_page_text(value vdoc, value vpage) {
+  (void)vdoc; (void)vpage; return caml_alloc_string(0);
 }
 CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vmaxh) {
   (void)vdoc; (void)vpage; (void)vmaxw; (void)vmaxh;

@@ -145,10 +145,10 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
 - PDF 插件架构（`plugins/formats/pdf/`）：
   - `pdf_backend.mli` 定义 `Pdf_backend.S`：`type doc`、`name`、`available`、`open_document`、`page_count`、`page_info`、`outline`、`metadata`、`render_page`、`close`；
   - `pdf_parser.ml` 将任意后端适配为 `Book_format.fixed_document`（补齐页索引、回退文件名/Unknown 元数据、异常时关闭资源、幂等 `fd_close`）；
-  - 已接入 PDFium 后端：`pdfium_stub.c` 运行时 `LoadLibraryA("pdfium.dll")` 动态解析 `FPDF_*` 符号（不依赖导入库），调用 `FPDF_LoadDocument` / `FPDF_GetPageSizeByIndexF` / `FPDFBookmark_*` / `FPDF_GetMetaText` / `FPDF_GetPageLabel` / `FPDF_RenderPageBitmap`，用 `stb_image_write.h` 把 BGRA 位图编码为 PNG；`pdf_backend_pdfium.ml` 实现 `Pdf_backend.S`，`pdf_format.ml` 实现 `Book_format.FIXED_PARSER` 并在 `main.ml` 调用 `register_fixed (module Pdf_format)` 注册 `.pdf`。
+  - 已接入 PDFium 后端：`pdfium_stub.c` 运行时 `LoadLibraryA("pdfium.dll")` 动态解析 `FPDF_*` 符号（不依赖导入库），调用 `FPDF_LoadDocument` / `FPDF_GetPageSizeByIndexF` / `FPDFBookmark_*` / `FPDF_GetMetaText` / `FPDF_GetPageLabel` / `FPDFText_LoadPage` / `FPDFText_CountChars` / `FPDFText_GetText` / `FPDF_RenderPageBitmap`，用 `stb_image_write.h` 把 BGRA 位图编码为 PNG；`pdf_backend_pdfium.ml` 实现 `Pdf_backend.S`，`pdf_format.ml` 实现 `Book_format.FIXED_PARSER` 并在 `main.ml` 调用 `register_fixed (module Pdf_format)` 注册 `.pdf`。
   - PDFium 二进制由 `tools/fetch-pdfium.sh` 固定下载 `bblanchon/pdfium-binaries` 的 `chromium/8218` x64 `pdfium.dll`（约 7.6 MB，校验 SHA256）到 `~/.cache/learningabook/`，`tools/build-windows.sh` 自动复制到构建目录，MSI/MSIX 打包时随包分发并在根目录附带 `PDFIUM_LICENSE.txt` 许可声明。
 - 固定版式架构验证（临时 `.fxt` 固定测试插件，验证后移除）：3 页图片按需渲染、目录层级/跳转、状态栏页码、←/→/PageUp/PageDown 翻页、窗口缩放重绘、重启恢复上次页、文本格式回归均正常。
-- PDFium 后端验证：10 页 A4 表格 PDF、128 页英文手册、204 页带多级中文书签/封面的 PDF 均正常打开、显示封面与正文、目录层级正确、状态栏书名/作者/页码正确、翻页与窗口缩放正常；PDF 文本层提取与固定页划词暂未启用。
+- PDFium 后端验证：10 页 A4 表格 PDF、128 页英文手册、204 页带多级中文书签/封面的 PDF 均正常打开、显示封面与正文、目录层级正确、状态栏书名/作者/页码正确、翻页与窗口缩放正常；文本层通过 `FPDFText_*` 提取到 `fixed_page_info.fp_text`（204 页中文 PDF 提取 203 页 / 702,391 字节文本，128 页英文手册 128/128 页 / 132,471 字节，10 页表格 PDF 10/10 页 / 22,569 字节，UTF-16LE 转 UTF-8 并规范化换行），Reader 的 `get_fixed_page_text` / `get_chapter_texts` / `get_all_text` 均可读取；固定页划词/高亮/笔记待后续扩展。
 
 ## 四、分阶段工作计划
 
@@ -215,7 +215,7 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
 |------|-------------|
 | CBZ | 固定版式架构已就绪（`fixed_document` / Reader 固定页缓存 / Engine 固定页渲染）；ZIP 图片按页排序的解析器待接入（已有 camlzip 可读包） |
 | CBR | 固定版式架构已就绪；RAR 解包需引入库或外部工具，解析器待接入 |
-| PDF | ✅ 已完成（`plugins/formats/pdf` 静态固定版式插件，PDFium 后端）：`pdfium_stub.c` 动态加载 `pdfium.dll` + PNG 编码，支持页数/页尺寸/页面标签、Title/Author 元数据、多级书签目录转换为固定版式 TOC、按页渲染为 PNG、封面首页显示；已在 `main.ml` 注册 `.pdf` 并可被文件选择框选中；文本层/划词标注待后续扩展 |
+| PDF | ✅ 已完成（`plugins/formats/pdf` 静态固定版式插件，PDFium 后端）：`pdfium_stub.c` 动态加载 `pdfium.dll` + PNG 编码，支持页数/页尺寸/页面标签、Title/Author 元数据、多级书签目录转换为固定版式 TOC、按页渲染为 PNG、封面首页显示；已在 `main.ml` 注册 `.pdf` 并可被文件选择框选中；文本层已提取到 `fp_text`；固定页划词/高亮标注待后续扩展 |
 
 原则：固定版式采用**并列新增模型**，不改动现有 `document` 字段与 8 个文本格式插件；固定页渲染/缓存/目录/进度统一收敛在 `FIXED_PARSER` + Reader + `Engine.render_fixed_page` 边界内。
 

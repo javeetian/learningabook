@@ -21,6 +21,25 @@ let open_document (path : string) : (doc, string) result =
 let page_count (doc : doc) : int =
   try Pdfium_stub.page_count doc with _ -> 0
 
+let normalize_text (s : string) : string =
+  let b = Buffer.create (String.length s) in
+  let n = String.length s in
+  let i = ref 0 in
+  while !i < n do
+    let code = Char.code s.[!i] in
+    if code = 13 then begin
+      if !i + 1 < n && Char.code s.[!i + 1] = 10 then incr i;
+      Buffer.add_char b (Char.chr 10);
+      incr i
+    end else if code = 0 then
+      incr i
+    else begin
+      Buffer.add_char b s.[!i];
+      incr i
+    end
+  done;
+  String.trim (Buffer.contents b)
+
 let page_info (doc : doc) (i : int) : (fixed_page_info, string) result =
   try
     let w, h = Pdfium_stub.page_size doc i in
@@ -28,12 +47,15 @@ let page_info (doc : doc) (i : int) : (fixed_page_info, string) result =
       let l = try Pdfium_stub.page_label doc i with _ -> "" in
       if l <> "" then l else string_of_int (i + 1)
     in
+    let text =
+      try normalize_text (Pdfium_stub.page_text doc i) with _ -> ""
+    in
     Ok {
       fp_index = i;
       fp_width = w;
       fp_height = h;
       fp_label = label;
-      fp_text = "";
+      fp_text = text;
     }
   with
   | Failure msg -> Error msg
