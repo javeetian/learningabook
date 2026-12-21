@@ -22,6 +22,7 @@ let fixed_mode_ref : bool ref = ref false
 let fixed_page_count_ref : int ref = ref 0
 let fixed_fit_ref : Engine.page_fit ref = ref Engine.Fit_page
 let fixed_render_path_ref : string ref = ref ""
+let fixed_view_rect_ref : Engine.fixed_render_rect option ref = ref None
 let kernel_ref : Kernel.t option ref = ref None
 let db_ref : Db.t option ref = ref None
 let statusbar_room : Bogue.Layout.t option ref = ref None
@@ -859,8 +860,20 @@ let refresh_page_highlights () =
   match !db_ref with
   | Some db when current_book_id () <> "" ->
       (try
-         let ch = chapter_of_page !engine_cur_page in
-         let (pstart, pend) = current_page_source_range () in
+         let ch, pstart, pend =
+           if !fixed_mode_ref then
+             let text =
+               if !engine_cur_page >= 0
+                  && !engine_cur_page < Array.length !ch_texts_cache
+               then !ch_texts_cache.(!engine_cur_page)
+               else ""
+             in
+             (!engine_cur_page, 0, String.length text)
+           else
+             let ch = chapter_of_page !engine_cur_page in
+             let (pstart, pend) = current_page_source_range () in
+             (ch, pstart, pend)
+         in
          let page1 = current_page_1 () in
          let all = Db.get_highlights_for_book db (current_book_id ()) in
          all_highlights_ref := all;
@@ -896,22 +909,35 @@ let refresh_page_notes () =
       (try
          let notes = Db.get_notes_for_book db (current_book_id ()) in
          let changed = ref false in
-         List.iter (fun (n : Db.note) ->
-           if n.Db.n_chapter_index < 0 then begin
-             let page0 = max 0 (n.Db.n_page - 1) in
-             match anchor_of_page page0 with
-             | Some (ch, off) ->
-                 Db.update_note_anchor db n.Db.n_id ch off;
-                 changed := true
-             | None -> ()
-           end
-         ) notes;
+         if not !fixed_mode_ref then
+           List.iter (fun (n : Db.note) ->
+             if n.Db.n_chapter_index < 0 then begin
+               let page0 = max 0 (n.Db.n_page - 1) in
+               match anchor_of_page page0 with
+               | Some (ch, off) ->
+                   Db.update_note_anchor db n.Db.n_id ch off;
+                   changed := true
+               | None -> ()
+             end
+           ) notes;
          let notes =
            if !changed then Db.get_notes_for_book db (current_book_id ())
            else notes in
          all_notes_ref := notes;
-         let ch = chapter_of_page !engine_cur_page in
-         let (pstart, pend) = current_page_source_range () in
+         let ch, pstart, pend =
+           if !fixed_mode_ref then
+             let text =
+               if !engine_cur_page >= 0
+                  && !engine_cur_page < Array.length !ch_texts_cache
+               then !ch_texts_cache.(!engine_cur_page)
+               else ""
+             in
+             (!engine_cur_page, 0, String.length text)
+           else
+             let ch = chapter_of_page !engine_cur_page in
+             let (pstart, pend) = current_page_source_range () in
+             (ch, pstart, pend)
+         in
          let page1 = current_page_1 () in
          page_notes :=
            List.filter (fun (n : Db.note) ->
@@ -1023,7 +1049,21 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         fixed_mode_ref := true;
         fixed_page_count_ref := total;
         refresh_cover_info kernel;
-        ch_texts_cache := [||];
+        let fixed_texts =
+          match Kernel.request kernel "Reader" "get_chapter_texts" with
+          | Some raw when raw <> "" ->
+              Array.of_list (String.split_on_char '\x00' raw)
+          | _ -> [||]
+        in
+        let fixed_texts =
+          if total <= 0 then [||]
+          else if Array.length fixed_texts = total then fixed_texts
+          else if Array.length fixed_texts > total then Array.sub fixed_texts 0 total
+          else
+            Array.init total (fun i ->
+              if i < Array.length fixed_texts then fixed_texts.(i) else "")
+        in
+        ch_texts_cache := fixed_texts;
         ch_pages_cache := [||];
         ch_page_offset := [||];
         corrected_pages := [||];
@@ -1123,10 +1163,40 @@ let current_underlines () : (int * int * (int * int * int)) list =
       (note_underline_ranges ()) in
   highlights @ notes
 
-(** 渲染固定版式当前页：向 Reader 请求页面图片后按适配模式绘制 *)
+(** 解析 Reader 返回的固定页选区矩形列表 "x0,y0,x1,y1;..."（归一化坐标） *)
+let parse_fixed_rects (raw : string) : (float * float * float * float) list =
+  if raw = "" then []
+  else
+    String.split_on_char ';' raw
+    |> List.filter_map (fun part ->
+         let part = String.trim part in
+         if part = "" then None
+         else
+           match String.split_on_char ',' part with
+           | [a; b; c; d] ->
+               (match float_of_string_opt a, float_of_string_opt b,
+                      float_of_string_opt c, float_of_string_opt d with
+                | Some x0, Some y0, Some x1, Some y1 -> Some (x0, y0, x1, y1)
+                | _ -> None)
+           | _ -> None)
+
+let fixed_range_rects_for_page (ch : int) (s : int) (e : int) =
+  if (not !fixed_mode_ref) || ch <> !engine_cur_page || e <= s then []
+  else
+    match !kernel_ref with
+    | Some kernel ->
+        (match Kernel.request kernel "Reader"
+           (Printf.sprintf "get_fixed_range_rects:%d:%d:%d" (ch + 1) s e) with
+         | Some raw -> parse_fixed_rects raw
+         | None -> [])
+    | None -> []
+
+(** 渲染固定版式当前页：向 Reader 请求页面图片后按适配模式绘制，
+    并在页面上叠加选区、高亮与笔记范围的半透明色块 *)
 let render_fixed_cur () =
   match !engine_canvas with
-  | None -> ()
+  | None ->
+      fixed_view_rect_ref := None
   | Some canvas ->
       let theme_mode = match !kernel_ref with
         | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
@@ -1154,9 +1224,39 @@ let render_fixed_cur () =
           | None -> ""
       in
       fixed_render_path_ref := path;
-      Engine.render_fixed_page ~fit:!fixed_fit_ref canvas path;
+      let overlays = ref [] in
+      let add_rects (color : int * int * int * int) ch s e =
+        List.iter (fun (x0, y0, x1, y1) ->
+          overlays := { Engine.fo_x0 = x0; fo_y0 = y0;
+                        fo_x1 = x1; fo_y1 = y1; fo_color = color } :: !overlays
+        ) (fixed_range_rects_for_page ch s e)
+      in
+      (match selection_range () with
+       | Some (ch, s, e) -> add_rects (255, 235, 60, 90) ch s e
+       | None -> ());
+      (match !flash_range with
+       | Some (ch, s, e) -> add_rects (255, 225, 90, 150) ch s e
+       | None -> ());
+      List.iter (fun (h : Db.highlight) ->
+        if h.Db.h_chapter_index >= 0
+           && h.Db.h_end_offset > h.Db.h_start_offset then
+          add_rects (255, 235, 59, 80)
+            h.Db.h_chapter_index h.Db.h_start_offset h.Db.h_end_offset
+      ) !page_highlights;
+      List.iter (fun (n : Db.note) ->
+        if n.Db.n_chapter_index >= 0
+           && n.Db.n_char_end_offset > n.Db.n_char_offset then
+          add_rects (255, 140, 110, 80)
+            n.Db.n_chapter_index n.Db.n_char_offset n.Db.n_char_end_offset
+      ) !page_notes;
+      let rect =
+        Engine.render_fixed_page ~fit:!fixed_fit_ref
+          ~overlays:(List.rev !overlays) canvas path
+      in
+      fixed_view_rect_ref := rect;
       if path = "" then
-        Printf.eprintf "[Render] fixed page %d render failed or empty\n%!" page
+        Printf.eprintf "[Render] fixed page %d render failed or empty
+%!" page
 
 (** 渲染当前页 *)
 let render_cur () =
@@ -1204,7 +1304,7 @@ let render_cur () =
 
 (** 只刷新选区/闪烁图层，不重绘整页文字（拖动划词时使用，避免闪烁） *)
 let render_marks_only () =
-  if !fixed_mode_ref then ()
+  if !fixed_mode_ref then render_cur ()
   else
   match !engine_canvas with
   | Some canvas -> Engine.update_marks canvas (selection_flash_marks ())
@@ -1212,7 +1312,7 @@ let render_marks_only () =
 
 (** 只刷新高亮/笔记下划线图层，不重绘整页文字（增删笔记/高亮时避免闪烁） *)
 let render_underlines_only () =
-  if !fixed_mode_ref then ()
+  if !fixed_mode_ref then render_cur ()
   else
   match !engine_canvas with
   | Some canvas -> Engine.update_underlines canvas (current_underlines ())
@@ -4343,8 +4443,35 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     in
     loop 0 page.Engine.lines
   in
+  let fixed_offset_at_window_pos (px : int) (py : int)
+      : (int * int) option =
+    match !reader_room, !fixed_view_rect_ref with
+    | Some room, Some r ->
+        let lx = float px -. float (Layout.xpos room) -. r.Engine.fx_x in
+        let ly = float py -. float (Layout.ypos room) -. r.Engine.fx_y in
+        let nx = lx /. max 1.0 r.Engine.fx_w in
+        let ny = ly /. max 1.0 r.Engine.fx_h in
+        if nx < 0.0 || nx > 1.0 || ny < 0.0 || ny > 1.0 then None
+        else
+          (match !kernel_ref with
+           | Some kernel ->
+               let page = !engine_cur_page + 1 in
+               (match Kernel.request kernel "Reader"
+                  (Printf.sprintf "get_fixed_char_offset:%d:%.6f:%.6f"
+                     page nx ny) with
+                | Some s ->
+                    (match int_of_string_opt s with
+                     | Some off -> Some (!engine_cur_page, off)
+                     | None -> None)
+                | None -> None)
+           | None -> None)
+    | _ -> None
+  in
   let pos_to_anchor (ev : Tsdl.Sdl.event) : (int * int) option =
-    if !fixed_mode_ref then None else
+    if !fixed_mode_ref then
+      let px, py = Mouse.pointer_pos ev in
+      fixed_offset_at_window_pos px py
+    else
     match !reader_room, !engine_font,
           List.nth_opt !engine_pages !engine_cur_page with
     | Some room, Some font, Some page ->
@@ -4393,6 +4520,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   (* 点击位置落在带下划线的整段文字内（不限于最底部 8px），用于双击定位 *)
   let underline_at_pos (px : int) (py : int)
       : [ `Note of int | `Highlight of int ] option =
+    if !fixed_mode_ref then
+      match fixed_offset_at_window_pos px py with
+      | Some (ch, off) -> target_at_offset ch off
+      | None -> None
+    else
     match !reader_room, !engine_font,
           List.nth_opt !engine_pages !engine_cur_page with
     | Some room, Some font, Some page ->

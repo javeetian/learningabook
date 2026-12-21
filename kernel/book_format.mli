@@ -61,6 +61,23 @@ type fixed_page_image = {
   fi_height : int;     (* 实际渲染像素高度 *)
 }
 
+type fixed_text_box = {
+  ftb_start : int;     (* 字符在 fp_text 中的起始字节偏移 *)
+  ftb_end : int;       (* 字符结束字节偏移（不含） *)
+  ftb_x0 : float;      (* 归一化页面坐标 [0,1]，左上原点 *)
+  ftb_y0 : float;
+  ftb_x1 : float;
+  ftb_y1 : float;
+}
+
+type fixed_text_layout = {
+  ftl_width : float;   (* 页面宽度（pt） *)
+  ftl_height : float;  (* 页面高度（pt） *)
+  ftl_boxes : fixed_text_box array;
+  (** 按文本顺序排列的字符框；空白/控制字符可为空框，由后端省略。
+      坐标原点在页面左上角，便于 GUI 映射鼠标与绘制选区。 *)
+}
+
 type fixed_document = {
   fd_title : string;
   fd_author : string;
@@ -74,6 +91,10 @@ type fixed_document = {
       像素尺寸。同一页可能以不同尺寸多次请求，结果应可重复调用。 *)
   fd_close : unit -> unit;
   (** 关闭文档并释放后端资源；Reader 在换书/卸载时调用，必须幂等。 *)
+  fd_page_layout :
+    (page:int -> (fixed_text_layout, string) result) option;
+  (** 可选的按页文本布局回调（用于固定页划词/高亮/笔记）；
+      [None] 表示该格式暂不支持文本选区。 *)
 }
 
 (** {2 解析器接口} *)

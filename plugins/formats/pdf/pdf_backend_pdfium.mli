@@ -7,6 +7,7 @@ val page_count : int -> int
 val page_info : int -> int -> (Book_format.fixed_page_info, string) result
 val outline : int -> Book_format.fixed_outline_entry list
 val metadata : int -> string * string
+val page_layout : int -> int -> (Book_format.fixed_text_layout, string) result
 val render_page :
   int -> page:int -> max_width:int -> max_height:int ->
   (Book_format.fixed_page_image, string) result

@@ -42,6 +42,11 @@ module type S = sig
   (** 渲染指定页（0-based）为图片字节；保持页面宽高比适配
       [max_width] × [max_height] 像素包围盒。 *)
 
+  val page_layout :
+    doc -> int -> (Book_format.fixed_text_layout, string) result
+  (** 读取指定页（0-based）的字符框布局（归一化页面坐标），用于固定页
+      划词/高亮/笔记；文本层为空时可返回空 boxes 的布局。 *)
+
   val close : doc -> unit
   (** 释放文档资源；可能被重复调用，需幂等。 *)
 end

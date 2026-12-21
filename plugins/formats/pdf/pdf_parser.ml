@@ -45,6 +45,13 @@ let open_with (module B : Pdf_backend.S) (path : string)
              else
                B.render_page doc ~page ~max_width ~max_height);
            fd_close = close_once;
+           fd_page_layout =
+             Some (fun ~page ->
+               if !closed then Error "PDF document is closed"
+               else if page < 0 || page >= n then
+                 Error (Printf.sprintf "Page index out of range: %d" page)
+               else
+                 B.page_layout doc page);
          } in
          Ok fd
        with exn ->

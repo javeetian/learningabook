@@ -48,6 +48,7 @@ typedef void *(*fn_text_load_page_t)(void *);
 typedef void (*fn_text_close_page_t)(void *);
 typedef int (*fn_text_count_chars_t)(void *);
 typedef int (*fn_text_get_text_t)(void *, int, int, unsigned short *);
+typedef int (*fn_text_get_char_box_t)(void *, int, double *, double *, double *, double *);
 
 static HMODULE g_pdfium = NULL;
 static int g_load_state = 0; /* 0 = not tried, 1 = loaded, -1 = unavailable */
@@ -78,6 +79,7 @@ static fn_text_load_page_t pTextLoadPage = NULL;
 static fn_text_close_page_t pTextClosePage = NULL;
 static fn_text_count_chars_t pTextCountChars = NULL;
 static fn_text_get_text_t pTextGetText = NULL;
+static fn_text_get_char_box_t pTextGetCharBox = NULL;
 
 #define LOAD_REQ(var, type, name) \
   do { \
@@ -111,6 +113,7 @@ static int load_symbols(void) {
   LOAD_REQ(pTextClosePage, fn_text_close_page_t, "FPDFText_ClosePage");
   LOAD_REQ(pTextCountChars, fn_text_count_chars_t, "FPDFText_CountChars");
   LOAD_REQ(pTextGetText, fn_text_get_text_t, "FPDFText_GetText");
+  LOAD_REQ(pTextGetCharBox, fn_text_get_char_box_t, "FPDFText_GetCharBox");
   pGetPageLabel = (fn_page_label_t)GetProcAddress(g_pdfium, "FPDF_GetPageLabel");
   return 1;
 }
@@ -304,7 +307,7 @@ CAMLprim value lab_pdfium_bookmark_page(value vdoc, value vbm) {
   CAMLreturn(Val_int(page < 0 ? -1 : page));
 }
 
-CAMLprim value lab_pdfium_page_text(value vdoc, value vpage) {
+CAMLprim value lab_pdfium_page_units(value vdoc, value vpage) {
   CAMLparam2(vdoc, vpage);
   ensure_loaded_or_fail();
   void *doc = ptr_of_value(vdoc);
@@ -322,7 +325,6 @@ CAMLprim value lab_pdfium_page_text(value vdoc, value vpage) {
     pClosePage(page);
     CAMLreturn(caml_alloc_string(0));
   }
-  /* Guard against pathological pages. */
   if (count > 2000000) count = 2000000;
   unsigned short *buf = (unsigned short *)malloc(((size_t)count + 1) * sizeof(unsigned short));
   if (!buf) {
@@ -333,8 +335,50 @@ CAMLprim value lab_pdfium_page_text(value vdoc, value vpage) {
   memset(buf, 0, ((size_t)count + 1) * sizeof(unsigned short));
   int written = pTextGetText(text_page, 0, count, buf);
   if (written < 0) written = 0;
-  value res = alloc_utf8_from_utf16le(buf, (size_t)written * sizeof(unsigned short));
+  if (written > count + 1) written = count + 1;
+  while (written > 0 && buf[written - 1] == 0) written--;
+  value res = caml_alloc_string((mlsize_t)written * 2);
+  if (written > 0) {
+    memcpy((char *)Bytes_val(res), buf, (size_t)written * 2);
+  }
   free(buf);
+  pTextClosePage(text_page);
+  pClosePage(page);
+  CAMLreturn(res);
+}
+
+CAMLprim value lab_pdfium_page_boxes(value vdoc, value vpage) {
+  CAMLparam2(vdoc, vpage);
+  ensure_loaded_or_fail();
+  void *doc = ptr_of_value(vdoc);
+  int page_index = Int_val(vpage);
+  void *page = pLoadPage(doc, page_index);
+  if (!page) CAMLreturn(caml_alloc_string(0));
+  void *text_page = pTextLoadPage(page);
+  if (!text_page) {
+    pClosePage(page);
+    CAMLreturn(caml_alloc_string(0));
+  }
+  int count = pTextCountChars(text_page);
+  if (count <= 0) {
+    pTextClosePage(text_page);
+    pClosePage(page);
+    CAMLreturn(caml_alloc_string(0));
+  }
+  if (count > 2000000) count = 2000000;
+  value res = caml_alloc_string((mlsize_t)count * 4 * 8);
+  char *dst = (char *)Bytes_val(res);
+  for (int i = 0; i < count; i++) {
+    double left = 0.0, right = 0.0, bottom = 0.0, top = 0.0;
+    if (!pTextGetCharBox(text_page, i, &left, &right, &bottom, &top)) {
+      left = right = bottom = top = 0.0;
+    }
+    char *p = dst + (size_t)i * 32;
+    memcpy(p, &left, 8);
+    memcpy(p + 8, &right, 8);
+    memcpy(p + 16, &bottom, 8);
+    memcpy(p + 24, &top, 8);
+  }
   pTextClosePage(text_page);
   pClosePage(page);
   CAMLreturn(res);
@@ -456,7 +500,10 @@ CAMLprim value lab_pdfium_bookmark_title(value vbm) {
 CAMLprim value lab_pdfium_bookmark_page(value vdoc, value vbm) {
   (void)vdoc; (void)vbm; return Val_int(-1);
 }
-CAMLprim value lab_pdfium_page_text(value vdoc, value vpage) {
+CAMLprim value lab_pdfium_page_units(value vdoc, value vpage) {
+  (void)vdoc; (void)vpage; return caml_alloc_string(0);
+}
+CAMLprim value lab_pdfium_page_boxes(value vdoc, value vpage) {
   (void)vdoc; (void)vpage; return caml_alloc_string(0);
 }
 CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vmaxh) {

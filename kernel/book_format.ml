@@ -39,6 +39,21 @@ type fixed_page_image = {
   fi_height : int;
 }
 
+type fixed_text_box = {
+  ftb_start : int;
+  ftb_end : int;
+  ftb_x0 : float;
+  ftb_y0 : float;
+  ftb_x1 : float;
+  ftb_y1 : float;
+}
+
+type fixed_text_layout = {
+  ftl_width : float;
+  ftl_height : float;
+  ftl_boxes : fixed_text_box array;
+}
+
 type fixed_document = {
   fd_title : string;
   fd_author : string;
@@ -48,6 +63,8 @@ type fixed_document = {
     page:int -> max_width:int -> max_height:int ->
     (fixed_page_image, string) result;
   fd_close : unit -> unit;
+  fd_page_layout :
+    (page:int -> (fixed_text_layout, string) result) option;
 }
 
 module type PARSER = sig

@@ -127,7 +127,8 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
   - `fixed_outline_entry`（`fo_title` / `fo_page`（0-based）/ `fo_depth`）
   - `fixed_page_info`（`fp_index` / `fp_width` / `fp_height`（pt）/ `fp_label` / `fp_text` 可选文本层）
   - `fixed_page_image`（`fi_ext` / `fi_data` / `fi_width` / `fi_height`）
-  - `fixed_document`（`fd_title` / `fd_author` / `fd_pages` / `fd_outline` / 按需渲染闭包 `fd_render_page ~page ~max_width ~max_height` / `fd_close`）
+  - `fixed_document`（`fd_title` / `fd_author` / `fd_pages` / `fd_outline` / 按需渲染闭包 `fd_render_page ~page ~max_width ~max_height` / `fd_close` / 可选文本布局闭包 `fd_page_layout`）
+  - `fixed_text_box` / `fixed_text_layout`：每个字符的 `fp_text` 字节偏移与归一化页面矩形（左上原点 [0,1]），用于固定页划词、选区绘制与高亮/笔记定位
   - `parsed_document = Reflow_document of document | Fixed_document of fixed_document`
   - `FIXED_PARSER` 接口（`open_document : string -> (fixed_document, string) result`）、`register_fixed`、`fixed_parsers`、`parse_file_any`
   - 原 `PARSER` / `register` / `parse_file` 保持文本格式兼容；文件框通过统一 `supported_extensions` 自动识别固定版式扩展名。
@@ -141,14 +142,14 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
   - 新增请求协议：`get_document_kind`（text/fixed）、`get_fixed_page_count`、`get_fixed_page_info:<page>`（JSON 尺寸/标签）、`get_fixed_page_text:<page>`、`get_fixed_page_render:<page>:<max_w>:<max_h>`（按需调用后端渲染并写入临时缓存目录 `learningabook_fixed_<book_id>`，LRU 保留最多 24 张，返回图片文件路径）。
 - GUI / Engine 固定页显示：
   - `Engine.render_fixed_page` 负责把页面图片绘制到现有阅读画布，支持 `Fit_page` / `Fit_width` / `Fit_actual` / `Fit_zoom of float` 及偏移；
-  - `main_window` 打开固定版式书籍时进入固定模式（`fixed_mode_ref` / `fixed_page_count_ref` / `fixed_fit_ref`），`render_cur` 请求当前页图片并绘制；状态栏、目录栏、←/→ 翻页、滚轮、PageUp/PageDown 目录跳转、缩放窗口重绘与阅读进度均复用现有流程；文本划词/高亮在固定模式暂关闭（待文本层/坐标映射设计）。
+  - `main_window` 打开固定版式书籍时进入固定模式（`fixed_mode_ref` / `fixed_page_count_ref` / `fixed_fit_ref` / `fixed_view_rect_ref`），`render_cur` 请求当前页图片并绘制，`Engine.render_fixed_page` 返回页面显示矩形并支持 `fixed_overlay` 半透明叠加层（选区/闪烁/高亮/笔记范围）；状态栏、目录栏、←/→ 翻页、滚轮、PageUp/PageDown 目录跳转、缩放窗口重绘与阅读进度均复用现有流程；固定页文本划词通过鼠标位置归一化后请求 Reader `get_fixed_char_offset`，选区/高亮/笔记矩形由 `get_fixed_range_rects` 返回并按当前显示矩形映射绘制；DB 中固定页笔记/高亮以 `chapter_index = 页索引(0-based)`、字节偏移为 `fp_text` 偏移保存，右键高亮/新建笔记、右侧笔记卡片编辑/删除/跳转与重启持久化均复用现有流程。
 - PDF 插件架构（`plugins/formats/pdf/`）：
   - `pdf_backend.mli` 定义 `Pdf_backend.S`：`type doc`、`name`、`available`、`open_document`、`page_count`、`page_info`、`outline`、`metadata`、`render_page`、`close`；
   - `pdf_parser.ml` 将任意后端适配为 `Book_format.fixed_document`（补齐页索引、回退文件名/Unknown 元数据、异常时关闭资源、幂等 `fd_close`）；
   - 已接入 PDFium 后端：`pdfium_stub.c` 运行时 `LoadLibraryA("pdfium.dll")` 动态解析 `FPDF_*` 符号（不依赖导入库），调用 `FPDF_LoadDocument` / `FPDF_GetPageSizeByIndexF` / `FPDFBookmark_*` / `FPDF_GetMetaText` / `FPDF_GetPageLabel` / `FPDFText_LoadPage` / `FPDFText_CountChars` / `FPDFText_GetText` / `FPDF_RenderPageBitmap`，用 `stb_image_write.h` 把 BGRA 位图编码为 PNG；`pdf_backend_pdfium.ml` 实现 `Pdf_backend.S`，`pdf_format.ml` 实现 `Book_format.FIXED_PARSER` 并在 `main.ml` 调用 `register_fixed (module Pdf_format)` 注册 `.pdf`。
   - PDFium 二进制由 `tools/fetch-pdfium.sh` 固定下载 `bblanchon/pdfium-binaries` 的 `chromium/8218` x64 `pdfium.dll`（约 7.6 MB，校验 SHA256）到 `~/.cache/learningabook/`，`tools/build-windows.sh` 自动复制到构建目录，MSI/MSIX 打包时随包分发并在根目录附带 `PDFIUM_LICENSE.txt` 许可声明。
 - 固定版式架构验证（临时 `.fxt` 固定测试插件，验证后移除）：3 页图片按需渲染、目录层级/跳转、状态栏页码、←/→/PageUp/PageDown 翻页、窗口缩放重绘、重启恢复上次页、文本格式回归均正常。
-- PDFium 后端验证：10 页 A4 表格 PDF、128 页英文手册、204 页带多级中文书签/封面的 PDF 均正常打开、显示封面与正文、目录层级正确、状态栏书名/作者/页码正确、翻页与窗口缩放正常；文本层通过 `FPDFText_*` 提取到 `fixed_page_info.fp_text`（204 页中文 PDF 提取 203 页 / 702,391 字节文本，128 页英文手册 128/128 页 / 132,471 字节，10 页表格 PDF 10/10 页 / 22,569 字节，UTF-16LE 转 UTF-8 并规范化换行），Reader 的 `get_fixed_page_text` / `get_chapter_texts` / `get_all_text` 均可读取；固定页划词/高亮/笔记待后续扩展。
+- PDFium 后端验证：10 页 A4 表格 PDF、128 页英文手册、204 页带多级中文书签/封面的 PDF 均正常打开、显示封面与正文、目录层级正确、状态栏书名/作者/页码正确、翻页与窗口缩放正常；文本层通过 `FPDFText_*` 提取到 `fixed_page_info.fp_text`（204 页中文 PDF 提取 203 页 / 702,391 字节文本，128 页英文手册 128/128 页 / 132,471 字节，10 页表格 PDF 10/10 页 / 22,569 字节，UTF-16LE 转 UTF-8 并规范化换行），Reader 的 `get_fixed_page_text` / `get_chapter_texts` / `get_all_text` 均可读取；固定页支持鼠标拖选（选区与原文矩形对齐）、右键复制/高亮/取消高亮/新建笔记/删除笔记，高亮和笔记以半透明色块显示，保存/编辑/删除并重启持久化已通过 10 页中文 PDF 实测。
 
 ## 四、分阶段工作计划
 
@@ -215,7 +216,7 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
 |------|-------------|
 | CBZ | 固定版式架构已就绪（`fixed_document` / Reader 固定页缓存 / Engine 固定页渲染）；ZIP 图片按页排序的解析器待接入（已有 camlzip 可读包） |
 | CBR | 固定版式架构已就绪；RAR 解包需引入库或外部工具，解析器待接入 |
-| PDF | ✅ 已完成（`plugins/formats/pdf` 静态固定版式插件，PDFium 后端）：`pdfium_stub.c` 动态加载 `pdfium.dll` + PNG 编码，支持页数/页尺寸/页面标签、Title/Author 元数据、多级书签目录转换为固定版式 TOC、按页渲染为 PNG、封面首页显示；已在 `main.ml` 注册 `.pdf` 并可被文件选择框选中；文本层已提取到 `fp_text`；固定页划词/高亮标注待后续扩展 |
+| PDF | ✅ 已完成（`plugins/formats/pdf` 静态固定版式插件，PDFium 后端）：`pdfium_stub.c` 动态加载 `pdfium.dll` + PNG 编码，支持页数/页尺寸/页面标签、Title/Author 元数据、多级书签目录转换为固定版式 TOC、按页渲染为 PNG、封面首页显示；已在 `main.ml` 注册 `.pdf` 并可被文件选择框选中；文本层已提取到 `fp_text`，支持固定页划词选择、右键高亮/取消高亮/新建笔记/删除笔记、选区与高亮/笔记色块叠加、笔记栏编辑与持久化 |
 
 原则：固定版式采用**并列新增模型**，不改动现有 `document` 字段与 8 个文本格式插件；固定页渲染/缓存/目录/进度统一收敛在 `FIXED_PARSER` + Reader + `Engine.render_fixed_page` 边界内。
 

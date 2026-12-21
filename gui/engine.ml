@@ -1061,53 +1061,99 @@ type page_fit =
   | Fit_actual  (* 原始像素 1:1，居中显示 *)
   | Fit_zoom of float  (* 指定缩放比例，居中显示 *)
 
+type fixed_render_rect = {
+  fx_x : float;
+  fx_y : float;
+  fx_w : float;
+  fx_h : float;
+}
+
+type fixed_overlay = {
+  fo_x0 : float;   (* 归一化页面坐标 [0,1]，左上原点 *)
+  fo_y0 : float;
+  fo_x1 : float;
+  fo_y1 : float;
+  fo_color : int * int * int * int;  (* RGBA *)
+}
+
 let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
-    ?(offset_y = 0) (c : canvas) (image_path : string) : unit =
+    ?(offset_y = 0) ?(overlays : fixed_overlay list = [])
+    (c : canvas) (image_path : string) : fixed_render_rect option =
   let (br, bg, bb) = c.bg_color in
+  let transform =
+    if image_path = "" || not (Sys.file_exists image_path) then None
+    else
+      match load_image_size image_path with
+      | None -> None
+      | Some (sw, sh) ->
+          let cw = max 1 c.width and ch = max 1 c.height in
+          let swf = float (max 1 sw) and shf = float (max 1 sh) in
+          let scale =
+            match fit with
+            | Fit_page -> min (float cw /. swf) (float ch /. shf)
+            | Fit_width -> float cw /. swf
+            | Fit_actual -> 1.0
+            | Fit_zoom z -> max 0.05 (min 8.0 z)
+          in
+          let dw = max 1 (int_of_float (swf *. scale +. 0.5)) in
+          let dh = max 1 (int_of_float (shf *. scale +. 0.5)) in
+          let dx, dy =
+            match fit with
+            | Fit_width -> (offset_x, offset_y)
+            | _ -> ((cw - dw) / 2 + offset_x, (ch - dh) / 2 + offset_y)
+          in
+          Some ({ fx_x = float dx; fx_y = float dy;
+                  fx_w = float dw; fx_h = float dh }, dx, dy, dw, dh)
+  in
   Bogue.Sdl_area.clear c.area;
   Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
     ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
     ignore (Tsdl.Sdl.render_clear renderer));
-  if image_path <> "" && Sys.file_exists image_path then
-    Bogue.Sdl_area.add c.area ~name:"fixed_page" (fun renderer ->
-      (try
-         ensure_image_init ();
-         match Tsdl_image.Image.load image_path with
-         | Ok surface ->
-             let sw, sh = Tsdl.Sdl.get_surface_size surface in
-             (match Tsdl.Sdl.create_texture_from_surface renderer surface with
-              | Ok tex ->
-                  let cw = max 1 c.width and ch = max 1 c.height in
-                  let swf = float (max 1 sw) and shf = float (max 1 sh) in
-                  let scale =
-                    match fit with
-                    | Fit_page -> min (float cw /. swf) (float ch /. shf)
-                    | Fit_width -> float cw /. swf
-                    | Fit_actual -> 1.0
-                    | Fit_zoom z -> max 0.05 (min 8.0 z)
-                  in
-                  let dw = max 1 (int_of_float (swf *. scale +. 0.5)) in
-                  let dh = max 1 (int_of_float (shf *. scale +. 0.5)) in
-                  let dx, dy =
-                    match fit with
-                    | Fit_width -> (offset_x, offset_y)
-                    | _ ->
-                        ((cw - dw) / 2 + offset_x,
-                         (ch - dh) / 2 + offset_y)
-                  in
-                  let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
-                  ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
-                  Tsdl.Sdl.destroy_texture tex
-              | Error _ -> ());
-             Tsdl.Sdl.free_surface surface
-         | Error (`Msg e) ->
-             eprintf "[Engine] fixed page image load failed (%s): %s\n%!"
-               image_path e
-       with e ->
-         eprintf "[Engine] fixed page render error (%s): %s\n%!"
-           image_path (Printexc.to_string e)));
+  (match transform with
+   | None -> ()
+   | Some (_, dx, dy, dw, dh) ->
+       Bogue.Sdl_area.add c.area ~name:"fixed_page" (fun renderer ->
+         (try
+            ensure_image_init ();
+            match Tsdl_image.Image.load image_path with
+            | Ok surface ->
+                (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+                 | Ok tex ->
+                     let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
+                     ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                     Tsdl.Sdl.destroy_texture tex
+                 | Error _ -> ());
+                Tsdl.Sdl.free_surface surface
+            | Error (`Msg e) ->
+                eprintf "[Engine] fixed page image load failed (%s): %s
+%!"
+                  image_path e
+          with e ->
+            eprintf "[Engine] fixed page render error (%s): %s
+%!"
+              image_path (Printexc.to_string e)));
+       if overlays <> [] then
+         Bogue.Sdl_area.add c.area ~name:"fixed_overlays" (fun renderer ->
+           ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                     Tsdl.Sdl.Blend.mode_blend);
+           List.iter (fun (o : fixed_overlay) ->
+             let x0 = dx + int_of_float (o.fo_x0 *. float dw +. 0.5) in
+             let y0 = dy + int_of_float (o.fo_y0 *. float dh +. 0.5) in
+             let x1 = dx + int_of_float (o.fo_x1 *. float dw +. 0.5) in
+             let y1 = dy + int_of_float (o.fo_y1 *. float dh +. 0.5) in
+             let w = max 1 (x1 - x0) and h = max 1 (y1 - y0) in
+             let (r, g, b, a) = o.fo_color in
+             ignore (Tsdl.Sdl.set_render_draw_color renderer r g b a);
+             let rect = Tsdl.Sdl.Rect.create ~x:x0 ~y:y0 ~w ~h in
+             ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+           ) overlays;
+           ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                     Tsdl.Sdl.Blend.mode_none)));
   Bogue.Sdl_area.update c.area;
-  Bogue.Widget.update c.widget
+  Bogue.Widget.update c.widget;
+  match transform with
+  | Some (r, _, _, _, _) -> Some r
+  | None -> None
 
 (** 只更新选区/闪烁图层（复用缓存页内容），用于拖动划词时的实时反馈 *)
 let update_marks (c : canvas) (marks : (int * int * (int * int * int)) list) : unit =

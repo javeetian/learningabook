@@ -18,6 +18,7 @@ type state = {
   mutable fixed_cache_dir : string option;  (* 固定版式页面图片临时缓存目录 *)
   mutable fixed_cache : (string, string) Hashtbl.t;  (* key -> 临时图片路径 *)
   mutable fixed_cache_order : string list;  (* LRU 顺序，最多保留一定数量 *)
+  mutable fixed_layout_cache : (int * fixed_text_layout) option;
 }
 
 let st = {
@@ -37,6 +38,7 @@ let st = {
   fixed_cache_dir = None;
   fixed_cache = Hashtbl.create 32;
   fixed_cache_order = [];
+  fixed_layout_cache = None;
 }
 
 let fixed_cache_max = 24
@@ -62,6 +64,7 @@ let close_fixed_document () =
   st.fixed_doc <- None;
   Hashtbl.clear st.fixed_cache;
   st.fixed_cache_order <- [];
+  st.fixed_layout_cache <- None;
   (match st.fixed_cache_dir with
    | Some dir -> remove_tree dir; st.fixed_cache_dir <- None
    | None -> ())
@@ -227,6 +230,7 @@ let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) 
   st.fixed_cache_dir <- Some dir;
   Hashtbl.clear st.fixed_cache;
   st.fixed_cache_order <- [];
+  st.fixed_layout_cache <- None;
   st.current_page <- 1;
   (match st.ctx with
    | Some ctx ->
@@ -379,6 +383,102 @@ let fixed_render_path (page : int) (max_w : int) (max_h : int) : string =
                   with _ -> ""))
       end
 
+(* ── 固定版式文本选区：字符框布局按页惰性读取 ── *)
+
+let get_fixed_layout (idx : int) : fixed_text_layout option =
+  match st.fixed_doc with
+  | None -> None
+  | Some fd ->
+      (match st.fixed_layout_cache with
+       | Some (i, layout) when i = idx -> Some layout
+       | _ ->
+           (match fd.fd_page_layout with
+            | None -> None
+            | Some fn ->
+                (match fn ~page:idx with
+                 | Ok layout ->
+                     st.fixed_layout_cache <- Some (idx, layout);
+                     Some layout
+                 | Error msg ->
+                     Printf.eprintf "[Reader] fixed layout page %d failed: %s
+%!"
+                       (idx + 1) msg;
+                     None)))
+
+let clamp_page_index (page : int) : int =
+  let n =
+    match st.fixed_doc with
+    | Some fd -> Array.length fd.fd_pages
+    | None -> 0
+  in
+  if n = 0 then -1 else max 0 (min (n - 1) (page - 1))
+
+let fixed_char_offset (page : int) (nx : float) (ny : float) : int =
+  let idx = clamp_page_index page in
+  if idx < 0 then 0
+  else
+    match get_fixed_layout idx with
+    | None -> 0
+    | Some layout ->
+        let boxes = layout.ftl_boxes in
+        if Array.length boxes = 0 then 0
+        else begin
+          let px = nx *. layout.ftl_width in
+          let py = ny *. layout.ftl_height in
+          let best = ref boxes.(0) in
+          let best_d = ref max_float in
+          Array.iter (fun (b : fixed_text_box) ->
+            let x0 = b.ftb_x0 *. layout.ftl_width in
+            let x1 = b.ftb_x1 *. layout.ftl_width in
+            let y0 = b.ftb_y0 *. layout.ftl_height in
+            let y1 = b.ftb_y1 *. layout.ftl_height in
+            let dx =
+              if px < x0 then x0 -. px
+              else if px > x1 then px -. x1
+              else 0.0
+            in
+            let dy =
+              if py < y0 then y0 -. py
+              else if py > y1 then py -. y1
+              else 0.0
+            in
+            let d = dx *. dx +. dy *. dy in
+            if d < !best_d then begin
+              best_d := d;
+              best := b
+            end
+          ) boxes;
+          let b = !best in
+          if nx < (b.ftb_x0 +. b.ftb_x1) /. 2.0 then b.ftb_start
+          else b.ftb_end
+        end
+
+let fixed_range_rects (page : int) (sb : int) (eb : int) : string =
+  let idx = clamp_page_index page in
+  if idx < 0 || eb <= sb then ""
+  else
+    match get_fixed_layout idx with
+    | None -> ""
+    | Some layout ->
+        let rects = ref [] in
+        Array.iter (fun (b : fixed_text_box) ->
+          if b.ftb_end > sb && b.ftb_start < eb then begin
+            match !rects with
+            | (x0, y0, x1, y1) :: rest
+              when abs_float (y0 -. b.ftb_y0) < 0.006
+                   && abs_float (y1 -. b.ftb_y1) < 0.006
+                   && b.ftb_x0 <= x1 +. 0.015
+                   && b.ftb_x0 >= x0 -. 0.015 ->
+                rects := (x0, y0, max x1 b.ftb_x1, y1) :: rest
+            | _ ->
+                rects := (b.ftb_x0, b.ftb_y0, b.ftb_x1, b.ftb_y1) :: !rects
+          end
+        ) layout.ftl_boxes;
+        List.rev !rects
+        |> List.map (fun (x0, y0, x1, y1) ->
+             Printf.sprintf "%.5f,%.5f,%.5f,%.5f" x0 y0 x1 y1)
+        |> String.concat ";"
+
 (* ── UI ── *)
 
 let sidebar_widget (_ctx : context) : Bogue.Layout.t option = None
@@ -429,6 +529,16 @@ let handle_request (req : string) : string option =
       let max_w = int_of_string_opt max_w_str |> Option.value ~default:800 in
       let max_h = int_of_string_opt max_h_str |> Option.value ~default:1200 in
       Some (fixed_render_path page max_w max_h)
+  | ["get_fixed_char_offset"; page_str; nx_str; ny_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      let nx = float_of_string_opt nx_str |> Option.value ~default:0.0 in
+      let ny = float_of_string_opt ny_str |> Option.value ~default:0.0 in
+      Some (string_of_int (fixed_char_offset page nx ny))
+  | ["get_fixed_range_rects"; page_str; start_str; end_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      let s = int_of_string_opt start_str |> Option.value ~default:0 in
+      let e = int_of_string_opt end_str |> Option.value ~default:0 in
+      Some (fixed_range_rects page s e)
   | ["get_page_content"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       Some (get_page_text page)
