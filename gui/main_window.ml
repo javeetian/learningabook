@@ -45,8 +45,22 @@ let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 
-(* Windows 标题栏深色模式（win_dark_title.c） *)
-external set_dark_titlebar : bool -> bool = "caml_set_dark_titlebar"
+(* Windows 标题栏主题色/自绘标题栏（win_dark_title.c） *)
+external native_titlebar_color_supported : unit -> bool = "caml_native_titlebar_color_supported"
+external set_titlebar_theme :
+  bool -> int -> int -> bool = "caml_set_titlebar_theme"
+external enable_custom_titlebar : int -> int -> bool = "caml_enable_custom_titlebar"
+external titlebar_window_ready : unit -> bool = "caml_titlebar_window_ready"
+external set_window_exact_size : int -> int -> bool = "caml_set_window_exact_size"
+
+(* 是否使用应用内自绘标题栏：Windows 10 的原生标题栏只支持黑/白，
+   Windows 11 可直接用 DWM 设置主题色，无需自绘 *)
+let use_custom_titlebar () =
+  Sys.win32 && not (native_titlebar_color_supported ())
+
+let titlebar_obj_ref : Title_bar.t option ref = ref None
+let titlebar_room_ref : Bogue.Layout.t option ref = ref None
+let custom_titlebar_active_ref = ref false
 
 let clamp_byte v = max 0 (min 255 v)
 let rgb_is_dark ((r, g, b) : int * int * int) = r + g + b < 360
@@ -115,6 +129,26 @@ let chrome_line_rgb () =
       let th = Styles.get_theme (current_theme_mode ()) in
       rgb_mix th.Styles.text_color th.Styles.sidebar_bg 0.25
   | `Light -> (150, 150, 150)
+
+let titlebar_colors_for_theme () =
+  let bg = chrome_bg_rgb () in
+  let fg = (Styles.get_theme (current_theme_mode ())).Styles.text_color in
+  (bg, fg)
+
+(** 同步窗口标题栏颜色：Win11 直接设置 DWM 标题栏颜色，Win10 更新自绘标题栏 *)
+let apply_titlebar_theme () =
+  let dark = theme_uses_dark_colors () in
+  let (bg_r, bg_g, bg_b) = chrome_bg_rgb () in
+  let (fg_r, fg_g, fg_b) =
+    (Styles.get_theme (current_theme_mode ())).Styles.text_color in
+  let bg_rgb = (bg_r lsl 16) lor (bg_g lsl 8) lor bg_b in
+  let fg_rgb = (fg_r lsl 16) lor (fg_g lsl 8) lor fg_b in
+  ignore (set_titlebar_theme dark bg_rgb fg_rgb);
+  match !titlebar_obj_ref with
+  | Some tb ->
+      let (bg, fg) = titlebar_colors_for_theme () in
+      Title_bar.set_theme tb ~bg ~fg
+  | None -> ()
 let splitter_base_rgb () =
   match current_theme_mode () with
   | `Dark -> (58, 58, 58)
@@ -1583,7 +1617,6 @@ let set_theme_now (theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custo
       let open Bogue in
       Kernel.set_theme kernel theme;
       let theme = current_theme_mode () in
-      let dark = theme_uses_dark_colors () in
       Palette.apply theme;
       reset_selection_menu ();
       (match !root_layout_ref with
@@ -1614,7 +1647,7 @@ let set_theme_now (theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custo
       render_cur ();
       refresh_statusbar ();
       !refresh_notes_ref ();
-      ignore (set_dark_titlebar dark);
+      apply_titlebar_theme ();
       !relayout_ref ()
 
 (* ── 右侧笔记栏 ── *)
@@ -3826,14 +3859,66 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let statusbar = Layout.flat ~name:"statusbar" ~sep:0 [status_label_room] in
   statusbar_room := Some statusbar;
 
+  (* ── 自绘标题栏（Windows 10 原生标题栏只支持黑白）── *)
+  let custom_titlebar = use_custom_titlebar () in
+  let titlebar_h = if custom_titlebar then Title_bar.height else 0 in
+  custom_titlebar_active_ref := custom_titlebar;
+  titlebar_obj_ref := None;
+  titlebar_room_ref := None;
+  let titlebar_room_opt =
+    if custom_titlebar then begin
+      let (bg, fg) = titlebar_colors_for_theme () in
+      let on_minimize () =
+        match !titlebar_room_ref with
+        | Some r ->
+            (match Layout.window_opt r with
+             | Some win -> Tsdl.Sdl.minimize_window win
+             | None -> ())
+        | None -> ()
+      in
+      let on_toggle_max () =
+        match !titlebar_room_ref with
+        | Some r ->
+            (match Layout.window_opt r with
+             | Some win ->
+                 let flags = Tsdl.Sdl.get_window_flags win in
+                 if Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized then
+                   Tsdl.Sdl.restore_window win
+                 else
+                   Tsdl.Sdl.maximize_window win
+             | None -> ())
+        | None -> ()
+      in
+      let on_close () =
+        match !root_layout_ref with
+        | Some l -> Layout.push_close l
+        | None -> ()
+      in
+      let tb =
+        Title_bar.create ~font_path:Engine.default_font_path
+          ~title:"Learning A Book" ~bg ~fg
+          ~on_minimize ~on_toggle_max ~on_close
+      in
+      let room =
+        Layout.resident ~name:"titlebar" ~w:580 ~h:Title_bar.height
+          (Title_bar.widget tb)
+      in
+      Layout.disable_resize room;
+      titlebar_obj_ref := Some tb;
+      titlebar_room_ref := Some room;
+      Title_bar.attach_room tb room;
+      Some room
+    end else None
+  in
+
   (* ── 根布局 ── *)
-  let layout = Layout.tower ~name:"Learning A Book" ~sep:0 ~margins:0 [
-    menu;
-    menu_toolbar_line;
-    toolbar_bar;
-    body_row;
-    statusbar;
-  ] in
+  let layout = Layout.tower ~name:"Learning A Book" ~sep:0 ~margins:0
+      ((match titlebar_room_opt with Some r -> [r] | None -> [])
+       @ [menu;
+          menu_toolbar_line;
+          toolbar_bar;
+          body_row;
+          statusbar]) in
   (* 根布局背景决定工具栏/正文之间留白和窗口边缘的颜色，跟随主题 *)
   Layout.set_background layout (Some (Layout.opaque_bg (chrome_bg_rgb ())));
 
@@ -3863,7 +3948,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     if state.statusbar_visible then status_h_default else 0
   in
   let default_h =
-    default_reader_h + menu_h + toolbar_extra_h + status_extra_h + 2 * margin
+    titlebar_h + default_reader_h + menu_h + toolbar_extra_h + status_extra_h
+    + 2 * margin
   in
   Layout.set_size ~keep_resize:true layout ~w:default_w ~h:default_h;
   let resize_timeout : Timeout.t option ref = ref None in
@@ -3893,26 +3979,42 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let toolbar_eff_h = if toolbar_visible then toolbar_h else 0 in
     let status_eff_h = if statusbar_visible then status_content_h else 0 in
     let body_h =
-      max 80 (root_h - menu_h - chrome_line_h - toolbar_eff_h - status_eff_h)
+      max 80 (root_h - titlebar_h - menu_h - chrome_line_h - toolbar_eff_h - status_eff_h)
     in
+    (match !titlebar_room_ref with
+     | Some tb_room ->
+         Layout.set_size ~keep_resize:true ~check_window:false
+           tb_room ~w:root_w ~h:titlebar_h;
+         Layout.setx ~keep_resize:true tb_room 0;
+         Layout.sety ~keep_resize:true tb_room 0
+     | None -> ());
+    (match !titlebar_obj_ref with
+     | Some tb -> Title_bar.set_width tb root_w
+     | None -> ());
     (* 固定行：菜单 / 分隔线（工具栏可见时）/ 工具栏 / 状态栏 *)
+    (* 菜单栏/工具栏可能被 refresh_menubar/refresh_toolbar 用 replace_room
+       换成新房间，必须取当前引用，否则主题/语言切换后新菜单会停在旧坐标 *)
+    let menu_room =
+      match !menubar_ref with Some m -> m | None -> menu
+    in
     Layout.set_size ~keep_resize:true ~check_window:false
-      menu ~w:root_w ~h:menu_h;
-    Layout.setx ~keep_resize:true menu 0;
-    Layout.sety ~keep_resize:true menu 0;
+      menu_room ~w:root_w ~h:menu_h;
+    Layout.setx ~keep_resize:true menu_room 0;
+    Layout.sety ~keep_resize:true menu_room titlebar_h;
     Layout.set_show menu_toolbar_line toolbar_visible;
     Layout.set_show toolbar_bar toolbar_visible;
     if toolbar_visible then begin
       Layout.set_size ~keep_resize:true ~check_window:false
         menu_toolbar_line ~w:root_w ~h:menu_toolbar_line_h;
       Layout.setx ~keep_resize:true menu_toolbar_line 0;
-      Layout.sety ~keep_resize:true menu_toolbar_line menu_h;
+      Layout.sety ~keep_resize:true menu_toolbar_line (titlebar_h + menu_h);
       Layout.set_size ~keep_resize:true ~check_window:false
         toolbar_bar ~w:root_w ~h:toolbar_h;
       (* Bogue 的布局背景纹理在窗口缩放后可能失效，重新设置以强制重绘 *)
       Layout.set_background toolbar_bar (Some (Layout.opaque_bg (chrome_bg_rgb ())));
       Layout.setx ~keep_resize:true toolbar_bar 0;
-      Layout.sety ~keep_resize:true toolbar_bar (menu_h + menu_toolbar_line_h)
+      Layout.sety ~keep_resize:true toolbar_bar
+        (titlebar_h + menu_h + menu_toolbar_line_h)
     end;
     (match !menubar_ref with
      | Some m -> Layout.unload_background m
@@ -3930,7 +4032,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     Layout.set_size ~keep_resize:true ~check_window:false
       body_row ~w:root_w ~h:body_h;
     Layout.setx ~keep_resize:true body_row 0;
-    Layout.sety ~keep_resize:true body_row (menu_h + chrome_line_h + toolbar_eff_h);
+    Layout.sety ~keep_resize:true body_row
+      (titlebar_h + menu_h + chrome_line_h + toolbar_eff_h);
     (* 正文区横向布局：目录 | 分隔线 | 阅读区 | 分隔线 | 笔记 *)
     let content_h = max 20 (body_h - 2 * margin) in
     notes_width_ref := state.right_width;
@@ -4078,6 +4181,12 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         done;
         !best
   in
+  let set_window_size_exact win ~w ~h =
+    if !custom_titlebar_active_ref then
+      ignore (set_window_exact_size w h)
+    else
+      Tsdl.Sdl.set_window_size win ~w ~h
+  in
   (* 视图菜单切换目录栏/笔记栏显示：
      阅读区宽度保持不变，通过增减窗口宽度在书内容两侧显示/隐藏两栏
      （隐藏左侧目录栏时移动窗口左边缘，让书内容在屏幕上位置不变），
@@ -4112,7 +4221,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          in
          if new_x <> old_x then
            Tsdl.Sdl.set_window_position win ~x:new_x ~y:old_y;
-         Tsdl.Sdl.set_window_size win ~w:new_sdl_w ~h:old_sdl_h;
+         set_window_size_exact win ~w:new_sdl_w ~h:old_sdl_h;
          (* 按新窗口尺寸更新 Bogue 布局；若 SDL 尚未立即反映尺寸则手动兜底 *)
          Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
          let actual_w = Layout.width layout in
@@ -4158,7 +4267,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          let new_y = max 0 (old_y + old_sdl_h - new_sdl_h) in
          if new_y <> old_y then
            Tsdl.Sdl.set_window_position win ~x:old_x ~y:new_y;
-         Tsdl.Sdl.set_window_size win ~w:old_sdl_w ~h:new_sdl_h;
+         set_window_size_exact win ~w:old_sdl_w ~h:new_sdl_h;
          Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
          let actual_w = Layout.width layout in
          let actual_h = Layout.height layout in
@@ -4196,7 +4305,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          let new_sdl_h =
            sdl_height_for_logical target_h old_sdl_h old_logical_h
          in
-         Tsdl.Sdl.set_window_size win ~w:old_sdl_w ~h:new_sdl_h;
+         set_window_size_exact win ~w:old_sdl_w ~h:new_sdl_h;
          Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
          let actual_w = Layout.width layout in
          let actual_h = Layout.height layout in
@@ -4387,7 +4496,8 @@ let refresh_menubar () =
   | Some _kernel, Some old_menu, Some cbs ->
       let new_menu = Menubar.build_menubar cbs in
       let _ = Layout.replace_room ~by:new_menu old_menu in
-      menubar_ref := Some new_menu
+      menubar_ref := Some new_menu;
+      !relayout_ref ()
   | _ -> ()
 
 (** 语言切换后重建工具栏，让标签跟随界面语言 *)
@@ -4602,12 +4712,33 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
        in
        loop ()
    | _ -> ());
-  (* 窗口创建后设置任务栏/标题栏图标 *)
+  (* 窗口创建后设置任务栏/标题栏图标，并启用自绘标题栏/主题色 *)
+  let titlebar_init_done = ref false in
+  let ensure_titlebar_init () =
+    if (not !titlebar_init_done) && titlebar_window_ready () then begin
+      let custom_ok =
+        if !custom_titlebar_active_ref then
+          enable_custom_titlebar Title_bar.height Title_bar.button_width
+        else true
+      in
+      if custom_ok then begin
+        titlebar_init_done := true;
+        apply_titlebar_theme ();
+        if !custom_titlebar_active_ref then begin
+          !relayout_ref ();
+          (match !engine_canvas with
+           | Some c -> Widget.update (Engine.widget c)
+           | None -> ())
+        end
+      end
+    end
+  in
   Sync.push (fun () ->
     set_window_icon layout;
     Palette.set_window_bg layout ~theme:(current_theme_mode ());
-    ignore (set_dark_titlebar (theme_uses_dark_colors ())));
+    ensure_titlebar_init ());
   Main.run ~after_display:(fun () ->
+    ensure_titlebar_init ();
     Note_editor.refresh_active_text_input_rect ();
     Input_field.refresh_active_text_input_rect ()) board;
   Kernel.shutdown kernel
