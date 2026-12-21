@@ -705,17 +705,68 @@ let load_saved_anchor () : (int * int) option =
        | None -> None)
   | _ -> None
 
-(** 把当前页锚点写回设置；分页变化后仍能回到同一段文字 *)
+let reading_pos_key (book_id : string) = "reading_pos_" ^ book_id
+
+(** 当前排版参数签名：书本内容区尺寸、上下左右边距、字号、字间距与字体。
+    相同签名下分页固定，可直接恢复上次的具体页码；签名变化时回退到锚点重排。 *)
+let current_layout_signature () : string =
+  match !engine_canvas with
+  | None -> ""
+  | Some c ->
+      let font_size =
+        match !engine_font with
+        | Some f -> f.Engine.size
+        | None -> !Menubar.font_size_ref
+      in
+      Printf.sprintf "%dx%d|%d,%d,%d,%d|%d|%d|%s"
+        c.Engine.width c.Engine.height
+        !Menubar.margin_left_ref !Menubar.margin_top_ref
+        !Menubar.margin_right_ref !Menubar.margin_bottom_ref
+        font_size !Menubar.char_spacing_ref (reader_font_path ())
+
+let parse_reading_pos (s : string) : (int * string) option =
+  try
+    match Yojson.Basic.from_string s with
+    | `Assoc fields ->
+        let int_field k =
+          match List.assoc_opt k fields with
+          | Some (`Int n) -> Some n
+          | _ -> None
+        in
+        let str_field k =
+          match List.assoc_opt k fields with
+          | Some (`String v) -> Some v
+          | _ -> None
+        in
+        (match int_field "page", str_field "layout" with
+         | Some page, Some layout -> Some (page, layout)
+         | _ -> None)
+    | _ -> None
+  with _ -> None
+
+(** 把当前页锚点/页码与排版签名写回设置；锚点用于布局变化后的重排定位，
+    排版签名相同时则直接恢复到同一具体页码。 *)
 let save_current_anchor () =
   match !db_ref, !kernel_ref with
   | Some db, Some k ->
       (match (Kernel.get_ctx k).Plugin_intf.current_book with
        | Some book ->
+           let book_id = book.Plugin_intf.id in
+           Db.save_setting db ("page_" ^ book_id)
+             (string_of_int !engine_cur_page);
            (match anchor_of_page !engine_cur_page with
             | Some (ch, off) ->
-                Db.save_setting db (anchor_setting_key book.Plugin_intf.id)
+                Db.save_setting db (anchor_setting_key book_id)
                   (Printf.sprintf "%d:%d" ch off)
-            | None -> ())
+            | None -> ());
+           let pos_json =
+             Yojson.Basic.to_string
+               (`Assoc [
+                   ("page", `Int !engine_cur_page);
+                   ("layout", `String (current_layout_signature ()));
+                 ])
+           in
+           Db.save_setting db (reading_pos_key book_id) pos_json
        | None -> ())
   | _ -> ()
 
@@ -919,7 +970,7 @@ let refresh_cover_info (kernel : Kernel.t) : unit =
      | Some "1" -> true
      | _ -> false)
 
-let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
+let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行完整的重新排版：读取所有章节文本，逐章排版，恢复阅读位置 *)
   let t_total0 = Unix.gettimeofday () in (* 记录排版开始时间，用于最终性能日志 *)
   let old_total = List.length !engine_pages in (* 排版前已有的页面总数 *)
   let saved_page = if old_total > 0 && not book_changed then !engine_cur_page (* 如果已有页面，直接记住当前页码 *)
@@ -992,7 +1043,7 @@ let do_full_layout ?(book_changed = false) () = (* 执行完整的重新排版�
                 engine_cur_page := min target (max 0 (total - 1)); (* 限制在 [0, total-1] 范围内 *)
                 refresh_page_highlights ();
                 refresh_page_notes ();
-                save_current_anchor ()
+                if save_anchor then save_current_anchor ()
               end
            with e -> (* 捕获排版过程中的任何异常 *)
              Printf.eprintf "[Layout] do_full_layout ERROR: %s\n%!" (Printexc.to_string e)) (* 将异常信息输出到 stderr *)
@@ -4701,8 +4752,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         toc_clip_height := content_h;
         (* 窗口缩放/拖动分隔线时保持现有分页显示，只更新尺寸；
            防抖结束后统一做一次全书重排与整页渲染，避免“实时重排 + 防抖重排”
-           造成两次渲染闪烁。 *)
-        if !engine_pages <> [] && not !splitter_dragging then
+           造成两次渲染闪烁。启动恢复期间由 restore_window_state 统一做一次
+           最终排版，避免临时画布排版把精确页码锚点改写。 *)
+        if !ui_state_ready_ref && !engine_pages <> [] && not !splitter_dragging then
           schedule_reflow ()
     | None -> ()
   in
@@ -5035,7 +5087,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   toggle_menubar_ref := toggle_menubar;
   (* F11：全屏切换（隐藏标题栏与菜单栏，铺满整个屏幕；退出时恢复原窗口位置与大小） *)
-  let toggle_fullscreen () =
+  let toggle_fullscreen ?(reflow = true) () =
     match Layout.window_opt layout with
     | None -> ()
     | Some _win ->
@@ -5055,40 +5107,98 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            | None -> ());
           !do_refresh_menubar ();
           !relayout_ref ();
-          if Array.length !ch_texts_cache > 0 then begin
-            do_full_layout ();
-            render_cur ();
-            refresh_statusbar ();
-            refresh_toc ();
-            !refresh_notes_ref ()
-          end else
-            render_cur ();
+          if reflow then begin
+            if Array.length !ch_texts_cache > 0 then begin
+              do_full_layout ();
+              render_cur ();
+              refresh_statusbar ();
+              refresh_toc ();
+              !refresh_notes_ref ()
+            end else
+              render_cur ()
+          end;
           save_ui_state ()
         end
   in
-  toggle_fullscreen_ref := toggle_fullscreen;
+  toggle_fullscreen_ref := (fun () -> toggle_fullscreen ());
   ensure_notes_visible_ref := (fun () ->
     if (not state.fullscreen) && not state.right_visible then toggle_sidebar `Right);
   (* 启动时恢复上次的窗口大小/位置、最大化/全屏、视图开关和侧栏宽度 *)
   let restore_window_state () =
     ui_state_ready_ref := false;
-    (match !db_ref, Layout.window_opt layout with
-     | Some db, Some win ->
-         let saved_fs = load_bool_setting db "window_fullscreen" false in
-         let saved_max = load_bool_setting db "window_maximized" false in
-         let saved_w = load_int_setting db "window_w" 0 320 10000 in
-         let saved_h = load_int_setting db "window_h" 0 160 10000 in
-         let saved_x =
-           match Db.load_setting db "window_x" with
-           | Some s -> int_of_string_opt s
-           | None -> None
-         in
-         let saved_y =
-           match Db.load_setting db "window_y" with
-           | Some s -> int_of_string_opt s
-           | None -> None
-         in
-         if saved_w > 0 && saved_h > 0 then begin
+    (match !resize_timeout with
+     | Some t -> Timeout.cancel t; resize_timeout := None
+     | None -> ());
+    let finish_restore () =
+      (match !resize_timeout with
+       | Some t -> Timeout.cancel t; resize_timeout := None
+       | None -> ());
+      let book_open =
+        Array.length !ch_texts_cache > 0 &&
+        (match !kernel_ref with
+         | Some k -> (Kernel.get_ctx k).Plugin_intf.current_book <> None
+         | None -> false)
+      in
+      if book_open then begin
+        (* 在最终窗口/内容区尺寸下重排，恢复阅读位置 *)
+        do_full_layout ~book_changed:true ~save_anchor:false ();
+        (* 若排版参数签名与上次保存时一致（内容区尺寸、边距、字号、字间距、
+           字体均相同），分页固定，直接恢复保存的具体页码；签名变化时沿用
+           章节内字符锚点映射到新排版中包含同一段文字的页。 *)
+        (match !db_ref, !kernel_ref with
+         | Some db, Some k ->
+             (match (Kernel.get_ctx k).Plugin_intf.current_book with
+              | Some book ->
+                  (match
+                     (match Db.load_setting db
+                              (reading_pos_key book.Plugin_intf.id) with
+                      | Some raw -> parse_reading_pos raw
+                      | None -> None)
+                   with
+                   | Some (saved_page, saved_sig)
+                     when saved_sig <> ""
+                          && saved_sig = current_layout_signature () ->
+                       let total = List.length !engine_pages in
+                       if saved_page >= 0 && saved_page < total then begin
+                         engine_cur_page := saved_page;
+                         refresh_page_highlights ();
+                         refresh_page_notes ()
+                       end
+                   | _ -> ())
+              | None -> ())
+         | _ -> ());
+        render_cur ();
+        refresh_statusbar ();
+        refresh_toc ();
+        !refresh_notes_ref ();
+        save_current_anchor ()
+      end;
+      ui_state_ready_ref := true;
+      save_ui_state ();
+      let rec autosave_loop () =
+        ignore (Timeout.add 400 (fun () ->
+          (try autosave_ui_state () with _ -> ());
+          autosave_loop ()))
+      in
+      autosave_loop ()
+    in
+    match !db_ref, Layout.window_opt layout with
+    | Some db, Some win ->
+        let saved_fs = load_bool_setting db "window_fullscreen" false in
+        let saved_max = load_bool_setting db "window_maximized" false in
+        let saved_w = load_int_setting db "window_w" 0 320 10000 in
+        let saved_h = load_int_setting db "window_h" 0 160 10000 in
+        let saved_x =
+          match Db.load_setting db "window_x" with
+          | Some s -> int_of_string_opt s
+          | None -> None
+        in
+        let saved_y =
+          match Db.load_setting db "window_y" with
+          | Some s -> int_of_string_opt s
+          | None -> None
+        in
+        (if saved_w > 0 && saved_h > 0 then begin
            let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
            let old_lw = max 1 (logical_width_of_sdl old_sdl_w) in
            let old_lh = max 1 (logical_height_of_sdl old_sdl_h) in
@@ -5109,32 +5219,25 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
              apply_window_layout actual_w actual_h;
            (match !engine_canvas with
             | Some c -> Widget.update (Engine.widget c)
-            | None -> ());
-           render_cur ()
-         end;
-         if saved_fs then begin
-           if not state.fullscreen then toggle_fullscreen ()
-         end else if saved_max then begin
-           Tsdl.Sdl.maximize_window win;
-           ignore (Timeout.add 180 (fun () ->
-             (try
-                Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
-                apply_window_layout (Layout.width layout) (Layout.height layout);
-                (match !engine_canvas with
-                 | Some c -> Widget.update (Engine.widget c)
-                 | None -> ());
-                render_cur ()
-              with _ -> ())))
-         end;
-         ui_state_ready_ref := true;
-         save_ui_state ();
-         let rec autosave_loop () =
-           ignore (Timeout.add 400 (fun () ->
-             (try autosave_ui_state () with _ -> ());
-             autosave_loop ()))
-         in
-         autosave_loop ()
-     | _ -> ())
+            | None -> ())
+         end);
+        if saved_fs then begin
+          if not state.fullscreen then toggle_fullscreen ~reflow:false ();
+          finish_restore ()
+        end else if saved_max then begin
+          Tsdl.Sdl.maximize_window win;
+          ignore (Timeout.add 220 (fun () ->
+            (try
+               Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+               apply_window_layout (Layout.width layout) (Layout.height layout);
+               (match !engine_canvas with
+                | Some c -> Widget.update (Engine.widget c)
+                | None -> ())
+             with _ -> ());
+            finish_restore ()))
+        end else
+          finish_restore ()
+    | _ -> finish_restore ()
   in
   restore_window_state_ref := restore_window_state;
   (* 顶层 resize 不会被 Bogue 调用（set_size 不会触发自身的 resize），
@@ -5470,7 +5573,8 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   (* 提前创建 canvas 并排版，确保 build_toc 拿到正确的章节页码 *)
   let tmp_canvas = Engine.create_canvas ~width:800 ~height:560 () in
   engine_canvas := Some tmp_canvas;
-  if has_book then do_full_layout ();
+  (* 临时画布只用于提前构建目录/章节缓存，不能改写已保存的精确阅读位置 *)
+  if has_book then do_full_layout ~save_anchor:false ();
   let state = {
     mode = Reading;
     menu_visible = load_bool_setting db "view_menu_visible" true;
