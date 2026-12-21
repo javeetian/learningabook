@@ -44,7 +44,7 @@
   "help.title": "Help",
   "help.close": "Close",
   "help.section_read": "Reading & Navigation",
-  "help.line_open": "• Open a book: File → Open... opens the file picker (folders and e-book files in registered formats are shown; EPUB / MOBI / AZW / AZW3 / KF8 / PRC / FB2 / RTF / HTML / MD / TXT / Org / PDF are currently supported; type in the top box to filter by filename). Click an e-book file to open, click a folder to enter, and use Up to go to the parent folder.",
+  "help.line_open": "• Open a book: File → Open... opens the file picker (folders and e-book files in registered formats are shown; EPUB / MOBI / AZW / AZW3 / KF8 / PRC / FB2 / RTF / HTML / MD / TXT / Org / PDF / CBZ / CBR are currently supported; type in the top box to filter by filename). Click an e-book file to open, click a folder to enter, and use Up to go to the parent folder.",
   "help.line_page": "• Pages & chapters: ← / → previous/next page; the mouse wheel over the reading area also turns pages; PageUp / PageDown jump to the previous/next chapter start.",
   "help.line_sidebar": "• Interface: the View menu toggles, in F6–F11 order, Toolbar (F6), Status Bar (F7), TOC (F8), Notes (F9), Menu Bar (F10) and Fullscreen (F11). Showing or hiding a bar expands/contracts the window without reflowing the book; drag the dividers to resize the sidebars.",
   "help.line_window": "• Window: drag the title bar to move, double-click it to maximize/restore, drag window edges to resize, and use the top-right buttons to minimize/maximize/close; the title bar color follows the theme; window size/position, maximized/fullscreen state, View menu toggles, sidebar widths and last reading position are saved and restored on next launch.",

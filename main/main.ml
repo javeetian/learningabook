@@ -169,6 +169,8 @@ let () =
   Book_format.register (module Txt_format);
   Book_format.register (module Org_format);
   Book_format.register_fixed (module Pdf_format);
+  Book_format.register_fixed (module Cbz_format);
+  Book_format.register_fixed (module Cbr_format);
 
   let kernel = Kernel.create () in
 

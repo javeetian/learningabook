@@ -87,9 +87,15 @@ mkdir -p "$STAGE/assets/fonts" "$STAGE/assets/i18n" "$STAGE/assets/icons"
 
 cp "$BUILD/main.exe" "$STAGE/"
 cp "$BUILD"/*.dll "$STAGE/"
+if [ ! -f "$BUILD/7z.exe" ]; then
+    echo "ERROR: $BUILD/7z.exe not found (needed for CBR support; run tools/build-windows.sh or copy 7z.exe into BUILD_DIR)" >&2
+    exit 1
+fi
+cp "$BUILD/7z.exe" "$STAGE/"
 cp assets/i18n/*.json "$STAGE/assets/i18n/"
 cp assets/icons/app.png assets/icons/app.ico "$STAGE/assets/icons/"
 cp licenses/PDFIUM_LICENSE.txt "$STAGE/PDFIUM_LICENSE.txt"
+cp licenses/7ZIP_LICENSE.txt "$STAGE/7ZIP_LICENSE.txt"
 if [ -f LICENSE ]; then
     cp LICENSE "$STAGE/"
 fi

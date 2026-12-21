@@ -48,13 +48,26 @@ done
 if [ ! -f "$CACHE/pdfium.dll" ]; then
     bash "$PWD/tools/fetch-pdfium.sh"
 fi
+if [ ! -f "$CACHE/7z.exe" ] || [ ! -f "$CACHE/7z.dll" ]; then
+    for d in "/c/Program Files/7-Zip" "/c/Program Files (x86)/7-Zip"; do
+        if [ -f "$d/7z.exe" ] && [ -f "$d/7z.dll" ]; then
+            cp "$d/7z.exe" "$d/7z.dll" "$CACHE/"
+            break
+        fi
+    done
+fi
+if [ ! -f "$CACHE/7z.exe" ] || [ ! -f "$CACHE/7z.dll" ]; then
+    echo "ERROR: 7z.exe / 7z.dll not found for CBR support (install 7-Zip or copy them to $CACHE)" >&2
+    exit 1
+fi
 
-for dll in SDL2_image.dll SDL2_ttf.dll libavif-16.dll libtiff-5.dll libwebp-7.dll libwebpdemux-2.dll pdfium.dll; do
+for dll in SDL2_image.dll SDL2_ttf.dll libavif-16.dll libtiff-5.dll libwebp-7.dll libwebpdemux-2.dll pdfium.dll 7z.dll; do
     if [ ! -f "$CACHE/$dll" ]; then
         echo "ERROR: missing cached DLL: $CACHE/$dll" >&2
         exit 1
     fi
     cp "$CACHE/$dll" "$BUILD/"
 done
+cp "$CACHE/7z.exe" "$BUILD/"
 
 echo "OK: $BUILD/main.exe (DLLs: $(ls "$BUILD"/*.dll | wc -l))"

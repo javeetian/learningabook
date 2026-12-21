@@ -1,0 +1,4 @@
+(library
+  (name format_cbz)
+  (wrapped false)
+  (libraries kernel format_comic camlzip))

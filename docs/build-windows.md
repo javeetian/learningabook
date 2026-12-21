@@ -86,12 +86,14 @@ cp "$CACHE/SDL2_image.dll" \
    "$CACHE/libwebp-7.dll" \
    "$CACHE/libwebpdemux-2.dll" \
    "$CACHE/pdfium.dll" \
+   "$CACHE/7z.dll" \
    "$BUILD/"
 
-ls "$BUILD"/*.dll   # 应看到 13 个（含 pdfium.dll）
+cp "$CACHE/7z.exe" "$BUILD/"
+ls "$BUILD"/*.dll   # 应看到 14 个（含 pdfium.dll / 7z.dll）
 ```
 
-如果 `$CACHE` 里缺少 SDL2_image / SDL2_ttf 相关文件，先运行一次 `tools/build.sh` 的下载部分，或从 SDL2_image / SDL2_ttf 官方 Windows 包中解压。脚本见 [tools/build.sh](../tools/build.sh)。缺少 `pdfium.dll` 时运行 `bash tools/fetch-pdfium.sh` 自动下载固定版本 PDFium（Chromium 161 / build 8218）并校验 SHA256。
+如果 `$CACHE` 里缺少 SDL2_image / SDL2_ttf 相关文件，先运行一次 `tools/build.sh` 的下载部分，或从 SDL2_image / SDL2_ttf 官方 Windows 包中解压。脚本见 [tools/build.sh](../tools/build.sh)。缺少 `pdfium.dll` 时运行 `bash tools/fetch-pdfium.sh` 自动下载固定版本 PDFium（Chromium 161 / build 8218）并校验 SHA256。CBR 支持需要 `7z.exe` / `7z.dll`（默认从 `C:/Program Files/7-Zip` 复制到 `$CACHE`，`tools/build-windows.sh` 会自动复制到构建目录）。
 
 ## 4. 运行
 
@@ -145,8 +147,9 @@ CACHE="$WINHOME/.cache/learningabook"
 cp "$MINGW"/SDL2.dll "$MINGW"/libsqlite3-0.dll "$MINGW"/zlib1.dll \
    "$MINGW"/libpng16-16.dll "$MINGW"/libfreetype-6.dll "$MINGW"/libjpeg-8.dll "$BUILD"/
 cp "$CACHE"/SDL2_image.dll "$CACHE"/SDL2_ttf.dll "$CACHE"/libavif-16.dll \
-   "$CACHE"/libtiff-5.dll "$CACHE"/libwebp-7.dll "$CACHE"/libwebpdemux-2.dll 
-   "$CACHE"/pdfium.dll "$BUILD"/
+   "$CACHE"/libtiff-5.dll "$CACHE"/libwebp-7.dll "$CACHE"/libwebpdemux-2.dll \
+   "$CACHE"/pdfium.dll "$CACHE"/7z.dll "$BUILD"/
+cp "$CACHE"/7z.exe "$BUILD"/
 
 echo "OK: $BUILD/main.exe (DLLs: $(ls "$BUILD"/*.dll | wc -l))"
 ```

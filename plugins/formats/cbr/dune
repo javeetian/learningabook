@@ -1,0 +1,4 @@
+(library
+  (name format_cbr)
+  (wrapped false)
+  (libraries kernel format_comic))

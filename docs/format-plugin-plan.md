@@ -1,6 +1,6 @@
 # 书籍格式静态插件工作计划
 
-**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML、MD、TXT、Org mode 与 PDF（PDFium 后端）静态格式插件已接入；固定版式架构与 PDF 阅读链路已完成，CBZ/CBR 解析器待接入
+**状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML、MD、TXT、Org mode、PDF（PDFium 后端）、CBZ 与 CBR 静态格式插件已接入；固定版式阅读链路全部完成
 **最后更新**：2026-12-21
 
 ## 一、目标
@@ -148,7 +148,13 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
   - `pdf_parser.ml` 将任意后端适配为 `Book_format.fixed_document`（补齐页索引、回退文件名/Unknown 元数据、异常时关闭资源、幂等 `fd_close`）；
   - 已接入 PDFium 后端：`pdfium_stub.c` 运行时 `LoadLibraryA("pdfium.dll")` 动态解析 `FPDF_*` 符号（不依赖导入库），调用 `FPDF_LoadDocument` / `FPDF_GetPageSizeByIndexF` / `FPDFBookmark_*` / `FPDF_GetMetaText` / `FPDF_GetPageLabel` / `FPDFText_LoadPage` / `FPDFText_CountChars` / `FPDFText_GetText` / `FPDF_RenderPageBitmap`，用 `stb_image_write.h` 把 BGRA 位图编码为 PNG；`pdf_backend_pdfium.ml` 实现 `Pdf_backend.S`，`pdf_format.ml` 实现 `Book_format.FIXED_PARSER` 并在 `main.ml` 调用 `register_fixed (module Pdf_format)` 注册 `.pdf`。
   - PDFium 二进制由 `tools/fetch-pdfium.sh` 固定下载 `bblanchon/pdfium-binaries` 的 `chromium/8218` x64 `pdfium.dll`（约 7.6 MB，校验 SHA256）到 `~/.cache/learningabook/`，`tools/build-windows.sh` 自动复制到构建目录，MSI/MSIX 打包时随包分发并在根目录附带 `PDFIUM_LICENSE.txt` 许可声明。
+- CBZ / CBR 图片页插件（`plugins/formats/comic` 共用 `Comic_common`）：
+  - 共用自然排序（`page2` 排在 `page10` 前）、图片扩展名过滤（jpg/jpeg/png/gif/bmp/webp/tif/tiff/avif）、隐藏文件/`__MACOSX`/资源分叉文件跳过、常见图片头像素尺寸解析；
+  - CBZ（`plugins/formats/cbz`）使用 camlzip 直接按条目按需读取图片字节，不整体解压到磁盘；
+  - CBR（`plugins/formats/cbr`）调用 `7z.exe` 解包 RAR 到临时目录后按页惰性读取，`fd_close` 清理临时目录；7-Zip 从应用目录/系统安装目录/PATH 查找，MSI/MSIX 随包附带 `7z.exe`、`7z.dll` 与 `7ZIP_LICENSE.txt` 许可声明；
+  - CBZ/CBR 复用固定版式翻页、状态栏、窗口缩放、阅读进度与首页封面显示；无文本层，固定页划词/高亮/笔记暂不适用（`fd_page_layout = None`）。
 - 固定版式架构验证（临时 `.fxt` 固定测试插件，验证后移除）：3 页图片按需渲染、目录层级/跳转、状态栏页码、←/→/PageUp/PageDown 翻页、窗口缩放重绘、重启恢复上次页、文本格式回归均正常。
+- CBZ / CBR 验证：CBZ 测试包含 `page1.png`、`page2.png`、`page10.jpg` 及 `readme.txt`/`__MACOSX` 干扰项，识别为 3 页且按 1→2→10 顺序显示；CBR 测试使用真实 RAR 图片包（5 张 PNG），通过随包/系统 7-Zip 解包正常显示并翻页，临时目录正常清理。
 - PDFium 后端验证：10 页 A4 表格 PDF、128 页英文手册、204 页带多级中文书签/封面的 PDF 均正常打开、显示封面与正文、目录层级正确、状态栏书名/作者/页码正确、翻页与窗口缩放正常；文本层通过 `FPDFText_*` 提取到 `fixed_page_info.fp_text`（204 页中文 PDF 提取 203 页 / 702,391 字节文本，128 页英文手册 128/128 页 / 132,471 字节，10 页表格 PDF 10/10 页 / 22,569 字节，UTF-16LE 转 UTF-8 并规范化换行），Reader 的 `get_fixed_page_text` / `get_chapter_texts` / `get_all_text` 均可读取；固定页支持鼠标拖选（选区与原文矩形对齐）、右键复制/高亮/取消高亮/新建笔记/删除笔记，高亮和笔记以半透明色块显示，保存/编辑/删除并重启持久化已通过 10 页中文 PDF 实测。
 
 ## 四、分阶段工作计划
@@ -214,8 +220,8 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
 
 | 格式 | 说明 / 依赖 |
 |------|-------------|
-| CBZ | 固定版式架构已就绪（`fixed_document` / Reader 固定页缓存 / Engine 固定页渲染）；ZIP 图片按页排序的解析器待接入（已有 camlzip 可读包） |
-| CBR | 固定版式架构已就绪；RAR 解包需引入库或外部工具，解析器待接入 |
+| CBZ | ✅ 已完成（`plugins/formats/cbz` 静态固定版式插件，camlzip）：ZIP 内图片按自然顺序排序、过滤目录/隐藏文件/`__MACOSX`/非图片，按需读取图片字节渲染，支持翻页/缩放/进度/首页显示；无文本层与划词 |
+| CBR | ✅ 已完成（`plugins/formats/cbr` 静态固定版式插件）：调用 7-Zip CLI 解包 RAR 到临时目录，图片自然排序并按页渲染、关闭时清理临时目录；MSI/MSIX 附带 7-Zip（LGPL+unRAR 限制）及许可声明 |
 | PDF | ✅ 已完成（`plugins/formats/pdf` 静态固定版式插件，PDFium 后端）：`pdfium_stub.c` 动态加载 `pdfium.dll` + PNG 编码，支持页数/页尺寸/页面标签、Title/Author 元数据、多级书签目录转换为固定版式 TOC、按页渲染为 PNG、封面首页显示；已在 `main.ml` 注册 `.pdf` 并可被文件选择框选中；文本层已提取到 `fp_text`，支持固定页划词选择、右键高亮/取消高亮/新建笔记/删除笔记、选区与高亮/笔记色块叠加、笔记栏编辑与持久化 |
 
 原则：固定版式采用**并列新增模型**，不改动现有 `document` 字段与 8 个文本格式插件；固定页渲染/缓存/目录/进度统一收敛在 `FIXED_PARSER` + Reader + `Engine.render_fixed_page` 边界内。
