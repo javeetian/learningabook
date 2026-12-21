@@ -3960,6 +3960,13 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     (match Layout.window_opt layout with
      | Some _ -> Menubar.refresh_toolbar_inputs ()
      | None -> ());
+    (* 窗口缩放后 Bogue 缓存的布局背景/按钮纹理可能失效（右键菜单会变成
+       透明只显示文字），卸载缓存让下次显示按当前尺寸重新生成 *)
+    (match !selection_menu_ref with
+     | Some (popup, _) ->
+         (try Bogue__B_layout.unload_widget_textures (Obj.magic popup)
+          with _ -> ())
+     | None -> ());
     match !engine_canvas with
     | Some c when c.Engine.width = rw && c.Engine.height = rh -> ()
     | Some c ->
