@@ -168,7 +168,8 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
   - UI 贡献点：侧栏标签页注册、工具栏按钮组注册、模态弹窗注册、统一 overlay provider；
   - 统一请求/事件：`Reader` 暴露文本页/页面布局/选区矩形等通用请求，事件总线发送 `book_opened` / `page_changed` / `theme_changed` / `language_changed` / `selection_changed`；
   - 静态注册方式保持「新增插件库 + 加入 `main/dune` + `main.ml` 注册」，不打乱现有 native/MSI/MSIX 发布链路。
-- 首个试点 **Search 静态功能插件** 已在 1.1.2.0 实现：`plugins/features/search/` 注册为 `Search`（`Kernel.request kernel "Search" "search:<hex_query>"`），内部向 Reader 请求 `get_chapter_texts` 缓存并搜索章节/固定页文本，返回 `{"total":N,"results":[{chapter,start,end,snippet}]}`（最多 200 条）；GUI 在左栏搜索模式下提供搜索输入框（× 关闭）、结果列表/计数/上一个/下一个（独立「搜索」菜单、Ctrl+F、Esc、F3、Shift+F3、Enter、点击跳页并闪烁高亮）；后续接入缩略图插件，并逐步把 Notes/书签/导出整理为功能插件。
+- 首个试点 **Search 静态功能插件** 已在 1.1.2.0 实现：`plugins/features/search/` 注册为 `Search`（`Kernel.request kernel "Search" "search:<hex_query>"`），内部向 Reader 请求 `get_chapter_texts` 缓存并搜索章节/固定页文本，返回 `{"total":N,"results":[{chapter,start,end,snippet}]}`（最多 200 条）；GUI 在左栏搜索模式下提供搜索输入框（× 关闭）、结果列表/计数/上一个/下一个（独立「搜索」菜单、Ctrl+F、Esc、F3、Shift+F3、Enter、点击跳页并闪烁高亮）。
+- 第二个静态功能插件 **Thumbnails** 已在 1.1.2.0 实现：`plugins/features/thumbnails/` 注册为 `Thumbnails`，请求 `get:<page>:<max_w>:<max_h>` / `get_theme:<page>:<max_w>:<max_h>:<br>:<bg>:<bb>:<fr>:<fg>:<fb>` 转发给 Reader 固定页渲染并维护 48 项 LRU 路径缓存；GUI 在固定版式书籍（PDF/CBZ/CBR）左栏顶部增加「目录 / 缩略图」页签，使用 Bogue `Long_list` 只在可见区域附近生成项、每项首次显示时才请求缩略图，当前页高亮并自动滚动跟随，点击跳页，PDF 缩略图跟随主题着色；后续可继续把 Notes/书签/导出整理为功能插件。
 - 详细功能清单、优先级与实施步骤见 [work.md](work.md#pdf-阅读器功能与静态功能插件规划2026-12-22)。
 
 ## 四、分阶段工作计划

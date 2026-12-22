@@ -1276,6 +1276,74 @@ let get_fixed_texture (renderer : Tsdl.Sdl.renderer) (path : string)
 %!" path (Printexc.to_string e);
          None)
 
+(* 缩略图纹理缓存：尺寸很小，可缓存更多条目；仅供侧栏缩略图使用，
+   与连续滚动的大页面纹理缓存分开，避免互相挤出 *)
+let thumb_texture_cache :
+    (string, Tsdl.Sdl.texture * int * int) Hashtbl.t = Hashtbl.create 32
+let thumb_texture_order : string list ref = ref []
+let thumb_texture_renderer : Tsdl.Sdl.renderer option ref = ref None
+let thumb_texture_max = 40
+
+let ensure_thumb_texture_renderer (renderer : Tsdl.Sdl.renderer) : unit =
+  match !thumb_texture_renderer with
+  | Some r when r == renderer -> ()
+  | _ ->
+      Hashtbl.clear thumb_texture_cache;
+      thumb_texture_order := [];
+      thumb_texture_renderer := Some renderer
+
+let touch_thumb_texture (path : string) : unit =
+  thumb_texture_order :=
+    path :: List.filter (fun k -> k <> path) !thumb_texture_order
+
+let evict_thumb_textures () : unit =
+  let rec trim order =
+    if List.length order > thumb_texture_max then
+      match List.rev order with
+      | oldest :: rest_rev ->
+          (match Hashtbl.find_opt thumb_texture_cache oldest with
+           | Some (tex, _, _) ->
+               (try Tsdl.Sdl.destroy_texture tex with _ -> ())
+           | None -> ());
+          Hashtbl.remove thumb_texture_cache oldest;
+          trim (List.rev rest_rev)
+      | [] -> []
+    else order
+  in
+  thumb_texture_order := trim !thumb_texture_order
+
+let get_thumb_texture (renderer : Tsdl.Sdl.renderer) (path : string)
+    : (Tsdl.Sdl.texture * int * int) option =
+  ensure_thumb_texture_renderer renderer;
+  match Hashtbl.find_opt thumb_texture_cache path with
+  | Some entry ->
+      touch_thumb_texture path;
+      Some entry
+  | None ->
+      (try
+         ensure_image_init ();
+         match Tsdl_image.Image.load path with
+         | Ok surface ->
+             let sw, sh = Tsdl.Sdl.get_surface_size surface in
+             (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+              | Ok tex ->
+                  Tsdl.Sdl.free_surface surface;
+                  Hashtbl.replace thumb_texture_cache path (tex, sw, sh);
+                  touch_thumb_texture path;
+                  evict_thumb_textures ();
+                  Some (tex, sw, sh)
+              | Error _ ->
+                  Tsdl.Sdl.free_surface surface;
+                  None)
+         | Error (`Msg e) ->
+             eprintf "[Engine] thumbnail image load failed (%s): %s
+%!" path e;
+             None
+       with e ->
+         eprintf "[Engine] thumbnail render error (%s): %s
+%!" path (Printexc.to_string e);
+         None)
+
 (* 连续垂直滚动渲染：把背景、可见页图像及叠加层放进同一个绘制元素，
    避免 Bogue SdlArea 50ms 超时把一次重绘拆到两帧而出现页面闪烁 *)
 let render_fixed_continuous (c : canvas) (pages : fixed_continuous_page list)

@@ -1,0 +1,4 @@
+(library
+  (name thumbnails)
+  (wrapped false)
+  (libraries kernel storage yojson))

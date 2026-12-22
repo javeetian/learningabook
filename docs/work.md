@@ -52,6 +52,7 @@
 | 界面细节 | 窗口标题改为 “Learning A Book”；工具栏、字体搜索、自定义主题、文件过滤等所有单行输入框改用自绘 `Input_field`（普通字体竖线光标，清晰可见，替代 Bogue TextInput 的小点光标；支持中文 IME 输入、点击定位光标、鼠标拖选高亮、Shift+方向键选择、选区替换/删除、Ctrl+A/C/X/V、清空回填与最大长度，光标自动闪烁；窗口缩放或切换侧栏后自动重绘工具栏输入框，避免纹理重建导致输入框消失）；笔记多行编辑器（`Note_editor`）同样支持光标闪烁、鼠标点击定位与跨软换行拖选高亮、Shift+方向键扩展选区、选区替换/删除、Ctrl+A/C/X/V 与多行粘贴（自动规范化换行），选区删除后高度自适应并保持编辑草稿；主题支持亮色 / 暗色 / 纸色（泛黄实体书纸色：暖米黄页面、深棕文字与侧栏/工具栏/弹窗统一暖色配色）/ 深海蓝 / 森林绿（系统内置深色主题，不可删除）/ 多个具名自定义主题（弹窗填写名称与页面背景、文字、侧栏/界面背景、强调色 #RRGGBB，带实时色块预览与格式校验；自定义主题会以名称出现在主题菜单中可直接切换，同名保存更新、新名称另存，可在「删除自定义主题...」中删除，默认主题不可删除；自定义主题弹窗带实时效果预览样片，点击色块可从色盘选色；自定义主题同时保存为数据目录 themes/*.json 本地文件，并可通过「导入...」从本地选择 JSON 主题文件导入；全部配色与选中项持久化到设置）；主题菜单勾选当前项，运行时切换同步覆盖 Windows 标题栏、菜单栏/下拉菜单、工具栏、目录栏、笔记栏、状态栏（Windows 统一使用自绘主题色标题栏，含标题与最小化/最大化/关闭按钮、拖动与边缘缩放，并随主题实时更新）；语言切换收进「设置 → 语言」子菜单 |
 | 调试能力 | F12 或 `EBOOK_SNAPSHOT_FILE`/`EBOOK_SNAPSHOT_MS` 用 Bogue 离屏渲染把完整 UI 保存为 PNG（F12 默认保存到数据目录 `snapshot.png`，避免 MSIX 当前目录只读导致失败）；不依赖桌面截图，锁屏时已验证仍可导出 |
 | 全文搜索（1.1.2.0） | 静态功能插件 `plugins/features/search` 注册为 `Search`，通过 Reader `get_chapter_texts` 缓存文本并做大小写不敏感子串搜索（请求 `search:<hex_query>`）；左栏顶部搜索输入框 + 结果计数 + 上一个/下一个按钮，结果行显示页码与截断摘要，当前项高亮；Ctrl+F 打开搜索并自动展开左栏，F3 / Shift+F3 上下切换，Enter 跳转首个/下一个，点击结果跳页并闪烁高亮原文；清空输入恢复目录；流式书籍按章节锚点映射页码，PDF 按页索引与 `fp_text` 偏移映射；最多返回前 200 条并显示匹配总数 |
+| 页面缩略图侧栏（1.1.2.0） | 静态功能插件 `plugins/features/thumbnails` 注册为 `Thumbnails`；固定版式书籍（PDF/CBZ/CBR）左栏顶部「目录 / 缩略图」页签，Bogue `Long_list` 按可见区域懒加载（每项首次显示才请求渲染），当前页高亮并自动滚动跟随，点击缩略图跳页，PDF 缩略图跟随主题着色 |
 | Windows 打包辅助 | DLL 预加载（`Preload` 用 `LoadLibraryW` 加载同目录 SDL2/SDL2_image/SDL2_ttf，并自动设置 `BOGUE_DIR` 指向随包 `assets/bogue/themes` 避免运行时依赖 ocamlfind）、DLL 复制流程（含 libffi/libgcc/brotli/bz2/harfbuzz/glib 等 MinGW 传递依赖）；`tools/build-windows.sh` 可用 |
 | Microsoft Store 打包 | `tools/build-msix.sh` 生成全信任 MSIX（`main.exe` + 完整运行时 DLL 依赖 + 字体/i18n/图标/Bogue 主题配置）；`packaging/AppxManifest.xml.template`；商店图标/截图（`packaging/Assets`、`packaging/screenshots`）；exe 相对路径解析资源、新用户数据目录改用 `%LOCALAPPDATA%\LearningABook`（旧数据目录兼容）；步骤见 [store-publish.md](store-publish.md)；正式提交需 Partner Center App identity |
 | 本地 MSI 安装包 | `tools/build-msi.sh` + `tools/make_msi.py` 生成按当前用户安装的 MSI（`_build/msi/LearningABook_<版本>_x64.msi`，安装到 `%LOCALAPPDATA%\Programs\LearningABook`，带开始菜单快捷方式、最小安装界面、升级/卸载支持，无需管理员权限）；步骤见 [build-msi.md](build-msi.md) |
@@ -154,10 +155,10 @@
 
 #### P1：常用阅读体验
 
-> 1.1.2.0 已实现 ① 全文搜索；后续建议顺序：② PDF 页面缩略图侧栏；③ PDF 内部/外部链接跳转；④ PDF 双页并排阅读；⑤ 高亮颜色选择、笔记编辑增强与导出/打印。
+> 1.1.2.0 已实现 ① 全文搜索、② PDF 页面缩略图侧栏；后续建议顺序：③ PDF 内部/外部链接跳转；④ PDF 双页并排阅读；⑤ 高亮颜色选择、笔记编辑增强与导出/打印。
 
 - **全文搜索**（1.1.2.0 已实现）：静态功能插件 `plugins/features/search/` 注册为 `Search`，请求 `Search:search:<hex_query>` 返回 `{"total":N,"results":[{chapter,start,end,snippet}]}`；顶部独立「搜索」菜单（搜索... / 下一个匹配 / 上一个匹配 / 关闭搜索）与 Ctrl+F 打开并聚焦左栏搜索框（自动展开左栏；搜索栏右侧有 × 关闭按钮，Esc 也可关闭并恢复纯目录栏，左栏若仅因搜索展开则关闭时自动收起），输入防抖 160ms 查询，结果列表显示页码+截断摘要、计数 `当前/总数`，支持上一个/下一个按钮、Enter 首条/下一条、F3 / Shift+F3 切换与点击结果跳转并闪烁高亮匹配原文；PDF 复用 `fp_text` 与页索引，流式书籍复用章节文本偏移并按锚点映射页码；最多返回前 200 条并显示完整总数
-- **页面缩略图侧栏**：目录以外增加「缩略图」页签；固定页复用 `get_fixed_page_render` 低分辨率渲染，按可见区域懒加载并 LRU 缓存
+- **页面缩略图侧栏**（1.1.2.0 已实现）：静态功能插件 `plugins/features/thumbnails/` 注册为 `Thumbnails`，请求 `Thumbnails:get:<page>:<max_w>:<max_h>` / `get_theme:<page>:<max_w>:<max_h>:<br>:<bg>:<bb>:<fr>:<fg>:<fb>` 向 Reader 转发固定页低分辨率渲染并维护 48 项 LRU 路径缓存；固定版式书籍（PDF/CBZ/CBR）左栏顶部显示「目录 / 缩略图」页签，缩略图列表用 Bogue `Long_list` 仅保留可见区域附近的项、每项首次显示时才请求渲染（滚动/拖动滚动条跳转不批量渲染中间页），按页宽高比缩放，当前页高亮并随翻页/跳转自动滚动到可见区域，点击缩略图跳转到对应页；窗口缩放/主题/语言切换重建时定位到当前页；PDF 缩略图与主视图一致按当前主题着色；侧栏缩略图纹理使用独立 LRU 缓存，不挤占连续滚动页面纹理缓存
 - **链接跳转**：PDFium 链接注释（`FPDFLink_*`）读取页面内/外部链接；内部链接跳页，外部 URL 用系统浏览器打开
 - **加密 PDF 密码支持**：打开加密 PDF 时弹出密码输入框，错误提示重试，记住本次会话密码
 - **注释/高亮增强**：高亮颜色选择（黄/绿/蓝/粉等）、下划线、删除线、区域框选；编辑/删除已有高亮和笔记；导出笔记/高亮
@@ -219,7 +220,7 @@
 1. 抽象功能插件贡献接口（侧栏标签页、工具栏、overlay、事件/请求、能力声明）；
 2. 先实现 PDF 工具栏与视图控制（P0）；
 3. 实现首个静态功能插件 `Search`，验证接口；
-4. 实现缩略图静态插件，再逐步迁移 Notes/书签/导出；
+4. ~~实现缩略图静态插件~~（已完成：`plugins/features/thumbnails`），再逐步迁移 Notes/书签/导出；
 5. 保持 `main_window.ml` 只保留核心阅读视图、布局与通用插件容器；静态注册仍为「新增库 + `main/dune` 加入依赖 + `main.ml` 注册」三步，MSI/MSIX 打包方式不变。
 
 ---

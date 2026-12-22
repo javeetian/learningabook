@@ -202,6 +202,8 @@ let is_left_sidebar_visible_ref : (unit -> bool) ref = ref (fun () -> true)
 let hide_toc_if_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
+(* 前向声明：当前页变化后更新左栏缩略图高亮并保持当前页可见 *)
+let thumbnails_page_changed_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_fullscreen_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ())
@@ -2213,6 +2215,7 @@ let go_page delta =
     refresh_page_notes ();
     render_cur ();
     refresh_statusbar ();
+    (try !thumbnails_page_changed_ref () with _ -> ());
     !refresh_notes_ref ();
     save_current_anchor ();
     (match !db_ref, !kernel_ref with
@@ -2257,6 +2260,7 @@ let go_page_abs page =
     refresh_page_notes ();
     render_cur ();
     refresh_statusbar ();
+    (try !thumbnails_page_changed_ref () with _ -> ());
     !refresh_notes_ref ();
     save_current_anchor ();
     (match !db_ref, !kernel_ref with
@@ -2448,6 +2452,7 @@ let sync_continuous_current_page () =
         refresh_page_highlights ();
         refresh_page_notes ();
         refresh_statusbar ();
+        (try !thumbnails_page_changed_ref () with _ -> ());
         save_current_anchor ();
         (match !db_ref, !kernel_ref with
          | Some d, Some k ->
@@ -2745,6 +2750,401 @@ let build_toc_content ~(width : int) ~(height : int) () : Bogue.Layout.t =
     let clip = Layout.make_clip ~w:width ~h:height ~scrollbar:true toc_list in
     Layout.set_background clip (Some (Layout.opaque_bg toc_bg));
     clip
+
+(* ── 左栏页签与固定页缩略图（Thumbnails 静态功能插件的前端） ── *)
+
+type left_panel_tab = Left_tab_toc | Left_tab_thumbnails
+let left_tab_ref : left_panel_tab ref = ref Left_tab_toc
+
+type thumbnail_list_metrics = {
+  tlm_item_w : int;
+  tlm_item_h : int array;
+  tlm_prefix : int array;     (* 长度 n+1 的前缀和，prefix.(i) 为第 i 项顶部偏移 *)
+  tlm_tw : int array;
+  tlm_th : int array;
+  tlm_top_pad : int;
+  tlm_gap : int;
+  tlm_label_h : int;
+  tlm_view_h : int;
+  tlm_total_h : int;
+}
+
+let thumb_long_list_ref : Bogue.Long_list.t option ref = ref None
+let thumb_metrics_ref : thumbnail_list_metrics option ref = ref None
+let thumb_entries_ref : (int * Bogue.Widget.t * Bogue.Sdl_area.t) list ref = ref []
+(* 记录上次高亮的缩略图页，用于页变化时只重绘新旧两项 *)
+let thumb_highlighted_page_ref : int ref = ref (-1)
+
+let thumb_label_font : Engine.font option Lazy.t = lazy (
+  try Some (Engine.open_font ~size:11 Engine.default_font_path)
+  with _ -> None)
+
+let clear_thumbnail_state () =
+  thumb_long_list_ref := None;
+  thumb_metrics_ref := None;
+  thumb_entries_ref := [];
+  thumb_highlighted_page_ref := -1
+
+(** 向 Thumbnails 插件请求缩略图路径；主题化仅用于 PDF（与主视图一致） *)
+let thumbnail_render_request (theme_mode : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    (theme : Styles.theme) (page : int) (max_w : int) (max_h : int) : string =
+  let req =
+    if theme_mode = `Light || not !pdf_mode_ref then
+      Printf.sprintf "get:%d:%d:%d" page max_w max_h
+    else begin
+      let (br, bg, bb) = theme.Styles.bg_color in
+      let (fr, fg, fb) = theme.Styles.text_color in
+      Printf.sprintf "get_theme:%d:%d:%d:%d:%d:%d:%d:%d:%d"
+        page max_w max_h br bg bb fr fg fb
+    end
+  in
+  match !kernel_ref with
+  | Some kernel ->
+      (match Kernel.request kernel "Thumbnails" req with
+       | Some p -> p
+       | None -> "")
+  | None -> ""
+
+(** 构建固定页缩略图列表度量：每页按宽高比缩放到统一最大尺寸，项高固定由页高决定 *)
+let build_thumbnail_metrics ~(width : int) (n : int)
+    (sizes : (float * float) array) : thumbnail_list_metrics =
+  let row_w = max 60 (width - 12) in
+  let max_tw = max 48 (min 140 (row_w - 24)) in
+  let max_th = 180 in
+  let top_pad = 8 and gap = 4 and label_h = 18 and bottom_pad = 4 in
+  let item_h = Array.make n 0 in
+  let tw = Array.make n 0 in
+  let th = Array.make n 0 in
+  let prefix = Array.make (n + 1) 0 in
+  for i = 0 to n - 1 do
+    let (pw, ph) =
+      if i < Array.length sizes then sizes.(i) else (595.0, 842.0)
+    in
+    let pw = max 1.0 pw and ph = max 1.0 ph in
+    let sc = min (float max_tw /. pw) (float max_th /. ph) in
+    let w = max 24 (int_of_float (pw *. sc +. 0.5)) in
+    let h = max 24 (int_of_float (ph *. sc +. 0.5)) in
+    let ih = top_pad + h + gap + label_h + bottom_pad in
+    tw.(i) <- w;
+    th.(i) <- h;
+    item_h.(i) <- ih;
+    prefix.(i + 1) <- prefix.(i) + ih
+  done;
+  {
+    tlm_item_w = row_w;
+    tlm_item_h = item_h;
+    tlm_prefix = prefix;
+    tlm_tw = tw;
+    tlm_th = th;
+    tlm_top_pad = top_pad;
+    tlm_gap = gap;
+    tlm_label_h = label_h;
+    tlm_view_h = 1;
+    tlm_total_h = prefix.(n);
+  }
+
+(** 在 SdlArea 内居中绘制页面编号文字（使用阅读区同一套 TTF 字体接口） *)
+let draw_thumb_text (renderer : Tsdl.Sdl.renderer) (font : Engine.font)
+    ~(color : Tsdl.Sdl.color) ~(cx : int) ~(y : int) (text : string) : unit =
+  try
+    match Tsdl_ttf.Ttf.render_utf8_blended font.ttf text color with
+    | Ok surface ->
+        let sw, sh = Tsdl.Sdl.get_surface_size surface in
+        (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+         | Ok tex ->
+             let dst = Tsdl.Sdl.Rect.create ~x:(cx - sw / 2) ~y ~w:sw ~h:sh in
+             ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+             Tsdl.Sdl.destroy_texture tex
+         | Error _ -> ());
+        Tsdl.Sdl.free_surface surface
+    | Error (`Msg _) -> ()
+  with _ -> ()
+
+(** 构建缩略图列表内容区（Bogue Long_list 只生成可见区域附近的项，
+    每项的图片在首次真正显示时才向 Thumbnails 插件请求渲染） *)
+let build_thumbnail_content ~(width : int) ~(height : int) () : Bogue.Layout.t =
+  let open Bogue in
+  let theme_mode = current_theme_mode () in
+  let theme = Styles.get_theme theme_mode in
+  let panel_bg =
+    if theme_mode = `Light then (240, 240, 240)
+    else theme.Styles.sidebar_bg
+  in
+  let text_rgb = theme.Styles.text_color in
+  let accent_rgb = theme.Styles.accent_color in
+  let muted_rgb =
+    if theme_mode = `Dark then (160, 160, 160)
+    else if theme_mode = `Paper then (120, 105, 85)
+    else if theme_mode = `Ocean || theme_mode = `Forest || theme_mode = `Custom
+    then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
+    else (120, 120, 120)
+  in
+  let sep_rgb =
+    if theme_mode = `Light then (215, 215, 215)
+    else if theme_mode = `Dark then (54, 54, 54)
+    else if theme_mode = `Paper then (205, 192, 168)
+    else rgb_mix text_rgb theme.Styles.sidebar_bg 0.2
+  in
+  let active_bg = rgb_mix accent_rgb panel_bg 0.22 in
+  let placeholder_bg = rgb_mix panel_bg text_rgb 0.10 in
+  let n = if !fixed_mode_ref then max 0 !fixed_page_count_ref else 0 in
+  if n <= 0 then begin
+    clear_thumbnail_state ();
+    Layout.resident ~name:"thumbnail_placeholder"
+      (Widget.label ~fg:(Draw.opaque muted_rgb) (Locale.tr "sidebar.thumbnails"))
+  end else begin
+    let view_h = max 40 height in
+    let sizes = ensure_fixed_page_sizes () in
+    let metrics = build_thumbnail_metrics ~width n sizes in
+    let metrics = { metrics with tlm_view_h = view_h } in
+    clear_thumbnail_state ();
+    let row_w = metrics.tlm_item_w in
+    let generate idx =
+      let page1 = idx + 1 in
+      let tw = metrics.tlm_tw.(idx) in
+      let th = metrics.tlm_th.(idx) in
+      let item_h = metrics.tlm_item_h.(idx) in
+      let style = Style.of_bg (Style.opaque_bg panel_bg) in
+      let widget = Widget.sdl_area ~w:row_w ~h:item_h ~style () in
+      let area = Widget.get_sdl_area widget in
+      let cached_path = ref "" in
+      let ensure_path () =
+        if !cached_path <> "" && Sys.file_exists !cached_path then !cached_path
+        else begin
+          let req_w = min 480 (max 64 (tw * 2)) in
+          let req_h = min 640 (max 64 (th * 2)) in
+          let p = thumbnail_render_request theme_mode theme page1 req_w req_h in
+          cached_path := p;
+          p
+        end
+      in
+      let draw renderer =
+        let is_current = !engine_cur_page = idx in
+        let (bg_r, bg_g, bg_b) = if is_current then active_bg else panel_bg in
+        ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                  Tsdl.Sdl.Blend.mode_none);
+        ignore (Tsdl.Sdl.set_render_draw_color renderer bg_r bg_g bg_b 255);
+        ignore (Tsdl.Sdl.render_clear renderer);
+        let dx = (row_w - tw) / 2 in
+        let dy = metrics.tlm_top_pad in
+        let fill_rect r g b x y w h =
+          if w > 0 && h > 0 then begin
+            ignore (Tsdl.Sdl.set_render_draw_color renderer r g b 255);
+            let rect = Tsdl.Sdl.Rect.create ~x ~y ~w ~h in
+            ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+          end
+        in
+        if is_current then begin
+          let (ar, ag, ab) = accent_rgb in
+          let bx = dx - 3 and by = dy - 3 in
+          let bw = tw + 6 and bh = th + 6 in
+          fill_rect ar ag ab bx by bw 2;
+          fill_rect ar ag ab bx (by + bh - 2) bw 2;
+          fill_rect ar ag ab bx by 2 bh;
+          fill_rect ar ag ab (bx + bw - 2) by 2 bh
+        end;
+        let path = ensure_path () in
+        let drawn = ref false in
+        if path <> "" then begin
+          match Engine.get_thumb_texture renderer path with
+          | Some (tex, sw, sh) ->
+              let sw = max 1 sw and sh = max 1 sh in
+              let sc = min (float tw /. float sw) (float th /. float sh) in
+              let dw = max 1 (int_of_float (float sw *. sc +. 0.5)) in
+              let dh = max 1 (int_of_float (float sh *. sc +. 0.5)) in
+              let ix = dx + (tw - dw) / 2 in
+              let iy = dy + (th - dh) / 2 in
+              ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                        Tsdl.Sdl.Blend.mode_blend);
+              let dst = Tsdl.Sdl.Rect.create ~x:ix ~y:iy ~w:dw ~h:dh in
+              ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+              drawn := true
+          | None -> ()
+        end;
+        if not !drawn then begin
+          let (pr, pg, pb) = placeholder_bg in
+          fill_rect pr pg pb dx dy tw th;
+          let (sr, sg, sb) = sep_rgb in
+          fill_rect sr sg sb dx dy tw 1;
+          fill_rect sr sg sb dx (dy + th - 1) tw 1;
+          fill_rect sr sg sb dx dy 1 th;
+          fill_rect sr sg sb (dx + tw - 1) dy 1 th
+        end;
+        (match Lazy.force thumb_label_font with
+         | Some f ->
+             let (lr, lg, lb) = if is_current then accent_rgb else muted_rgb in
+             let color = Tsdl.Sdl.Color.create ~r:lr ~g:lg ~b:lb ~a:255 in
+             let ly =
+               dy + th + metrics.tlm_gap
+               + max 0 ((metrics.tlm_label_h - f.Engine.height) / 2)
+             in
+             draw_thumb_text renderer f ~color ~cx:(row_w / 2) ~y:ly
+               (string_of_int page1)
+         | None -> ());
+        ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                  Tsdl.Sdl.Blend.mode_blend)
+      in
+      Sdl_area.add area ~name:("thumb_" ^ string_of_int idx) draw;
+      Sdl_area.update area;
+      Widget.on_click
+        ~click:(fun _ ->
+          if !fixed_mode_ref && page1 >= 1 && page1 <= !fixed_page_count_ref then
+            go_page_abs page1)
+        widget;
+      thumb_entries_ref := (idx, widget, area) :: !thumb_entries_ref;
+      Layout.resident ~name:("thumb_item_" ^ string_of_int idx)
+        ~w:row_w ~h:item_h widget
+    in
+    let cleanup layout =
+      (try
+         let w = Layout.widget layout in
+         thumb_entries_ref :=
+           List.filter (fun (_, w', _) -> w' != w) !thumb_entries_ref
+       with _ -> ());
+      (try Layout.iter_unload_textures layout with _ -> ())
+    in
+    let height_fn i =
+      if i >= 0 && i < n then Some metrics.tlm_item_h.(i) else None
+    in
+    let ll =
+      Long_list.create ~name:"thumbnails" ~w:width ~h:view_h ~length:n
+        ~generate ~height_fn ~cleanup ()
+    in
+    thumb_long_list_ref := Some ll;
+    thumb_metrics_ref := Some metrics;
+    thumb_highlighted_page_ref := !engine_cur_page;
+    let layout = Long_list.get_layout ll in
+    Layout.set_background layout (Some (Layout.opaque_bg panel_bg));
+    Layout.disable_resize layout;
+    (* 打开页签或重建时把当前页滚动到可见区域中部 *)
+    (try
+       let total = metrics.tlm_total_h in
+       let max_off = max 0 (total - view_h) in
+       if max_off > 0 then begin
+         let idx = max 0 (min (n - 1) !engine_cur_page) in
+         let top = metrics.tlm_prefix.(idx) in
+         let item_h = metrics.tlm_item_h.(idx) in
+         let target_top = top - (view_h - item_h) / 2 in
+         let off = max 0 (min max_off target_top) in
+         Long_list.set_scroll ll (float off /. float max_off)
+       end
+     with _ -> ());
+    layout
+  end
+
+(** 把缩略图列表滚动到当前页：仅当当前页不完全可见时才滚动，避免点击可见缩略图时跳动 *)
+let scroll_thumbnails_to_current ?(force = false) () =
+  match !thumb_long_list_ref, !thumb_metrics_ref with
+  | Some ll, Some m ->
+      let n = Array.length m.tlm_item_h in
+      if n > 0 then begin
+        let total = m.tlm_total_h in
+        let view_h = m.tlm_view_h in
+        let max_off = max 0 (total - view_h) in
+        if max_off > 0 then begin
+          let idx = max 0 (min (n - 1) !engine_cur_page) in
+          let pct = try Bogue.Long_list.get_scroll ll with _ -> 0.0 in
+          let cur_off = int_of_float (pct *. float max_off +. 0.5) in
+          let top = m.tlm_prefix.(idx) in
+          let bottom = m.tlm_prefix.(idx + 1) in
+          let visible =
+            top >= cur_off - 2 && bottom <= cur_off + view_h + 2
+          in
+          if force || not visible then begin
+            let item_h = m.tlm_item_h.(idx) in
+            let target_top =
+              if force then top - (view_h - item_h) / 2
+              else if top < cur_off then top - 4
+              else bottom - view_h + 4
+            in
+            let off = max 0 (min max_off target_top) in
+            (try
+               Bogue.Long_list.set_scroll ll
+                 (float off /. float max_off)
+             with _ -> ())
+          end
+        end
+      end
+  | _ -> ()
+
+let refresh_thumbnail_highlights () =
+  if !fixed_mode_ref && !left_tab_ref = Left_tab_thumbnails then begin
+    let cur = !engine_cur_page in
+    let prev = !thumb_highlighted_page_ref in
+    if cur <> prev then begin
+      List.iter (fun (idx, widget, area) ->
+        if idx = cur || idx = prev then begin
+          (try Bogue.Sdl_area.update area with _ -> ());
+          (try Bogue.Widget.update widget with _ -> ())
+        end
+      ) !thumb_entries_ref;
+      thumb_highlighted_page_ref := cur
+    end;
+    if (not !fixed_continuous_ref) && !is_left_sidebar_visible_ref () then
+      scroll_thumbnails_to_current ()
+  end
+
+let () =
+  thumbnails_page_changed_ref := refresh_thumbnail_highlights
+
+(** 左栏顶部「目录 / 缩略图」页签（仅固定版式文档显示） *)
+let build_left_tabs ~(width : int) () : Bogue.Layout.t =
+  let open Bogue in
+  let theme_mode = current_theme_mode () in
+  let theme = Styles.get_theme theme_mode in
+  let panel_bg =
+    if theme_mode = `Light then (240, 240, 240)
+    else theme.Styles.sidebar_bg
+  in
+  let text_rgb = theme.Styles.text_color in
+  let accent_rgb = theme.Styles.accent_color in
+  let muted_rgb =
+    if theme_mode = `Dark then (160, 160, 160)
+    else if theme_mode = `Paper then (120, 105, 85)
+    else if theme_mode = `Ocean || theme_mode = `Forest || theme_mode = `Custom
+    then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
+    else (120, 120, 120)
+  in
+  let sep_rgb =
+    if theme_mode = `Light then (215, 215, 215)
+    else if theme_mode = `Dark then (54, 54, 54)
+    else if theme_mode = `Paper then (205, 192, 168)
+    else rgb_mix text_rgb theme.Styles.sidebar_bg 0.2
+  in
+  let active_bg = rgb_mix accent_rgb panel_bg 0.22 in
+  let hover_bg = rgb_mix accent_rgb panel_bg 0.10 in
+  let press_bg = rgb_mix accent_rgb panel_bg 0.30 in
+  let tab_w = max 40 ((width - 12) / 2) in
+  let make_tab tab key =
+    let active = !left_tab_ref = tab in
+    let fg = if active then accent_rgb else muted_rgb in
+    let bg = if active then active_bg else panel_bg in
+    let lbl = Widget.label ~size:12 ~fg:(Draw.opaque fg) (Locale.tr key) in
+    let btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label lbl)
+        ~bg_on:(Style.opaque_bg press_bg)
+        ~bg_off:(Style.opaque_bg bg)
+        ~bg_over:(Some (Style.opaque_bg hover_bg))
+        ~border_color:(Draw.opaque sep_rgb)
+        ~action:(fun _ ->
+          if !left_tab_ref <> tab then begin
+            left_tab_ref := tab;
+            thumb_highlighted_page_ref := -1;
+            !do_refresh_toc ()
+          end)
+        ""
+    in
+    Layout.resident ~name:("left_tab_" ^ key) ~w:tab_w ~h:26 btn
+  in
+  let row =
+    Layout.flat ~name:"left_tabs" ~sep:4 ~hmargin:4 ~vmargin:3
+      ~background:(Layout.opaque_bg panel_bg)
+      [ make_tab Left_tab_toc "sidebar.toc";
+        make_tab Left_tab_thumbnails "sidebar.thumbnails" ]
+  in
+  Layout.disable_resize row;
+  row
 
 (* ── 左栏全文搜索（Search 静态功能插件的前端） ── *)
 
@@ -3133,10 +3533,36 @@ let build_left_panel () : Bogue.Layout.t =
     search_input_ref := None;
     search_count_label_ref := None;
     search_content_ref := None;
-    let content = build_toc_content ~width:w ~height:total_h () in
-    Layout.disable_resize content;
-    content
+    if !fixed_mode_ref && !fixed_page_count_ref > 0 then begin
+      let tabs = build_left_tabs ~width:w () in
+      let tab_h = Layout.height tabs in
+      let content_h = max 60 (total_h - tab_h) in
+      let content =
+        match !left_tab_ref with
+        | Left_tab_thumbnails ->
+            build_thumbnail_content ~width:w ~height:content_h ()
+        | Left_tab_toc ->
+            clear_thumbnail_state ();
+            build_toc_content ~width:w ~height:content_h ()
+      in
+      Layout.disable_resize tabs;
+      Layout.disable_resize content;
+      let panel =
+        Layout.tower ~name:"left_tabs_panel" ~sep:0 ~margins:0
+          ~resize:Layout.Resize.Disable
+          ~background:(Layout.opaque_bg panel_bg)
+          [ tabs; content ]
+      in
+      Layout.disable_resize panel;
+      panel
+    end else begin
+      clear_thumbnail_state ();
+      let content = build_toc_content ~width:w ~height:total_h () in
+      Layout.disable_resize content;
+      content
+    end
   end else begin
+  clear_thumbnail_state ();
   let input_w = max 60 (w - 10 - 24 - 4) in
   let input_h = 28 in
   let input =
@@ -5576,6 +6002,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open_book_from_path path =
     let book = make_book_handle path in
     reset_search_state ();
+    left_tab_ref := Left_tab_toc;
+    clear_thumbnail_state ();
     Kernel.open_book kernel book;
     reset_selection ();
     notes_scroll_ref := 0;

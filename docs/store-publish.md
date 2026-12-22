@@ -163,6 +163,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   >
   > 支持全文搜索：按 Ctrl+F 打开左侧搜索框，输入关键词即可查看页码与摘要列表、匹配总数，使用上一个/下一个或 F3 / Shift+F3 切换并跳转到原文高亮（适用于所有流式格式与 PDF 文本层）。
   >
+  > PDF / CBZ / CBR 等固定版式文档的目录栏还提供「缩略图」页签：按页懒加载页面缩略图并高亮当前页，滚动或点击缩略图即可快速跳转；缩略图会跟随当前主题着色。
+  >
   > 在正文中拖动鼠标即可划词，右键可复制、高亮/取消高亮、新建/删除笔记。笔记卡片会显示引用原文的小字摘要，支持多行编辑、折叠、删除和点击跳转。高亮、笔记、阅读进度以及每本书的 PDF 视图状态都保存在本地，重启后自动恢复。应用完全离线运行，不联网、无需账号、不收集个人数据，内置中文与 English 界面。
 - 此版本的新增功能（1.1.2.0）：
   > V1.1.2.0 更新：
@@ -172,6 +174,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • 笔记卡片新增引用原文小字摘要，超出宽度自动显示省略号。
   > • 新增暗色、纸色、深海蓝、森林绿与自定义主题，支持字体搜索预览、中英文界面与阅读布局调整。
   > • 新增全文搜索：Ctrl+F 打开左侧搜索，输入关键词实时显示页码与摘要列表、匹配总数，支持 F3 / Shift+F3 上一个/下一个及点击跳转并高亮原文（流式格式与 PDF 文本层均支持）。
+  > • 新增页面缩略图侧栏：PDF / CBZ / CBR 目录栏可切换到「缩略图」页签，按可见区域懒加载缩略图，当前页高亮，点击缩略图跳转，缩略图跟随主题着色。
   > • 优化安装包运行环境，修复商店/MSI 版本启动问题。
 - 产品功能（逐项添加，每项一条）：
   1. 支持 EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org、PDF、CBZ / CBR 等多种格式
@@ -188,7 +191,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   12. 工具栏、目录栏、笔记栏、状态栏可显示/隐藏，侧栏宽度可拖动调整
   13. 支持窗口缩放重排、全屏（F11）、快捷键及中英文界面切换
   14. 全文搜索（Ctrl+F）：页码+摘要结果列表、匹配计数、上一个/下一个（F3 / Shift+F3），点击跳转并高亮原文
-  15. 完全本地离线运行，不联网、不收集或上传个人数据
+  15. 页面缩略图侧栏：PDF / CBZ / CBR 目录栏切换到缩略图页签，懒加载、当前页高亮、点击跳转并跟随主题着色
+  16. 完全本地离线运行，不联网、不收集或上传个人数据
 
 #### English (en-US)
 
@@ -203,6 +207,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   >
   > Full-text search via Ctrl+F: type a keyword in the left sidebar to see a page/snippet result list and match count, switch results with Previous/Next or F3 / Shift+F3, and jump to the highlighted text (works for reflowable formats and PDF text layers).
   >
+  > For fixed-layout documents (PDF / CBZ / CBR), the sidebar also offers a Thumbnails tab: page thumbnails load lazily, the current page is highlighted, and clicking a thumbnail jumps to that page; thumbnails follow the active theme.
+  >
   > Drag to select text in the reading pane, then right-click to copy, highlight/unhighlight, or create/delete a note. Note cards show a small excerpt of the quoted text, and support multi-line editing, collapsing, deleting, and click-to-jump. Highlights, notes, reading progress, and per-book PDF view state are stored locally and restored on restart. The app runs fully offline with no network access, no account, and no personal data collection, and includes Chinese and English interfaces.
 - What's new in this version (1.1.2.0):
   > V1.1.2.0:
@@ -212,6 +218,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • Note cards now show a single-line excerpt of the quoted text with an ellipsis when it does not fit.
   > • Added Dark, Paper, Deep Sea Blue, Forest Green, and custom themes; font search/preview, Chinese/English UI, and reading layout controls.
   > • Added full-text search: open the left sidebar search with Ctrl+F, get live page/snippet results and match counts, navigate with F3 / Shift+F3 or click a result to jump and highlight the match (reflowable books and PDF text layers).
+  > • Added a Thumbnails sidebar tab for PDF / CBZ / CBR: lazy-loaded page thumbnails, current-page highlight, click-to-jump navigation, and theme-aware coloring.
   > • Improved packaged runtime environment and fixed startup on Store/MSI builds.
 - Product features (add one per line):
   1. Supports EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org, PDF, and CBZ / CBR
@@ -228,7 +235,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   12. Toggle toolbar, TOC, notes, and status bar; drag dividers to resize sidebars
   13. Window-resize reflow, fullscreen (F11), keyboard shortcuts, and Chinese/English UI
   14. Full-text search (Ctrl+F): page + snippet result list, match count, Previous/Next (F3 / Shift+F3), click to jump and highlight
-  15. Fully offline; no network access and no collection or upload of personal data
+  15. Thumbnails sidebar for PDF / CBZ / CBR: lazy loading, current-page highlight, click-to-jump, and theme-aware coloring
+  16. Fully offline; no network access and no collection or upload of personal data
 
 ### 隐私政策（将来加入登录/联网学习时）
 

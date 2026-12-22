@@ -190,6 +190,10 @@ let () =
   Search.set_kernel kernel;
   Kernel.register kernel (module Search);
 
+  (* 静态功能插件：固定页缩略图（通过 Kernel.request "Thumbnails" 查询） *)
+  Thumbnails.set_kernel kernel;
+  Kernel.register kernel (module Thumbnails);
+
   (match Db.load_setting db "theme" with
    | Some "dark" -> Kernel.set_theme kernel `Dark
    | Some "paper" -> Kernel.set_theme kernel `Paper
