@@ -252,8 +252,6 @@ type menu_callbacks = {
   on_search_next : unit -> unit;
   on_search_prev : unit -> unit;
   on_close_search : unit -> unit;
-  current_reading_mode : unit -> string;
-  on_set_reading_mode : string -> unit;
   is_menubar_visible : unit -> bool;
   is_fullscreen : unit -> bool;
   is_toc_visible : unit -> bool;
@@ -356,24 +354,6 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
               ((if callbacks.is_fullscreen () then "● " else "○ ")
                ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.read_mode");
-          Menu.content = Menu.Tower [
-            { Menu.label = Menu.Text
-                  ((if callbacks.current_reading_mode () = "single" then "● " else "○ ")
-                   ^ Locale.tr "menu.read_single");
-              Menu.content =
-                Menu.Action (fun () -> callbacks.on_set_reading_mode "single") };
-            { Menu.label = Menu.Text
-                  ((if callbacks.current_reading_mode () = "continuous" then "● " else "○ ")
-                   ^ Locale.tr "menu.read_continuous");
-              Menu.content =
-                Menu.Action (fun () -> callbacks.on_set_reading_mode "continuous") };
-            { Menu.label = Menu.Text
-                  ((if callbacks.current_reading_mode () = "spread" then "● " else "○ ")
-                   ^ Locale.tr "menu.read_spread");
-              Menu.content =
-                Menu.Action (fun () -> callbacks.on_set_reading_mode "spread") };
-          ] };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.search_menu");
       Menu.content = Menu.Tower [

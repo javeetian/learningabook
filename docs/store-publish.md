@@ -176,7 +176,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • 新增全文搜索：Ctrl+F 打开左侧搜索，输入关键词实时显示页码与摘要列表、匹配总数，支持 F3 / Shift+F3 上一个/下一个及点击跳转并高亮原文（流式格式与 PDF 文本层均支持）。
   > • 新增页面缩略图侧栏：PDF / CBZ / CBR 目录栏可切换到「缩略图」页签，按可见区域懒加载缩略图，当前页高亮，点击缩略图跳转，缩略图跟随主题着色。
   > • 新增 PDF 链接跳转：单击页面中的链接注释，内部链接跳转到目标页，外部 URL 使用系统默认浏览器或邮件程序打开（拖动划词/平移不会误触发）。
-  > • 新增 PDF 双页并排阅读：按两页一组并排显示，支持两页划词、高亮、笔记与链接，并提供「视图 → 阅读模式」菜单在单页 / 连续滚动 / 双页并排间切换。
+  > • 新增 PDF 双页并排阅读：按两页一组并排显示，支持两页划词、高亮、笔记与链接，可通过 PDF 工具栏的连续滚动 / 双页按钮切换阅读模式。
   > • 优化安装包运行环境，修复商店/MSI 版本启动问题。
 - 产品功能（逐项添加，每项一条）：
   1. 支持 EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org、PDF、CBZ / CBR 等多种格式
@@ -195,7 +195,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   14. 全文搜索（Ctrl+F）：页码+摘要结果列表、匹配计数、上一个/下一个（F3 / Shift+F3），点击跳转并高亮原文
   15. 页面缩略图侧栏：PDF / CBZ / CBR 目录栏切换到缩略图页签，懒加载、当前页高亮、点击跳转并跟随主题着色
   16. PDF 链接跳转：单击内部链接跳到目标页，外部 http/https/mailto 链接用系统默认程序打开
-  17. PDF 双页并排阅读：两页并排显示，支持两页划词/高亮/笔记/链接，并提供单页/连续滚动/双页并排阅读模式菜单
+  17. PDF 双页并排阅读：两页并排显示，支持两页划词/高亮/笔记/链接，可通过 PDF 工具栏按钮切换单页/连续滚动/双页并排
   18. 完全本地离线运行，不联网、不收集或上传个人数据
 
 #### English (en-US)
@@ -224,7 +224,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • Added full-text search: open the left sidebar search with Ctrl+F, get live page/snippet results and match counts, navigate with F3 / Shift+F3 or click a result to jump and highlight the match (reflowable books and PDF text layers).
   > • Added a Thumbnails sidebar tab for PDF / CBZ / CBR: lazy-loaded page thumbnails, current-page highlight, click-to-jump navigation, and theme-aware coloring.
   > • Added PDF link navigation: click a link annotation to jump to an internal destination page or open an external URL in the system default browser or mail client (dragging to select or pan does not trigger links).
-  > • Added PDF two-page spread reading with selection, highlights, notes, and links on both pages, plus a View → Reading Mode menu for Single Page / Continuous Scroll / Two-Page Spread.
+  > • Added PDF two-page spread reading with selection, highlights, notes, and links on both pages, switchable between Single Page / Continuous Scroll / Two-Page Spread via PDF toolbar buttons.
   > • Improved packaged runtime environment and fixed startup on Store/MSI builds.
 - Product features (add one per line):
   1. Supports EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org, PDF, and CBZ / CBR
@@ -243,7 +243,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   14. Full-text search (Ctrl+F): page + snippet result list, match count, Previous/Next (F3 / Shift+F3), click to jump and highlight
   15. Thumbnails sidebar for PDF / CBZ / CBR: lazy loading, current-page highlight, click-to-jump, and theme-aware coloring
   16. PDF link navigation: click internal links to jump pages or external links to open in the default browser / mail client
-  17. PDF two-page spread: side-by-side pages with selection, highlights, notes, and links, plus a Single Page / Continuous Scroll / Two-Page Spread mode menu
+  17. PDF two-page spread: side-by-side pages with selection, highlights, notes, and links, switchable between Single Page / Continuous Scroll / Two-Page Spread via PDF toolbar buttons
   18. Fully offline; no network access and no collection or upload of personal data
 
 ### 隐私政策（将来加入登录/联网学习时）

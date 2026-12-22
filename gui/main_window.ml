@@ -2941,11 +2941,8 @@ let save_pdf_view_state () =
          | None -> ())
     | _ -> ()
 
-let rec pdf_view_action (action : string) : unit =
+let pdf_view_action (action : string) : unit =
   if !fixed_mode_ref && !pdf_mode_ref then begin
-    let refresh_menu () =
-      try !do_refresh_menubar () with _ -> ()
-    in
     (match action with
     | "select" ->
         fixed_tool_ref := `Select;
@@ -2998,8 +2995,7 @@ let rec pdf_view_action (action : string) : unit =
         end;
         render_cur ();
         refresh_statusbar ();
-        refresh_pdf_toolbar ();
-        refresh_menu ()
+        refresh_pdf_toolbar ()
     | "toggle_spread" ->
         fixed_spread_ref := not !fixed_spread_ref;
         if !fixed_spread_ref then begin
@@ -3017,27 +3013,7 @@ let rec pdf_view_action (action : string) : unit =
         end;
         render_cur ();
         refresh_statusbar ();
-        refresh_pdf_toolbar ();
-        refresh_menu ()
-    | "mode_single" ->
-        if !fixed_continuous_ref || !fixed_spread_ref then begin
-          fixed_continuous_ref := false;
-          fixed_spread_ref := false;
-          continuous_last_canvas_ref := None;
-          continuous_scroll_pending_ref := None;
-          fixed_continuous_geom_ref := [||];
-          fixed_spread_geom_ref := [||];
-          fixed_view_rect_ref := None;
-          fixed_reset_pan ();
-          render_cur ();
-          refresh_statusbar ();
-          refresh_pdf_toolbar ();
-          refresh_menu ()
-        end
-    | "mode_continuous" ->
-        if not !fixed_continuous_ref then pdf_view_action "toggle_continuous"
-    | "mode_spread" ->
-        if not !fixed_spread_ref then pdf_view_action "toggle_spread"
+        refresh_pdf_toolbar ()
     | _ -> ());
     save_pdf_view_state ()
   end
@@ -6498,16 +6474,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_search_next = (fun () -> search_next ());
     on_search_prev = (fun () -> search_prev ());
     on_close_search = (fun () -> close_search ());
-    current_reading_mode = (fun () ->
-      if !fixed_spread_ref then "spread"
-      else if !fixed_continuous_ref then "continuous"
-      else "single");
-    on_set_reading_mode = (fun mode ->
-      match mode with
-      | "single" -> pdf_view_action "mode_single"
-      | "continuous" -> pdf_view_action "mode_continuous"
-      | "spread" -> pdf_view_action "mode_spread"
-      | _ -> ());
     is_menubar_visible = (fun () -> state.menu_visible);
     is_fullscreen = (fun () -> state.fullscreen);
     is_toc_visible = (fun () -> state.left_visible);
@@ -8085,9 +8051,7 @@ let refresh_toolbar () =
 
 let () = do_refresh_menubar := refresh_menubar
 let () = do_refresh_toolbar := refresh_toolbar
-let () = document_mode_changed_ref := (fun () ->
-  refresh_toolbar ();
-  refresh_menubar ())
+let () = document_mode_changed_ref := refresh_toolbar
 let () = bg_update_ref := (fun () -> render_cur (); refresh_statusbar (); refresh_toc ())
 
 (** 从应用自己的 SDL renderer 把整个布局渲染到离屏纹理并保存 PNG。
