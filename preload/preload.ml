@@ -1,5 +1,37 @@
-(** 预加载 SDL2 等运行时 DLL 到 flexdll 符号表。
+(** 预加载 SDL2 等运行时 DLL 到当前进程，供 tsdl/ctypes 查找符号。
     作为模块初始化副作用在 tsdl/bogue/gui 之前执行。 *)
+
+external load_dll : string -> bool = "caml_preload_load_dll"
+
+(** Bogue 主题/配置文件目录：优先 exe 同目录 assets/bogue/themes（打包版），
+    开发版从构建目录向上查找仓库 assets。必须在 Bogue 初始化前设置，
+    否则 Bogue 会尝试执行 ocamlfind，在商店沙盒环境中不可用。 *)
+let set_default_bogue_dir () =
+  if Sys.getenv_opt "BOGUE_DIR" = None then begin
+    let exe_dir =
+      try Filename.dirname Sys.executable_name with _ -> "." in
+    let home =
+      match Sys.getenv_opt "USERPROFILE" with
+      | Some p -> p
+      | None -> (try Sys.getenv "HOME" with Not_found -> ".") in
+    let candidates = [
+      Filename.concat exe_dir "assets/bogue/themes";
+      Filename.concat exe_dir "../../../assets/bogue/themes";
+      "assets/bogue/themes";
+      Filename.concat home ".local/share/learningabook/assets/bogue/themes";
+      (match Sys.getenv_opt "LOCALAPPDATA" with
+       | Some p ->
+           Filename.concat p "LearningABook/assets/bogue/themes"
+       | None -> "assets/bogue/themes");
+    ] in
+    let is_dir p =
+      try Sys.file_exists p && Sys.is_directory p with _ -> false in
+    match List.find_opt is_dir candidates with
+    | Some path -> (try Unix.putenv "BOGUE_DIR" path with _ -> ())
+    | None -> ()
+  end
+
+let () = set_default_bogue_dir ()
 
 (** Bogue 的 Text_input 在模块初始化时缓存 Theme.text_font，
     之后再调用 Theme.set_text_font 不会影响输入框。这里在 Bogue
@@ -49,11 +81,10 @@ let () =
     let load dll_name =
       let path = Filename.concat dll_dir dll_name in
       Printf.eprintf "[preload] loading %s...\n%!" path;
-      try
-        Dynlink.loadfile_private path;
+      if load_dll path then
         Printf.eprintf "[preload]   OK\n%!"
-      with exn ->
-        Printf.eprintf "[preload]   FAIL: %s\n%!" (Printexc.to_string exn)
+      else
+        Printf.eprintf "[preload]   FAIL\n%!"
     in
     load "SDL2.dll";
     load "SDL2_image.dll";

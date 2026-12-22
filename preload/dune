@@ -2,4 +2,7 @@
   (name preload)
   (wrapped false)
   (modules preload)
-  (libraries dynlink unix))
+  (libraries unix)
+  (foreign_stubs
+    (language c)
+    (names preload_stubs)))

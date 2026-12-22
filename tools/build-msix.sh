@@ -61,6 +61,16 @@ if [ ! -f "$BUILD/main.exe" ]; then
     exit 1
 fi
 
+for dll in libffi-8.dll libbrotlicommon.dll libbrotlidec.dll libbz2-1.dll \
+           libgcc_s_seh-1.dll libglib-2.0-0.dll libgraphite2.dll \
+           libharfbuzz-0.dll libiconv-2.dll libintl-8.dll \
+           libpcre2-8-0.dll libstdc++-6.dll libwinpthread-1.dll; do
+    if [ ! -f "$BUILD/$dll" ]; then
+        echo "ERROR: missing runtime dependency: $BUILD/$dll (run tools/build-windows.sh or copy the MinGW dependency DLLs)" >&2
+        exit 1
+    fi
+done
+
 echo "=== Staging package contents ==="
 rm -rf "$STAGE"
 mkdir -p "$STAGE/assets/fonts" "$STAGE/assets/i18n" "$STAGE/assets/icons"
@@ -74,6 +84,7 @@ fi
 cp "$BUILD/7z.exe" "$STAGE/"
 cp assets/i18n/*.json "$STAGE/assets/i18n/"
 cp assets/icons/app.png assets/icons/app.ico "$STAGE/assets/icons/"
+cp -r assets/bogue "$STAGE/assets/bogue"
 cp licenses/PDFIUM_LICENSE.txt "$STAGE/PDFIUM_LICENSE.txt"
 cp licenses/7ZIP_LICENSE.txt "$STAGE/7ZIP_LICENSE.txt"
 

@@ -70,4 +70,33 @@ for dll in SDL2_image.dll SDL2_ttf.dll libavif-16.dll libtiff-5.dll libwebp-7.dl
 done
 cp "$CACHE/7z.exe" "$BUILD/"
 
+# Extra MinGW runtime dependencies imported by main.exe (libffi) and by the
+# bundled libjpeg/libfreetype/SDL DLLs (gcc_s, brotli, bz2, harfbuzz, glib...).
+# They exist on the build machine but are NOT present in a clean Store sandbox,
+# so they must be copied next to main.exe and packaged.
+EXTRA_DLLS="libffi-8.dll libbrotlicommon.dll libbrotlidec.dll libbz2-1.dll \
+libgcc_s_seh-1.dll libglib-2.0-0.dll libgraphite2.dll libharfbuzz-0.dll \
+libiconv-2.dll libintl-8.dll libpcre2-8-0.dll libstdc++-6.dll libwinpthread-1.dll"
+EXTRA_DIRS=(
+    "$CACHE"
+    "/c/msys64/mingw64/bin"
+    "$MINGW"
+    "/c/Program Files/Git/mingw64/bin"
+    "/c/Program Files/Meld"
+)
+for dll in $EXTRA_DLLS; do
+    found=""
+    for dir in "${EXTRA_DIRS[@]}"; do
+        if [ -f "$dir/$dll" ]; then
+            found="$dir/$dll"
+            break
+        fi
+    done
+    if [ -z "$found" ]; then
+        echo "ERROR: missing runtime dependency $dll (copy it to $CACHE or install MSYS2 MinGW64)" >&2
+        exit 1
+    fi
+    cp "$found" "$BUILD/"
+done
+
 echo "OK: $BUILD/main.exe (DLLs: $(ls "$BUILD"/*.dll | wc -l))"

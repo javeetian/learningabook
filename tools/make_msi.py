@@ -110,9 +110,37 @@ def collect_components(stage_dir):
                 "keyfile": names[0],
             })
 
+    extra_dirs = []
+
+    # Bogue theme/config asset tree has nested directories (themes/default,
+    # themes/common/fonts, ...); add one component per directory so every file
+    # is included in the installer with the right destination path.
+    bogue_root = os.path.join(stage_dir, "assets", "bogue")
+    if os.path.isdir(bogue_root):
+        dir_counter = [0]
+
+        def walk_bogue_dir(path, parent_key, name):
+            dir_counter[0] += 1
+            dir_key = "BOGUEDIR" if dir_counter[0] == 1 else "BOGUED_%03d" % dir_counter[0]
+            extra_dirs.append((dir_key, parent_key, name))
+            names = sorted_files(path)
+            if names:
+                components.append({
+                    "id": dir_key + "Component",
+                    "directory": dir_key,
+                    "files": [os.path.join(path, n) for n in names],
+                    "keyfile": names[0],
+                })
+            for sub in sorted(os.listdir(path)):
+                full = os.path.join(path, sub)
+                if os.path.isdir(full):
+                    walk_bogue_dir(full, dir_key, sub)
+
+        walk_bogue_dir(bogue_root, "ASSETSDIR", "bogue")
+
     # Detect unexpected files under assets/ so nothing is silently omitted.
     assets_dir = os.path.join(stage_dir, "assets")
-    allowed_top = {"fonts", "i18n", "icons"}
+    allowed_top = {"fonts", "i18n", "icons", "bogue"}
     if os.path.isdir(assets_dir):
         for name in os.listdir(assets_dir):
             full = os.path.join(assets_dir, name)
@@ -121,7 +149,7 @@ def collect_components(stage_dir):
             if os.path.isfile(full):
                 raise RuntimeError("unexpected asset file in stage: %s" % full)
 
-    return components
+    return components, extra_dirs
 
 
 def add_minimal_ui(db):
@@ -231,7 +259,7 @@ def build_msi(stage_dir, output_path, version, manufacturer):
     # inclusive Upgrade range replaces older builds, including rebuilds of
     # the same version.
     product_code = msilib.gen_uuid()
-    components = collect_components(stage_dir)
+    components, extra_dirs = collect_components(stage_dir)
 
     db = msilib.init_database(
         output_path,
@@ -267,6 +295,7 @@ def build_msi(stage_dir, output_path, version, manufacturer):
             ("ICONSDIR", "ASSETSDIR", "icons"),
             ("ProgramMenuFolder", "TARGETDIR", "."),
         ]
+        directories.extend(extra_dirs)
         msilib.add_data(db, "Directory", directories)
 
         feature_rows = [
