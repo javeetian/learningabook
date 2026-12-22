@@ -780,44 +780,41 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
   let t0 = Unix.gettimeofday () in
   let (br, bg, bb) = c.bg_color in
   Bogue.Sdl_area.clear c.area;
-  (* 用背景色填充 *)
-  Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
-    ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
-    ignore (Tsdl.Sdl.render_clear renderer));
   let margin = x0 in
   let text_w s = display_width f ~char_spacing s in
   (* 封面页：把封面图片等比缩放后居中绘制 *)
-  (match cover_image with
-   | Some path ->
-       Bogue.Sdl_area.add c.area ~name:"cover" (fun renderer ->
-         (try
-            ensure_image_init ();
-            match Tsdl_image.Image.load path with
-            | Ok surface ->
-                let sw, sh = Tsdl.Sdl.get_surface_size surface in
-                (match Tsdl.Sdl.create_texture_from_surface renderer surface with
-                 | Ok tex ->
-                     let avail_w = max 10 (c.width - 2 * margin) in
-                     let avail_h = max 10 (c.height - 2 * y0) in
-                     let scale =
-                       min (float avail_w /. float (max 1 sw))
-                           (float avail_h /. float (max 1 sh))
-                     in
-                     let dw = max 1 (int_of_float (float sw *. scale +. 0.5)) in
-                     let dh = max 1 (int_of_float (float sh *. scale +. 0.5)) in
-                     let dx = margin + (avail_w - dw) / 2 in
-                     let dy = y0 + (avail_h - dh) / 2 in
-                     let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
-                     ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
-                     Tsdl.Sdl.destroy_texture tex
-                 | Error _ -> ());
-                Tsdl.Sdl.free_surface surface
-            | Error (`Msg e) ->
-                eprintf "[Engine] cover image load failed (%s): %s\n%!" path e
-         with e ->
-           eprintf "[Engine] cover image error (%s): %s\n%!"
-             path (Printexc.to_string e)))
-   | None -> ());
+  let draw_cover renderer =
+    match cover_image with
+    | Some path ->
+        (try
+           ensure_image_init ();
+           match Tsdl_image.Image.load path with
+           | Ok surface ->
+               let sw, sh = Tsdl.Sdl.get_surface_size surface in
+               (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+                | Ok tex ->
+                    let avail_w = max 10 (c.width - 2 * margin) in
+                    let avail_h = max 10 (c.height - 2 * y0) in
+                    let scale =
+                      min (float avail_w /. float (max 1 sw))
+                          (float avail_h /. float (max 1 sh))
+                    in
+                    let dw = max 1 (int_of_float (float sw *. scale +. 0.5)) in
+                    let dh = max 1 (int_of_float (float sh *. scale +. 0.5)) in
+                    let dx = margin + (avail_w - dw) / 2 in
+                    let dy = y0 + (avail_h - dh) / 2 in
+                    let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
+                    ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                    Tsdl.Sdl.destroy_texture tex
+                | Error _ -> ());
+               Tsdl.Sdl.free_surface surface
+           | Error (`Msg e) ->
+               eprintf "[Engine] cover image load failed (%s): %s\n%!" path e
+        with e ->
+          eprintf "[Engine] cover image error (%s): %s\n%!"
+            path (Printexc.to_string e))
+    | None -> ()
+  in
   let y = ref y0 in
   let geoms =
     List.map (fun (l : line) ->
@@ -945,11 +942,16 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
       done
     end
   in
-  List.iter (fun (l, line_y) ->
-    match l.image with
-    | Some path ->
-        (* 插图块：按排版缩放后的宽高居中绘制 *)
-        Bogue.Sdl_area.add c.area ~name:"image" (fun renderer ->
+  (* 背景、封面与正文全部放进同一个 SdlArea 绘制元素执行，
+     避免 Bogue 50ms 超时把一次翻页重绘拆成两帧造成页面闪一下 *)
+  let draw_page_content renderer =
+    ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
+    ignore (Tsdl.Sdl.render_clear renderer);
+    draw_cover renderer;
+    List.iter (fun (l, line_y) ->
+      match l.image with
+      | Some path ->
+          (* 插图块：按排版缩放后的宽高居中绘制 *)
           (try
              ensure_image_init ();
              match Tsdl_image.Image.load path with
@@ -970,11 +972,10 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
                   | Error _ -> ());
                  Tsdl.Sdl.free_surface surface
              | Error _ -> ()
-           with _ -> ()))
-    | None ->
-        if l.parts <> [] then begin
-          (* 含行内字符图片的一行：文字与图片按 parts 顺序排列绘制 *)
-          Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
+           with _ -> ())
+      | None ->
+          if l.parts <> [] then begin
+            (* 含行内字符图片的一行：文字与图片按 parts 顺序排列绘制 *)
             let cx = ref margin in
             List.iter (function
               | LText s ->
@@ -998,14 +999,12 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
                      | Error _ -> ()
                    with _ -> ());
                   cx := !cx + iw
-            ) l.parts)
-        end else begin
-          let x = margin in
-          let text = l.text in
-          Bogue.Sdl_area.add c.area ~name:"line" (fun renderer ->
-            draw_text_spaced renderer x line_y text)
-        end
-  ) geoms;
+            ) l.parts
+          end else
+            draw_text_spaced renderer margin line_y l.text
+    ) geoms
+  in
+  Bogue.Sdl_area.add c.area ~name:"page_content" draw_page_content;
   (* 把背景和正文缓存成静态纹理；下划线、选区/闪烁放在缓存之后的叠加层，
      增删笔记或拖动选区时只更新叠加层，不再重新排版和重绘整页文字。 *)
   c.underlines <- underlines;
