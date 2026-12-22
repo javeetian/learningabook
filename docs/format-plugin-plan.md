@@ -157,6 +157,19 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
 - CBZ / CBR 验证：CBZ 测试包含 `page1.png`、`page2.png`、`page10.jpg` 及 `readme.txt`/`__MACOSX` 干扰项，识别为 3 页且按 1→2→10 顺序显示；CBR 测试使用真实 RAR 图片包（5 张 PNG），通过随包/系统 7-Zip 解包正常显示并翻页，临时目录正常清理。
 - PDFium 后端验证：10 页 A4 表格 PDF、128 页英文手册、204 页带多级中文书签/封面的 PDF 均正常打开、显示封面与正文、目录层级正确、状态栏书名/作者/页码正确、翻页与窗口缩放正常；文本层通过 `FPDFText_*` 提取到 `fixed_page_info.fp_text`（204 页中文 PDF 提取 203 页 / 702,391 字节文本，128 页英文手册 128/128 页 / 132,471 字节，10 页表格 PDF 10/10 页 / 22,569 字节，UTF-16LE 转 UTF-8 并规范化换行），Reader 的 `get_fixed_page_text` / `get_chapter_texts` / `get_all_text` 均可读取；固定页支持鼠标拖选（选区与原文矩形对齐）、右键复制/高亮/取消高亮/新建笔记/删除笔记，高亮和笔记以半透明色块显示，保存/编辑/删除并重启持久化已通过 10 页中文 PDF 实测。
 
+### 3.6 静态功能插件（Feature Plugin）规划
+
+搜索、缩略图、书签/笔记、翻译、导出等**通用阅读功能**不属于书籍格式，建议作为第三层「静态功能插件」接入，和格式插件一样静态编译进 exe：
+
+- 现状：`Plugin_intf.PLUGIN` 提供应用插件生命周期与请求，`Kernel.register` 注册；但主窗口侧栏/工具栏/overlay 仍多为硬编码，插件贡献接口尚未抽象。
+- 规划补充：
+  - 插件能力声明（`searchable` / `fixed_pages` / `outline` / `links` / `password_required`）；
+  - UI 贡献点：侧栏标签页注册、工具栏按钮组注册、模态弹窗注册、统一 overlay provider；
+  - 统一请求/事件：`Reader` 暴露文本页/页面布局/选区矩形等通用请求，事件总线发送 `book_opened` / `page_changed` / `theme_changed` / `language_changed` / `selection_changed`；
+  - 静态注册方式保持「新增插件库 + 加入 `main/dune` + `main.ml` 注册」，不打乱现有 native/MSI/MSIX 发布链路。
+- 首个试点为 **Search 静态功能插件**：`plugins/features/search/` 注册为 `Search`，复用 Reader 文本层与固定页 `fp_text`/`get_fixed_range_rects`，侧栏提供匹配列表与 Ctrl+F / F3 导航，overlay 通道高亮匹配结果；随后接入缩略图插件，并逐步把 Notes/书签/导出整理为功能插件。
+- 详细功能清单、优先级与实施步骤见 [work.md](work.md#pdf-阅读器功能与静态功能插件规划2026-12-22)。
+
 ## 四、分阶段工作计划
 
 ### 阶段 0：计划与文档（本次）
