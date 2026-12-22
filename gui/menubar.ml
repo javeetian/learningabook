@@ -22,6 +22,7 @@ let params_commit_cb : (unit -> unit) ref = ref (fun () -> ())
 let pdf_mode_get : (unit -> bool) ref = ref (fun () -> false)
 let pdf_tool_get : (unit -> string) ref = ref (fun () -> "select")
 let pdf_fit_get : (unit -> string) ref = ref (fun () -> "fit_page")
+let pdf_continuous_get : (unit -> bool) ref = ref (fun () -> false)
 let pdf_action_cb : (string -> unit) ref = ref (fun _ -> ())
 
 (* ── 工具栏 ── *)
@@ -188,6 +189,7 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     in
     let tool = !pdf_tool_get () in
     let fit = !pdf_fit_get () in
+    let continuous = !pdf_continuous_get () in
     let row1 =
       make_bar [
         make_tool_button (Locale.tr "toolbar.pdf_select") "select" (tool = "select");
@@ -203,6 +205,8 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
           (fit = "fit_page");
         make_tool_button (Locale.tr "toolbar.pdf_fit_width") "fit_width"
           (fit = "fit_width");
+        make_tool_button (Locale.tr "toolbar.pdf_continuous") "toggle_continuous"
+          continuous;
       ]
     in
     let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min

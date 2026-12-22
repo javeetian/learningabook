@@ -1198,6 +1198,94 @@ let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
   | Some (r, _, _, _, _) -> Some r
   | None -> None
 
+type fixed_continuous_page = {
+  fcp_index : int;
+  fcp_image_path : string;
+  fcp_x : float;         (* 旋转后页面显示矩形（画布逻辑坐标） *)
+  fcp_y : float;
+  fcp_w : float;
+  fcp_h : float;
+  fcp_rotation : int;
+  fcp_overlays : fixed_overlay list;
+}
+
+(* 连续垂直滚动渲染：按页面显示矩形依次绘制可见页及其叠加层 *)
+let render_fixed_continuous (c : canvas) (pages : fixed_continuous_page list)
+    : unit =
+  let (br, bg, bb) = c.bg_color in
+  Bogue.Sdl_area.clear c.area;
+  Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
+    ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
+    ignore (Tsdl.Sdl.render_clear renderer));
+  List.iter (fun (p : fixed_continuous_page) ->
+    let rot = ((p.fcp_rotation mod 360) + 360) mod 360 in
+    let rot = if rot = 90 || rot = 180 || rot = 270 then rot else 0 in
+    if p.fcp_image_path <> "" && Sys.file_exists p.fcp_image_path then begin
+      Bogue.Sdl_area.add c.area ~name:("fixed_page_" ^ string_of_int p.fcp_index)
+        (fun renderer ->
+          (try
+             ensure_image_init ();
+             match Tsdl_image.Image.load p.fcp_image_path with
+             | Ok surface ->
+                 (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+                  | Ok tex ->
+                      let dx = int_of_float (Float.round p.fcp_x) in
+                      let dy = int_of_float (Float.round p.fcp_y) in
+                      let dw = max 1 (int_of_float (Float.round p.fcp_w)) in
+                      let dh = max 1 (int_of_float (Float.round p.fcp_h)) in
+                      let rotated = rot = 90 || rot = 270 in
+                      if rot = 0 then begin
+                        let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
+                        ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+                      end else begin
+                        let uw = if rotated then dh else dw in
+                        let uh = if rotated then dw else dh in
+                        let cx = dx + dw / 2 in
+                        let cy = dy + dh / 2 in
+                        let dst = Tsdl.Sdl.Rect.create
+                            ~x:(cx - uw / 2) ~y:(cy - uh / 2) ~w:uw ~h:uh in
+                        ignore (Tsdl.Sdl.render_copy_ex renderer tex
+                                  (float rot) None Tsdl.Sdl.Flip.none ~dst)
+                      end;
+                      Tsdl.Sdl.destroy_texture tex
+                  | Error _ -> ());
+                 Tsdl.Sdl.free_surface surface
+             | Error (`Msg e) ->
+                 eprintf "[Engine] fixed continuous image load failed (%s): %s
+%!"
+                   p.fcp_image_path e
+           with e ->
+             eprintf "[Engine] fixed continuous render error (%s): %s
+%!"
+               p.fcp_image_path (Printexc.to_string e)))
+    end;
+    if p.fcp_overlays <> [] then
+      Bogue.Sdl_area.add c.area
+        ~name:("fixed_overlays_" ^ string_of_int p.fcp_index)
+        (fun renderer ->
+          ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                    Tsdl.Sdl.Blend.mode_blend);
+          List.iter (fun (o : fixed_overlay) ->
+            let (rx0, ry0, rx1, ry1) =
+              rotate_normalized_rect rot
+                (o.fo_x0, o.fo_y0, o.fo_x1, o.fo_y1)
+            in
+            let x0 = int_of_float (Float.round (p.fcp_x +. rx0 *. p.fcp_w)) in
+            let y0 = int_of_float (Float.round (p.fcp_y +. ry0 *. p.fcp_h)) in
+            let x1 = int_of_float (Float.round (p.fcp_x +. rx1 *. p.fcp_w)) in
+            let y1 = int_of_float (Float.round (p.fcp_y +. ry1 *. p.fcp_h)) in
+            let w = max 1 (x1 - x0) and h = max 1 (y1 - y0) in
+            let (cr, cg, cb, ca) = o.fo_color in
+            ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb ca);
+            let rect = Tsdl.Sdl.Rect.create ~x:x0 ~y:y0 ~w ~h in
+            ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+          ) p.fcp_overlays;
+          ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                    Tsdl.Sdl.Blend.mode_none))
+  ) pages;
+  Bogue.Sdl_area.update c.area;
+  Bogue.Widget.update c.widget
+
 (** 只更新选区/闪烁图层（复用缓存页内容），用于拖动划词时的实时反馈 *)
 let update_marks (c : canvas) (marks : (int * int * (int * int * int)) list) : unit =
   c.marks <- marks;

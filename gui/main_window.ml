@@ -37,12 +37,114 @@ let pdf_hand_cursor = lazy (
   | Error _ -> None)
 let document_mode_changed_ref : (unit -> unit) ref = ref (fun () -> ())
 let ensure_pdf_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 连续垂直滚动模式（仅 PDF 固定版式使用） *)
+type continuous_page_geom = {
+  cg_x : float;
+  cg_top : float;   (* 未滚动时页面顶边在内容坐标系中的 y *)
+  cg_w : float;
+  cg_h : float;
+  cg_scale : float; (* 页面 point -> 画布逻辑像素缩放系数 *)
+}
+let fixed_continuous_ref : bool ref = ref false
+let continuous_scroll_ref : float ref = ref 0.0
+let continuous_scroll_pending_ref : int option ref = ref None
+let fixed_page_sizes_ref : (float * float) array ref = ref [||]
+let fixed_continuous_geom_ref : continuous_page_geom array ref = ref [||]
+let continuous_gap = 12.0
+let continuous_margin = 8.0
+let continuous_last_canvas_ref : (int * int) option ref = ref None
+let kernel_ref : Kernel.t option ref = ref None
+let db_ref : Db.t option ref = ref None
+
+let ensure_fixed_page_sizes () : (float * float) array =
+  let n = List.length !engine_pages in
+  if n <= 0 then [||]
+  else if Array.length !fixed_page_sizes_ref = n then !fixed_page_sizes_ref
+  else begin
+    let raw_sizes =
+      match !kernel_ref with
+      | Some kernel ->
+          (match Kernel.request kernel "Reader" "get_fixed_page_sizes" with
+           | Some raw when raw <> "" ->
+               String.split_on_char ';' raw
+               |> List.map (fun part ->
+                    match String.split_on_char ',' part with
+                    | [a; b] ->
+                        (match float_of_string_opt a, float_of_string_opt b with
+                         | Some w, Some h when w > 0.0 && h > 0.0 -> (w, h)
+                         | _ -> (595.0, 842.0))
+                    | _ -> (595.0, 842.0))
+               |> Array.of_list
+           | _ -> [||])
+      | None -> [||]
+    in
+    let sizes =
+      if Array.length raw_sizes = n then raw_sizes
+      else Array.make n (595.0, 842.0)
+    in
+    fixed_page_sizes_ref := sizes;
+    sizes
+  end
+
+let continuous_geometry () : continuous_page_geom array * float =
+  match !engine_canvas with
+  | None -> ([||], 0.0)
+  | Some canvas ->
+      let sizes = ensure_fixed_page_sizes () in
+      let n = Array.length sizes in
+      if n = 0 then ([||], 0.0)
+      else begin
+        let cw = float (max 1 canvas.Engine.width) in
+        let ch = float (max 1 canvas.Engine.height) in
+        let rot = ((!fixed_rotation_ref mod 360) + 360) mod 360 in
+        let rotated = rot = 90 || rot = 270 in
+        let geoms = Array.make n {
+          cg_x = 0.0; cg_top = 0.0; cg_w = 1.0; cg_h = 1.0; cg_scale = 1.0;
+        } in
+        let y = ref continuous_margin in
+        Array.iteri (fun i (w_pt, h_pt) ->
+          let rw, rh =
+            if rotated then (h_pt, w_pt) else (w_pt, h_pt)
+          in
+          let rw = max 1.0 rw and rh = max 1.0 rh in
+          let base = min (cw /. rw) (ch /. rh) in
+          let scale =
+            match !fixed_fit_ref with
+            | Engine.Fit_page -> base
+            | Engine.Fit_width -> cw /. rw
+            | Engine.Fit_actual -> 1.0
+            | Engine.Fit_zoom z -> base *. max 0.05 (min 16.0 z)
+          in
+          let dw = max 1.0 (rw *. scale) in
+          let dh = max 1.0 (rh *. scale) in
+          let x = (cw -. dw) /. 2.0 +. !fixed_pan_x_ref in
+          geoms.(i) <- {
+            cg_x = x; cg_top = !y; cg_w = dw; cg_h = dh; cg_scale = scale;
+          };
+          y := !y +. dh +. continuous_gap
+        ) sizes;
+        let total_h = !y -. continuous_gap +. continuous_margin in
+        (geoms, total_h)
+      end
 
 let fixed_reset_pan () =
   fixed_pan_x_ref := 0.0;
   fixed_pan_y_ref := 0.0
 
 let fixed_clamp_pan () =
+  if !fixed_continuous_ref && !pdf_mode_ref then begin
+    fixed_pan_y_ref := 0.0;
+    match !engine_canvas with
+    | None -> fixed_pan_x_ref := 0.0
+    | Some c ->
+        let geoms, _ = continuous_geometry () in
+        let max_w =
+          Array.fold_left (fun m g -> max m g.cg_w) 0.0 geoms
+        in
+        let cw = float (max 1 c.Engine.width) in
+        let max_x = max 0.0 ((max_w -. cw) /. 2.0) in
+        fixed_pan_x_ref := max (-.max_x) (min max_x !fixed_pan_x_ref)
+  end else
   match !engine_canvas, !fixed_view_rect_ref with
   | Some c, Some r ->
       let cw = max 1 c.Engine.width in
@@ -69,8 +171,6 @@ let update_reader_cursor () =
          | None -> ())
       else
         (try Bogue.Widget.set_cursor w None with _ -> ())
-let kernel_ref : Kernel.t option ref = ref None
-let db_ref : Db.t option ref = ref None
 let statusbar_room : Bogue.Layout.t option ref = ref None
 let status_canvas_ref : Engine.canvas option ref = ref None
 let status_font_ref : Engine.font option ref = ref None
@@ -943,9 +1043,11 @@ let refresh_page_highlights () =
 
 let highlight_display_page (h : Db.highlight) : int =
   if h.Db.h_chapter_index >= 0 then
-    match page_of_anchor h.Db.h_chapter_index h.Db.h_start_offset with
-    | Some p -> p + 1
-    | None -> max 1 h.Db.h_page
+    if !fixed_mode_ref then h.Db.h_chapter_index + 1
+    else
+      match page_of_anchor h.Db.h_chapter_index h.Db.h_start_offset with
+      | Some p -> p + 1
+      | None -> max 1 h.Db.h_page
   else max 1 h.Db.h_page
 
 (** 刷新当前页笔记缓存；旧笔记按当前排版回填锚点 *)
@@ -1108,6 +1210,12 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
           fixed_rotation_ref := 0;
           fixed_zoom_ref := 1.0;
           fixed_fit_ref := Engine.Fit_page;
+          fixed_continuous_ref := false;
+          continuous_scroll_ref := 0.0;
+          continuous_scroll_pending_ref := None;
+          fixed_page_sizes_ref := [||];
+          fixed_continuous_geom_ref := [||];
+          continuous_last_canvas_ref := None;
           if is_pdf then
             (match !db_ref, (Kernel.get_ctx kernel).Plugin_intf.current_book with
              | Some db, Some book ->
@@ -1132,6 +1240,11 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
                                | Some (`Int v) -> float_of_int v
                                | _ -> default
                              in
+                             let bool k default =
+                               match List.assoc_opt k fields with
+                               | Some (`Bool v) -> v
+                               | _ -> default
+                             in
                              let fit_name = str "fit" "fit_page" in
                              let zoom = max 0.25 (min 8.0 (flt "zoom" 1.0)) in
                              fixed_fit_ref :=
@@ -1144,7 +1257,9 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
                              let rot = int "rotation" 0 in
                              fixed_rotation_ref := ((rot / 90 * 90) mod 360 + 360) mod 360;
                              fixed_tool_ref :=
-                               (if str "tool" "select" = "hand" then `Hand else `Select)
+                               (if str "tool" "select" = "hand" then `Hand else `Select);
+                             fixed_continuous_ref :=
+                               is_pdf && bool "continuous" false
                          | _ -> ()
                        with _ -> ())
                   | None -> ())
@@ -1182,6 +1297,12 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
             max 0 (min saved_page (total - 1))
         in
         engine_cur_page := target;
+        fixed_view_rect_ref := None;
+        if !fixed_continuous_ref && !pdf_mode_ref then begin
+          continuous_scroll_ref := 0.0;
+          continuous_scroll_pending_ref := Some target
+        end else
+          continuous_scroll_pending_ref := None;
         refresh_page_highlights ();
         refresh_page_notes ();
         Printf.eprintf "[Layout] do_full_layout fixed pages:%d page:%d total:%.3fs
@@ -1198,6 +1319,13 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         fixed_rotation_ref := 0;
         fixed_zoom_ref := 1.0;
         fixed_fit_ref := Engine.Fit_page;
+        fixed_continuous_ref := false;
+        continuous_scroll_ref := 0.0;
+        continuous_scroll_pending_ref := None;
+        fixed_page_sizes_ref := [||];
+        fixed_continuous_geom_ref := [||];
+        continuous_last_canvas_ref := None;
+        fixed_view_rect_ref := None;
         fixed_reset_pan ();
         update_reader_cursor ();
         refresh_cover_info kernel;
@@ -1295,7 +1423,8 @@ let parse_fixed_rects (raw : string) : (float * float * float * float) list =
            | _ -> None)
 
 let fixed_range_rects_for_page (ch : int) (s : int) (e : int) =
-  if (not !fixed_mode_ref) || ch <> !engine_cur_page || e <= s then []
+  if (not !fixed_mode_ref) || e <= s
+     || ((not !fixed_continuous_ref) && ch <> !engine_cur_page) then []
   else
     match !kernel_ref with
     | Some kernel ->
@@ -1305,9 +1434,126 @@ let fixed_range_rects_for_page (ch : int) (s : int) (e : int) =
          | None -> [])
     | None -> []
 
+(** 渲染 PDF 连续垂直滚动模式：只渲染视口内的页面及其叠加层 *)
+let render_fixed_continuous_cur () =
+  match !engine_canvas with
+  | None ->
+      fixed_view_rect_ref := None;
+      fixed_continuous_geom_ref := [||]
+  | Some canvas ->
+      let theme_mode = match !kernel_ref with
+        | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+        | None -> `Light
+      in
+      let theme = Styles.get_theme theme_mode in
+      let (br, bg, bb) = theme.Styles.bg_color in
+      (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
+      let cw_i = max 1 canvas.Engine.width in
+      let ch_i = max 1 canvas.Engine.height in
+      (match !continuous_last_canvas_ref with
+       | Some (lw, lh)
+         when Array.length !fixed_continuous_geom_ref > 0
+              && (lw <> cw_i || lh <> ch_i) ->
+           if !continuous_scroll_pending_ref = None then
+             continuous_scroll_pending_ref := Some !engine_cur_page
+       | _ -> ());
+      continuous_last_canvas_ref := Some (cw_i, ch_i);
+      fixed_view_rect_ref := None;
+      let geoms, total_h = continuous_geometry () in
+      fixed_continuous_geom_ref := geoms;
+      let chf = float (max 1 canvas.Engine.height) in
+      let max_scroll = max 0.0 (total_h -. chf) in
+      let scroll =
+        match !continuous_scroll_pending_ref with
+        | Some idx ->
+            continuous_scroll_pending_ref := None;
+            let top =
+              if idx >= 0 && idx < Array.length geoms then geoms.(idx).cg_top
+              else continuous_margin
+            in
+            max 0.0 (min max_scroll (top -. continuous_margin))
+        | None ->
+            max 0.0 (min max_scroll !continuous_scroll_ref)
+      in
+      continuous_scroll_ref := scroll;
+      let pages = ref [] in
+      Array.iteri (fun i (g : continuous_page_geom) ->
+        let y = g.cg_top -. scroll in
+        if y +. g.cg_h > 0.0 && y < chf then begin
+          let page1 = i + 1 in
+          let w_pt, h_pt =
+            if i >= 0 && i < Array.length !fixed_page_sizes_ref then
+              !fixed_page_sizes_ref.(i)
+            else (595.0, 842.0)
+          in
+          (* 以 2 倍显示尺寸请求位图，放大时仍保持清晰 *)
+          let res = 2.0 in
+          let max_w =
+            max 32 (min 4096
+              (int_of_float (w_pt *. g.cg_scale *. res +. 0.5)))
+          in
+          let max_h =
+            max 32 (min 6144
+              (int_of_float (h_pt *. g.cg_scale *. res +. 0.5)))
+          in
+          let path =
+            match !kernel_ref with
+            | Some kernel ->
+                (match Kernel.request kernel "Reader"
+                   (Printf.sprintf "get_fixed_page_render:%d:%d:%d"
+                      page1 max_w max_h) with
+                 | Some p -> p
+                 | None -> "")
+            | None -> ""
+          in
+          if path <> "" then begin
+            let ovs = ref [] in
+            let add_range (color : int * int * int * int) ch_p s e =
+              if ch_p = i && e > s then
+                List.iter (fun (x0, y0, x1, y1) ->
+                  ovs := { Engine.fo_x0 = x0; fo_y0 = y0;
+                           fo_x1 = x1; fo_y1 = y1; fo_color = color } :: !ovs
+                ) (fixed_range_rects_for_page ch_p s e)
+            in
+            (match selection_range () with
+             | Some (ch_p, s, e) -> add_range (255, 235, 60, 90) ch_p s e
+             | None -> ());
+            (match !flash_range with
+             | Some (ch_p, s, e) -> add_range (255, 225, 90, 150) ch_p s e
+             | None -> ());
+            List.iter (fun (h : Db.highlight) ->
+              if h.Db.h_chapter_index = i
+                 && h.Db.h_end_offset > h.Db.h_start_offset then
+                add_range (255, 235, 59, 80)
+                  i h.Db.h_start_offset h.Db.h_end_offset
+            ) !all_highlights_ref;
+            List.iter (fun (n : Db.note) ->
+              if n.Db.n_chapter_index = i
+                 && n.Db.n_char_end_offset > n.Db.n_char_offset then
+                add_range (255, 140, 110, 80)
+                  i n.Db.n_char_offset n.Db.n_char_end_offset
+            ) !all_notes_ref;
+            pages := {
+              Engine.fcp_index = i;
+              fcp_image_path = path;
+              fcp_x = g.cg_x;
+              fcp_y = y;
+              fcp_w = g.cg_w;
+              fcp_h = g.cg_h;
+              fcp_rotation = !fixed_rotation_ref;
+              fcp_overlays = List.rev !ovs;
+            } :: !pages
+          end
+        end
+      ) geoms;
+      Engine.render_fixed_continuous canvas (List.rev !pages)
+
 (** 渲染固定版式当前页：向 Reader 请求页面图片后按适配模式绘制，
     并在页面上叠加选区、高亮与笔记范围的半透明色块 *)
 let render_fixed_cur () =
+  if !fixed_continuous_ref && !pdf_mode_ref then
+    render_fixed_continuous_cur ()
+  else
   match !engine_canvas with
   | None ->
       fixed_view_rect_ref := None
@@ -1461,23 +1707,25 @@ let flash_text_range (ch : int) (s : int) (e : int) =
 (** 根据范围查找已存在的高亮/笔记：优先精确范围，其次包含在已有范围内 *)
 let find_highlight_for_range (ch : int) (s : int) (e : int)
     : Db.highlight option =
+  let source = if !fixed_mode_ref then !all_highlights_ref else !page_highlights in
   let exact = List.find_opt (fun (h : Db.highlight) ->
       h.Db.h_chapter_index = ch
-      && h.Db.h_start_offset = s && h.Db.h_end_offset = e) !page_highlights in
+      && h.Db.h_start_offset = s && h.Db.h_end_offset = e) source in
   match exact with
   | Some _ as r -> r
   | None ->
       List.find_opt (fun (h : Db.highlight) ->
         h.Db.h_chapter_index = ch
         && h.Db.h_end_offset > h.Db.h_start_offset
-        && h.Db.h_start_offset <= s && e <= h.Db.h_end_offset) !page_highlights
+        && h.Db.h_start_offset <= s && e <= h.Db.h_end_offset) source
 
 let find_note_for_range ?highlight_id (ch : int) (s : int) (e : int)
     : Db.note option =
+  let source_notes = if !fixed_mode_ref then !all_notes_ref else !page_notes in
   let candidates =
     List.filter (fun (n : Db.note) ->
       n.Db.n_chapter_index = ch
-      && n.Db.n_char_end_offset > n.Db.n_char_offset) !page_notes in
+      && n.Db.n_char_end_offset > n.Db.n_char_offset) source_notes in
   let exact = List.find_opt (fun (n : Db.note) ->
       n.Db.n_char_offset = s && n.Db.n_char_end_offset = e) candidates in
   match exact with
@@ -1937,7 +2185,13 @@ let go_page delta =
   if new_page >= 0 && new_page < total then begin
     reset_selection ();
     engine_cur_page := new_page;
-    if !fixed_mode_ref then fixed_reset_pan ();
+    if !fixed_mode_ref then begin
+      if !fixed_continuous_ref && !pdf_mode_ref then begin
+        continuous_scroll_pending_ref := Some new_page;
+        fixed_clamp_pan ()
+      end else
+        fixed_reset_pan ()
+    end;
     refresh_page_highlights ();
     refresh_page_notes ();
     render_cur ();
@@ -1961,7 +2215,9 @@ let go_page_abs page =
   let total = List.length !engine_pages in
   if total = 0 then () else
   let new_page = page - 1 in
-  if new_page >= 0 && new_page < total && new_page <> !engine_cur_page then begin
+  let continuous = !fixed_mode_ref && !pdf_mode_ref && !fixed_continuous_ref in
+  if new_page >= 0 && new_page < total
+     && (new_page <> !engine_cur_page || continuous) then begin
     reset_selection ();
     (* 找到目标页属于哪个章节，未排版则立即排版 *)
     let ch_idx = ref (-1) in
@@ -1973,7 +2229,13 @@ let go_page_abs page =
          if !ch_pages_cache.(i) = None then layout_chapter i
      | _ -> ());
     engine_cur_page := new_page;
-    if !fixed_mode_ref then fixed_reset_pan ();
+    if !fixed_mode_ref then begin
+      if continuous then begin
+        continuous_scroll_pending_ref := Some new_page;
+        fixed_clamp_pan ()
+      end else
+        fixed_reset_pan ()
+    end;
     refresh_page_highlights ();
     refresh_page_notes ();
     render_cur ();
@@ -2092,6 +2354,38 @@ let refresh_pdf_toolbar () =
   try !do_refresh_toolbar () with _ -> ()
 
 let fixed_current_relative_zoom () =
+  if !fixed_continuous_ref && !pdf_mode_ref then begin
+    match !engine_canvas with
+    | None -> !fixed_zoom_ref
+    | Some canvas ->
+        let sizes = ensure_fixed_page_sizes () in
+        if Array.length sizes = 0 then !fixed_zoom_ref
+        else begin
+          let idx =
+            if !engine_cur_page >= 0
+               && !engine_cur_page < Array.length sizes then !engine_cur_page
+            else 0
+          in
+          let w_pt, h_pt = sizes.(idx) in
+          let rot = ((!fixed_rotation_ref mod 360) + 360) mod 360 in
+          let rotated = rot = 90 || rot = 270 in
+          let rw, rh =
+            if rotated then (max 1.0 h_pt, max 1.0 w_pt)
+            else (max 1.0 w_pt, max 1.0 h_pt)
+          in
+          let cw = float (max 1 canvas.Engine.width) in
+          let ch = float (max 1 canvas.Engine.height) in
+          let base = min (cw /. rw) (ch /. rh) in
+          let scale =
+            match !fixed_fit_ref with
+            | Engine.Fit_page -> base
+            | Engine.Fit_width -> cw /. rw
+            | Engine.Fit_actual -> 1.0
+            | Engine.Fit_zoom z -> base *. z
+          in
+          if base > 0.0 then scale /. base else !fixed_zoom_ref
+        end
+  end else
   match !fixed_view_rect_ref with
   | Some r when r.Engine.fx_base_scale > 0.0 ->
       r.Engine.fx_scale /. r.Engine.fx_base_scale
@@ -2100,24 +2394,101 @@ let fixed_current_relative_zoom () =
        | Engine.Fit_zoom z -> z
        | _ -> !fixed_zoom_ref)
 
+let continuous_page_at_scroll (geoms : continuous_page_geom array)
+    (scroll : float) (viewport_h : float) : int =
+  let n = Array.length geoms in
+  if n = 0 then 0
+  else begin
+    let ref_y = scroll +. viewport_h *. 0.25 in
+    let cur = ref 0 in
+    (try
+       for i = 0 to n - 1 do
+         let g = geoms.(i) in
+         if ref_y >= g.cg_top then begin
+           if ref_y < g.cg_top +. g.cg_h then begin
+             cur := i;
+             raise Exit
+           end else
+             cur := i
+         end
+       done
+     with Exit -> ());
+    !cur
+  end
+
+let sync_continuous_current_page () =
+  if !fixed_continuous_ref && !pdf_mode_ref then begin
+    let geoms, _ = continuous_geometry () in
+    if Array.length geoms > 0 then begin
+      let viewport_h =
+        match !engine_canvas with
+        | Some c -> float (max 1 c.Engine.height)
+        | None -> 1.0
+      in
+      let idx = continuous_page_at_scroll geoms !continuous_scroll_ref viewport_h in
+      if idx <> !engine_cur_page then begin
+        engine_cur_page := idx;
+        refresh_page_highlights ();
+        refresh_page_notes ();
+        refresh_statusbar ();
+        save_current_anchor ();
+        (match !db_ref, !kernel_ref with
+         | Some d, Some k ->
+             (match (Kernel.get_ctx k).Plugin_intf.current_book with
+              | Some b ->
+                  (try
+                     Db.save_setting d ("page_" ^ b.Plugin_intf.id)
+                       (string_of_int idx)
+                   with _ -> ())
+              | None -> ())
+         | _ -> ());
+        (match !kernel_ref with
+         | Some k -> (try Kernel.go_to_page k (idx + 1) with _ -> ())
+         | None -> ());
+        (try !refresh_notes_ref () with _ -> ())
+      end
+    end
+  end
+
 (* 滚轮滚动固定页；返回 true 表示页面发生滚动，false 表示已到边界/无需滚动 *)
 let fixed_scroll_wheel ~(down : bool) : bool =
-  fixed_clamp_pan ();
-  match !engine_canvas, !fixed_view_rect_ref with
-  | Some _, Some _ ->
-      let before_y = !fixed_pan_y_ref in
-      let step = 64.0 in
-      let dir = if down then -1.0 else 1.0 in
-      fixed_pan_y_ref := before_y +. dir *. step;
-      fixed_clamp_pan ();
-      if abs_float (!fixed_pan_y_ref -. before_y) > 0.01 then begin
-        render_cur ();
-        true
-      end else begin
-        fixed_pan_y_ref := before_y;
-        false
-      end
-  | _ -> false
+  if !fixed_continuous_ref && !pdf_mode_ref then begin
+    let _, total_h = continuous_geometry () in
+    let viewport_h =
+      match !engine_canvas with
+      | Some c -> float (max 1 c.Engine.height)
+      | None -> 1.0
+    in
+    let max_scroll = max 0.0 (total_h -. viewport_h) in
+    let before = !continuous_scroll_ref in
+    let step = 72.0 in
+    let dir = if down then 1.0 else -1.0 in
+    let next = max 0.0 (min max_scroll (before +. dir *. step)) in
+    if abs_float (next -. before) > 0.1 then begin
+      continuous_scroll_ref := next;
+      sync_continuous_current_page ();
+      render_cur ();
+      true
+    end else
+      false
+  end else begin
+    fixed_clamp_pan ();
+    match !engine_canvas, !fixed_view_rect_ref with
+    | Some _, Some _ ->
+        let before_y = !fixed_pan_y_ref in
+        let step = 64.0 in
+        let dir = if down then -1.0 else 1.0 in
+        fixed_pan_y_ref := before_y +. dir *. step;
+        fixed_clamp_pan ();
+        if abs_float (!fixed_pan_y_ref -. before_y) > 0.01 then begin
+          render_cur ();
+          true
+        end else begin
+          fixed_pan_y_ref := before_y;
+          false
+        end
+    | _ -> false
+  end
 
 let set_fixed_fit (fit : Engine.page_fit) =
   fixed_fit_ref := fit;
@@ -2126,6 +2497,8 @@ let set_fixed_fit (fit : Engine.page_fit) =
        fixed_zoom_ref := 1.0
    | Engine.Fit_zoom z -> fixed_zoom_ref := z);
   fixed_reset_pan ();
+  if !fixed_continuous_ref && !pdf_mode_ref then
+    continuous_scroll_pending_ref := Some !engine_cur_page;
   render_cur ();
   refresh_pdf_toolbar ()
 
@@ -2152,6 +2525,7 @@ let save_pdf_view_state () =
                      ("zoom", `Float !fixed_zoom_ref);
                      ("rotation", `Int !fixed_rotation_ref);
                      ("tool", `String tool);
+                     ("continuous", `Bool !fixed_continuous_ref);
                    ])
              in
              (try
@@ -2184,10 +2558,34 @@ let pdf_view_action (action : string) : unit =
     | "rotate" ->
         fixed_rotation_ref := (!fixed_rotation_ref + 90) mod 360;
         fixed_reset_pan ();
+        if !fixed_continuous_ref then
+          continuous_scroll_pending_ref := Some !engine_cur_page;
         render_cur ();
         refresh_pdf_toolbar ()
     | "fit_page" -> set_fixed_fit Engine.Fit_page
     | "fit_width" -> set_fixed_fit Engine.Fit_width
+    | "toggle_continuous" ->
+        fixed_continuous_ref := not !fixed_continuous_ref;
+        if !fixed_continuous_ref then begin
+          (match !fixed_fit_ref with
+           | Engine.Fit_page ->
+               fixed_fit_ref := Engine.Fit_width;
+               fixed_zoom_ref := 1.0
+           | _ -> ());
+          fixed_reset_pan ();
+          continuous_last_canvas_ref := None;
+          continuous_scroll_ref := 0.0;
+          continuous_scroll_pending_ref := Some !engine_cur_page
+        end else begin
+          fixed_reset_pan ();
+          continuous_last_canvas_ref := None;
+          continuous_scroll_pending_ref := None;
+          fixed_continuous_geom_ref := [||];
+          fixed_view_rect_ref := None
+        end;
+        render_cur ();
+        refresh_statusbar ();
+        refresh_pdf_toolbar ()
     | _ -> ());
     save_pdf_view_state ()
   end
@@ -2202,6 +2600,7 @@ let () =
     | Engine.Fit_width -> "fit_width"
     | Engine.Fit_zoom _ -> "zoom"
     | Engine.Fit_actual -> "actual");
+  Menubar.pdf_continuous_get := (fun () -> !fixed_continuous_ref);
   Menubar.pdf_action_cb := pdf_view_action
 
 (** TOC 布局引用 *)
@@ -2396,9 +2795,11 @@ let set_theme_now (theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custo
 (** 笔记锚点对应的当前页（1-based）；旧数据回退到原 page 字段 *)
 let note_display_page (note : Db.note) : int =
   if note.Db.n_chapter_index >= 0 then
-    match page_of_anchor note.Db.n_chapter_index note.Db.n_char_offset with
-    | Some p -> p + 1
-    | None -> max 1 note.Db.n_page
+    if !fixed_mode_ref then note.Db.n_chapter_index + 1
+    else
+      match page_of_anchor note.Db.n_chapter_index note.Db.n_char_offset with
+      | Some p -> p + 1
+      | None -> max 1 note.Db.n_page
   else max 1 note.Db.n_page
 
 (** 把 "第 %d 页" 这类本地化格式串应用到页码；
@@ -4694,6 +5095,49 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   let fixed_offset_at_window_pos (px : int) (py : int)
       : (int * int) option =
+    if !fixed_continuous_ref && !pdf_mode_ref then
+      match !reader_room with
+      | None -> None
+      | Some room ->
+          let lx = float px -. float (Layout.xpos room) in
+          let ly = float py -. float (Layout.ypos room) in
+          let geoms = !fixed_continuous_geom_ref in
+          let scroll = !continuous_scroll_ref in
+          let hit = ref None in
+          (try
+             Array.iteri (fun i (g : continuous_page_geom) ->
+               let top = g.cg_top -. scroll in
+               if lx >= g.cg_x && lx <= g.cg_x +. g.cg_w
+                  && ly >= top && ly <= top +. g.cg_h then begin
+                 hit := Some (i, g, top);
+                 raise Exit
+               end
+             ) geoms
+           with Exit -> ());
+          (match !hit with
+           | None -> None
+           | Some (i, g, top) ->
+               let ru = (lx -. g.cg_x) /. max 1.0 g.cg_w in
+               let rv = (ly -. top) /. max 1.0 g.cg_h in
+               let nx, ny =
+                 match ((!fixed_rotation_ref mod 360) + 360) mod 360 with
+                 | 90 -> (rv, 1.0 -. ru)
+                 | 180 -> (1.0 -. ru, 1.0 -. rv)
+                 | 270 -> (1.0 -. rv, ru)
+                 | _ -> (ru, rv)
+               in
+               (match !kernel_ref with
+                | Some kernel ->
+                    (match Kernel.request kernel "Reader"
+                       (Printf.sprintf "get_fixed_char_offset:%d:%.6f:%.6f"
+                          (i + 1) nx ny) with
+                     | Some s ->
+                         (match int_of_string_opt s with
+                          | Some off -> Some (i, off)
+                          | None -> None)
+                     | None -> None)
+                | None -> None))
+    else
     match !reader_room, !fixed_view_rect_ref with
     | Some room, Some r ->
         let lx = float px -. float (Layout.xpos room) -. r.Engine.fx_x in
@@ -4747,31 +5191,39 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let target_at_offset (ch : int) (off : int)
       : [ `Note of int | `Highlight of int ] option =
     let note =
+      let source_notes = if !fixed_mode_ref then !all_notes_ref else !page_notes in
       List.find_opt (fun (n : Db.note) ->
         n.Db.n_chapter_index = ch
         && n.Db.n_char_end_offset > n.Db.n_char_offset
         && off >= n.Db.n_char_offset
-        && off < n.Db.n_char_end_offset) !page_notes
+        && off < n.Db.n_char_end_offset) source_notes
     in
     match note with
     | Some n -> Some (`Note n.Db.n_id)
     | None ->
+        let source_highlights =
+          if !fixed_mode_ref then !all_highlights_ref else !page_highlights
+        in
         List.find_opt (fun (h : Db.highlight) ->
           h.Db.h_chapter_index = ch
           && h.Db.h_end_offset > h.Db.h_start_offset
           && off >= h.Db.h_start_offset
-          && off < h.Db.h_end_offset) !page_highlights
+          && off < h.Db.h_end_offset) source_highlights
         |> Option.map (fun h -> `Highlight h.Db.h_id)
   in
   let target_range = function
     | `Note id ->
+        let source_notes = if !fixed_mode_ref then !all_notes_ref else !page_notes in
         Option.map (fun (n : Db.note) ->
             (n.Db.n_chapter_index, n.Db.n_char_offset, n.Db.n_char_end_offset))
-          (List.find_opt (fun (n : Db.note) -> n.Db.n_id = id) !page_notes)
+          (List.find_opt (fun (n : Db.note) -> n.Db.n_id = id) source_notes)
     | `Highlight id ->
+        let source_highlights =
+          if !fixed_mode_ref then !all_highlights_ref else !page_highlights
+        in
         Option.map (fun (h : Db.highlight) ->
             (h.Db.h_chapter_index, h.Db.h_start_offset, h.Db.h_end_offset))
-          (List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) !page_highlights)
+          (List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) source_highlights)
   in
   (* 点击位置落在带下划线的整段文字内（不限于最底部 8px），用于双击定位 *)
   let underline_at_pos (px : int) (py : int)
@@ -4861,6 +5313,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let fixed_hand_start_my = ref 0 in
   let fixed_hand_start_pan_x = ref 0.0 in
   let fixed_hand_start_pan_y = ref 0.0 in
+  let fixed_hand_start_scroll = ref 0.0 in
   let reader_widget = Engine.widget canvas in
   reader_widget_ref := Some reader_widget;
   update_reader_cursor ();
@@ -4884,6 +5337,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                fixed_hand_start_my := my;
                fixed_hand_start_pan_x := !fixed_pan_x_ref;
                fixed_hand_start_pan_y := !fixed_pan_y_ref;
+               fixed_hand_start_scroll := !continuous_scroll_ref;
                last_reader_click := None
              end
            end else begin
@@ -4925,9 +5379,21 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
              let mx, my = Mouse.pointer_pos ev in
              let dx = float (mx - !fixed_hand_start_mx) in
              let dy = float (my - !fixed_hand_start_my) in
-             fixed_pan_x_ref := !fixed_hand_start_pan_x +. dx;
-             fixed_pan_y_ref := !fixed_hand_start_pan_y +. dy;
-             fixed_clamp_pan ();
+             if !fixed_continuous_ref && !pdf_mode_ref then begin
+               fixed_pan_x_ref := !fixed_hand_start_pan_x +. dx;
+               fixed_pan_y_ref := 0.0;
+               fixed_clamp_pan ();
+               let _, total_h = continuous_geometry () in
+               let viewport_h = float (max 1 canvas.Engine.height) in
+               let max_scroll = max 0.0 (total_h -. viewport_h) in
+               continuous_scroll_ref :=
+                 max 0.0 (min max_scroll (!fixed_hand_start_scroll -. dy));
+               sync_continuous_current_page ()
+             end else begin
+               fixed_pan_x_ref := !fixed_hand_start_pan_x +. dx;
+               fixed_pan_y_ref := !fixed_hand_start_pan_y +. dy;
+               fixed_clamp_pan ()
+             end;
              let now = Unix.gettimeofday () in
              if now -. !sel_last_render > 0.025 then begin
                sel_last_render := now;
@@ -5010,7 +5476,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                end else if now -. !last_wheel_turn >= 0.05 then begin
                  last_wheel_turn := now;
                  let down = wy < 0 in
-                 if not (fixed_scroll_wheel ~down) then
+                 if !fixed_continuous_ref then
+                   ignore (fixed_scroll_wheel ~down)
+                 else if not (fixed_scroll_wheel ~down) then
                    go_page (if down then 1 else -1)
                end
              end else if now -. !last_wheel_turn >= 0.2 then begin
@@ -5740,6 +6208,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                        let total = List.length !engine_pages in
                        if saved_page >= 0 && saved_page < total then begin
                          engine_cur_page := saved_page;
+                         if !fixed_mode_ref && !pdf_mode_ref
+                            && !fixed_continuous_ref then
+                           continuous_scroll_pending_ref := Some saved_page;
                          refresh_page_highlights ();
                          refresh_page_notes ()
                        end
@@ -6213,6 +6684,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.r (fun _ ->
       if not (text_editing_active ()) && !pdf_mode_ref then
         pdf_view_action "rotate") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.c (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "toggle_continuous") in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.home (fun _ ->
       if not (text_editing_active ()) && !pdf_mode_ref then go_page_abs 1) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.kend (fun _ ->

@@ -527,6 +527,15 @@ let handle_request (req : string) : string option =
       Some (match st.fixed_doc with
             | Some fd -> string_of_int (Array.length fd.fd_pages)
             | None -> "0")
+  | ["get_fixed_page_sizes"] ->
+      (match st.fixed_doc with
+       | Some fd ->
+           Array.to_list fd.fd_pages
+           |> List.map (fun p ->
+                Printf.sprintf "%.2f,%.2f" p.fp_width p.fp_height)
+           |> String.concat ";"
+           |> fun s -> Some s
+       | None -> Some "")
   | ["get_fixed_page_info"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:1 in
       Some (fixed_page_info_json (max 0 (page - 1)))
