@@ -18,6 +18,12 @@ let params_changed_cb : (unit -> unit) ref = ref (fun () -> ())
 (** 按回车或输入框失焦时由主窗口设置，用于立即应用待处理的排版参数 *)
 let params_commit_cb : (unit -> unit) ref = ref (fun () -> ())
 
+(** ── PDF 阅读工具栏状态与回调（由主窗口注入） ── *)
+let pdf_mode_get : (unit -> bool) ref = ref (fun () -> false)
+let pdf_tool_get : (unit -> string) ref = ref (fun () -> "select")
+let pdf_fit_get : (unit -> string) ref = ref (fun () -> "fit_page")
+let pdf_action_cb : (string -> unit) ref = ref (fun _ -> ())
+
 (* ── 工具栏 ── *)
 
 (** 工具栏输入框引用：窗口尺寸变化后 Bogue 可能重建纹理，需要重新绘制以保持可见 *)
@@ -147,11 +153,69 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     Layout.disable_resize bar;
     bar
   in
-  (* 两行紧凑工具栏：默认不显示两侧栏时窗口较窄，也能完整显示所有控件 *)
-  let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
-      [make_bar margin_controls; make_bar text_controls] in
-  Layout.disable_resize bar;
-  bar
+  if !pdf_mode_get () then begin
+    (* PDF 固定版式模式：两行工具栏改为页面视图控制（与参数工具栏等高） *)
+    let mix (r1, g1, b1) (r2, g2, b2) t =
+      let clamp v = max 0 (min 255 v) in
+      let f x y =
+        clamp (int_of_float (float x *. t +. float y *. (1. -. t) +. 0.5))
+      in
+      (f r1 r2, f g1 g2, f b1 b2)
+    in
+    let accent_rgb = (Styles.get_theme theme).Styles.accent_color in
+    let btn_bg = input_bg in
+    let btn_hover = mix accent_rgb input_bg 0.16 in
+    let btn_press = mix accent_rgb input_bg 0.30 in
+    let btn_active = mix accent_rgb input_bg 0.42 in
+    let make_tool_button label action active =
+      let w = max 44 (label_width label) in
+      let lbl =
+        Label.create ~size:14 ~align:Draw.Center ~fg:(Draw.opaque text_rgb) label
+      in
+      let bg = if active then btn_active else btn_bg in
+      let border = if active then accent_rgb else input_border in
+      let over = if active then mix accent_rgb input_bg 0.52 else btn_hover in
+      let btn =
+        Widget.button ~kind:Button.Trigger ~label:lbl
+          ~bg_off:(Style.opaque_bg bg)
+          ~bg_on:(Style.opaque_bg btn_press)
+          ~bg_over:(Some (Style.opaque_bg over))
+          ~border_color:(Draw.opaque border)
+          ~action:(fun _ -> !pdf_action_cb action)
+          label
+      in
+      Layout.resident ~w ~h:control_h btn
+    in
+    let tool = !pdf_tool_get () in
+    let fit = !pdf_fit_get () in
+    let row1 =
+      make_bar [
+        make_tool_button (Locale.tr "toolbar.pdf_select") "select" (tool = "select");
+        make_tool_button (Locale.tr "toolbar.pdf_hand") "hand" (tool = "hand");
+        make_tool_button (Locale.tr "toolbar.pdf_zoom_in") "zoom_in" false;
+        make_tool_button (Locale.tr "toolbar.pdf_zoom_out") "zoom_out" false;
+        make_tool_button (Locale.tr "toolbar.pdf_rotate") "rotate" false;
+      ]
+    in
+    let row2 =
+      make_bar [
+        make_tool_button (Locale.tr "toolbar.pdf_fit_page") "fit_page"
+          (fit = "fit_page");
+        make_tool_button (Locale.tr "toolbar.pdf_fit_width") "fit_width"
+          (fit = "fit_width");
+      ]
+    in
+    let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
+        [row1; row2] in
+    Layout.disable_resize bar;
+    bar
+  end else begin
+    (* 两行紧凑工具栏：默认不显示两侧栏时窗口较窄，也能完整显示所有控件 *)
+    let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
+        [make_bar margin_controls; make_bar text_controls] in
+    Layout.disable_resize bar;
+    bar
+  end
 
 (* ── 菜单栏回调记录 ── *)
 

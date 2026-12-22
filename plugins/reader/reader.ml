@@ -19,6 +19,7 @@ type state = {
   mutable fixed_cache : (string, string) Hashtbl.t;  (* key -> 临时图片路径 *)
   mutable fixed_cache_order : string list;  (* LRU 顺序，最多保留一定数量 *)
   mutable fixed_layout_cache : (int * fixed_text_layout) option;
+  mutable current_format : string;  (* 当前书籍扩展名（小写、无点），如 "pdf"/"cbz" *)
 }
 
 let st = {
@@ -39,6 +40,7 @@ let st = {
   fixed_cache = Hashtbl.create 32;
   fixed_cache_order = [];
   fixed_layout_cache = None;
+  current_format = "";
 }
 
 let fixed_cache_max = 24
@@ -263,6 +265,11 @@ let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) 
 let on_book_open (book : book_handle) =
   st.book_id <- book.id;
   st.current_page <- 1;
+  let ext = String.lowercase_ascii (Filename.extension book.file_path) in
+  st.current_format <-
+    if String.length ext > 0 && ext.[0] = '.' then
+      String.sub ext 1 (String.length ext - 1)
+    else ext;
   remove_cover_temp_file ();
   close_fixed_document ();
   st.doc <- None;
@@ -506,6 +513,8 @@ let handle_request (req : string) : string option =
   | ["get_page_count"] -> Some (string_of_int (page_count ()))
   | ["get_document_kind"] ->
       Some (match st.fixed_doc with Some _ -> "fixed" | None -> "text")
+  | ["get_document_format"] ->
+      Some st.current_format
   | ["get_cover_image"] ->
       Some (match st.cover_image_path with Some p -> p | None -> "")
   | ["get_cover_chapter"] ->

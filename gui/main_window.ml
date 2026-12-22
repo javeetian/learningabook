@@ -23,6 +23,52 @@ let fixed_page_count_ref : int ref = ref 0
 let fixed_fit_ref : Engine.page_fit ref = ref Engine.Fit_page
 let fixed_render_path_ref : string ref = ref ""
 let fixed_view_rect_ref : Engine.fixed_render_rect option ref = ref None
+(* PDF 阅读工具栏与视图状态（仅 PDF 显示工具栏按钮） *)
+let pdf_mode_ref : bool ref = ref false
+let fixed_tool_ref : [ `Select | `Hand ] ref = ref `Select
+let fixed_rotation_ref : int ref = ref 0
+let fixed_zoom_ref : float ref = ref 1.0
+let fixed_pan_x_ref : float ref = ref 0.0
+let fixed_pan_y_ref : float ref = ref 0.0
+let reader_widget_ref : Bogue.Widget.t option ref = ref None
+let pdf_hand_cursor = lazy (
+  match Tsdl.Sdl.create_system_cursor Tsdl.Sdl.System_cursor.hand with
+  | Ok c -> Some c
+  | Error _ -> None)
+let document_mode_changed_ref : (unit -> unit) ref = ref (fun () -> ())
+let ensure_pdf_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
+
+let fixed_reset_pan () =
+  fixed_pan_x_ref := 0.0;
+  fixed_pan_y_ref := 0.0
+
+let fixed_clamp_pan () =
+  match !engine_canvas, !fixed_view_rect_ref with
+  | Some c, Some r ->
+      let cw = max 1 c.Engine.width in
+      let ch = max 1 c.Engine.height in
+      (match !fixed_fit_ref with
+       | Engine.Fit_width ->
+           fixed_pan_x_ref := 0.0;
+           let max_y = max 0.0 (r.Engine.fx_h -. float ch) in
+           fixed_pan_y_ref := max (-.max_y) (min 0.0 !fixed_pan_y_ref)
+       | _ ->
+           let max_x = max 0.0 (r.Engine.fx_w -. float cw) /. 2.0 in
+           let max_y = max 0.0 (r.Engine.fx_h -. float ch) /. 2.0 in
+           fixed_pan_x_ref := max (-.max_x) (min max_x !fixed_pan_x_ref);
+           fixed_pan_y_ref := max (-.max_y) (min max_y !fixed_pan_y_ref))
+  | _ -> ()
+
+let update_reader_cursor () =
+  match !reader_widget_ref with
+  | None -> ()
+  | Some w ->
+      if !fixed_mode_ref && !pdf_mode_ref && !fixed_tool_ref = `Hand then
+        (match Lazy.force pdf_hand_cursor with
+         | Some c -> (try Bogue.Widget.set_cursor w (Some c) with _ -> ())
+         | None -> ())
+      else
+        (try Bogue.Widget.set_cursor w None with _ -> ())
 let kernel_ref : Kernel.t option ref = ref None
 let db_ref : Db.t option ref = ref None
 let statusbar_room : Bogue.Layout.t option ref = ref None
@@ -1046,8 +1092,67 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
                | Some s -> int_of_string_opt s |> Option.value ~default:0
                | None -> 0)
         in
+        let was_pdf = !pdf_mode_ref in
+        let fmt =
+          match Kernel.request kernel "Reader" "get_document_format" with
+          | Some f -> f
+          | None -> ""
+        in
+        let is_pdf = fmt = "pdf" in
+        pdf_mode_ref := is_pdf;
+        if was_pdf <> is_pdf then !document_mode_changed_ref ();
         fixed_mode_ref := true;
         fixed_page_count_ref := total;
+        if book_changed then begin
+          fixed_tool_ref := `Select;
+          fixed_rotation_ref := 0;
+          fixed_zoom_ref := 1.0;
+          fixed_fit_ref := Engine.Fit_page;
+          if is_pdf then
+            (match !db_ref, (Kernel.get_ctx kernel).Plugin_intf.current_book with
+             | Some db, Some book ->
+                 (match Db.load_setting db ("pdf_view_" ^ book.Plugin_intf.id) with
+                  | Some raw ->
+                      (try
+                         match Yojson.Basic.from_string raw with
+                         | `Assoc fields ->
+                             let str k default =
+                               match List.assoc_opt k fields with
+                               | Some (`String v) -> v
+                               | _ -> default
+                             in
+                             let int k default =
+                               match List.assoc_opt k fields with
+                               | Some (`Int v) -> v
+                               | _ -> default
+                             in
+                             let flt k default =
+                               match List.assoc_opt k fields with
+                               | Some (`Float v) -> v
+                               | Some (`Int v) -> float_of_int v
+                               | _ -> default
+                             in
+                             let fit_name = str "fit" "fit_page" in
+                             let zoom = max 0.25 (min 8.0 (flt "zoom" 1.0)) in
+                             fixed_fit_ref :=
+                               (match fit_name with
+                                | "fit_width" -> Engine.Fit_width
+                                | "actual" -> Engine.Fit_actual
+                                | "zoom" -> fixed_zoom_ref := zoom; Engine.Fit_zoom zoom
+                                | _ -> Engine.Fit_page);
+                             fixed_zoom_ref := zoom;
+                             let rot = int "rotation" 0 in
+                             fixed_rotation_ref := ((rot / 90 * 90) mod 360 + 360) mod 360;
+                             fixed_tool_ref :=
+                               (if str "tool" "select" = "hand" then `Hand else `Select)
+                         | _ -> ()
+                       with _ -> ())
+                  | None -> ())
+             | _ -> ())
+        end;
+        fixed_reset_pan ();
+        update_reader_cursor ();
+        if book_changed then !document_mode_changed_ref ();
         refresh_cover_info kernel;
         let fixed_texts =
           match Kernel.request kernel "Reader" "get_chapter_texts" with
@@ -1084,8 +1189,17 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
           total (target + 1) (Unix.gettimeofday () -. t_total0);
         if save_anchor then save_current_anchor ()
       end else begin
+        let was_pdf = !pdf_mode_ref in
+        pdf_mode_ref := false;
+        if was_pdf then !document_mode_changed_ref ();
         fixed_mode_ref := false;
         fixed_page_count_ref := 0;
+        fixed_tool_ref := `Select;
+        fixed_rotation_ref := 0;
+        fixed_zoom_ref := 1.0;
+        fixed_fit_ref := Engine.Fit_page;
+        fixed_reset_pan ();
+        update_reader_cursor ();
         refresh_cover_info kernel;
         (match Kernel.request kernel "Reader" "get_chapter_texts" with (* 向 Reader 插件请求所有章节的文本 *)
        | Some raw -> (* 成功获取到原始文本数据 *)
@@ -1208,9 +1322,20 @@ let render_fixed_cur () =
       let page = !engine_cur_page + 1 in
       let cw = max 1 canvas.Engine.width in
       let ch = max 1 canvas.Engine.height in
-      (* 以 2 倍逻辑尺寸请求页面位图，保证放大/高 DPI 下的清晰度 *)
-      let max_w = max 200 (cw * 2) in
-      let max_h = max 200 (ch * 2) in
+      (* 以 2 倍逻辑尺寸请求页面位图；放大时按缩放倍数提高渲染分辨率，
+         并限制在 Reader/PDFium 缓存的安全范围内 *)
+      let zoom_for_res =
+        match !fixed_fit_ref with
+        | Engine.Fit_zoom z -> max 1.0 (min 2.0 z)
+        | _ -> 1.0
+      in
+      let res_factor = 2.0 *. zoom_for_res in
+      let max_w =
+        max 200 (min 4096 (int_of_float (float cw *. res_factor +. 0.5)))
+      in
+      let max_h =
+        max 200 (min 6144 (int_of_float (float ch *. res_factor +. 0.5)))
+      in
       let path =
         if !fixed_page_count_ref <= 0 then ""
         else
@@ -1251,6 +1376,9 @@ let render_fixed_cur () =
       ) !page_notes;
       let rect =
         Engine.render_fixed_page ~fit:!fixed_fit_ref
+          ~offset_x:(int_of_float (Float.round !fixed_pan_x_ref))
+          ~offset_y:(int_of_float (Float.round !fixed_pan_y_ref))
+          ~rotation:!fixed_rotation_ref
           ~overlays:(List.rev !overlays) canvas path
       in
       fixed_view_rect_ref := rect;
@@ -1809,6 +1937,7 @@ let go_page delta =
   if new_page >= 0 && new_page < total then begin
     reset_selection ();
     engine_cur_page := new_page;
+    if !fixed_mode_ref then fixed_reset_pan ();
     refresh_page_highlights ();
     refresh_page_notes ();
     render_cur ();
@@ -1844,6 +1973,7 @@ let go_page_abs page =
          if !ch_pages_cache.(i) = None then layout_chapter i
      | _ -> ());
     engine_cur_page := new_page;
+    if !fixed_mode_ref then fixed_reset_pan ();
     refresh_page_highlights ();
     refresh_page_notes ();
     render_cur ();
@@ -1955,6 +2085,124 @@ let do_refresh_toc : (unit -> unit) ref = ref (fun () -> ())
 let do_refresh_menubar : (unit -> unit) ref = ref (fun () -> ())
 let do_refresh_toolbar : (unit -> unit) ref = ref (fun () -> ())
 let menu_cbs_ref : Menubar.menu_callbacks option ref = ref None
+
+(* ── PDF 视图操作：工具切换、缩放、旋转、适合页面/宽度、滚动 ── *)
+
+let refresh_pdf_toolbar () =
+  try !do_refresh_toolbar () with _ -> ()
+
+let fixed_current_relative_zoom () =
+  match !fixed_view_rect_ref with
+  | Some r when r.Engine.fx_base_scale > 0.0 ->
+      r.Engine.fx_scale /. r.Engine.fx_base_scale
+  | _ ->
+      (match !fixed_fit_ref with
+       | Engine.Fit_zoom z -> z
+       | _ -> !fixed_zoom_ref)
+
+(* 滚轮滚动固定页；返回 true 表示页面发生滚动，false 表示已到边界/无需滚动 *)
+let fixed_scroll_wheel ~(down : bool) : bool =
+  fixed_clamp_pan ();
+  match !engine_canvas, !fixed_view_rect_ref with
+  | Some _, Some _ ->
+      let before_y = !fixed_pan_y_ref in
+      let step = 64.0 in
+      let dir = if down then -1.0 else 1.0 in
+      fixed_pan_y_ref := before_y +. dir *. step;
+      fixed_clamp_pan ();
+      if abs_float (!fixed_pan_y_ref -. before_y) > 0.01 then begin
+        render_cur ();
+        true
+      end else begin
+        fixed_pan_y_ref := before_y;
+        false
+      end
+  | _ -> false
+
+let set_fixed_fit (fit : Engine.page_fit) =
+  fixed_fit_ref := fit;
+  (match fit with
+   | Engine.Fit_page | Engine.Fit_width | Engine.Fit_actual ->
+       fixed_zoom_ref := 1.0
+   | Engine.Fit_zoom z -> fixed_zoom_ref := z);
+  fixed_reset_pan ();
+  render_cur ();
+  refresh_pdf_toolbar ()
+
+let save_pdf_view_state () =
+  if !fixed_mode_ref && !pdf_mode_ref then
+    match !db_ref, !kernel_ref with
+    | Some db, Some k ->
+        (match (Kernel.get_ctx k).Plugin_intf.current_book with
+         | Some book ->
+             let fit_name =
+               match !fixed_fit_ref with
+               | Engine.Fit_page -> "fit_page"
+               | Engine.Fit_width -> "fit_width"
+               | Engine.Fit_actual -> "actual"
+               | Engine.Fit_zoom _ -> "zoom"
+             in
+             let tool =
+               match !fixed_tool_ref with `Hand -> "hand" | `Select -> "select"
+             in
+             let json =
+               Yojson.Basic.to_string
+                 (`Assoc [
+                     ("fit", `String fit_name);
+                     ("zoom", `Float !fixed_zoom_ref);
+                     ("rotation", `Int !fixed_rotation_ref);
+                     ("tool", `String tool);
+                   ])
+             in
+             (try
+                Db.save_setting db ("pdf_view_" ^ book.Plugin_intf.id) json
+              with _ -> ())
+         | None -> ())
+    | _ -> ()
+
+let pdf_view_action (action : string) : unit =
+  if !fixed_mode_ref && !pdf_mode_ref then begin
+    (match action with
+    | "select" ->
+        fixed_tool_ref := `Select;
+        reset_selection ();
+        update_reader_cursor ();
+        render_cur ();
+        refresh_pdf_toolbar ()
+    | "hand" ->
+        fixed_tool_ref := `Hand;
+        reset_selection ();
+        update_reader_cursor ();
+        render_cur ();
+        refresh_pdf_toolbar ()
+    | "zoom_in" ->
+        let z = fixed_current_relative_zoom () *. 1.25 in
+        set_fixed_fit (Engine.Fit_zoom (max 0.25 (min 8.0 z)))
+    | "zoom_out" ->
+        let z = fixed_current_relative_zoom () /. 1.25 in
+        set_fixed_fit (Engine.Fit_zoom (max 0.25 (min 8.0 z)))
+    | "rotate" ->
+        fixed_rotation_ref := (!fixed_rotation_ref + 90) mod 360;
+        fixed_reset_pan ();
+        render_cur ();
+        refresh_pdf_toolbar ()
+    | "fit_page" -> set_fixed_fit Engine.Fit_page
+    | "fit_width" -> set_fixed_fit Engine.Fit_width
+    | _ -> ());
+    save_pdf_view_state ()
+  end
+
+let () =
+  Menubar.pdf_mode_get := (fun () -> !pdf_mode_ref);
+  Menubar.pdf_tool_get := (fun () ->
+    match !fixed_tool_ref with `Hand -> "hand" | `Select -> "select");
+  Menubar.pdf_fit_get := (fun () ->
+    match !fixed_fit_ref with
+    | Engine.Fit_page -> "fit_page"
+    | Engine.Fit_width -> "fit_width"
+    | Engine.Fit_zoom _ -> "zoom"
+    | Engine.Fit_actual -> "actual");
+  Menubar.pdf_action_cb := pdf_view_action
 
 (** TOC 布局引用 *)
 let toc_layout_ref : Bogue.Layout.t option ref = ref None
@@ -2769,7 +3017,7 @@ let () = refresh_notes_ref := refresh_notes_panel
 (* ── 弹窗（帮助 / 关于 / 字体选择）通用管理 ── *)
 
 (* 与 packaging/store-identity.env 中的 STORE_VERSION 保持一致 *)
-let app_version = "1.1.0.0"
+let app_version = "1.1.1.0"
 
 let modal_popup_ref : Bogue.Layout.t option ref = ref None
 let modal_screen_ref : Bogue.Layout.t option ref = ref None
@@ -4306,6 +4554,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          Db.save_setting d "last_dir" (Filename.dirname path)
      | None -> ());
     do_full_layout ~book_changed:true ();
+    !ensure_pdf_toolbar_ref ();
     render_cur ();
     refresh_statusbar ();
     refresh_toc ();
@@ -4449,10 +4698,17 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     | Some room, Some r ->
         let lx = float px -. float (Layout.xpos room) -. r.Engine.fx_x in
         let ly = float py -. float (Layout.ypos room) -. r.Engine.fx_y in
-        let nx = lx /. max 1.0 r.Engine.fx_w in
-        let ny = ly /. max 1.0 r.Engine.fx_h in
-        if nx < 0.0 || nx > 1.0 || ny < 0.0 || ny > 1.0 then None
+        let ru = lx /. max 1.0 r.Engine.fx_w in
+        let rv = ly /. max 1.0 r.Engine.fx_h in
+        if ru < 0.0 || ru > 1.0 || rv < 0.0 || rv > 1.0 then None
         else
+          let nx, ny =
+            match ((r.Engine.fx_rotation mod 360) + 360) mod 360 with
+            | 90 -> (rv, 1.0 -. ru)
+            | 180 -> (1.0 -. ru, 1.0 -. rv)
+            | 270 -> (1.0 -. rv, ru)
+            | _ -> (ru, rv)
+          in
           (match !kernel_ref with
            | Some kernel ->
                let page = !engine_cur_page + 1 in
@@ -4600,7 +4856,14 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       render_marks_only ()
     end
   in
+  let fixed_hand_dragging = ref false in
+  let fixed_hand_start_mx = ref 0 in
+  let fixed_hand_start_my = ref 0 in
+  let fixed_hand_start_pan_x = ref 0.0 in
+  let fixed_hand_start_pan_y = ref 0.0 in
   let reader_widget = Engine.widget canvas in
+  reader_widget_ref := Some reader_widget;
+  update_reader_cursor ();
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
        (fun _ _ ev ->
@@ -4613,39 +4876,66 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          in
          if (not mouse_down) || button = 1 then begin
            let mx, my = Mouse.pointer_pos ev in
-           let now = Unix.gettimeofday () in
-           let is_double_click =
-             match !last_reader_click with
-             | Some (lx, ly, t) ->
-                 now -. t < 0.5
-                 && abs (mx - lx) <= 6 && abs (my - ly) <= 6
-             | None -> false
-           in
-           last_reader_click := Some (mx, my, now);
-           let start_selection () =
-             match pos_to_anchor ev with
-             | Some p ->
-                 context_range_ref := None;
-                 sel_anchor := Some p;
-                 sel_cursor := Some p;
-                 sel_dragging := true;
-                 sel_last_render := 0.0;
-                 render_marks_only ()
-             | None -> ()
-           in
-           (* 只有双击下划线才定位/跳转；单击下划线保持普通划词选择 *)
-           if is_double_click then
-             match underline_at_pos mx my with
-             | Some target ->
-                 handle_underline_click target ~force_double:true
-             | None -> start_selection ()
-           else start_selection ()
+           if !fixed_mode_ref && !pdf_mode_ref && !fixed_tool_ref = `Hand then begin
+             if mouse_down && button = 1 then begin
+               reset_selection ();
+               fixed_hand_dragging := true;
+               fixed_hand_start_mx := mx;
+               fixed_hand_start_my := my;
+               fixed_hand_start_pan_x := !fixed_pan_x_ref;
+               fixed_hand_start_pan_y := !fixed_pan_y_ref;
+               last_reader_click := None
+             end
+           end else begin
+             let now = Unix.gettimeofday () in
+             let is_double_click =
+               match !last_reader_click with
+               | Some (lx, ly, t) ->
+                   now -. t < 0.5
+                   && abs (mx - lx) <= 6 && abs (my - ly) <= 6
+               | None -> false
+             in
+             last_reader_click := Some (mx, my, now);
+             let start_selection () =
+               match pos_to_anchor ev with
+               | Some p ->
+                   context_range_ref := None;
+                   sel_anchor := Some p;
+                   sel_cursor := Some p;
+                   sel_dragging := true;
+                   sel_last_render := 0.0;
+                   render_marks_only ()
+               | None -> ()
+             in
+             (* 只有双击下划线才定位/跳转；单击下划线保持普通划词选择 *)
+             if is_double_click then
+               match underline_at_pos mx my with
+               | Some target ->
+                   handle_underline_click target ~force_double:true
+               | None -> start_selection ()
+             else start_selection ()
+           end
          end)
        Trigger.buttons_down);
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
        (fun _ _ ev ->
-         if !sel_dragging && mouse_left_pressed () then
+         if !fixed_hand_dragging then begin
+           if mouse_left_pressed () then begin
+             let mx, my = Mouse.pointer_pos ev in
+             let dx = float (mx - !fixed_hand_start_mx) in
+             let dy = float (my - !fixed_hand_start_my) in
+             fixed_pan_x_ref := !fixed_hand_start_pan_x +. dx;
+             fixed_pan_y_ref := !fixed_hand_start_pan_y +. dy;
+             fixed_clamp_pan ();
+             let now = Unix.gettimeofday () in
+             if now -. !sel_last_render > 0.025 then begin
+               sel_last_render := now;
+               render_cur ()
+             end
+           end else
+             fixed_hand_dragging := false
+         end else if !sel_dragging && mouse_left_pressed () then
            match pos_to_anchor ev with
            | Some p ->
                sel_cursor := Some p;
@@ -4660,7 +4950,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            kind = `Mouse_button_up
            && Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button = 3
          in
-         if right_up then begin
+         if !fixed_hand_dragging then begin
+           fixed_hand_dragging := false;
+           fixed_clamp_pan ();
+           render_cur ()
+         end else if right_up then begin
            (* 右键松开时弹出菜单：选区优先；没有选区时支持右键下划线/双击后的高亮范围 *)
            let mx, my = Mouse.pointer_pos ev in
            let range =
@@ -4695,16 +4989,34 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            !refresh_notes_ref ()
          end)
        Trigger.buttons_up);
-  (* 鼠标滚轮翻页：指针在阅读区时，滚轮向下下一页，向上上一页 *)
+  (* 鼠标滚轮：文本模式翻页；PDF 模式优先滚动页面，到边界再翻页；
+     Ctrl + 滚轮缩放 PDF 页面 *)
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
        (fun _ _ ev ->
          if Trigger.event_kind ev = `Mouse_wheel then begin
            let wy = Mouse.wheel_y ev in
            let now = Unix.gettimeofday () in
-           if wy <> 0 && now -. !last_wheel_turn >= 0.2 then begin
-             last_wheel_turn := now;
-             go_page (if wy < 0 then 1 else -1)
+           if wy <> 0 then begin
+             if !fixed_mode_ref && !pdf_mode_ref then begin
+               let ctrl =
+                 Tsdl.Sdl.get_mod_state () land Tsdl.Sdl.Kmod.ctrl <> 0
+               in
+               if ctrl then begin
+                 if now -. !last_wheel_turn >= 0.08 then begin
+                   last_wheel_turn := now;
+                   pdf_view_action (if wy < 0 then "zoom_out" else "zoom_in")
+                 end
+               end else if now -. !last_wheel_turn >= 0.05 then begin
+                 last_wheel_turn := now;
+                 let down = wy < 0 in
+                 if not (fixed_scroll_wheel ~down) then
+                   go_page (if down then 1 else -1)
+               end
+             end else if now -. !last_wheel_turn >= 0.2 then begin
+               last_wheel_turn := now;
+               go_page (if wy < 0 then 1 else -1)
+             end
            end
          end)
        [Tsdl.Sdl.Event.mouse_wheel]);
@@ -5268,6 +5580,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     save_ui_state ()
   in
   toggle_toolbar_ref := (fun () -> if not state.fullscreen then toggle_toolbar ());
+  ensure_pdf_toolbar_ref := (fun () ->
+    if !pdf_mode_ref && not state.toolbar_visible && not state.fullscreen then
+      toggle_toolbar ());
   (* 视图菜单切换状态栏显示：书内容高度与排版保持不变，窗口顶部位置不变，
      仅从底部收拢/展开状态栏高度，不触发重排 *)
   let toggle_statusbar () =
@@ -5694,6 +6009,7 @@ let refresh_toolbar () =
 
 let () = do_refresh_menubar := refresh_menubar
 let () = do_refresh_toolbar := refresh_toolbar
+let () = document_mode_changed_ref := refresh_toolbar
 let () = bg_update_ref := (fun () -> render_cur (); refresh_statusbar (); refresh_toc ())
 
 (** 从应用自己的 SDL renderer 把整个布局渲染到离屏纹理并保存 PNG。
@@ -5862,7 +6178,8 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     menu_visible = load_bool_setting db "view_menu_visible" true;
     left_visible = load_bool_setting db "view_toc_visible" false;
     right_visible = load_bool_setting db "view_notes_visible" false;
-    toolbar_visible = load_bool_setting db "view_toolbar_visible" false;
+    toolbar_visible =
+      load_bool_setting db "view_toolbar_visible" false || !pdf_mode_ref;
     statusbar_visible = load_bool_setting db "view_statusbar_visible" false;
     fullscreen = false;
     left_width =
@@ -5887,6 +6204,38 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       if not (text_editing_active ()) then go_chapter (-1)) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ ->
       if not (text_editing_active ()) then go_chapter 1) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.h (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "hand") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.v (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "select") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.r (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "rotate") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.home (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then go_page_abs 1) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.kend (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        go_page_abs (List.length !engine_pages)) in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.equals (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "zoom_in") in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.plus (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "zoom_in") in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.kp_plus (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "zoom_in") in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.minus (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "zoom_out") in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.kp_minus (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "zoom_out") in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.k0 (fun _ ->
+      if not (text_editing_active ()) && !pdf_mode_ref then
+        pdf_view_action "fit_page") in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f6 (fun _ ->
       !toggle_toolbar_ref ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f7 (fun _ ->

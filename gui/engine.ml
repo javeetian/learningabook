@@ -1056,30 +1056,44 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     按适配模式绘制到阅读画布上。 *)
 
 type page_fit =
-  | Fit_page    (* 整页适配画布，居中显示 *)
-  | Fit_width   (* 按画布宽度适配，顶部对齐（可配合 offset_y 滚动） *)
-  | Fit_actual  (* 原始像素 1:1，居中显示 *)
-  | Fit_zoom of float  (* 指定缩放比例，居中显示 *)
+  | Fit_page    (* 整页适配画布（旋转后的页面），居中显示 *)
+  | Fit_width   (* 按画布宽度适配（旋转后的页面），顶部对齐 *)
+  | Fit_actual  (* 原始图片像素 1:1 显示 *)
+  | Fit_zoom of float  (* 相对“适合页面”的缩放倍数，1.0 = 适合页面 *)
 
 type fixed_render_rect = {
   fx_x : float;
   fx_y : float;
   fx_w : float;
   fx_h : float;
+  fx_rotation : int;       (* 0 / 90 / 180 / 270，顺时针 *)
+  fx_scale : float;        (* 当前图片像素到画布像素的缩放系数 *)
+  fx_base_scale : float;   (* 适合页面时的基础缩放系数 *)
 }
 
 type fixed_overlay = {
-  fo_x0 : float;   (* 归一化页面坐标 [0,1]，左上原点 *)
+  fo_x0 : float;   (* 归一化页面坐标 [0,1]，未旋转页面左上原点 *)
   fo_y0 : float;
   fo_x1 : float;
   fo_y1 : float;
   fo_color : int * int * int * int;  (* RGBA *)
 }
 
+(* 将未旋转页面归一化坐标按顺时针旋转角转换到旋转后页面坐标 *)
+let rotate_normalized_rect (rotation : int) (x0, y0, x1, y1) =
+  match ((rotation mod 360) + 360) mod 360 with
+  | 90 -> (1.0 -. y1, x0, 1.0 -. y0, x1)
+  | 180 -> (1.0 -. x1, 1.0 -. y1, 1.0 -. x0, 1.0 -. y0)
+  | 270 -> (y0, 1.0 -. x1, y1, 1.0 -. x0)
+  | _ -> (x0, y0, x1, y1)
+
 let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
-    ?(offset_y = 0) ?(overlays : fixed_overlay list = [])
+    ?(offset_y = 0) ?(rotation : int = 0)
+    ?(overlays : fixed_overlay list = [])
     (c : canvas) (image_path : string) : fixed_render_rect option =
   let (br, bg, bb) = c.bg_color in
+  let rot = ((rotation mod 360) + 360) mod 360 in
+  let rot = if rot = 90 || rot = 180 || rot = 270 then rot else 0 in
   let transform =
     if image_path = "" || not (Sys.file_exists image_path) then None
     else
@@ -1088,22 +1102,32 @@ let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
       | Some (sw, sh) ->
           let cw = max 1 c.width and ch = max 1 c.height in
           let swf = float (max 1 sw) and shf = float (max 1 sh) in
+          let rotated = rot = 90 || rot = 270 in
+          let rwf = if rotated then shf else swf in
+          let rhf = if rotated then swf else shf in
+          let base_scale = min (float cw /. rwf) (float ch /. rhf) in
           let scale =
             match fit with
-            | Fit_page -> min (float cw /. swf) (float ch /. shf)
-            | Fit_width -> float cw /. swf
+            | Fit_page -> base_scale
+            | Fit_width -> float cw /. rwf
             | Fit_actual -> 1.0
-            | Fit_zoom z -> max 0.05 (min 8.0 z)
+            | Fit_zoom z -> base_scale *. max 0.05 (min 16.0 z)
           in
-          let dw = max 1 (int_of_float (swf *. scale +. 0.5)) in
-          let dh = max 1 (int_of_float (shf *. scale +. 0.5)) in
+          let dw = max 1 (int_of_float (rwf *. scale +. 0.5)) in
+          let dh = max 1 (int_of_float (rhf *. scale +. 0.5)) in
           let dx, dy =
             match fit with
             | Fit_width -> (offset_x, offset_y)
             | _ -> ((cw - dw) / 2 + offset_x, (ch - dh) / 2 + offset_y)
           in
-          Some ({ fx_x = float dx; fx_y = float dy;
-                  fx_w = float dw; fx_h = float dh }, dx, dy, dw, dh)
+          let r = {
+            fx_x = float dx; fx_y = float dy;
+            fx_w = float dw; fx_h = float dh;
+            fx_rotation = rot;
+            fx_scale = scale;
+            fx_base_scale = base_scale;
+          } in
+          Some (r, dx, dy, dw, dh)
   in
   Bogue.Sdl_area.clear c.area;
   Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
@@ -1111,7 +1135,7 @@ let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
     ignore (Tsdl.Sdl.render_clear renderer));
   (match transform with
    | None -> ()
-   | Some (_, dx, dy, dw, dh) ->
+   | Some (r, dx, dy, dw, dh) ->
        Bogue.Sdl_area.add c.area ~name:"fixed_page" (fun renderer ->
          (try
             ensure_image_init ();
@@ -1119,8 +1143,22 @@ let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
             | Ok surface ->
                 (match Tsdl.Sdl.create_texture_from_surface renderer surface with
                  | Ok tex ->
-                     let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
-                     ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                     let rotated = rot = 90 || rot = 270 in
+                     if rot = 0 then begin
+                       let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
+                       ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+                     end else begin
+                       (* 未旋转纹理的显示尺寸：旋转 90/270 时宽高互换；
+                          dst 为未旋转尺寸并居中于旋转后包围盒中心，绕中心旋转 *)
+                       let uw = if rotated then dh else dw in
+                       let uh = if rotated then dw else dh in
+                       let cx = dx + dw / 2 in
+                       let cy = dy + dh / 2 in
+                       let dst = Tsdl.Sdl.Rect.create
+                           ~x:(cx - uw / 2) ~y:(cy - uh / 2) ~w:uw ~h:uh in
+                       ignore (Tsdl.Sdl.render_copy_ex renderer tex
+                                 (float rot) None Tsdl.Sdl.Flip.none ~dst)
+                     end;
                      Tsdl.Sdl.destroy_texture tex
                  | Error _ -> ());
                 Tsdl.Sdl.free_surface surface
@@ -1136,14 +1174,19 @@ let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
          Bogue.Sdl_area.add c.area ~name:"fixed_overlays" (fun renderer ->
            ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
                      Tsdl.Sdl.Blend.mode_blend);
+           let r = r in
            List.iter (fun (o : fixed_overlay) ->
-             let x0 = dx + int_of_float (o.fo_x0 *. float dw +. 0.5) in
-             let y0 = dy + int_of_float (o.fo_y0 *. float dh +. 0.5) in
-             let x1 = dx + int_of_float (o.fo_x1 *. float dw +. 0.5) in
-             let y1 = dy + int_of_float (o.fo_y1 *. float dh +. 0.5) in
+             let (rx0, ry0, rx1, ry1) =
+               rotate_normalized_rect r.fx_rotation
+                 (o.fo_x0, o.fo_y0, o.fo_x1, o.fo_y1)
+             in
+             let x0 = dx + int_of_float (rx0 *. float dw +. 0.5) in
+             let y0 = dy + int_of_float (ry0 *. float dh +. 0.5) in
+             let x1 = dx + int_of_float (rx1 *. float dw +. 0.5) in
+             let y1 = dy + int_of_float (ry1 *. float dh +. 0.5) in
              let w = max 1 (x1 - x0) and h = max 1 (y1 - y0) in
-             let (r, g, b, a) = o.fo_color in
-             ignore (Tsdl.Sdl.set_render_draw_color renderer r g b a);
+             let (cr, cg, cb, ca) = o.fo_color in
+             ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb ca);
              let rect = Tsdl.Sdl.Rect.create ~x:x0 ~y:y0 ~w ~h in
              ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
            ) overlays;
