@@ -198,6 +198,8 @@ let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
 let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：搜索时展开左侧栏（若之前被收起） *)
 let ensure_toc_visible_ref : (unit -> unit) ref = ref (fun () -> ())
+let is_left_sidebar_visible_ref : (unit -> bool) ref = ref (fun () -> true)
+let hide_toc_if_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
@@ -2754,6 +2756,9 @@ type search_result = {
 }
 
 let left_panel_width_ref : int ref = ref 200
+let search_active_ref : bool ref = ref false
+let search_sidebar_was_visible_ref : bool ref = ref true
+let close_search_ref : (unit -> unit) ref = ref (fun () -> ())
 let search_query_ref : string ref = ref ""
 let search_results_ref : search_result array ref = ref [||]
 let search_total_ref : int ref = ref 0
@@ -3055,33 +3060,42 @@ let search_schedule () =
       if gen = !search_generation_ref then search_execute ()))
 
 let on_search_input_change (inp : Input_field.t) =
-  search_query_ref := Input_field.get_text inp;
-  if String.trim !search_query_ref = "" then
-    search_execute ()
-  else
-    search_schedule ()
+  if !search_active_ref then begin
+    search_query_ref := Input_field.get_text inp;
+    if String.trim !search_query_ref = "" then
+      search_execute ()
+    else
+      search_schedule ()
+  end
 
 let on_search_input_submit (inp : Input_field.t) =
-  search_query_ref := Input_field.get_text inp;
-  let q = String.trim !search_query_ref in
-  if q = "" then
-    search_execute ()
-  else if q = !search_last_executed_ref
-          && Array.length !search_results_ref > 0 then begin
-    cancel_search_timeout ();
-    if !search_current_ref < 0 then jump_to_search_result 0
-    else search_next ()
-  end else
-    search_execute ~jump_first:true ()
+  if !search_active_ref then begin
+    search_query_ref := Input_field.get_text inp;
+    let q = String.trim !search_query_ref in
+    if q = "" then
+      search_execute ()
+    else if q = !search_last_executed_ref
+            && Array.length !search_results_ref > 0 then begin
+      cancel_search_timeout ();
+      if !search_current_ref < 0 then jump_to_search_result 0
+      else search_next ()
+    end else
+      search_execute ~jump_first:true ()
+  end
 
 let reset_search_state () =
   cancel_search_timeout ();
   incr search_generation_ref;
+  search_active_ref := false;
+  (try Input_field.clear_active () with _ -> ());
   search_query_ref := "";
   search_last_executed_ref := "";
   search_results_ref := [||];
   search_total_ref := 0;
-  search_current_ref := -1
+  search_current_ref := -1;
+  search_input_ref := None;
+  search_count_label_ref := None;
+  search_content_ref := None
 
 (** 构建左侧栏：顶部搜索输入框 + 结果计数/上一个/下一个，下方为目录或搜索结果 *)
 let build_left_panel () : Bogue.Layout.t =
@@ -3115,7 +3129,15 @@ let build_left_panel () : Bogue.Layout.t =
   in
   let w = max 120 !left_panel_width_ref in
   let total_h = max 120 !toc_clip_height in
-  let input_w = max 80 (w - 10) in
+  if not !search_active_ref then begin
+    search_input_ref := None;
+    search_count_label_ref := None;
+    search_content_ref := None;
+    let content = build_toc_content ~width:w ~height:total_h () in
+    Layout.disable_resize content;
+    content
+  end else begin
+  let input_w = max 60 (w - 10 - 24 - 4) in
   let input_h = 28 in
   let input =
     Input_field.create ~font_size:13
@@ -3160,13 +3182,31 @@ let build_left_panel () : Bogue.Layout.t =
       next_btn;
     ]
   in
+  let close_lbl =
+    Widget.label ~size:16 ~fg:(Draw.opaque muted_rgb) "×"
+  in
+  let close_btn =
+    Widget.button ~kind:Button.Trigger
+      ~label:(Widget.get_label close_lbl)
+      ~bg_on:(Style.color_bg Draw.none)
+      ~bg_off:(Style.color_bg Draw.none)
+      ~bg_over:None
+      ~action:(fun _ -> !close_search_ref ()) ""
+  in
+  let close_room = Layout.resident ~w:24 ~h:input_h close_btn in
+  let input_row =
+    Layout.flat ~sep:4 ~hmargin:0 ~vmargin:0 ~align:Draw.Center
+      [ input_room; close_room ]
+  in
   Layout.disable_resize input_room;
+  Layout.disable_resize close_room;
+  Layout.disable_resize input_row;
   Layout.disable_resize controls;
   let header =
     Layout.tower ~name:"search_header" ~sep:3 ~margins:4
       ~resize:Layout.Resize.Disable
       ~background:(Layout.opaque_bg panel_bg)
-      [ input_room; controls ]
+      [ input_row; controls ]
   in
   Layout.disable_resize header;
   let header_h = Layout.height header in
@@ -3195,12 +3235,7 @@ let build_left_panel () : Bogue.Layout.t =
   in
   Layout.disable_resize panel;
   panel
-
-let open_search () =
-  !ensure_toc_visible_ref ();
-  (match !search_input_ref with
-   | Some inp -> (try Input_field.focus inp with _ -> ())
-   | None -> ())
+  end
 
 (** 刷新目录栏（打开新书后调用） *)
 let refresh_toc () =
@@ -3220,6 +3255,46 @@ let refresh_toc () =
   | None -> ()
 
 let () = do_refresh_toc := refresh_toc
+
+(** 打开搜索：切换搜索模式、展开左栏并聚焦搜索框 *)
+let open_search () =
+  if !search_active_ref then begin
+    !ensure_toc_visible_ref ();
+    (match !search_input_ref with
+     | Some inp -> (try Input_field.focus inp with _ -> ())
+     | None -> ())
+  end else begin
+    search_sidebar_was_visible_ref := !is_left_sidebar_visible_ref ();
+    search_active_ref := true;
+    !ensure_toc_visible_ref ();
+    refresh_toc ();
+    (match !search_input_ref with
+     | Some inp -> (try Input_field.focus inp with _ -> ())
+     | None -> ())
+  end
+
+(** 关闭搜索 UI：清空搜索状态并恢复左侧目录栏；若左栏仅因搜索才自动展开则一并收起 *)
+let close_search () =
+  cancel_search_timeout ();
+  incr search_generation_ref;
+  let was_active = !search_active_ref in
+  search_active_ref := false;
+  (try Input_field.clear_active () with _ -> ());
+  search_query_ref := "";
+  search_last_executed_ref := "";
+  search_results_ref := [||];
+  search_total_ref := 0;
+  search_current_ref := -1;
+  search_input_ref := None;
+  search_count_label_ref := None;
+  search_content_ref := None;
+  if was_active then begin
+    refresh_toc ();
+    if not !search_sidebar_was_visible_ref then
+      !hide_toc_if_visible_ref ()
+  end
+
+let () = close_search_ref := close_search
 
 (** 设置主题（亮色 / 暗色 / 纸色）：更新 Bogue 配色、窗口清屏色、标题栏，
     并重建菜单/工具栏/目录/笔记栏 *)
@@ -5560,6 +5635,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_toggle_toolbar = (fun () -> !toggle_toolbar_ref ());
     on_toggle_statusbar = (fun () -> !toggle_statusbar_ref ());
     on_show_search = (fun () -> open_search ());
+    on_search_next = (fun () -> search_next ());
+    on_search_prev = (fun () -> search_prev ());
+    on_close_search = (fun () -> close_search ());
     is_menubar_visible = (fun () -> state.menu_visible);
     is_fullscreen = (fun () -> state.fullscreen);
     is_toc_visible = (fun () -> state.left_visible);
@@ -6731,6 +6809,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     if (not state.fullscreen) && not state.right_visible then toggle_sidebar `Right);
   ensure_toc_visible_ref := (fun () ->
     if (not state.fullscreen) && not state.left_visible then toggle_sidebar `Left);
+  is_left_sidebar_visible_ref := (fun () -> state.left_visible);
+  hide_toc_if_visible_ref := (fun () ->
+    if (not state.fullscreen) && state.left_visible then toggle_sidebar `Left);
   (* 启动时恢复上次的窗口大小/位置、最大化/全屏、视图开关和侧栏宽度 *)
   let restore_window_state () =
     ui_state_ready_ref := false;
@@ -7298,7 +7379,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       save_window_snapshot layout (snapshot_path ())) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.escape (fun _ ->
       close_selection_menu ();
-      close_modal ()) in
+      close_modal ();
+      if !search_active_ref && not (Note_editor.any_active ()) then
+        close_search ()) in
   let board = Main.of_layout ~shortcuts layout in
   if has_book then begin
     render_cur ();
