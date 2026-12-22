@@ -162,8 +162,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > 阅读体验可按需调整：内置亮色、暗色、纸色、深海蓝、森林绿及自定义主题（支持色盘选色与 JSON 主题导入），PDF 页面内容也会跟随主题重新着色；可搜索阅读字体并实时预览；可调整页边距、行距、字间距与字号；可显示/隐藏工具栏、目录栏、笔记栏和状态栏，并拖动分隔线调整侧栏宽度。窗口缩放后正文会重新排版，高亮、笔记与阅读位置仍按原文锚定。
   >
   > 在正文中拖动鼠标即可划词，右键可复制、高亮/取消高亮、新建/删除笔记。笔记卡片会显示引用原文的小字摘要，支持多行编辑、折叠、删除和点击跳转。高亮、笔记、阅读进度以及每本书的 PDF 视图状态都保存在本地，重启后自动恢复。应用完全离线运行，不联网、无需账号、不收集个人数据，内置中文与 English 界面。
-- 此版本的新增功能（1.1.1.0）：
-  > V1.1.1.0 更新：
+- 此版本的新增功能（1.1.2.0）：
+  > V1.1.2.0 更新：
   > • 新增多格式支持：EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org mode、PDF、CBZ、CBR。
   > • PDF 阅读增强：目录书签、选择/手形、放大/缩小、旋转、适合页面/适合宽度、连续垂直滚动，支持文字划词、高亮与笔记。
   > • PDF 页面内容跟随主题重新着色（大尺寸彩色图片保留原色），切换主题即时生效。
@@ -198,8 +198,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > Reading can be tuned to your preferences: Light, Dark, Paper, Deep Sea Blue, Forest Green, and custom themes (with a color picker and JSON theme import); PDF page content is recolored to follow the active theme. Searchable font selection with live preview, adjustable margins, line spacing, character spacing, and font size, togglable toolbar/TOC/notes/status bars, and draggable sidebar dividers are included. When the window is resized, text reflows while highlights, notes, and reading position stay anchored to the original text.
   >
   > Drag to select text in the reading pane, then right-click to copy, highlight/unhighlight, or create/delete a note. Note cards show a small excerpt of the quoted text, and support multi-line editing, collapsing, deleting, and click-to-jump. Highlights, notes, reading progress, and per-book PDF view state are stored locally and restored on restart. The app runs fully offline with no network access, no account, and no personal data collection, and includes Chinese and English interfaces.
-- What's new in this version (1.1.1.0):
-  > V1.1.1.0:
+- What's new in this version (1.1.2.0):
+  > V1.1.2.0:
   > • Multi-format support: EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org mode, PDF, CBZ, and CBR.
   > • PDF reading: outline/bookmarks, Select/Hand, Zoom In/Out, Rotate, Fit Page/Width, continuous vertical scrolling, text selection, highlights, and notes.
   > • PDF page content follows the active theme (large color images keep original colors), with instant updates when switching themes.
