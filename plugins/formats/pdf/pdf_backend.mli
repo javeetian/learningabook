@@ -54,6 +54,10 @@ module type S = sig
   (** 读取指定页（0-based）的字符框布局（归一化页面坐标），用于固定页
       划词/高亮/笔记；文本层为空时可返回空 boxes 的布局。 *)
 
+  val page_links :
+    doc -> int -> (Book_format.fixed_link list, string) result
+  (** 读取指定页（0-based）的链接注释（内部跳页/外部 URI，归一化页面坐标）。 *)
+
   val close : doc -> unit
   (** 释放文档资源；可能被重复调用，需幂等。 *)
 end

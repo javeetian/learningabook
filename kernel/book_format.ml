@@ -54,6 +54,18 @@ type fixed_text_layout = {
   ftl_boxes : fixed_text_box array;
 }
 
+type fixed_link_kind =
+  | Fl_goto of int
+  | Fl_uri of string
+
+type fixed_link = {
+  fl_x0 : float;
+  fl_y0 : float;
+  fl_x1 : float;
+  fl_y1 : float;
+  fl_kind : fixed_link_kind;
+}
+
 type fixed_document = {
   fd_title : string;
   fd_author : string;
@@ -69,6 +81,8 @@ type fixed_document = {
   fd_close : unit -> unit;
   fd_page_layout :
     (page:int -> (fixed_text_layout, string) result) option;
+  fd_page_links :
+    (page:int -> (fixed_link list, string) result) option;
 }
 
 module type PARSER = sig

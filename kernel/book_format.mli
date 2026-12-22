@@ -78,6 +78,18 @@ type fixed_text_layout = {
       坐标原点在页面左上角，便于 GUI 映射鼠标与绘制选区。 *)
 }
 
+type fixed_link_kind =
+  | Fl_goto of int     (* 内部跳转：目标页索引（0-based） *)
+  | Fl_uri of string   (* 外部链接：http/https/mailto 等 URI *)
+
+type fixed_link = {
+  fl_x0 : float;       (* 归一化页面坐标 [0,1]，未旋转页面左上原点 *)
+  fl_y0 : float;
+  fl_x1 : float;
+  fl_y1 : float;
+  fl_kind : fixed_link_kind;
+}
+
 type fixed_document = {
   fd_title : string;
   fd_author : string;
@@ -101,6 +113,10 @@ type fixed_document = {
     (page:int -> (fixed_text_layout, string) result) option;
   (** 可选的按页文本布局回调（用于固定页划词/高亮/笔记）；
       [None] 表示该格式暂不支持文本选区。 *)
+  fd_page_links :
+    (page:int -> (fixed_link list, string) result) option;
+  (** 可选的按页链接回调（用于固定页链接跳转：内部跳页或外部 URI）；
+      [None] 表示该格式不支持链接。 *)
 }
 
 (** {2 解析器接口} *)

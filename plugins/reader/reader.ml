@@ -500,6 +500,40 @@ let fixed_range_rects (page : int) (sb : int) (eb : int) : string =
              Printf.sprintf "%.5f,%.5f,%.5f,%.5f" x0 y0 x1 y1)
         |> String.concat ";"
 
+(* ── 固定版式页面链接（PDF 链接注释） ── *)
+
+let fixed_page_links_json (page : int) : string =
+  match st.fixed_doc with
+  | None -> "[]"
+  | Some fd ->
+      (match fd.fd_page_links with
+       | None -> "[]"
+       | Some fn ->
+           let idx = clamp_page_index page in
+           if idx < 0 then "[]"
+           else
+             (match fn ~page:idx with
+              | Error _ -> "[]"
+              | Ok links ->
+                  let json =
+                    `List (List.map (fun (l : fixed_link) ->
+                      let coords = [
+                        ("x0", `Float l.fl_x0);
+                        ("y0", `Float l.fl_y0);
+                        ("x1", `Float l.fl_x1);
+                        ("y1", `Float l.fl_y1);
+                      ] in
+                      match l.fl_kind with
+                      | Fl_goto p ->
+                          `Assoc (("kind", `String "goto")
+                                  :: ("page", `Int p) :: coords)
+                      | Fl_uri u ->
+                          `Assoc (("kind", `String "uri")
+                                  :: ("url", `String u) :: coords)
+                    ) links)
+                  in
+                  try Yojson.Basic.to_string json with _ -> "[]"))
+
 (* ── UI ── *)
 
 let sidebar_widget (_ctx : context) : Bogue.Layout.t option = None
@@ -586,6 +620,9 @@ let handle_request (req : string) : string option =
       let s = int_of_string_opt start_str |> Option.value ~default:0 in
       let e = int_of_string_opt end_str |> Option.value ~default:0 in
       Some (fixed_range_rects page s e)
+  | ["get_fixed_page_links"; page_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      Some (fixed_page_links_json page)
   | ["get_page_content"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       Some (get_page_text page)

@@ -45,6 +45,10 @@ type continuous_page_geom = {
   cg_h : float;
   cg_scale : float; (* 页面 point -> 画布逻辑像素缩放系数 *)
 }
+(* 固定版式链接缓存：页索引(1-based) -> 链接数组；换书时清空 *)
+let fixed_links_cache : (int, Book_format.fixed_link array) Hashtbl.t =
+  Hashtbl.create 16
+let clear_fixed_links_cache () = Hashtbl.clear fixed_links_cache
 let fixed_continuous_ref : bool ref = ref false
 let continuous_scroll_ref : float ref = ref 0.0
 let continuous_scroll_pending_ref : int option ref = ref None
@@ -225,6 +229,38 @@ external set_window_pos_exact : int -> int -> bool = "caml_set_window_pos_exact"
 (* 全屏进入/退出：返回打包的客户端逻辑尺寸 (w lsl 16 lor h)，失败返回 -1 *)
 external enter_fullscreen : unit -> int = "caml_enter_fullscreen"
 external exit_fullscreen : unit -> int = "caml_exit_fullscreen"
+(* 用系统默认浏览器/邮件客户端打开外部链接（Windows 使用 ShellExecuteW） *)
+external open_url_system : string -> bool = "caml_open_url"
+
+let open_external_url (raw : string) : bool =
+  let url = String.trim raw in
+  let lower = String.lowercase_ascii url in
+  let starts p =
+    String.length lower >= String.length p
+    && String.sub lower 0 (String.length p) = p
+  in
+  let allowed =
+    starts "http://" || starts "https://" || starts "mailto:"
+    || starts "ftp://" || starts "ftps://"
+  in
+  let bad = ref false in
+  String.iter (fun c ->
+    let code = Char.code c in
+    if code < 32 || code = 127 then bad := true
+  ) url;
+  if url = "" || !bad || not allowed then false
+  else if Sys.win32 then open_url_system url
+  else
+    let opener =
+      if Sys.file_exists "/usr/bin/xdg-open" then "/usr/bin/xdg-open"
+      else if Sys.file_exists "/usr/bin/open" then "/usr/bin/open"
+      else "xdg-open"
+    in
+    (try
+       ignore (Unix.create_process opener [|opener; url|]
+                 Unix.stdin Unix.stdout Unix.stderr);
+       true
+     with _ -> false)
 
 (* Windows 统一使用应用内自绘标题栏（Win10/Win11 行为一致，跟随主题颜色） *)
 let use_custom_titlebar () = Sys.win32
@@ -1212,6 +1248,7 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         fixed_mode_ref := true;
         fixed_page_count_ref := total;
         if book_changed then begin
+          clear_fixed_links_cache ();
           fixed_tool_ref := `Select;
           fixed_rotation_ref := 0;
           fixed_zoom_ref := 1.0;
@@ -1439,6 +1476,67 @@ let fixed_range_rects_for_page (ch : int) (s : int) (e : int) =
          | Some raw -> parse_fixed_rects raw
          | None -> [])
     | None -> []
+
+(** 解析 Reader 返回的固定页链接 JSON 数组 *)
+let parse_fixed_links_json (json : string) : Book_format.fixed_link array =
+  try
+    match Yojson.Basic.from_string json with
+    | `List items ->
+        items
+        |> List.filter_map (function
+             | `Assoc fields ->
+                 let num k =
+                   match List.assoc_opt k fields with
+                   | Some (`Float f) -> Some f
+                   | Some (`Int i) -> Some (float_of_int i)
+                   | _ -> None
+                 in
+                 (match num "x0", num "y0", num "x1", num "y1" with
+                  | Some x0, Some y0, Some x1, Some y1 ->
+                      (match List.assoc_opt "kind" fields with
+                       | Some (`String "goto") ->
+                           (match List.assoc_opt "page" fields with
+                            | Some (`Int p) when p >= 0 ->
+                                Some {
+                                  Book_format.fl_x0 = x0; fl_y0 = y0;
+                                  fl_x1 = x1; fl_y1 = y1;
+                                  fl_kind = Book_format.Fl_goto p;
+                                }
+                            | _ -> None)
+                       | Some (`String "uri") ->
+                           (match List.assoc_opt "url" fields with
+                            | Some (`String u) when u <> "" ->
+                                Some {
+                                  Book_format.fl_x0 = x0; fl_y0 = y0;
+                                  fl_x1 = x1; fl_y1 = y1;
+                                  fl_kind = Book_format.Fl_uri u;
+                                }
+                            | _ -> None)
+                       | _ -> None)
+                  | _ -> None)
+             | _ -> None)
+        |> Array.of_list
+    | _ -> [||]
+  with _ -> [||]
+
+(** 获取指定页（1-based）的链接并缓存；链接属于当前 PDF 文档，换书时清空 *)
+let get_fixed_page_links_cached (page : int) : Book_format.fixed_link array =
+  if page < 1 || page > !fixed_page_count_ref then [||]
+  else
+    match Hashtbl.find_opt fixed_links_cache page with
+    | Some links -> links
+    | None ->
+        let links =
+          match !kernel_ref with
+          | Some kernel ->
+              (match Kernel.request kernel "Reader"
+                 (Printf.sprintf "get_fixed_page_links:%d" page) with
+               | Some json -> parse_fixed_links_json json
+               | None -> [||])
+          | None -> [||]
+        in
+        Hashtbl.replace fixed_links_cache page links;
+        links
 
 (** 构造固定页渲染请求：PDF 内容跟随主题时附带主题背景色/前景色；
     亮色主题或非 PDF 固定版式（CBZ/CBR）保持原始渲染请求 *)
@@ -6004,6 +6102,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     reset_search_state ();
     left_tab_ref := Left_tab_toc;
     clear_thumbnail_state ();
+    clear_fixed_links_cache ();
     Kernel.open_book kernel book;
     reset_selection ();
     notes_scroll_ref := 0;
@@ -6156,8 +6255,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     in
     loop 0 page.Engine.lines
   in
-  let fixed_offset_at_window_pos (px : int) (py : int)
-      : (int * int) option =
+  (* 把窗口位置换算为固定页 (0-based 页索引, 归一化 x, y)，未旋转页面左上原点 *)
+  let fixed_page_point_at_window_pos (px : int) (py : int)
+      : (int * float * float) option =
     if !fixed_continuous_ref && !pdf_mode_ref then
       match !reader_room with
       | None -> None
@@ -6189,17 +6289,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                  | 270 -> (1.0 -. rv, ru)
                  | _ -> (ru, rv)
                in
-               (match !kernel_ref with
-                | Some kernel ->
-                    (match Kernel.request kernel "Reader"
-                       (Printf.sprintf "get_fixed_char_offset:%d:%.6f:%.6f"
-                          (i + 1) nx ny) with
-                     | Some s ->
-                         (match int_of_string_opt s with
-                          | Some off -> Some (i, off)
-                          | None -> None)
-                     | None -> None)
-                | None -> None))
+               Some (i, nx, ny))
     else
     match !reader_room, !fixed_view_rect_ref with
     | Some room, Some r ->
@@ -6216,19 +6306,54 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
             | 270 -> (1.0 -. rv, ru)
             | _ -> (ru, rv)
           in
-          (match !kernel_ref with
-           | Some kernel ->
-               let page = !engine_cur_page + 1 in
-               (match Kernel.request kernel "Reader"
-                  (Printf.sprintf "get_fixed_char_offset:%d:%.6f:%.6f"
-                     page nx ny) with
-                | Some s ->
-                    (match int_of_string_opt s with
-                     | Some off -> Some (!engine_cur_page, off)
-                     | None -> None)
-                | None -> None)
-           | None -> None)
+          Some (!engine_cur_page, nx, ny)
     | _ -> None
+  in
+  let fixed_offset_at_window_pos (px : int) (py : int)
+      : (int * int) option =
+    match fixed_page_point_at_window_pos px py with
+    | None -> None
+    | Some (idx, nx, ny) ->
+        (match !kernel_ref with
+         | Some kernel ->
+             (match Kernel.request kernel "Reader"
+                (Printf.sprintf "get_fixed_char_offset:%d:%.6f:%.6f"
+                   (idx + 1) nx ny) with
+              | Some s ->
+                  (match int_of_string_opt s with
+                   | Some off -> Some (idx, off)
+                   | None -> None)
+              | None -> None)
+         | None -> None)
+  in
+  let fixed_link_at_window_pos (px : int) (py : int)
+      : Book_format.fixed_link option =
+    if not !fixed_mode_ref then None
+    else
+      match fixed_page_point_at_window_pos px py with
+      | None -> None
+      | Some (idx, nx, ny) ->
+          let links = get_fixed_page_links_cached (idx + 1) in
+          let tol = 0.002 in
+          Array.find_opt (fun (l : Book_format.fixed_link) ->
+            nx >= l.Book_format.fl_x0 -. tol
+            && nx <= l.Book_format.fl_x1 +. tol
+            && ny >= l.Book_format.fl_y0 -. tol
+            && ny <= l.Book_format.fl_y1 +. tol
+          ) links
+  in
+  let activate_fixed_link_at (px : int) (py : int) : bool =
+    match fixed_link_at_window_pos px py with
+    | None -> false
+    | Some (l : Book_format.fixed_link) ->
+        (match l.Book_format.fl_kind with
+         | Book_format.Fl_goto target ->
+             if target >= 0 && target < !fixed_page_count_ref then begin
+               go_page_abs (target + 1);
+               true
+             end else false
+         | Book_format.Fl_uri url ->
+             open_external_url url)
   in
   let pos_to_anchor (ev : Tsdl.Sdl.event) : (int * int) option =
     if !fixed_mode_ref then
@@ -6377,6 +6502,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let fixed_hand_start_pan_x = ref 0.0 in
   let fixed_hand_start_pan_y = ref 0.0 in
   let fixed_hand_start_scroll = ref 0.0 in
+  let select_mouse_down = ref false in
+  let select_created_selection = ref false in
+  let select_start_mx = ref 0 in
+  let select_start_my = ref 0 in
   let reader_widget = Engine.widget canvas in
   reader_widget_ref := Some reader_widget;
   update_reader_cursor ();
@@ -6395,6 +6524,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            if !fixed_mode_ref && !pdf_mode_ref && !fixed_tool_ref = `Hand then begin
              if mouse_down && button = 1 then begin
                reset_selection ();
+               select_mouse_down := false;
                fixed_hand_dragging := true;
                fixed_hand_start_mx := mx;
                fixed_hand_start_my := my;
@@ -6404,6 +6534,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                last_reader_click := None
              end
            end else begin
+             select_mouse_down := true;
+             select_created_selection := false;
+             select_start_mx := mx;
+             select_start_my := my;
              let now = Unix.gettimeofday () in
              let is_double_click =
                match !last_reader_click with
@@ -6416,6 +6550,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
              let start_selection () =
                match pos_to_anchor ev with
                | Some p ->
+                   select_created_selection := true;
                    context_range_ref := None;
                    sel_anchor := Some p;
                    sel_cursor := Some p;
@@ -6428,6 +6563,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
              if is_double_click then
                match underline_at_pos mx my with
                | Some target ->
+                   select_mouse_down := false;
                    handle_underline_click target ~force_double:true
                | None -> start_selection ()
              else start_selection ()
@@ -6481,9 +6617,21 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          in
          if !fixed_hand_dragging then begin
            fixed_hand_dragging := false;
+           select_mouse_down := false;
+           let mx, my = Mouse.pointer_pos ev in
+           let moved =
+             abs (mx - !fixed_hand_start_mx) > 4
+             || abs (my - !fixed_hand_start_my) > 4
+           in
            fixed_clamp_pan ();
-           render_cur ()
+           let link_clicked =
+             if (not moved) && !fixed_mode_ref && !pdf_mode_ref then
+               activate_fixed_link_at mx my
+             else false
+           in
+           if not link_clicked then render_cur ()
          end else if right_up then begin
+           select_mouse_down := false;
            (* 右键松开时弹出菜单：选区优先；没有选区时支持右键下划线/双击后的高亮范围 *)
            let mx, my = Mouse.pointer_pos ev in
            let range =
@@ -6502,20 +6650,39 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            match range with
            | Some r -> show_selection_menu mx my r
            | None -> ()
-         end else if !sel_dragging then begin
-           sel_dragging := false;
-           (match selection_range () with
-            | Some (ch, s, e) ->
-                let text = selected_text ch s e in
-                (match !kernel_ref with
-                 | Some k -> Kernel.select_text k text s e
-                 | None -> ())
-            | None ->
-                (match !kernel_ref with
-                 | Some k -> Kernel.clear_selection k
-                 | None -> ()));
-           render_marks_only ();
-           !refresh_notes_ref ()
+         end else begin
+           let was_sel = !sel_dragging in
+           let down_here = !select_mouse_down in
+           select_mouse_down := false;
+           if was_sel then begin
+             sel_dragging := false;
+             (match selection_range () with
+              | Some (ch, s, e) ->
+                  let text = selected_text ch s e in
+                  (match !kernel_ref with
+                   | Some k -> Kernel.select_text k text s e
+                   | None -> ())
+              | None ->
+                  (match !kernel_ref with
+                   | Some k -> Kernel.clear_selection k
+                   | None -> ()))
+           end;
+           if down_here && !fixed_mode_ref && !pdf_mode_ref then begin
+             let mx, my = Mouse.pointer_pos ev in
+             let moved =
+               abs (mx - !select_start_mx) > 4
+               || abs (my - !select_start_my) > 4
+             in
+             if (not moved)
+                && ((not !select_created_selection)
+                    || selection_range () = None) then begin
+               if activate_fixed_link_at mx my then reset_selection ()
+             end
+           end;
+           if was_sel || down_here then begin
+             render_marks_only ();
+             !refresh_notes_ref ()
+           end
          end)
        Trigger.buttons_up);
   (* 鼠标滚轮：文本模式翻页；PDF 模式优先滚动页面，到边界再翻页；

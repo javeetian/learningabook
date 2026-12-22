@@ -53,6 +53,7 @@
 | 调试能力 | F12 或 `EBOOK_SNAPSHOT_FILE`/`EBOOK_SNAPSHOT_MS` 用 Bogue 离屏渲染把完整 UI 保存为 PNG（F12 默认保存到数据目录 `snapshot.png`，避免 MSIX 当前目录只读导致失败）；不依赖桌面截图，锁屏时已验证仍可导出 |
 | 全文搜索（1.1.2.0） | 静态功能插件 `plugins/features/search` 注册为 `Search`，通过 Reader `get_chapter_texts` 缓存文本并做大小写不敏感子串搜索（请求 `search:<hex_query>`）；左栏顶部搜索输入框 + 结果计数 + 上一个/下一个按钮，结果行显示页码与截断摘要，当前项高亮；Ctrl+F 打开搜索并自动展开左栏，F3 / Shift+F3 上下切换，Enter 跳转首个/下一个，点击结果跳页并闪烁高亮原文；清空输入恢复目录；流式书籍按章节锚点映射页码，PDF 按页索引与 `fp_text` 偏移映射；最多返回前 200 条并显示匹配总数 |
 | 页面缩略图侧栏（1.1.2.0） | 静态功能插件 `plugins/features/thumbnails` 注册为 `Thumbnails`；固定版式书籍（PDF/CBZ/CBR）左栏顶部「目录 / 缩略图」页签，Bogue `Long_list` 按可见区域懒加载（每项首次显示才请求渲染），当前页高亮并自动滚动跟随，点击缩略图跳页，PDF 缩略图跟随主题着色 |
+| PDF 链接跳转（1.1.2.0） | PDFium 后端读取链接注释（内部 Goto / 外部 URI）并归一化矩形，Reader `get_fixed_page_links:<page>` 输出 JSON；GUI 页级缓存，选择/手形工具单击链接（未拖动）时内部链接跳页、外部 URL 用系统默认程序打开；拖动划词/平移不误触发，支持旋转与连续滚动 |
 | Windows 打包辅助 | DLL 预加载（`Preload` 用 `LoadLibraryW` 加载同目录 SDL2/SDL2_image/SDL2_ttf，并自动设置 `BOGUE_DIR` 指向随包 `assets/bogue/themes` 避免运行时依赖 ocamlfind）、DLL 复制流程（含 libffi/libgcc/brotli/bz2/harfbuzz/glib 等 MinGW 传递依赖）；`tools/build-windows.sh` 可用 |
 | Microsoft Store 打包 | `tools/build-msix.sh` 生成全信任 MSIX（`main.exe` + 完整运行时 DLL 依赖 + 字体/i18n/图标/Bogue 主题配置）；`packaging/AppxManifest.xml.template`；商店图标/截图（`packaging/Assets`、`packaging/screenshots`）；exe 相对路径解析资源、新用户数据目录改用 `%LOCALAPPDATA%\LearningABook`（旧数据目录兼容）；步骤见 [store-publish.md](store-publish.md)；正式提交需 Partner Center App identity |
 | 本地 MSI 安装包 | `tools/build-msi.sh` + `tools/make_msi.py` 生成按当前用户安装的 MSI（`_build/msi/LearningABook_<版本>_x64.msi`，安装到 `%LOCALAPPDATA%\Programs\LearningABook`，带开始菜单快捷方式、最小安装界面、升级/卸载支持，无需管理员权限）；步骤见 [build-msi.md](build-msi.md) |
@@ -155,11 +156,11 @@
 
 #### P1：常用阅读体验
 
-> 1.1.2.0 已实现 ① 全文搜索、② PDF 页面缩略图侧栏；后续建议顺序：③ PDF 内部/外部链接跳转；④ PDF 双页并排阅读；⑤ 高亮颜色选择、笔记编辑增强与导出/打印。
+> 1.1.2.0 已实现 ① 全文搜索、② PDF 页面缩略图侧栏、③ PDF 内部/外部链接跳转；后续建议顺序：④ PDF 双页并排阅读；⑤ 高亮颜色选择、笔记编辑增强与导出/打印。
 
 - **全文搜索**（1.1.2.0 已实现）：静态功能插件 `plugins/features/search/` 注册为 `Search`，请求 `Search:search:<hex_query>` 返回 `{"total":N,"results":[{chapter,start,end,snippet}]}`；顶部独立「搜索」菜单（搜索... / 下一个匹配 / 上一个匹配 / 关闭搜索）与 Ctrl+F 打开并聚焦左栏搜索框（自动展开左栏；搜索栏右侧有 × 关闭按钮，Esc 也可关闭并恢复纯目录栏，左栏若仅因搜索展开则关闭时自动收起），输入防抖 160ms 查询，结果列表显示页码+截断摘要、计数 `当前/总数`，支持上一个/下一个按钮、Enter 首条/下一条、F3 / Shift+F3 切换与点击结果跳转并闪烁高亮匹配原文；PDF 复用 `fp_text` 与页索引，流式书籍复用章节文本偏移并按锚点映射页码；最多返回前 200 条并显示完整总数
 - **页面缩略图侧栏**（1.1.2.0 已实现）：静态功能插件 `plugins/features/thumbnails/` 注册为 `Thumbnails`，请求 `Thumbnails:get:<page>:<max_w>:<max_h>` / `get_theme:<page>:<max_w>:<max_h>:<br>:<bg>:<bb>:<fr>:<fg>:<fb>` 向 Reader 转发固定页低分辨率渲染并维护 48 项 LRU 路径缓存；固定版式书籍（PDF/CBZ/CBR）左栏顶部显示「目录 / 缩略图」页签，缩略图列表用 Bogue `Long_list` 仅保留可见区域附近的项、每项首次显示时才请求渲染（滚动/拖动滚动条跳转不批量渲染中间页），按页宽高比缩放，当前页高亮并随翻页/跳转自动滚动到可见区域，点击缩略图跳转到对应页；窗口缩放/主题/语言切换重建时定位到当前页；PDF 缩略图与主视图一致按当前主题着色；侧栏缩略图纹理使用独立 LRU 缓存，不挤占连续滚动页面纹理缓存
-- **链接跳转**：PDFium 链接注释（`FPDFLink_*`）读取页面内/外部链接；内部链接跳页，外部 URL 用系统浏览器打开
+- **链接跳转**（1.1.2.0 已实现）：`Book_format.fixed_document` 新增 `fd_page_links` 与 `fixed_link`（`Fl_goto` 内部页索引 / `Fl_uri` 外部 URI，归一化页面坐标），PDFium 后端用 `FPDFLink_Enumerate`、`FPDFLink_GetAnnotRect`、`FPDFLink_GetDest`/`GetAction`、`FPDFAction_GetURIPath` 读取链接注释；Reader 提供 `get_fixed_page_links:<page>`，GUI 按页缓存链接并在选择/手形工具下单击（未拖动）命中链接时触发：内部链接跳转到目标页，外部 `http/https/mailto/ftp/ftps` URI 通过 Windows `ShellExecuteW`（其他平台 `open` / `xdg-open`）用系统默认浏览器或邮件程序打开；拖动划词或手形平移不会误触发，支持页面旋转与连续滚动坐标换算
 - **加密 PDF 密码支持**：打开加密 PDF 时弹出密码输入框，错误提示重试，记住本次会话密码
 - **注释/高亮增强**：高亮颜色选择（黄/绿/蓝/粉等）、下划线、删除线、区域框选；编辑/删除已有高亮和笔记；导出笔记/高亮
 - **阅读模式**：双页并排、单页/连续模式切换入口整理到菜单；页面背景色/暗色模式页面反色/护眼处理；全屏演示隐藏工具栏/菜单

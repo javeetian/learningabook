@@ -1,4 +1,4 @@
 (library
   (name reader)
   (wrapped false)
-  (libraries kernel storage))
+  (libraries kernel storage yojson))

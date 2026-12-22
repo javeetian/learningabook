@@ -11,6 +11,7 @@ external bookmark_title : int -> string = "lab_pdfium_bookmark_title"
 external bookmark_page : int -> int -> int = "lab_pdfium_bookmark_page"
 external page_units : int -> int -> string = "lab_pdfium_page_units"
 external page_boxes : int -> int -> string = "lab_pdfium_page_boxes"
+external page_links : int -> int -> string = "lab_pdfium_page_links"
 external render : int -> int -> int -> int -> string * int * int = "lab_pdfium_render"
 external render_theme :
   int -> int -> int -> int -> string -> string * int * int =

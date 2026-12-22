@@ -218,6 +218,46 @@ let page_layout (doc : doc) (i : int) : (fixed_text_layout, string) result =
   | Failure msg -> Error msg
   | e -> Error (Printexc.to_string e)
 
+let page_links (doc : doc) (i : int) : (fixed_link list, string) result =
+  try
+    let raw = Pdfium_stub.page_links doc i in
+    let n = String.length raw in
+    let get_u32_le off =
+      Char.code raw.[off]
+      lor (Char.code raw.[off + 1] lsl 8)
+      lor (Char.code raw.[off + 2] lsl 16)
+      lor (Char.code raw.[off + 3] lsl 24)
+    in
+    let rec loop off acc =
+      if off + 37 > n then List.rev acc
+      else begin
+        let kind = Char.code raw.[off] in
+        let field = get_u32_le (off + 1) in
+        let x0 = get_double_le raw (off + 5) in
+        let y0 = get_double_le raw (off + 13) in
+        let x1 = get_double_le raw (off + 21) in
+        let y1 = get_double_le raw (off + 29) in
+        match kind with
+        | 1 ->
+            let l = { fl_x0 = x0; fl_y0 = y0; fl_x1 = x1; fl_y1 = y1;
+                      fl_kind = Fl_goto field } in
+            loop (off + 37) (l :: acc)
+        | 2 ->
+            if field < 0 || off + 37 + field > n then List.rev acc
+            else begin
+              let uri = String.sub raw (off + 37) field in
+              let l = { fl_x0 = x0; fl_y0 = y0; fl_x1 = x1; fl_y1 = y1;
+                        fl_kind = Fl_uri uri } in
+              loop (off + 37 + field) (l :: acc)
+            end
+        | _ -> List.rev acc
+      end
+    in
+    Ok (loop 0 [])
+  with
+  | Failure msg -> Error msg
+  | e -> Error (Printexc.to_string e)
+
 let outline (doc : doc) : fixed_outline_entry list =
   try
     let count = ref 0 in

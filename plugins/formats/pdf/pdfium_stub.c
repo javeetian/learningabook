@@ -68,6 +68,20 @@ typedef void *(*fn_form_get_object_t)(void *, unsigned long);
 typedef int (*fn_obj_get_matrix_t)(void *, FS_MATRIX *);
 typedef int (*fn_page_get_rotation_t)(void *);
 
+typedef struct FS_RECTF_ {
+  float left;
+  float top;
+  float right;
+  float bottom;
+} FS_RECTF;
+
+typedef int (*fn_link_enumerate_t)(void *page, int *start_pos, void **link_annot);
+typedef int (*fn_link_get_annot_rect_t)(void *link_annot, FS_RECTF *rect);
+typedef void *(*fn_link_get_t)(void *doc_or_link, void *link);
+typedef void *(*fn_link_action_t)(void *link);
+typedef unsigned long (*fn_action_uri_t)(void *doc, void *action, void *buffer,
+                                         unsigned long buflen);
+
 static HMODULE g_pdfium = NULL;
 static int g_load_state = 0; /* 0 = not tried, 1 = loaded, -1 = unavailable */
 
@@ -106,6 +120,11 @@ static fn_form_count_objects_t pFormCountObjects = NULL;
 static fn_form_get_object_t pFormGetObject = NULL;
 static fn_obj_get_matrix_t pObjGetMatrix = NULL;
 static fn_page_get_rotation_t pPageGetRotation = NULL;
+static fn_link_enumerate_t pLinkEnumerate = NULL;
+static fn_link_get_annot_rect_t pLinkGetAnnotRect = NULL;
+static fn_link_get_t pLinkGetDest = NULL;
+static fn_link_action_t pLinkGetAction = NULL;
+static fn_action_uri_t pActionGetUriPath = NULL;
 
 #define LOAD_REQ(var, type, name) \
   do { \
@@ -149,6 +168,11 @@ static int load_symbols(void) {
   pFormGetObject = (fn_form_get_object_t)GetProcAddress(g_pdfium, "FPDFFormObj_GetObject");
   pObjGetMatrix = (fn_obj_get_matrix_t)GetProcAddress(g_pdfium, "FPDFPageObj_GetMatrix");
   pPageGetRotation = (fn_page_get_rotation_t)GetProcAddress(g_pdfium, "FPDFPage_GetRotation");
+  pLinkEnumerate = (fn_link_enumerate_t)GetProcAddress(g_pdfium, "FPDFLink_Enumerate");
+  pLinkGetAnnotRect = (fn_link_get_annot_rect_t)GetProcAddress(g_pdfium, "FPDFLink_GetAnnotRect");
+  pLinkGetDest = (fn_link_get_t)GetProcAddress(g_pdfium, "FPDFLink_GetDest");
+  pLinkGetAction = (fn_link_action_t)GetProcAddress(g_pdfium, "FPDFLink_GetAction");
+  pActionGetUriPath = (fn_action_uri_t)GetProcAddress(g_pdfium, "FPDFAction_GetURIPath");
   return 1;
 }
 
@@ -727,6 +751,149 @@ CAMLprim value lab_pdfium_render_theme(value vdoc, value vpage, value vmaxw,
   CAMLreturn(res);
 }
 
+/* Extract link annotations of one page into a binary blob:
+   each record is [uint8 kind][int32 target_or_uri_len][float64 x0][y0][x1][y1]
+   followed (for kind=2 URI) by uri_len bytes of UTF-8 URI.
+   kind 1 = internal Goto page index, kind 2 = external URI. */
+CAMLprim value lab_pdfium_page_links(value vdoc, value vpage) {
+  CAMLparam2(vdoc, vpage);
+  ensure_loaded_or_fail();
+  if (!pLinkEnumerate || !pLinkGetAnnotRect || !pLinkGetDest ||
+      !pLinkGetAction || !pActionGetType || !pActionGetDest ||
+      !pDestGetDestPageIndex || !pActionGetUriPath || !pGetPageSizeByIndexF) {
+    CAMLreturn(caml_alloc_string(0));
+  }
+  void *doc = ptr_of_value(vdoc);
+  int page_index = Int_val(vpage);
+  FS_SIZEF sz;
+  sz.width = 0;
+  sz.height = 0;
+  if (!pGetPageSizeByIndexF(doc, page_index, &sz) ||
+      sz.width <= 0.0f || sz.height <= 0.0f) {
+    CAMLreturn(caml_alloc_string(0));
+  }
+  void *page = pLoadPage(doc, page_index);
+  if (!page) CAMLreturn(caml_alloc_string(0));
+
+  char *buf = NULL;
+  size_t len = 0;
+  size_t cap = 0;
+  int start_pos = 0;
+  void *link = NULL;
+  int guard = 0;
+  while (guard++ < 10000) {
+    int prev_pos = start_pos;
+    link = NULL;
+    if (!pLinkEnumerate(page, &start_pos, &link)) break;
+    if (!link) {
+      if (start_pos <= prev_pos) break;
+      continue;
+    }
+    if (start_pos <= prev_pos) start_pos = prev_pos + 1;
+
+    FS_RECTF rect;
+    memset(&rect, 0, sizeof(rect));
+    if (!pLinkGetAnnotRect(link, &rect)) continue;
+
+    int kind = 0;
+    int target = -1;
+    char *uri = NULL;
+    size_t uri_len = 0;
+
+    void *dest = pLinkGetDest(doc, link);
+    void *act = pLinkGetAction(link);
+    if (dest) {
+      int p = pDestGetDestPageIndex(doc, dest);
+      if (p >= 0) {
+        kind = 1;
+        target = p;
+      }
+    }
+    if (kind == 0 && act) {
+      unsigned long typ = pActionGetType(act);
+      if (typ == 3 /* PDFACTION_URI */) {
+        unsigned long need = pActionGetUriPath(doc, act, NULL, 0);
+        if (need > 1 && need < 65536) {
+          char *ub = (char *)malloc((size_t)need + 1);
+          if (ub) {
+            memset(ub, 0, (size_t)need + 1);
+            unsigned long got = pActionGetUriPath(doc, act, ub, need);
+            size_t n = (size_t)(got < need ? got : need);
+            while (n > 0 && ub[n - 1] == 0) n--;
+            if (n > 0) {
+              uri = ub;
+              uri_len = n;
+              kind = 2;
+            } else {
+              free(ub);
+            }
+          }
+        }
+      } else if (typ == 1 /* PDFACTION_GOTO */) {
+        void *d2 = pActionGetDest(doc, act);
+        if (d2) {
+          int p = pDestGetDestPageIndex(doc, d2);
+          if (p >= 0) {
+            kind = 1;
+            target = p;
+          }
+        }
+      }
+    }
+    if (kind != 0) {
+      float left = rect.left, right = rect.right;
+      float top = rect.top, bottom = rect.bottom;
+      if (right < left) {
+        float t = left; left = right; right = t;
+      }
+      if (top < bottom) {
+        float t = top; top = bottom; bottom = t;
+      }
+      double x0 = (double)left / (double)sz.width;
+      double x1 = (double)right / (double)sz.width;
+      double y0 = ((double)sz.height - (double)top) / (double)sz.height;
+      double y1 = ((double)sz.height - (double)bottom) / (double)sz.height;
+      if (x0 < 0.0) x0 = 0.0;
+      if (y0 < 0.0) y0 = 0.0;
+      if (x1 > 1.0) x1 = 1.0;
+      if (y1 > 1.0) y1 = 1.0;
+      if (x1 > x0 && y1 > y0) {
+        size_t rec_len = 37 + (kind == 2 ? uri_len : 0);
+        if (len + rec_len > cap) {
+          size_t new_cap = cap ? cap * 2 : 256;
+          while (new_cap < len + rec_len) new_cap *= 2;
+          char *nb = (char *)realloc(buf, new_cap);
+          if (nb) {
+            buf = nb;
+            cap = new_cap;
+          }
+        }
+        if (len + rec_len <= cap) {
+          char *p = buf + len;
+          memset(p, 0, rec_len);
+          p[0] = (char)kind;
+          int32_t iv = (kind == 1) ? (int32_t)target : (int32_t)uri_len;
+          memcpy(p + 1, &iv, 4);
+          memcpy(p + 5, &x0, 8);
+          memcpy(p + 13, &y0, 8);
+          memcpy(p + 21, &x1, 8);
+          memcpy(p + 29, &y1, 8);
+          if (kind == 2 && uri && uri_len > 0) {
+            memcpy(p + 37, uri, uri_len);
+          }
+          len += rec_len;
+        }
+      }
+    }
+    if (uri) free(uri);
+  }
+  pClosePage(page);
+  value res = caml_alloc_string(len);
+  if (len > 0 && buf) memcpy(Bytes_val(res), buf, len);
+  free(buf);
+  CAMLreturn(res);
+}
+
 #else /* !_WIN32 */
 
 CAMLprim value lab_pdfium_available(value unit) {
@@ -764,6 +931,9 @@ CAMLprim value lab_pdfium_page_units(value vdoc, value vpage) {
   (void)vdoc; (void)vpage; return caml_alloc_string(0);
 }
 CAMLprim value lab_pdfium_page_boxes(value vdoc, value vpage) {
+  (void)vdoc; (void)vpage; return caml_alloc_string(0);
+}
+CAMLprim value lab_pdfium_page_links(value vdoc, value vpage) {
   (void)vdoc; (void)vpage; return caml_alloc_string(0);
 }
 CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vmaxh) {

@@ -9,6 +9,7 @@
 
 #include <windows.h>
 #include <string.h>
+#include <stdlib.h>
 #include <io.h>
 #include <fcntl.h>
 
@@ -304,6 +305,35 @@ CAMLprim value caml_exit_fullscreen(value v_unit) {
   return Val_int(pack_client_size(hwnd));
 }
 
+/* Open an external URL with the system default browser / mail client.
+   ShellExecuteW is resolved dynamically from shell32.dll so no extra import
+   library is required at link time. */
+typedef HINSTANCE (WINAPI *ShellExecuteWFn)(HWND, LPCWSTR, LPCWSTR, LPCWSTR,
+                                            LPCWSTR, INT);
+
+CAMLprim value caml_open_url(value vurl) {
+  const char *url = String_val(vurl);
+  int units = MultiByteToWideChar(CP_UTF8, 0, url, -1, NULL, 0);
+  if (units <= 0) return Val_bool(0);
+  wchar_t *wurl = (wchar_t *)malloc((size_t)units * sizeof(wchar_t));
+  if (!wurl) return Val_bool(0);
+  if (MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, units) <= 0) {
+    free(wurl);
+    return Val_bool(0);
+  }
+  HMODULE shell = LoadLibraryW(L"shell32.dll");
+  int ok = 0;
+  if (shell) {
+    ShellExecuteWFn fn = (ShellExecuteWFn)(void *)GetProcAddress(shell, "ShellExecuteW");
+    if (fn) {
+      HINSTANCE rc = fn(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+      ok = ((INT_PTR)rc > 32);
+    }
+  }
+  free(wurl);
+  return Val_bool(ok);
+}
+
 #else
 
 CAMLprim value caml_titlebar_window_ready(value v_unit) {
@@ -354,6 +384,11 @@ CAMLprim value caml_enter_fullscreen(value v_unit) {
 CAMLprim value caml_exit_fullscreen(value v_unit) {
   (void)v_unit;
   return Val_int(-1);
+}
+
+CAMLprim value caml_open_url(value vurl) {
+  (void)vurl;
+  return Val_bool(0);
 }
 
 #endif
