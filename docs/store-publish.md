@@ -148,19 +148,79 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
 
 ### 商店列表文案草稿
 
+> 以下文案覆盖全部已支持格式与功能（EPUB / MOBI / AZW / KF8 / FB2 / RTF / HTML / Markdown / TXT / Org / PDF / CBZ / CBR），可直接粘贴到 Partner Center 对应字段。字段长度均低于商店上限（说明 ≤ 10000 字符、此版本的新增功能 ≤ 1500 字符、产品功能每项 ≤ 200 字符）。
+
+#### 中文（简体）
+
 - 名称：Learning A Book
-- 简短描述（中文）：支持高亮、笔记与目录跳转的 EPUB 电子书阅读器。
-- 简短描述（英文）：An EPUB reader with highlights, notes, and a table of contents.
-- 简介（中文）：
-  > Learning A Book 是一款轻量的桌面 EPUB 阅读器。支持中文与英文排版、目录树跳转、阅读进度记忆、明暗主题、字体切换以及内置中英界面；可以直接在正文里选中文字，右键高亮、添加笔记或取消选区，高亮与笔记按章节文字位置保存，窗口缩放或重新分页后仍会跟随原文。
-- 功能列表：
-  - 打开 EPUB，按章节自动分页
-  - 目录树折叠与跳转
-  - 鼠标划词，右键菜单：高亮 / 笔记 / 翻译 / 取消
-  - 高亮与笔记随书持久化，并按章节文字位置锚定
-  - 阅读进度自动保存
-  - 明暗主题、字体选择、中英文界面
-  - 完全离线，不收集个人数据
+- 简短描述（中文）：支持 EPUB、PDF、MOBI、CBZ/CBR 等多格式的电子书阅读器，带划词高亮、笔记、主题与 PDF 连续滚动。
+- 说明（描述）：
+  > Learning A Book 是一款轻量、专注的桌面电子书阅读器，适合中文与多语言书籍、文档和漫画的阅读、划词高亮与笔记整理。
+  >
+  > 支持 EPUB（EPUB 2/3）、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org mode 等流式电子书，以及 PDF、CBZ、CBR 等固定版式文档与漫画。流式书籍会按当前窗口宽度自动分页，支持中英文混排、目录树展开/折叠与章节跳转；PDF 提供选择/手形、放大、缩小、旋转、适合页面、适合宽度与连续垂直滚动，支持目录跳转、文字划词、高亮和添加笔记；CBZ/CBR 可直接按页浏览图片漫画。
+  >
+  > 阅读体验可按需调整：内置亮色、暗色、纸色、深海蓝、森林绿及自定义主题（支持色盘选色与 JSON 主题导入），PDF 页面内容也会跟随主题重新着色；可搜索阅读字体并实时预览；可调整页边距、行距、字间距与字号；可显示/隐藏工具栏、目录栏、笔记栏和状态栏，并拖动分隔线调整侧栏宽度。窗口缩放后正文会重新排版，高亮、笔记与阅读位置仍按原文锚定。
+  >
+  > 在正文中拖动鼠标即可划词，右键可复制、高亮/取消高亮、新建/删除笔记。笔记卡片会显示引用原文的小字摘要，支持多行编辑、折叠、删除和点击跳转。高亮、笔记、阅读进度以及每本书的 PDF 视图状态都保存在本地，重启后自动恢复。应用完全离线运行，不联网、无需账号、不收集个人数据，内置中文与 English 界面。
+- 此版本的新增功能（1.1.1.0）：
+  > V1.1.1.0 更新：
+  > • 新增多格式支持：EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org mode、PDF、CBZ、CBR。
+  > • PDF 阅读增强：目录书签、选择/手形、放大/缩小、旋转、适合页面/适合宽度、连续垂直滚动，支持文字划词、高亮与笔记。
+  > • PDF 页面内容跟随主题重新着色（大尺寸彩色图片保留原色），切换主题即时生效。
+  > • 笔记卡片新增引用原文小字摘要，超出宽度自动显示省略号。
+  > • 新增暗色、纸色、深海蓝、森林绿与自定义主题，支持字体搜索预览、中英文界面与阅读布局调整。
+  > • 优化安装包运行环境，修复商店/MSI 版本启动问题。
+- 产品功能（逐项添加，每项一条）：
+  1. 支持 EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org、PDF、CBZ / CBR 等多种格式
+  2. EPUB 等流式书籍按窗口宽度自适应分页，支持中英文混排与目录树折叠跳转
+  3. PDF 阅读工具栏：选择 / 手形、放大、缩小、旋转、适合页面、适合宽度
+  4. PDF 连续垂直滚动模式，方便流畅浏览长篇文档
+  5. PDF 文字划词选择、高亮与笔记，支持右键菜单和笔记栏管理
+  6. 鼠标划词高亮、添加 / 编辑 / 删除笔记，高亮与笔记按原文位置锚定
+  7. 笔记卡片显示引用原文摘要，超长自动省略
+  8. 高亮、笔记、阅读进度与视图状态自动保存，重启后恢复
+  9. 亮色、暗色、纸色、深海蓝、森林绿及自定义主题，PDF 内容随主题着色
+  10. 自定义主题支持色盘选色与 JSON 导入，主题配置本地保存
+  11. 阅读字体搜索、分类与实时预览，可调页边距、行距、字间距与字号
+  12. 工具栏、目录栏、笔记栏、状态栏可显示/隐藏，侧栏宽度可拖动调整
+  13. 支持窗口缩放重排、全屏（F11）、快捷键及中英文界面切换
+  14. 完全本地离线运行，不联网、不收集或上传个人数据
+
+#### English (en-US)
+
+- Name: Learning A Book
+- Short description: A lightweight multi-format e-book reader for EPUB, PDF, MOBI, CBZ/CBR and more, with highlights, notes, themes, and continuous PDF scrolling.
+- Description:
+  > Learning A Book is a lightweight, focused desktop e-book reader for reading, highlighting, and taking notes on books, documents, and comics in Chinese and many other languages.
+  >
+  > It opens reflowable books in EPUB (EPUB 2/3), MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, and Org mode, as well as fixed-layout documents and comics in PDF, CBZ, and CBR. Reflowable books paginate automatically to the current window width with mixed Chinese/English text, a collapsible table of contents, and chapter jumping. PDF adds Select/Hand tools, Zoom In/Out, Rotate, Fit Page, Fit Width, and continuous vertical scrolling, plus outline navigation, text selection, highlights, and notes. CBZ/CBR comics are browsed page by page as images.
+  >
+  > Reading can be tuned to your preferences: Light, Dark, Paper, Deep Sea Blue, Forest Green, and custom themes (with a color picker and JSON theme import); PDF page content is recolored to follow the active theme. Searchable font selection with live preview, adjustable margins, line spacing, character spacing, and font size, togglable toolbar/TOC/notes/status bars, and draggable sidebar dividers are included. When the window is resized, text reflows while highlights, notes, and reading position stay anchored to the original text.
+  >
+  > Drag to select text in the reading pane, then right-click to copy, highlight/unhighlight, or create/delete a note. Note cards show a small excerpt of the quoted text, and support multi-line editing, collapsing, deleting, and click-to-jump. Highlights, notes, reading progress, and per-book PDF view state are stored locally and restored on restart. The app runs fully offline with no network access, no account, and no personal data collection, and includes Chinese and English interfaces.
+- What's new in this version (1.1.1.0):
+  > V1.1.1.0:
+  > • Multi-format support: EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org mode, PDF, CBZ, and CBR.
+  > • PDF reading: outline/bookmarks, Select/Hand, Zoom In/Out, Rotate, Fit Page/Width, continuous vertical scrolling, text selection, highlights, and notes.
+  > • PDF page content follows the active theme (large color images keep original colors), with instant updates when switching themes.
+  > • Note cards now show a single-line excerpt of the quoted text with an ellipsis when it does not fit.
+  > • Added Dark, Paper, Deep Sea Blue, Forest Green, and custom themes; font search/preview, Chinese/English UI, and reading layout controls.
+  > • Improved packaged runtime environment and fixed startup on Store/MSI builds.
+- Product features (add one per line):
+  1. Supports EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org, PDF, and CBZ / CBR
+  2. Reflowable books paginate to the window width with mixed Chinese/English text and a collapsible TOC
+  3. PDF toolbar: Select/Hand, Zoom In/Out, Rotate, Fit Page, Fit Width
+  4. Continuous vertical PDF scrolling for long documents
+  5. PDF text selection, highlights, and notes with context menu and notes sidebar
+  6. Drag-to-highlight and add/edit/delete notes anchored to the original text position
+  7. Note cards show a quoted-text excerpt with ellipsis when too long
+  8. Highlights, notes, reading progress, and view state save automatically and restore on restart
+  9. Light, Dark, Paper, Deep Sea Blue, Forest Green, and custom themes; PDF content follows the theme
+  10. Custom themes with color picker and JSON import, stored locally
+  11. Font search, categories, and live preview; adjustable margins, line spacing, character spacing, and size
+  12. Toggle toolbar, TOC, notes, and status bar; drag dividers to resize sidebars
+  13. Window-resize reflow, fullscreen (F11), keyboard shortcuts, and Chinese/English UI
+  14. Fully offline; no network access and no collection or upload of personal data
 
 ### 隐私政策（将来加入登录/联网学习时）
 

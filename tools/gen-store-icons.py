@@ -128,7 +128,7 @@ def splash_screen(width, height):
     tx = int(W * 0.16) + glyph_size + int(W * 0.035)
     draw.text((tx, int(H * 0.36)), "Learning A Book",
               font=font(int(H * 0.14)), fill=(255, 255, 255, 255))
-    draw.text((tx, int(H * 0.55)), "EPUB reader · highlights · notes",
+    draw.text((tx, int(H * 0.55)), "E-book reader · highlights · notes",
               font=font(int(H * 0.065)), fill=(210, 230, 240, 255))
     return img.resize((width, height), Image.LANCZOS)
 
@@ -156,7 +156,7 @@ def super_hero(width=1920, height=1080):
               font=font(int(height * 0.105)), fill=(255, 255, 255, 255))
     draw.text((tx, int(height * 0.48)), "Read. Highlight. Take notes.",
               font=font(int(height * 0.055)), fill=ACCENT + (255,))
-    draw.text((tx, int(height * 0.60)), "A lightweight EPUB reader for Windows",
+    draw.text((tx, int(height * 0.60)), "A lightweight e-book reader for Windows",
               font=font(int(height * 0.04)), fill=(210, 230, 240, 255))
     return img
 
@@ -180,7 +180,7 @@ def super_hero_zh(width=1920, height=1080):
               font=font(int(height * 0.105)), fill=(255, 255, 255, 255))
     draw.text((tx, int(height * 0.485)), "阅读 · 高亮 · 记录笔记",
               font=font(int(height * 0.058)), fill=ACCENT + (255,))
-    draw.text((tx, int(height * 0.60)), "轻量桌面 EPUB 阅读器",
+    draw.text((tx, int(height * 0.60)), "轻量多格式电子书阅读器",
               font=font(int(height * 0.042)), fill=(210, 230, 240, 255))
     return img
 

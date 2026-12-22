@@ -43,7 +43,7 @@
                  EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Learning A Book"
-        Description="EPUB reader with highlights and notes"
+        Description="Multi-format e-book reader for EPUB, PDF, MOBI, FB2, HTML, Markdown, TXT, CBZ, CBR and more, with highlights, notes, themes and continuous PDF scrolling"
         BackgroundColor="transparent"
         Square150x150Logo="assets\Square150x150Logo.png"
         Square44x44Logo="assets\Square44x44Logo.png">

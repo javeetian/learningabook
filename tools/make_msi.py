@@ -303,7 +303,7 @@ def build_msi(stage_dir, output_path, version, manufacturer):
                 "MainFeature",
                 None,
                 PRODUCT_NAME,
-                "Lightweight EPUB reader with highlights and notes",
+                "Multi-format e-book reader with highlights, notes and themes",
                 1,
                 1,
                 "INSTALLDIR",
