@@ -89,6 +89,12 @@ type fixed_document = {
   (** 渲染第 [page] 页（0-based）。[max_width] / [max_height] 为期望的
       像素包围盒，后端应保持页面宽高比并尽量适配该包围盒；返回图像实际
       像素尺寸。同一页可能以不同尺寸多次请求，结果应可重复调用。 *)
+  fd_render_page_theme :
+    (page:int -> max_width:int -> max_height:int ->
+     theme_bg:int * int * int -> theme_fg:int * int * int ->
+     (fixed_page_image, string) result) option;
+  (** 可选的主题化渲染回调：按主题背景色 [theme_bg] 与前景色 [theme_fg]
+      重新绘制页面（PDF 内容跟随界面主题）；[None] 表示该格式保持原图。 *)
   fd_close : unit -> unit;
   (** 关闭文档并释放后端资源；Reader 在换书/卸载时调用，必须幂等。 *)
   fd_page_layout :

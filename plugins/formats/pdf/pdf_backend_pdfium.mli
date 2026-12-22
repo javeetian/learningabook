@@ -11,4 +11,8 @@ val page_layout : int -> int -> (Book_format.fixed_text_layout, string) result
 val render_page :
   int -> page:int -> max_width:int -> max_height:int ->
   (Book_format.fixed_page_image, string) result
+val render_page_theme :
+  int -> page:int -> max_width:int -> max_height:int ->
+  theme_bg:int * int * int -> theme_fg:int * int * int ->
+  (Book_format.fixed_page_image, string) result
 val close : int -> unit

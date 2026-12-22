@@ -266,5 +266,34 @@ let render_page (doc : doc) ~(page : int) ~(max_width : int)
   | Failure msg -> Error msg
   | e -> Error (Printexc.to_string e)
 
+let clamp_byte v = max 0 (min 255 v)
+
+let render_page_theme (doc : doc) ~(page : int) ~(max_width : int)
+    ~(max_height : int) ~(theme_bg : int * int * int)
+    ~(theme_fg : int * int * int) : (fixed_page_image, string) result =
+  try
+    let (br, bg, bb) = theme_bg in
+    let (fr, fg, fb) = theme_fg in
+    let theme = String.init 6 (function
+      | 0 -> Char.chr (clamp_byte br)
+      | 1 -> Char.chr (clamp_byte bg)
+      | 2 -> Char.chr (clamp_byte bb)
+      | 3 -> Char.chr (clamp_byte fr)
+      | 4 -> Char.chr (clamp_byte fg)
+      | _ -> Char.chr (clamp_byte fb))
+    in
+    let png, w, h =
+      Pdfium_stub.render_theme doc page max_width max_height theme
+    in
+    Ok {
+      fi_ext = ".png";
+      fi_data = png;
+      fi_width = w;
+      fi_height = h;
+    }
+  with
+  | Failure msg -> Error msg
+  | e -> Error (Printexc.to_string e)
+
 let close (doc : doc) : unit =
   try Pdfium_stub.close doc with _ -> ()

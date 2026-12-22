@@ -331,7 +331,7 @@ let fixed_page_info_json (idx : int) : string =
           {|{"page":%d,"width":%.2f,"height":%.2f,"label":"%s"}|}
           p.fp_index p.fp_width p.fp_height (esc p.fp_label)
 
-let fixed_render_path (page : int) (max_w : int) (max_h : int) : string =
+let fixed_render_path ?theme (page : int) (max_w : int) (max_h : int) : string =
   match st.fixed_doc with
   | None -> ""
   | Some fd ->
@@ -341,11 +341,25 @@ let fixed_render_path (page : int) (max_w : int) (max_h : int) : string =
         let idx = max 0 (min (n - 1) (page - 1)) in
         let max_w = max 32 (min 4096 max_w) in
         let max_h = max 32 (min 6144 max_h) in
-        let key = Printf.sprintf "%d_%d_%d" idx max_w max_h in
+        let key =
+          match theme with
+          | None -> Printf.sprintf "%d_%d_%d" idx max_w max_h
+          | Some ((br, bg, bb), (fr, fg, fb)) ->
+              Printf.sprintf "%d_%d_%d_t%02x%02x%02x_%02x%02x%02x"
+                idx max_w max_h br bg bb fr fg fb
+        in
         match Hashtbl.find_opt st.fixed_cache key with
         | Some path when Sys.file_exists path -> path
         | _ ->
-            (match fd.fd_render_page ~page:idx ~max_width:max_w ~max_height:max_h with
+            let rendered =
+              match theme, fd.fd_render_page_theme with
+              | Some (theme_bg, theme_fg), Some render_theme ->
+                  render_theme ~page:idx ~max_width:max_w ~max_height:max_h
+                    ~theme_bg ~theme_fg
+              | _ ->
+                  fd.fd_render_page ~page:idx ~max_width:max_w ~max_height:max_h
+            in
+            (match rendered with
              | Error msg ->
                  Printf.eprintf "[Reader] fixed render page %d failed: %s\n%!"
                    (idx + 1) msg;
@@ -547,6 +561,21 @@ let handle_request (req : string) : string option =
       let max_w = int_of_string_opt max_w_str |> Option.value ~default:800 in
       let max_h = int_of_string_opt max_h_str |> Option.value ~default:1200 in
       Some (fixed_render_path page max_w max_h)
+  | ["get_fixed_page_render_theme"; page_str; max_w_str; max_h_str;
+     br_str; bg_str; bb_str; fr_str; fg_str; fb_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      let max_w = int_of_string_opt max_w_str |> Option.value ~default:800 in
+      let max_h = int_of_string_opt max_h_str |> Option.value ~default:1200 in
+      let byte s =
+        match int_of_string_opt s with
+        | Some v -> max 0 (min 255 v)
+        | None -> 0
+      in
+      let theme =
+        ((byte br_str, byte bg_str, byte bb_str),
+         (byte fr_str, byte fg_str, byte fb_str))
+      in
+      Some (fixed_render_path ~theme page max_w max_h)
   | ["get_fixed_char_offset"; page_str; nx_str; ny_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       let nx = float_of_string_opt nx_str |> Option.value ~default:0.0 in

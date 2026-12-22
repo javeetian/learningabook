@@ -50,6 +50,24 @@ typedef int (*fn_text_count_chars_t)(void *);
 typedef int (*fn_text_get_text_t)(void *, int, int, unsigned short *);
 typedef int (*fn_text_get_char_box_t)(void *, int, double *, double *, double *, double *);
 
+typedef struct FS_MATRIX_ {
+  float a;
+  float b;
+  float c;
+  float d;
+  float e;
+  float f;
+} FS_MATRIX;
+
+typedef int (*fn_page_count_objects_t)(void *);
+typedef void *(*fn_page_get_object_t)(void *, int);
+typedef int (*fn_obj_get_type_t)(void *);
+typedef int (*fn_obj_get_bounds_t)(void *, float *, float *, float *, float *);
+typedef int (*fn_form_count_objects_t)(void *);
+typedef void *(*fn_form_get_object_t)(void *, unsigned long);
+typedef int (*fn_obj_get_matrix_t)(void *, FS_MATRIX *);
+typedef int (*fn_page_get_rotation_t)(void *);
+
 static HMODULE g_pdfium = NULL;
 static int g_load_state = 0; /* 0 = not tried, 1 = loaded, -1 = unavailable */
 
@@ -80,6 +98,14 @@ static fn_text_close_page_t pTextClosePage = NULL;
 static fn_text_count_chars_t pTextCountChars = NULL;
 static fn_text_get_text_t pTextGetText = NULL;
 static fn_text_get_char_box_t pTextGetCharBox = NULL;
+static fn_page_count_objects_t pPageCountObjects = NULL;
+static fn_page_get_object_t pPageGetObject = NULL;
+static fn_obj_get_type_t pObjGetType = NULL;
+static fn_obj_get_bounds_t pObjGetBounds = NULL;
+static fn_form_count_objects_t pFormCountObjects = NULL;
+static fn_form_get_object_t pFormGetObject = NULL;
+static fn_obj_get_matrix_t pObjGetMatrix = NULL;
+static fn_page_get_rotation_t pPageGetRotation = NULL;
 
 #define LOAD_REQ(var, type, name) \
   do { \
@@ -115,6 +141,14 @@ static int load_symbols(void) {
   LOAD_REQ(pTextGetText, fn_text_get_text_t, "FPDFText_GetText");
   LOAD_REQ(pTextGetCharBox, fn_text_get_char_box_t, "FPDFText_GetCharBox");
   pGetPageLabel = (fn_page_label_t)GetProcAddress(g_pdfium, "FPDF_GetPageLabel");
+  pPageCountObjects = (fn_page_count_objects_t)GetProcAddress(g_pdfium, "FPDFPage_CountObjects");
+  pPageGetObject = (fn_page_get_object_t)GetProcAddress(g_pdfium, "FPDFPage_GetObject");
+  pObjGetType = (fn_obj_get_type_t)GetProcAddress(g_pdfium, "FPDFPageObj_GetType");
+  pObjGetBounds = (fn_obj_get_bounds_t)GetProcAddress(g_pdfium, "FPDFPageObj_GetBounds");
+  pFormCountObjects = (fn_form_count_objects_t)GetProcAddress(g_pdfium, "FPDFFormObj_CountObjects");
+  pFormGetObject = (fn_form_get_object_t)GetProcAddress(g_pdfium, "FPDFFormObj_GetObject");
+  pObjGetMatrix = (fn_obj_get_matrix_t)GetProcAddress(g_pdfium, "FPDFPageObj_GetMatrix");
+  pPageGetRotation = (fn_page_get_rotation_t)GetProcAddress(g_pdfium, "FPDFPage_GetRotation");
   return 1;
 }
 
@@ -384,14 +418,96 @@ CAMLprim value lab_pdfium_page_boxes(value vdoc, value vpage) {
   CAMLreturn(res);
 }
 
-CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vmaxh) {
-  CAMLparam4(vdoc, vpage, vmaxw, vmaxh);
-  CAMLlocal3(res, s, s2);
-  ensure_loaded_or_fail();
-  void *doc = ptr_of_value(vdoc);
-  int page_index = Int_val(vpage);
-  int max_w = Int_val(vmaxw);
-  int max_h = Int_val(vmaxh);
+#define MAX_KEEP_IMAGE_RECTS 64
+
+typedef struct page_image_rect_s {
+  float x0, y0, x1, y1; /* page coordinates, origin bottom-left */
+} page_image_rect;
+
+static void page_matrix_mul(const float p[6], const float m[6], float out[6]) {
+  out[0] = p[0] * m[0] + p[2] * m[1];
+  out[1] = p[1] * m[0] + p[3] * m[1];
+  out[2] = p[0] * m[2] + p[2] * m[3];
+  out[3] = p[1] * m[2] + p[3] * m[3];
+  out[4] = p[0] * m[4] + p[2] * m[5] + p[4];
+  out[5] = p[1] * m[4] + p[3] * m[5] + p[5];
+}
+
+static int page_matrix_is_identity(const float m[6]) {
+  return m[0] == 1.0f && m[1] == 0.0f && m[2] == 0.0f &&
+         m[3] == 1.0f && m[4] == 0.0f && m[5] == 0.0f;
+}
+
+/* Collect bounding boxes of large image objects (in page coordinates). Small
+   images (icons/rasterized glyphs) are not preserved so they follow the theme
+   mapping as well. Recurses into form XObjects with accumulated transforms. */
+static void collect_keep_image_rects(void *obj, int depth, const float pm[6],
+                                     page_image_rect *rects, int *nrects,
+                                     float min_area) {
+  if (!obj || depth > 8) return;
+  int typ = pObjGetType ? pObjGetType(obj) : 0;
+  if (typ == 3) {
+    float l = 0, b = 0, r = 0, t = 0;
+    if (pObjGetBounds && pObjGetBounds(obj, &l, &b, &r, &t)) {
+      float x0, y0, x1, y1;
+      if (page_matrix_is_identity(pm)) {
+        x0 = l; y0 = b; x1 = r; y1 = t;
+      } else {
+        float xs[4], ys[4];
+        const float cx[4] = {l, l, r, r};
+        const float cy[4] = {b, t, b, t};
+        for (int k = 0; k < 4; k++) {
+          xs[k] = pm[0] * cx[k] + pm[2] * cy[k] + pm[4];
+          ys[k] = pm[1] * cx[k] + pm[3] * cy[k] + pm[5];
+        }
+        x0 = xs[0]; x1 = xs[0]; y0 = ys[0]; y1 = ys[0];
+        for (int k = 1; k < 4; k++) {
+          if (xs[k] < x0) x0 = xs[k];
+          if (xs[k] > x1) x1 = xs[k];
+          if (ys[k] < y0) y0 = ys[k];
+          if (ys[k] > y1) y1 = ys[k];
+        }
+      }
+      if (x1 > x0 && y1 > y0 && (x1 - x0) * (y1 - y0) >= min_area &&
+          *nrects < MAX_KEEP_IMAGE_RECTS) {
+        page_image_rect *rc = &rects[(*nrects)++];
+        rc->x0 = x0; rc->y0 = y0; rc->x1 = x1; rc->y1 = y1;
+      }
+    }
+  } else if (typ == 5 && pFormCountObjects && pFormGetObject) {
+    int n = pFormCountObjects(obj);
+    if (n <= 0) return;
+    if (n > 4096) n = 4096;
+    float child_pm[6];
+    FS_MATRIX m;
+    if (pObjGetMatrix && pObjGetMatrix(obj, &m)) {
+      float fm[6] = {m.a, m.b, m.c, m.d, m.e, m.f};
+      page_matrix_mul(pm, fm, child_pm);
+    } else {
+      memcpy(child_pm, pm, sizeof(child_pm));
+    }
+    for (int i = 0; i < n; i++) {
+      void *ch = pFormGetObject(obj, (unsigned long)i);
+      collect_keep_image_rects(ch, depth + 1, child_pm, rects, nrects, min_area);
+    }
+  }
+}
+
+static uint8_t theme_clamp_u8(double v) {
+  if (v <= 0.0) return 0;
+  if (v >= 1.0) return 255;
+  return (uint8_t)(v * 255.0 + 0.5);
+}
+
+/* Render one page into a PNG buffer. When theme_pixels is non-NULL it must
+   point to 6 bytes: background R,G,B followed by foreground R,G,B. The pixel
+   transform maps white to the theme background and black to the theme
+   foreground while preserving per-pixel chroma (so colored content keeps its
+   hue). Returns a malloc'ed PNG in *out_png. */
+static void render_page_png(void *doc, int page_index, int max_w, int max_h,
+                            const unsigned char *theme_pixels,
+                            unsigned char **out_png, int *out_len,
+                            int *out_w_ptr, int *out_h_ptr) {
   if (max_w < 1) max_w = 1;
   if (max_h < 1) max_h = 1;
   if (max_w > 8192) max_w = 8192;
@@ -434,19 +550,127 @@ CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vma
   }
   pBitmapFillRect(bitmap, 0, 0, out_w, out_h, 0xFFFFFFFFUL);
   pRenderPageBitmap(bitmap, page, 0, 0, out_w, out_h, 0, 1 /* FPDF_ANNOT */);
+
+  page_image_rect keep_rects[MAX_KEEP_IMAGE_RECTS];
+  int n_keep_rects = 0;
+  if (theme_pixels && pPageGetRotation && pPageCountObjects &&
+      pPageGetObject && pObjGetType && pObjGetBounds) {
+    int rot = pPageGetRotation(page);
+    if (rot == 0) {
+      float page_area = sz.width * sz.height;
+      float min_area = page_area * 0.02f;
+      if (min_area < 1.0f) min_area = 1.0f;
+      int nobj = pPageCountObjects(page);
+      float ident[6] = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+      for (int i = 0; i < nobj; i++) {
+        void *obj = pPageGetObject(page, i);
+        collect_keep_image_rects(obj, 0, ident, keep_rects, &n_keep_rects,
+                                 min_area);
+      }
+    }
+  }
   pBitmapDestroy(bitmap);
   pClosePage(page);
 
-  /* BGRA -> RGBA, opaque white background already filled */
+  uint8_t *keep_mask = NULL;
+  if (theme_pixels && n_keep_rects > 0) {
+    for (int ri = 0; ri < n_keep_rects; ri++) {
+      const page_image_rect *rc = &keep_rects[ri];
+      float nx0 = rc->x0 / sz.width;
+      float nx1 = rc->x1 / sz.width;
+      float ny0 = (sz.height - rc->y1) / sz.height;
+      float ny1 = (sz.height - rc->y0) / sz.height;
+      if (nx0 < 0.0f) nx0 = 0.0f;
+      if (nx1 > 1.0f) nx1 = 1.0f;
+      if (ny0 < 0.0f) ny0 = 0.0f;
+      if (ny1 > 1.0f) ny1 = 1.0f;
+      int rx0 = (int)(nx0 * out_w + 0.5f);
+      int rx1 = (int)(nx1 * out_w + 0.5f);
+      int ry0 = (int)(ny0 * out_h + 0.5f);
+      int ry1 = (int)(ny1 * out_h + 0.5f);
+      if (rx0 < 0) rx0 = 0;
+      if (ry0 < 0) ry0 = 0;
+      if (rx1 > out_w) rx1 = out_w;
+      if (ry1 > out_h) ry1 = out_h;
+      if (rx1 <= rx0 || ry1 <= ry0) continue;
+      /* Measure colorfulness: preserve colorful photos/artwork as-is, but
+         keep grayscale/scan images themed (e.g. dark background). */
+      long long area = (long long)(rx1 - rx0) * (long long)(ry1 - ry0);
+      int step = 1;
+      while (area / ((long long)step * step) > 4096) step++;
+      int samples = 0, colorful = 0;
+      for (int yy = ry0; yy < ry1; yy += step) {
+        for (int xx = rx0; xx < rx1; xx += step) {
+          const uint8_t *p = buf + ((size_t)yy * out_w + xx) * 4;
+          int b0 = p[0], g0 = p[1], r0 = p[2];
+          int mx = r0 > g0 ? r0 : g0;
+          if (b0 > mx) mx = b0;
+          int mn = r0 < g0 ? r0 : g0;
+          if (b0 < mn) mn = b0;
+          if (mx - mn >= 24) colorful++;
+          samples++;
+        }
+      }
+      if (samples > 0 && (double)colorful / (double)samples >= 0.08) {
+        if (!keep_mask) {
+          keep_mask = (uint8_t *)calloc((size_t)pixels, 1);
+          if (!keep_mask) break;
+        }
+        for (int yy = ry0; yy < ry1; yy++) {
+          memset(keep_mask + (size_t)yy * out_w + rx0, 1,
+                 (size_t)(rx1 - rx0));
+        }
+      }
+    }
+  }
+
   size_t count = (size_t)pixels;
-  for (size_t i = 0; i < count; i++) {
-    uint8_t b = buf[i * 4 + 0];
-    uint8_t g = buf[i * 4 + 1];
-    uint8_t r = buf[i * 4 + 2];
-    buf[i * 4 + 0] = r;
-    buf[i * 4 + 1] = g;
-    buf[i * 4 + 2] = b;
-    buf[i * 4 + 3] = 255;
+  if (theme_pixels) {
+    /* BGRA -> RGBA with luminance/chroma mapping to theme colors. Pixels in
+       preserved image regions keep their original colors. */
+    double bg_r = theme_pixels[0] / 255.0;
+    double bg_g = theme_pixels[1] / 255.0;
+    double bg_b = theme_pixels[2] / 255.0;
+    double fg_r = theme_pixels[3] / 255.0;
+    double fg_g = theme_pixels[4] / 255.0;
+    double fg_b = theme_pixels[5] / 255.0;
+    for (size_t i = 0; i < count; i++) {
+      if (keep_mask && keep_mask[i]) {
+        uint8_t b0 = buf[i * 4 + 0];
+        uint8_t g0 = buf[i * 4 + 1];
+        uint8_t r0 = buf[i * 4 + 2];
+        buf[i * 4 + 0] = r0;
+        buf[i * 4 + 1] = g0;
+        buf[i * 4 + 2] = b0;
+        buf[i * 4 + 3] = 255;
+        continue;
+      }
+      double r = buf[i * 4 + 2] / 255.0;
+      double g = buf[i * 4 + 1] / 255.0;
+      double b = buf[i * 4 + 0] / 255.0;
+      double y = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (y < 0.0) y = 0.0;
+      else if (y > 1.0) y = 1.0;
+      double nr = fg_r * (1.0 - y) + bg_r * y + (r - y);
+      double ng = fg_g * (1.0 - y) + bg_g * y + (g - y);
+      double nb = fg_b * (1.0 - y) + bg_b * y + (b - y);
+      buf[i * 4 + 0] = theme_clamp_u8(nr);
+      buf[i * 4 + 1] = theme_clamp_u8(ng);
+      buf[i * 4 + 2] = theme_clamp_u8(nb);
+      buf[i * 4 + 3] = 255;
+    }
+    free(keep_mask);
+  } else {
+    /* BGRA -> RGBA, opaque white background already filled. */
+    for (size_t i = 0; i < count; i++) {
+      uint8_t b = buf[i * 4 + 0];
+      uint8_t g = buf[i * 4 + 1];
+      uint8_t r = buf[i * 4 + 2];
+      buf[i * 4 + 0] = r;
+      buf[i * 4 + 1] = g;
+      buf[i * 4 + 2] = b;
+      buf[i * 4 + 3] = 255;
+    }
   }
 
   int png_len = 0;
@@ -457,6 +681,42 @@ CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vma
     if (png) free(png);
     caml_failwith("Failed to encode PDF page PNG");
   }
+  *out_png = png;
+  *out_len = png_len;
+  *out_w_ptr = out_w;
+  *out_h_ptr = out_h;
+}
+
+CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vmaxh) {
+  CAMLparam4(vdoc, vpage, vmaxw, vmaxh);
+  CAMLlocal3(res, s, s2);
+  ensure_loaded_or_fail();
+  unsigned char *png = NULL;
+  int png_len = 0, out_w = 0, out_h = 0;
+  render_page_png(ptr_of_value(vdoc), Int_val(vpage),
+                  Int_val(vmaxw), Int_val(vmaxh), NULL,
+                  &png, &png_len, &out_w, &out_h);
+  s = caml_alloc_string(png_len);
+  memcpy((char *)Bytes_val(s), png, (size_t)png_len);
+  free(png);
+  res = caml_alloc_tuple(3);
+  Store_field(res, 0, s);
+  Store_field(res, 1, Val_int(out_w));
+  Store_field(res, 2, Val_int(out_h));
+  CAMLreturn(res);
+}
+
+CAMLprim value lab_pdfium_render_theme(value vdoc, value vpage, value vmaxw,
+                                       value vmaxh, value vtheme) {
+  CAMLparam5(vdoc, vpage, vmaxw, vmaxh, vtheme);
+  CAMLlocal3(res, s, s2);
+  ensure_loaded_or_fail();
+  const unsigned char *theme = (const unsigned char *)String_val(vtheme);
+  unsigned char *png = NULL;
+  int png_len = 0, out_w = 0, out_h = 0;
+  render_page_png(ptr_of_value(vdoc), Int_val(vpage),
+                  Int_val(vmaxw), Int_val(vmaxh), theme,
+                  &png, &png_len, &out_w, &out_h);
   s = caml_alloc_string(png_len);
   memcpy((char *)Bytes_val(s), png, (size_t)png_len);
   free(png);
@@ -508,6 +768,11 @@ CAMLprim value lab_pdfium_page_boxes(value vdoc, value vpage) {
 }
 CAMLprim value lab_pdfium_render(value vdoc, value vpage, value vmaxw, value vmaxh) {
   (void)vdoc; (void)vpage; (void)vmaxw; (void)vmaxh;
+  caml_failwith("PDFium backend is only available on Windows");
+}
+CAMLprim value lab_pdfium_render_theme(value vdoc, value vpage, value vmaxw,
+                                       value vmaxh, value vtheme) {
+  (void)vdoc; (void)vpage; (void)vmaxw; (void)vmaxh; (void)vtheme;
   caml_failwith("PDFium backend is only available on Windows");
 }
 

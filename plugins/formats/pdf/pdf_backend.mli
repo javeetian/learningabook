@@ -42,6 +42,13 @@ module type S = sig
   (** 渲染指定页（0-based）为图片字节；保持页面宽高比适配
       [max_width] × [max_height] 像素包围盒。 *)
 
+  val render_page_theme :
+    doc -> page:int -> max_width:int -> max_height:int ->
+    theme_bg:int * int * int -> theme_fg:int * int * int ->
+    (Book_format.fixed_page_image, string) result
+  (** 按主题背景色与前景色渲染指定页（用于 PDF 内容跟随界面主题）；
+      保持页面宽高比适配像素包围盒。 *)
+
   val page_layout :
     doc -> int -> (Book_format.fixed_text_layout, string) result
   (** 读取指定页（0-based）的字符框布局（归一化页面坐标），用于固定页

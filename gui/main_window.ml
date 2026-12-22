@@ -1434,6 +1434,19 @@ let fixed_range_rects_for_page (ch : int) (s : int) (e : int) =
          | None -> [])
     | None -> []
 
+(** 构造固定页渲染请求：PDF 内容跟随主题时附带主题背景色/前景色；
+    亮色主题或非 PDF 固定版式（CBZ/CBR）保持原始渲染请求 *)
+let fixed_page_render_request theme_mode theme page max_w max_h =
+  if theme_mode = `Light || not !pdf_mode_ref then
+    Printf.sprintf "get_fixed_page_render:%d:%d:%d" page max_w max_h
+  else begin
+    let (br, bg, bb) = theme.Styles.bg_color in
+    let (fr, fg, fb) = theme.Styles.text_color in
+    Printf.sprintf
+      "get_fixed_page_render_theme:%d:%d:%d:%d:%d:%d:%d:%d:%d"
+      page max_w max_h br bg bb fr fg fb
+  end
+
 (** 渲染 PDF 连续垂直滚动模式：只渲染视口内的页面及其叠加层 *)
 let render_fixed_continuous_cur () =
   match !engine_canvas with
@@ -1500,7 +1513,7 @@ let render_fixed_continuous_cur () =
             match !kernel_ref with
             | Some kernel ->
                 (match Kernel.request kernel "Reader"
-                   (Printf.sprintf "get_fixed_page_render:%d:%d:%d"
+                   (fixed_page_render_request theme_mode theme
                       page1 max_w max_h) with
                  | Some p -> p
                  | None -> "")
@@ -1588,7 +1601,7 @@ let render_fixed_cur () =
           match !kernel_ref with
           | Some kernel ->
               (match Kernel.request kernel "Reader"
-                 (Printf.sprintf "get_fixed_page_render:%d:%d:%d"
+                 (fixed_page_render_request theme_mode theme
                     page max_w max_h) with
                | Some p -> p
                | None -> "")

@@ -212,5 +212,6 @@ let make_document ~(title : string) ~(author : string)
               fi_height = h;
             });
     fd_close = close_once;
+    fd_render_page_theme = None;
     fd_page_layout = None;
   }

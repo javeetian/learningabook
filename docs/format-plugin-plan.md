@@ -139,7 +139,7 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
 - Reader 固定版式模式（`plugins/reader/reader.ml`）：
   - `on_book_open` 改用 `Book_format.parse_file_any`，按 `Reflow_document` / `Fixed_document` 分流；换书/卸载时调用 `fd_close` 并清理临时缓存；
   - 固定模式以页为 `current_page`，进度保存/恢复复用现有数据库；`get_toc` 由 `fd_outline` 生成（页码 1-based）；
-  - 新增请求协议：`get_document_kind`（text/fixed）、`get_fixed_page_count`、`get_fixed_page_info:<page>`（JSON 尺寸/标签）、`get_fixed_page_text:<page>`、`get_fixed_page_render:<page>:<max_w>:<max_h>`（按需调用后端渲染并写入临时缓存目录 `learningabook_fixed_<book_id>`，LRU 保留最多 24 张，返回图片文件路径）。
+  - 新增请求协议：`get_document_kind`（text/fixed）、`get_fixed_page_count`、`get_fixed_page_info:<page>`（JSON 尺寸/标签）、`get_fixed_page_text:<page>`、`get_fixed_page_render:<page>:<max_w>:<max_h>` 与 `get_fixed_page_render_theme:<page>:<max_w>:<max_h>:<bg_r>:<bg_g>:<bg_b>:<fg_r>:<fg_g>:<fg_b>`（按需调用后端渲染并写入临时缓存目录 `learningabook_fixed_<book_id>`，LRU 保留最多 24 张，返回图片文件路径；主题化渲染缓存键包含主题颜色）。
 - GUI / Engine 固定页显示：
   - `Engine.render_fixed_page` 负责把页面图片绘制到现有阅读画布，支持 `Fit_page` / `Fit_width` / `Fit_actual` / `Fit_zoom of float` 及偏移；
   - `main_window` 打开固定版式书籍时进入固定模式（`fixed_mode_ref` / `fixed_page_count_ref` / `fixed_fit_ref` / `fixed_view_rect_ref`），`render_cur` 请求当前页图片并绘制，`Engine.render_fixed_page` 返回页面显示矩形并支持 `fixed_overlay` 半透明叠加层（选区/闪烁/高亮/笔记范围）；状态栏、目录栏、←/→ 翻页、滚轮、PageUp/PageDown 目录跳转、缩放窗口重绘与阅读进度均复用现有流程；固定页文本划词通过鼠标位置归一化后请求 Reader `get_fixed_char_offset`，选区/高亮/笔记矩形由 `get_fixed_range_rects` 返回并按当前显示矩形映射绘制；DB 中固定页笔记/高亮以 `chapter_index = 页索引(0-based)`、字节偏移为 `fp_text` 偏移保存，右键高亮/新建笔记、右侧笔记卡片编辑/删除/跳转与重启持久化均复用现有流程。
@@ -155,7 +155,7 @@ PDF 等固定版式格式不适合强行压成 `document` 章节纯文本，因�
   - CBZ/CBR 复用固定版式翻页、状态栏、窗口缩放、阅读进度与首页封面显示；无文本层，固定页划词/高亮/笔记暂不适用（`fd_page_layout = None`）。
 - 固定版式架构验证（临时 `.fxt` 固定测试插件，验证后移除）：3 页图片按需渲染、目录层级/跳转、状态栏页码、←/→/PageUp/PageDown 翻页、窗口缩放重绘、重启恢复上次页、文本格式回归均正常。
 - CBZ / CBR 验证：CBZ 测试包含 `page1.png`、`page2.png`、`page10.jpg` 及 `readme.txt`/`__MACOSX` 干扰项，识别为 3 页且按 1→2→10 顺序显示；CBR 测试使用真实 RAR 图片包（5 张 PNG），通过随包/系统 7-Zip 解包正常显示并翻页，临时目录正常清理。
-- PDF 阅读视图（1.1.1.0）：工具栏（选择/手形、放大、缩小、旋转、适合页面、适合宽度、连续滚动）、手形平移、滚轮滚动/边界翻页、Ctrl+滚轮缩放、旋转坐标映射与按书视图状态持久化已完成并验证；连续垂直滚动模式按各页 `fp_width/fp_height` 堆叠页面（`Engine.render_fixed_continuous` 仅绘制视口内页面及对应叠加层），支持滚轮/手形拖动/缩放/旋转/Home/End/目录跳转、可见页文本选择与高亮/笔记叠加，滚动时同步当前页与状态栏，连续模式与缩放/旋转/工具状态一并持久化，CBZ/CBR 仍保持单页显示。
+- PDF 阅读视图（1.1.1.0）：工具栏（选择/手形、放大、缩小、旋转、适合页面、适合宽度、连续滚动）、手形平移、滚轮滚动/边界翻页、Ctrl+滚轮缩放、旋转坐标映射与按书视图状态持久化已完成并验证；连续垂直滚动模式按各页 `fp_width/fp_height` 堆叠页面（`Engine.render_fixed_continuous` 仅绘制视口内页面及对应叠加层），支持滚轮/手形拖动/缩放/旋转/Home/End/目录跳转、可见页文本选择与高亮/笔记叠加，滚动时同步当前页与状态栏，连续模式与缩放/旋转/工具状态一并持久化，CBZ/CBR 仍保持单页显示。PDF 内容主题化：非亮色主题通过 `fd_render_page_theme` 与 `get_fixed_page_render_theme` 按主题背景色/文字色渲染（C 端逐像素亮度-色度映射，大尺寸彩色图片对象区域保留原色，小图/图标与黑白扫描随主题映射），亮色主题与非 PDF 格式保持原始渲染。
 - PDFium 后端验证：10 页 A4 表格 PDF、128 页英文手册、204 页带多级中文书签/封面的 PDF 均正常打开、显示封面与正文、目录层级正确、状态栏书名/作者/页码正确、翻页与窗口缩放正常；文本层通过 `FPDFText_*` 提取到 `fixed_page_info.fp_text`（204 页中文 PDF 提取 203 页 / 702,391 字节文本，128 页英文手册 128/128 页 / 132,471 字节，10 页表格 PDF 10/10 页 / 22,569 字节，UTF-16LE 转 UTF-8 并规范化换行），Reader 的 `get_fixed_page_text` / `get_chapter_texts` / `get_all_text` 均可读取；固定页支持鼠标拖选（选区与原文矩形对齐）、右键复制/高亮/取消高亮/新建笔记/删除笔记，高亮和笔记以半透明色块显示，保存/编辑/删除并重启持久化已通过 10 页中文 PDF 实测。
 
 ### 3.6 静态功能插件（Feature Plugin）规划

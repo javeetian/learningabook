@@ -62,6 +62,10 @@ type fixed_document = {
   fd_render_page :
     page:int -> max_width:int -> max_height:int ->
     (fixed_page_image, string) result;
+  fd_render_page_theme :
+    (page:int -> max_width:int -> max_height:int ->
+     theme_bg:int * int * int -> theme_fg:int * int * int ->
+     (fixed_page_image, string) result) option;
   fd_close : unit -> unit;
   fd_page_layout :
     (page:int -> (fixed_text_layout, string) result) option;
