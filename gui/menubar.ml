@@ -244,6 +244,7 @@ type menu_callbacks = {
   on_toggle_notes : unit -> unit;
   on_toggle_toolbar : unit -> unit;
   on_toggle_statusbar : unit -> unit;
+  on_show_search : unit -> unit;
   is_menubar_visible : unit -> bool;
   is_fullscreen : unit -> bool;
   is_toc_visible : unit -> bool;
@@ -346,6 +347,9 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
               ((if callbacks.is_fullscreen () then "● " else "○ ")
                ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) };
+        { Menu.label = Menu.Text
+              ("  " ^ Locale.tr "menu.search" ^ "  Ctrl+F");
+          Menu.content = Menu.Action (fun () -> callbacks.on_show_search ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
       Menu.content = Menu.Tower theme_entries };

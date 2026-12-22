@@ -1,0 +1,4 @@
+(library
+  (name search)
+  (wrapped false)
+  (libraries kernel storage yojson))

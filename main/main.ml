@@ -186,6 +186,10 @@ let () =
        mkdir_p plugin_dir;
        Dynamic_loader.scan_and_load plugin_dir);
 
+  (* 静态功能插件：全文搜索（通过 Kernel.request "Search" 查询） *)
+  Search.set_kernel kernel;
+  Kernel.register kernel (module Search);
+
   (match Db.load_setting db "theme" with
    | Some "dark" -> Kernel.set_theme kernel `Dark
    | Some "paper" -> Kernel.set_theme kernel `Paper

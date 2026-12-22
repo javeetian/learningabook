@@ -196,6 +196,8 @@ let collapsed_highlight_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
 let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：高亮/笔记操作时展开右侧笔记栏（若之前被收起） *)
 let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 前向声明：搜索时展开左侧栏（若之前被收起） *)
+let ensure_toc_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
@@ -2623,8 +2625,8 @@ let menubar_ref : Bogue.Layout.t option ref = ref None
 let toolbar_room_ref : Bogue.Layout.t option ref = ref None
 let topbar_ref : Bogue.Layout.t option ref = ref None
 
-(** 解析 TOC JSON 并构建带层级和折叠的目录 *)
-let build_toc () : Bogue.Layout.t =
+(** 解析 TOC JSON 并构建带层级和折叠的目录内容 *)
+let build_toc_content ~(width : int) ~(height : int) () : Bogue.Layout.t =
   let open Bogue in
   let theme_mode = current_theme_mode () in
   let theme = Styles.get_theme theme_mode in
@@ -2738,16 +2740,474 @@ let build_toc () : Bogue.Layout.t =
       (Widget.label ~fg:(Draw.opaque toc_placeholder_fg) (Locale.tr "sidebar.toc"))
   else
     let toc_list = Layout.tower ~name:"toc_list" ~sep:1 ~background:(Layout.opaque_bg toc_bg) items in
-    let clip = Layout.make_clip ~w:200 ~h:!toc_clip_height ~scrollbar:true toc_list in
+    let clip = Layout.make_clip ~w:width ~h:height ~scrollbar:true toc_list in
     Layout.set_background clip (Some (Layout.opaque_bg toc_bg));
     clip
+
+(* ── 左栏全文搜索（Search 静态功能插件的前端） ── *)
+
+type search_result = {
+  sres_chapter : int;
+  sres_start : int;
+  sres_end : int;
+  sres_snippet : string;
+}
+
+let left_panel_width_ref : int ref = ref 200
+let search_query_ref : string ref = ref ""
+let search_results_ref : search_result array ref = ref [||]
+let search_total_ref : int ref = ref 0
+let search_current_ref : int ref = ref (-1)
+let search_last_executed_ref : string ref = ref ""
+let search_timeout_ref : Bogue.Timeout.t option ref = ref None
+let search_generation_ref : int ref = ref 0
+let search_input_ref : Input_field.t option ref = ref None
+let search_count_label_ref : Bogue.Widget.t option ref = ref None
+let search_content_ref : Bogue.Layout.t option ref = ref None
+let search_content_y_ref : int ref = ref 0
+let search_content_w_ref : int ref = ref 200
+let search_content_h_ref : int ref = ref 400
+let jump_search_result_ref : (int -> unit) ref = ref (fun _ -> ())
+
+let cancel_search_timeout () =
+  (match !search_timeout_ref with
+   | Some t -> Bogue.Timeout.cancel t; search_timeout_ref := None
+   | None -> ())
+
+let hex_encode_string (s : string) : string =
+  let hex = "0123456789abcdef" in
+  let b = Buffer.create (String.length s * 2) in
+  String.iter (fun c ->
+    let code = Char.code c in
+    Buffer.add_char b hex.[code lsr 4];
+    Buffer.add_char b hex.[code land 0xF]
+  ) s;
+  Buffer.contents b
+
+let search_fmt1 (key : string) (n : int) : string =
+  try
+    Printf.sprintf (Scanf.format_from_string (Locale.tr key) "%d") n
+  with _ -> string_of_int n
+
+let search_fmt2 (key : string) (a : int) (b : int) : string =
+  try
+    Printf.sprintf (Scanf.format_from_string (Locale.tr key) "%d %d") a b
+  with _ -> Printf.sprintf "%d / %d" a b
+
+let search_page_label (page : int) : string =
+  search_fmt1 "search.page_fmt" page
+
+let search_result_page (r : search_result) : int =
+  if !fixed_mode_ref then r.sres_chapter + 1
+  else begin
+    let ch = r.sres_chapter in
+    if ch >= 0 && ch < Array.length !ch_pages_cache
+       && !ch_pages_cache.(ch) = None then
+      (try layout_chapter ch with _ -> ());
+    match page_of_anchor ch r.sres_start with
+    | Some p -> p + 1
+    | None -> 1
+  end
+
+let parse_search_response (json : string) : int * search_result array =
+  try
+    match Yojson.Basic.from_string json with
+    | `Assoc fields ->
+        let total =
+          match List.assoc_opt "total" fields with
+          | Some (`Int n) -> n
+          | _ -> 0
+        in
+        let results =
+          match List.assoc_opt "results" fields with
+          | Some (`List items) ->
+              items
+              |> List.filter_map (function
+                   | `Assoc f ->
+                       let int_field k =
+                         match List.assoc_opt k f with
+                         | Some (`Int n) -> Some n
+                         | _ -> None
+                       in
+                       let snippet =
+                         match List.assoc_opt "snippet" f with
+                         | Some (`String s) -> s
+                         | _ -> ""
+                       in
+                       (match int_field "chapter", int_field "start",
+                              int_field "end" with
+                        | Some ch, Some s, Some e ->
+                            Some { sres_chapter = ch; sres_start = s;
+                                   sres_end = e; sres_snippet = snippet }
+                        | _ -> None)
+                   | _ -> None)
+              |> Array.of_list
+          | _ -> [||]
+        in
+        (total, results)
+    | _ -> (0, [||])
+  with _ -> (0, [||])
+
+let search_result_font = lazy (
+  try Engine.open_font ~size:12 Engine.default_font_path
+  with _ -> Engine.open_font ~size:14 Engine.default_font_path)
+
+let truncate_single_line (font : Engine.font) ~(max_w : int) (s : string) : string =
+  if max_w <= 0 then ""
+  else
+    let ell = "…" in
+    let ell_w = Engine.display_width font ~char_spacing:0 ell in
+    let full_w = Engine.display_width font ~char_spacing:0 s in
+    if full_w <= max_w then s
+    else if max_w <= ell_w then ell
+    else
+      let rec loop end_pos =
+        let sub = String.sub s 0 end_pos in
+        if Engine.display_width font ~char_spacing:0 sub + ell_w <= max_w
+        then sub ^ ell
+        else if end_pos = 0 then ell
+        else loop (prev_utf8_boundary s end_pos)
+      in
+      loop (String.length s)
+
+let search_count_text () : string =
+  let q = String.trim !search_query_ref in
+  if q = "" then ""
+  else if !search_total_ref <= 0 || Array.length !search_results_ref = 0 then
+    Locale.tr "search.no_match"
+  else if !search_current_ref >= 0 then
+    search_fmt2 "search.position" (!search_current_ref + 1) !search_total_ref
+  else
+    search_fmt1 "search.count" !search_total_ref
+
+let search_update_count_label () =
+  match !search_count_label_ref with
+  | None -> ()
+  | Some w ->
+      (try
+         Bogue.Widget.set_text w (search_count_text ());
+         Bogue.Widget.update w
+       with _ -> ())
+
+(** 搜索结果列表（左栏内容区）：页码 + 摘要，单行截断；当前项高亮 *)
+let build_search_results ~(width : int) ~(height : int) () : Bogue.Layout.t =
+  let open Bogue in
+  let theme_mode = current_theme_mode () in
+  let theme = Styles.get_theme theme_mode in
+  let panel_bg =
+    if theme_mode = `Light then (240, 240, 240)
+    else theme.Styles.sidebar_bg
+  in
+  let text_rgb = theme.Styles.text_color in
+  let accent_rgb = theme.Styles.accent_color in
+  let muted_rgb =
+    if theme_mode = `Dark then (160, 160, 160)
+    else if theme_mode = `Paper then (120, 105, 85)
+    else if theme_mode = `Ocean || theme_mode = `Forest || theme_mode = `Custom
+    then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
+    else (120, 120, 120)
+  in
+  let active_bg = rgb_mix accent_rgb panel_bg 0.22 in
+  let press_bg = rgb_mix accent_rgb panel_bg 0.30 in
+  let hover_bg = rgb_mix accent_rgb panel_bg 0.10 in
+  let results = !search_results_ref in
+  if Array.length results = 0 then
+    Layout.resident ~name:"search_placeholder"
+      (Widget.label ~size:12 ~fg:(Draw.opaque muted_rgb)
+         (Locale.tr "search.no_match"))
+  else begin
+    let font = Lazy.force search_result_font in
+    let max_w = max 30 (width - 30) in
+    let row_w = max 40 (width - 16) in
+    let rows =
+      Array.to_list (Array.mapi (fun i (r : search_result) ->
+        let page = search_result_page r in
+        let text = search_page_label page ^ "  " ^ r.sres_snippet in
+        let line = truncate_single_line font ~max_w text in
+        let active = i = !search_current_ref in
+        let fg = if active then accent_rgb else text_rgb in
+        let bg = if active then active_bg else panel_bg in
+        let lbl =
+          Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque fg) line
+        in
+        let btn =
+          Widget.button ~kind:Button.Trigger
+            ~label:(Widget.get_label lbl)
+            ~bg_on:(Style.opaque_bg press_bg)
+            ~bg_off:(Style.opaque_bg bg)
+            ~bg_over:(Some (Style.opaque_bg hover_bg))
+            ~border_color:(Draw.opaque panel_bg)
+            ~action:(fun _ -> !jump_search_result_ref i) ""
+        in
+        Layout.resident ~name:("search_result_" ^ string_of_int i)
+          ~w:row_w ~h:24 btn
+      ) results)
+    in
+    let list = Layout.tower ~name:"search_results" ~sep:2 ~margins:4
+        ~background:(Layout.opaque_bg panel_bg) rows in
+    let clip =
+      Layout.make_clip ~w:width ~h:(max 40 height) ~scrollbar:true list
+    in
+    Layout.set_background clip (Some (Layout.opaque_bg panel_bg));
+    clip
+  end
+
+(** 仅替换左栏内容区（目录/搜索结果），不重建搜索输入框以保持输入焦点与 IME *)
+let refresh_search_content_ui () =
+  let width = !search_content_w_ref in
+  let height = !search_content_h_ref in
+  let content =
+    if String.trim !search_query_ref = "" then
+      build_toc_content ~width ~height ()
+    else
+      build_search_results ~width ~height ()
+  in
+  (match !search_content_ref with
+   | Some old ->
+       (try
+          Bogue.Layout.disable_resize content;
+          let ok = Bogue.Layout.replace_room ~by:content old in
+          if ok then begin
+            search_content_ref := Some content;
+            Bogue.Layout.setx ~keep_resize:true content 0;
+            Bogue.Layout.sety ~keep_resize:true content !search_content_y_ref;
+            (try Bogue__B_layout.update_current_geom (Obj.magic content)
+             with _ -> ());
+            (match !toc_layout_ref with
+             | Some r ->
+                 (try Bogue__B_layout.update_current_geom (Obj.magic r)
+                  with _ -> ())
+             | None -> ());
+            !relayout_ref ()
+          end
+        with _ -> ())
+   | None -> ());
+  search_update_count_label ()
+
+let jump_to_search_result (idx : int) =
+  if idx >= 0 && idx < Array.length !search_results_ref then begin
+    let r = !search_results_ref.(idx) in
+    let page = search_result_page r in
+    search_current_ref := idx;
+    !go_page_abs_ref page;
+    if r.sres_end > r.sres_start then
+      flash_text_range r.sres_chapter r.sres_start r.sres_end;
+    refresh_search_content_ui ()
+  end
+
+let () = jump_search_result_ref := jump_to_search_result
+
+let search_execute ?(jump_first = false) () =
+  cancel_search_timeout ();
+  let q = String.trim !search_query_ref in
+  if q = "" then begin
+    search_last_executed_ref := "";
+    search_results_ref := [||];
+    search_total_ref := 0;
+    search_current_ref := -1
+  end else begin
+    let response =
+      match !kernel_ref with
+      | Some k -> Kernel.request k "Search" ("search:" ^ hex_encode_string q)
+      | None -> None
+    in
+    let total, results =
+      match response with
+      | Some json -> parse_search_response json
+      | None -> (0, [||])
+    in
+    search_last_executed_ref := q;
+    search_results_ref := results;
+    search_total_ref := total;
+    search_current_ref := -1
+  end;
+  refresh_search_content_ui ();
+  if jump_first && Array.length !search_results_ref > 0 then
+    jump_to_search_result 0
+
+let search_next () =
+  let n = Array.length !search_results_ref in
+  if n > 0 then begin
+    let idx =
+      if !search_current_ref < 0 then 0
+      else (!search_current_ref + 1) mod n
+    in
+    jump_to_search_result idx
+  end
+
+let search_prev () =
+  let n = Array.length !search_results_ref in
+  if n > 0 then begin
+    let idx =
+      if !search_current_ref < 0 then n - 1
+      else (!search_current_ref - 1 + n) mod n
+    in
+    jump_to_search_result idx
+  end
+
+let search_schedule () =
+  cancel_search_timeout ();
+  incr search_generation_ref;
+  let gen = !search_generation_ref in
+  search_timeout_ref :=
+    Some (Bogue.Timeout.add 160 (fun () ->
+      search_timeout_ref := None;
+      if gen = !search_generation_ref then search_execute ()))
+
+let on_search_input_change (inp : Input_field.t) =
+  search_query_ref := Input_field.get_text inp;
+  if String.trim !search_query_ref = "" then
+    search_execute ()
+  else
+    search_schedule ()
+
+let on_search_input_submit (inp : Input_field.t) =
+  search_query_ref := Input_field.get_text inp;
+  let q = String.trim !search_query_ref in
+  if q = "" then
+    search_execute ()
+  else if q = !search_last_executed_ref
+          && Array.length !search_results_ref > 0 then begin
+    cancel_search_timeout ();
+    if !search_current_ref < 0 then jump_to_search_result 0
+    else search_next ()
+  end else
+    search_execute ~jump_first:true ()
+
+let reset_search_state () =
+  cancel_search_timeout ();
+  incr search_generation_ref;
+  search_query_ref := "";
+  search_last_executed_ref := "";
+  search_results_ref := [||];
+  search_total_ref := 0;
+  search_current_ref := -1
+
+(** 构建左侧栏：顶部搜索输入框 + 结果计数/上一个/下一个，下方为目录或搜索结果 *)
+let build_left_panel () : Bogue.Layout.t =
+  let open Bogue in
+  let theme_mode = current_theme_mode () in
+  let theme = Styles.get_theme theme_mode in
+  let panel_bg =
+    if theme_mode = `Light then (240, 240, 240)
+    else theme.Styles.sidebar_bg
+  in
+  let text_rgb = theme.Styles.text_color in
+  let accent_rgb = theme.Styles.accent_color in
+  let muted_rgb =
+    if theme_mode = `Dark then (160, 160, 160)
+    else if theme_mode = `Paper then (120, 105, 85)
+    else if theme_mode = `Ocean || theme_mode = `Forest || theme_mode = `Custom
+    then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
+    else (120, 120, 120)
+  in
+  let sep_rgb =
+    if theme_mode = `Light then (215, 215, 215)
+    else if theme_mode = `Dark then (54, 54, 54)
+    else if theme_mode = `Paper then (205, 192, 168)
+    else rgb_mix text_rgb theme.Styles.sidebar_bg 0.2
+  in
+  let input_bg =
+    if theme_mode = `Light then (255, 255, 255)
+    else if theme_mode = `Dark then (32, 32, 32)
+    else if theme_mode = `Paper then (252, 247, 236)
+    else rgb_mix theme.Styles.bg_color theme.Styles.sidebar_bg 0.8
+  in
+  let w = max 120 !left_panel_width_ref in
+  let total_h = max 120 !toc_clip_height in
+  let input_w = max 80 (w - 10) in
+  let input_h = 28 in
+  let input =
+    Input_field.create ~font_size:13
+      ~prompt:(Locale.tr "search.placeholder")
+      ~width:input_w ~height:input_h
+      ~bg_rgb:input_bg ~fg_rgb:text_rgb ~prompt_rgb:muted_rgb
+      ~border_rgb:sep_rgb
+      ~on_change:on_search_input_change
+      ~on_submit:on_search_input_submit
+      !search_query_ref
+  in
+  search_input_ref := Some input;
+  let input_room =
+    match Input_field.layout input with
+    | Some r -> r
+    | None -> Layout.empty ~w:input_w ~h:input_h ()
+  in
+  let count_label =
+    Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque muted_rgb)
+      (search_count_text ())
+  in
+  search_count_label_ref := Some count_label;
+  let make_ctrl_btn text action =
+    let lbl = Widget.label ~size:11 ~fg:(Draw.opaque accent_rgb) text in
+    let btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label lbl)
+        ~bg_on:(Style.color_bg Draw.none)
+        ~bg_off:(Style.color_bg Draw.none)
+        ~bg_over:None
+        ~action:(fun _ -> action ()) ""
+    in
+    Layout.resident ~w:46 ~h:22 btn
+  in
+  let prev_btn = make_ctrl_btn (Locale.tr "search.prev") search_prev in
+  let next_btn = make_ctrl_btn (Locale.tr "search.next") search_next in
+  let count_w = max 40 (w - 10 - 46 - 46 - 8) in
+  let controls =
+    Layout.flat ~sep:4 ~hmargin:0 ~vmargin:0 ~align:Draw.Center [
+      Layout.resident ~w:count_w ~h:22 count_label;
+      prev_btn;
+      next_btn;
+    ]
+  in
+  Layout.disable_resize input_room;
+  Layout.disable_resize controls;
+  let header =
+    Layout.tower ~name:"search_header" ~sep:3 ~margins:4
+      ~resize:Layout.Resize.Disable
+      ~background:(Layout.opaque_bg panel_bg)
+      [ input_room; controls ]
+  in
+  Layout.disable_resize header;
+  let header_h = Layout.height header in
+  let content_h = max 60 (total_h - header_h - 1) in
+  let content =
+    if String.trim !search_query_ref = "" then
+      build_toc_content ~width:w ~height:content_h ()
+    else
+      build_search_results ~width:w ~height:content_h ()
+  in
+  let sep =
+    Layout.resident ~w ~h:1
+      (Widget.box ~w ~h:1 ~style:(Style.of_bg (Style.opaque_bg sep_rgb)) ())
+  in
+  Layout.disable_resize sep;
+  Layout.disable_resize content;
+  search_content_ref := Some content;
+  search_content_y_ref := header_h + 1;
+  search_content_w_ref := w;
+  search_content_h_ref := content_h;
+  let panel =
+    Layout.tower ~name:"left_panel" ~sep:0 ~margins:0
+      ~resize:Layout.Resize.Disable
+      ~background:(Layout.opaque_bg panel_bg)
+      [ header; sep; content ]
+  in
+  Layout.disable_resize panel;
+  panel
+
+let open_search () =
+  !ensure_toc_visible_ref ();
+  (match !search_input_ref with
+   | Some inp -> (try Input_field.focus inp with _ -> ())
+   | None -> ())
 
 (** 刷新目录栏（打开新书后调用） *)
 let refresh_toc () =
   let open Bogue in
   match !toc_layout_ref with
   | Some old_toc ->
-      let new_toc = build_toc () in
+      let new_toc = build_left_panel () in
       let _ = Layout.replace_room ~by:new_toc old_toc in
       toc_layout_ref := Some new_toc;
       (* replace_room 不会复制旧房间的尺寸，新目录按 build_toc 的默认宽高创建；
@@ -5040,6 +5500,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   let open_book_from_path path =
     let book = make_book_handle path in
+    reset_search_state ();
     Kernel.open_book kernel book;
     reset_selection ();
     notes_scroll_ref := 0;
@@ -5098,6 +5559,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_toggle_notes = (fun () -> !toggle_sidebar_ref `Right);
     on_toggle_toolbar = (fun () -> !toggle_toolbar_ref ());
     on_toggle_statusbar = (fun () -> !toggle_statusbar_ref ());
+    on_show_search = (fun () -> open_search ());
     is_menubar_visible = (fun () -> state.menu_visible);
     is_fullscreen = (fun () -> state.fullscreen);
     is_toc_visible = (fun () -> state.left_visible);
@@ -5139,7 +5601,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
      两侧栏始终创建并放入正文行，运行中可通过「视图」菜单显示/隐藏；
      隐藏时由 apply_window_layout 设置 show=false 并把宽度计为 0。 *)
   let left_toc =
-    let toc = build_toc () in
+    left_panel_width_ref := state.left_width + 10;
+    let toc = build_left_panel () in
     Layout.set_width toc (state.left_width + 10);
     Layout.disable_resize toc;
     toc_room := Some toc;
@@ -5819,6 +6282,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let content_h = max 20 (body_h - 2 * margin) in
     notes_width_ref := state.right_width;
     notes_panel_height := content_h;
+    left_panel_width_ref := state.left_width + 10;
+    toc_clip_height := content_h;
     let part_width = function
       | "left"  -> if state.left_visible then state.left_width + 10 else 0
       | "right" -> if state.right_visible then state.right_width else 0
@@ -6264,6 +6729,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   toggle_fullscreen_ref := (fun () -> toggle_fullscreen ());
   ensure_notes_visible_ref := (fun () ->
     if (not state.fullscreen) && not state.right_visible then toggle_sidebar `Right);
+  ensure_toc_visible_ref := (fun () ->
+    if (not state.fullscreen) && not state.left_visible then toggle_sidebar `Left);
   (* 启动时恢复上次的窗口大小/位置、最大化/全屏、视图开关和侧栏宽度 *)
   let restore_window_state () =
     ui_state_ready_ref := false;
@@ -6781,6 +7248,13 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.c (fun _ ->
       if not (text_editing_active ()) && !pdf_mode_ref then
         pdf_view_action "toggle_continuous") in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.f (fun _ ->
+      if not (text_editing_active ()) then open_search ()) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f3 (fun _ ->
+      if not (Note_editor.any_active ()) then search_next ()) in
+  let shortcuts = Main.shortcuts_add shortcuts ~keymod:Tsdl.Sdl.Kmod.shift
+      Tsdl.Sdl.K.f3 (fun _ ->
+      if not (Note_editor.any_active ()) then search_prev ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.home (fun _ ->
       if not (text_editing_active ()) && !pdf_mode_ref then go_page_abs 1) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.kend (fun _ ->

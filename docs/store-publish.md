@@ -161,6 +161,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   >
   > 阅读体验可按需调整：内置亮色、暗色、纸色、深海蓝、森林绿及自定义主题（支持色盘选色与 JSON 主题导入），PDF 页面内容也会跟随主题重新着色；可搜索阅读字体并实时预览；可调整页边距、行距、字间距与字号；可显示/隐藏工具栏、目录栏、笔记栏和状态栏，并拖动分隔线调整侧栏宽度。窗口缩放后正文会重新排版，高亮、笔记与阅读位置仍按原文锚定。
   >
+  > 支持全文搜索：按 Ctrl+F 打开左侧搜索框，输入关键词即可查看页码与摘要列表、匹配总数，使用上一个/下一个或 F3 / Shift+F3 切换并跳转到原文高亮（适用于所有流式格式与 PDF 文本层）。
+  >
   > 在正文中拖动鼠标即可划词，右键可复制、高亮/取消高亮、新建/删除笔记。笔记卡片会显示引用原文的小字摘要，支持多行编辑、折叠、删除和点击跳转。高亮、笔记、阅读进度以及每本书的 PDF 视图状态都保存在本地，重启后自动恢复。应用完全离线运行，不联网、无需账号、不收集个人数据，内置中文与 English 界面。
 - 此版本的新增功能（1.1.2.0）：
   > V1.1.2.0 更新：
@@ -169,6 +171,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • PDF 页面内容跟随主题重新着色（大尺寸彩色图片保留原色），切换主题即时生效。
   > • 笔记卡片新增引用原文小字摘要，超出宽度自动显示省略号。
   > • 新增暗色、纸色、深海蓝、森林绿与自定义主题，支持字体搜索预览、中英文界面与阅读布局调整。
+  > • 新增全文搜索：Ctrl+F 打开左侧搜索，输入关键词实时显示页码与摘要列表、匹配总数，支持 F3 / Shift+F3 上一个/下一个及点击跳转并高亮原文（流式格式与 PDF 文本层均支持）。
   > • 优化安装包运行环境，修复商店/MSI 版本启动问题。
 - 产品功能（逐项添加，每项一条）：
   1. 支持 EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org、PDF、CBZ / CBR 等多种格式
@@ -184,7 +187,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   11. 阅读字体搜索、分类与实时预览，可调页边距、行距、字间距与字号
   12. 工具栏、目录栏、笔记栏、状态栏可显示/隐藏，侧栏宽度可拖动调整
   13. 支持窗口缩放重排、全屏（F11）、快捷键及中英文界面切换
-  14. 完全本地离线运行，不联网、不收集或上传个人数据
+  14. 全文搜索（Ctrl+F）：页码+摘要结果列表、匹配计数、上一个/下一个（F3 / Shift+F3），点击跳转并高亮原文
+  15. 完全本地离线运行，不联网、不收集或上传个人数据
 
 #### English (en-US)
 
@@ -197,6 +201,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   >
   > Reading can be tuned to your preferences: Light, Dark, Paper, Deep Sea Blue, Forest Green, and custom themes (with a color picker and JSON theme import); PDF page content is recolored to follow the active theme. Searchable font selection with live preview, adjustable margins, line spacing, character spacing, and font size, togglable toolbar/TOC/notes/status bars, and draggable sidebar dividers are included. When the window is resized, text reflows while highlights, notes, and reading position stay anchored to the original text.
   >
+  > Full-text search via Ctrl+F: type a keyword in the left sidebar to see a page/snippet result list and match count, switch results with Previous/Next or F3 / Shift+F3, and jump to the highlighted text (works for reflowable formats and PDF text layers).
+  >
   > Drag to select text in the reading pane, then right-click to copy, highlight/unhighlight, or create/delete a note. Note cards show a small excerpt of the quoted text, and support multi-line editing, collapsing, deleting, and click-to-jump. Highlights, notes, reading progress, and per-book PDF view state are stored locally and restored on restart. The app runs fully offline with no network access, no account, and no personal data collection, and includes Chinese and English interfaces.
 - What's new in this version (1.1.2.0):
   > V1.1.2.0:
@@ -205,6 +211,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • PDF page content follows the active theme (large color images keep original colors), with instant updates when switching themes.
   > • Note cards now show a single-line excerpt of the quoted text with an ellipsis when it does not fit.
   > • Added Dark, Paper, Deep Sea Blue, Forest Green, and custom themes; font search/preview, Chinese/English UI, and reading layout controls.
+  > • Added full-text search: open the left sidebar search with Ctrl+F, get live page/snippet results and match counts, navigate with F3 / Shift+F3 or click a result to jump and highlight the match (reflowable books and PDF text layers).
   > • Improved packaged runtime environment and fixed startup on Store/MSI builds.
 - Product features (add one per line):
   1. Supports EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org, PDF, and CBZ / CBR
@@ -220,7 +227,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   11. Font search, categories, and live preview; adjustable margins, line spacing, character spacing, and size
   12. Toggle toolbar, TOC, notes, and status bar; drag dividers to resize sidebars
   13. Window-resize reflow, fullscreen (F11), keyboard shortcuts, and Chinese/English UI
-  14. Fully offline; no network access and no collection or upload of personal data
+  14. Full-text search (Ctrl+F): page + snippet result list, match count, Previous/Next (F3 / Shift+F3), click to jump and highlight
+  15. Fully offline; no network access and no collection or upload of personal data
 
 ### 隐私政策（将来加入登录/联网学习时）
 
