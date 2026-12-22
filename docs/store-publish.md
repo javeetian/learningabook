@@ -157,7 +157,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
 - 说明（描述）：
   > Learning A Book 是一款轻量、专注的桌面电子书阅读器，适合中文与多语言书籍、文档和漫画的阅读、划词高亮与笔记整理。
   >
-  > 支持 EPUB（EPUB 2/3）、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org mode 等流式电子书，以及 PDF、CBZ、CBR 等固定版式文档与漫画。流式书籍会按当前窗口宽度自动分页，支持中英文混排、目录树展开/折叠与章节跳转；PDF 提供选择/手形、放大、缩小、旋转、适合页面、适合宽度与连续垂直滚动，支持目录跳转、页面内外部链接单击跳转/打开、文字划词、高亮和添加笔记；CBZ/CBR 可直接按页浏览图片漫画。
+  > 支持 EPUB（EPUB 2/3）、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org mode 等流式电子书，以及 PDF、CBZ、CBR 等固定版式文档与漫画。流式书籍会按当前窗口宽度自动分页，支持中英文混排、目录树展开/折叠与章节跳转；PDF 提供选择/手形、放大、缩小、旋转、适合页面、适合宽度、连续垂直滚动与双页并排，支持目录跳转、页面内外部链接单击跳转/打开、文字划词、高亮和添加笔记；CBZ/CBR 可直接按页浏览图片漫画。
   >
   > 阅读体验可按需调整：内置亮色、暗色、纸色、深海蓝、森林绿及自定义主题（支持色盘选色与 JSON 主题导入），PDF 页面内容也会跟随主题重新着色；可搜索阅读字体并实时预览；可调整页边距、行距、字间距与字号；可显示/隐藏工具栏、目录栏、笔记栏和状态栏，并拖动分隔线调整侧栏宽度。窗口缩放后正文会重新排版，高亮、笔记与阅读位置仍按原文锚定。
   >
@@ -176,6 +176,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • 新增全文搜索：Ctrl+F 打开左侧搜索，输入关键词实时显示页码与摘要列表、匹配总数，支持 F3 / Shift+F3 上一个/下一个及点击跳转并高亮原文（流式格式与 PDF 文本层均支持）。
   > • 新增页面缩略图侧栏：PDF / CBZ / CBR 目录栏可切换到「缩略图」页签，按可见区域懒加载缩略图，当前页高亮，点击缩略图跳转，缩略图跟随主题着色。
   > • 新增 PDF 链接跳转：单击页面中的链接注释，内部链接跳转到目标页，外部 URL 使用系统默认浏览器或邮件程序打开（拖动划词/平移不会误触发）。
+  > • 新增 PDF 双页并排阅读：按两页一组并排显示，支持两页划词、高亮、笔记与链接，并提供「视图 → 阅读模式」菜单在单页 / 连续滚动 / 双页并排间切换。
   > • 优化安装包运行环境，修复商店/MSI 版本启动问题。
 - 产品功能（逐项添加，每项一条）：
   1. 支持 EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org、PDF、CBZ / CBR 等多种格式
@@ -194,7 +195,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   14. 全文搜索（Ctrl+F）：页码+摘要结果列表、匹配计数、上一个/下一个（F3 / Shift+F3），点击跳转并高亮原文
   15. 页面缩略图侧栏：PDF / CBZ / CBR 目录栏切换到缩略图页签，懒加载、当前页高亮、点击跳转并跟随主题着色
   16. PDF 链接跳转：单击内部链接跳到目标页，外部 http/https/mailto 链接用系统默认程序打开
-  17. 完全本地离线运行，不联网、不收集或上传个人数据
+  17. PDF 双页并排阅读：两页并排显示，支持两页划词/高亮/笔记/链接，并提供单页/连续滚动/双页并排阅读模式菜单
+  18. 完全本地离线运行，不联网、不收集或上传个人数据
 
 #### English (en-US)
 
@@ -203,7 +205,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
 - Description:
   > Learning A Book is a lightweight, focused desktop e-book reader for reading, highlighting, and taking notes on books, documents, and comics in Chinese and many other languages.
   >
-  > It opens reflowable books in EPUB (EPUB 2/3), MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, and Org mode, as well as fixed-layout documents and comics in PDF, CBZ, and CBR. Reflowable books paginate automatically to the current window width with mixed Chinese/English text, a collapsible table of contents, and chapter jumping. PDF adds Select/Hand tools, Zoom In/Out, Rotate, Fit Page, Fit Width, and continuous vertical scrolling, plus outline navigation, clickable internal/external links, text selection, highlights, and notes. CBZ/CBR comics are browsed page by page as images.
+  > It opens reflowable books in EPUB (EPUB 2/3), MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, and Org mode, as well as fixed-layout documents and comics in PDF, CBZ, and CBR. Reflowable books paginate automatically to the current window width with mixed Chinese/English text, a collapsible table of contents, and chapter jumping. PDF adds Select/Hand tools, Zoom In/Out, Rotate, Fit Page, Fit Width, continuous vertical scrolling, and two-page spread, plus outline navigation, clickable internal/external links, text selection, highlights, and notes. CBZ/CBR comics are browsed page by page as images.
   >
   > Reading can be tuned to your preferences: Light, Dark, Paper, Deep Sea Blue, Forest Green, and custom themes (with a color picker and JSON theme import); PDF page content is recolored to follow the active theme. Searchable font selection with live preview, adjustable margins, line spacing, character spacing, and font size, togglable toolbar/TOC/notes/status bars, and draggable sidebar dividers are included. When the window is resized, text reflows while highlights, notes, and reading position stay anchored to the original text.
   >
@@ -222,6 +224,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • Added full-text search: open the left sidebar search with Ctrl+F, get live page/snippet results and match counts, navigate with F3 / Shift+F3 or click a result to jump and highlight the match (reflowable books and PDF text layers).
   > • Added a Thumbnails sidebar tab for PDF / CBZ / CBR: lazy-loaded page thumbnails, current-page highlight, click-to-jump navigation, and theme-aware coloring.
   > • Added PDF link navigation: click a link annotation to jump to an internal destination page or open an external URL in the system default browser or mail client (dragging to select or pan does not trigger links).
+  > • Added PDF two-page spread reading with selection, highlights, notes, and links on both pages, plus a View → Reading Mode menu for Single Page / Continuous Scroll / Two-Page Spread.
   > • Improved packaged runtime environment and fixed startup on Store/MSI builds.
 - Product features (add one per line):
   1. Supports EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org, PDF, and CBZ / CBR
@@ -240,7 +243,8 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   14. Full-text search (Ctrl+F): page + snippet result list, match count, Previous/Next (F3 / Shift+F3), click to jump and highlight
   15. Thumbnails sidebar for PDF / CBZ / CBR: lazy loading, current-page highlight, click-to-jump, and theme-aware coloring
   16. PDF link navigation: click internal links to jump pages or external links to open in the default browser / mail client
-  17. Fully offline; no network access and no collection or upload of personal data
+  17. PDF two-page spread: side-by-side pages with selection, highlights, notes, and links, plus a Single Page / Continuous Scroll / Two-Page Spread mode menu
+  18. Fully offline; no network access and no collection or upload of personal data
 
 ### 隐私政策（将来加入登录/联网学习时）
 

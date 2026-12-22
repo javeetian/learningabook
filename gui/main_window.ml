@@ -50,6 +50,17 @@ let fixed_links_cache : (int, Book_format.fixed_link array) Hashtbl.t =
   Hashtbl.create 16
 let clear_fixed_links_cache () = Hashtbl.clear fixed_links_cache
 let fixed_continuous_ref : bool ref = ref false
+(* PDF 双页并排模式（与连续滚动互斥） *)
+let fixed_spread_ref : bool ref = ref false
+type spread_page_geom = {
+  spg_index : int;
+  spg_x : float;
+  spg_y : float;
+  spg_w : float;
+  spg_h : float;
+}
+let fixed_spread_geom_ref : spread_page_geom array ref = ref [||]
+let spread_gap = 10.0
 let continuous_scroll_ref : float ref = ref 0.0
 let continuous_scroll_pending_ref : int option ref = ref None
 let fixed_page_sizes_ref : (float * float) array ref = ref [||]
@@ -131,12 +142,140 @@ let continuous_geometry () : continuous_page_geom array * float =
         (geoms, total_h)
       end
 
+(* ── 双页并排布局（按 2 页一组：0-1、2-3 ...） ── *)
+
+let spread_visible_pages () : (int * int option) option =
+  let n = if !fixed_mode_ref then !fixed_page_count_ref else 0 in
+  if n <= 0 then None
+  else begin
+    let cur = max 0 (min (n - 1) !engine_cur_page) in
+    let left = (cur / 2) * 2 in
+    let right = if left + 1 < n then Some (left + 1) else None in
+    Some (left, right)
+  end
+
+type spread_metrics = {
+  sm_pages : (int * float * float) list;  (* (0-based 页索引, 显示宽, 显示高) *)
+  sm_base_scale : float;
+  sm_scale : float;
+  sm_total_dw : float;
+  sm_max_dh : float;
+}
+
+(** 计算双页并排的显示尺寸（不含平移）；页面尺寸单位 pt，按旋转后的宽高比适配画布 *)
+let spread_metrics () : spread_metrics option =
+  match !engine_canvas, spread_visible_pages () with
+  | Some canvas, Some (left, right) ->
+      let cw = float (max 1 canvas.Engine.width) in
+      let ch = float (max 1 canvas.Engine.height) in
+      let rot = ((!fixed_rotation_ref mod 360) + 360) mod 360 in
+      let rotated = rot = 90 || rot = 270 in
+      let sizes = ensure_fixed_page_sizes () in
+      let page_wh i =
+        let w_pt, h_pt =
+          if i >= 0 && i < Array.length sizes then sizes.(i)
+          else (595.0, 842.0)
+        in
+        let w_pt = max 1.0 w_pt and h_pt = max 1.0 h_pt in
+        if rotated then (h_pt, w_pt) else (w_pt, h_pt)
+      in
+      let lw, lh = page_wh left in
+      let has_right, rw, rh =
+        match right with
+        | Some r ->
+            let rw, rh = page_wh r in
+            (true, rw, rh)
+        | None -> (false, 0.0, 0.0)
+      in
+      let total_rw = lw +. (if has_right then spread_gap +. rw else 0.0) in
+      let max_rh = max lh rh in
+      let base_scale =
+        min (cw /. max 1.0 total_rw) (ch /. max 1.0 max_rh)
+      in
+      let scale =
+        match !fixed_fit_ref with
+        | Engine.Fit_page -> base_scale
+        | Engine.Fit_width -> cw /. max 1.0 total_rw
+        | Engine.Fit_actual -> base_scale *. 2.0
+        | Engine.Fit_zoom z ->
+            base_scale *. max 0.05 (min 16.0 z)
+      in
+      let dw_l = lw *. scale and dh_l = lh *. scale in
+      let pages =
+        match right with
+        | Some r ->
+            let dw_r = rw *. scale and dh_r = rh *. scale in
+            [(left, dw_l, dh_l); (r, dw_r, dh_r)]
+        | None -> [(left, dw_l, dh_l)]
+      in
+      let total_dw =
+        match List.rev pages with
+        | (_, dw_r, _) :: _ -> dw_l +. (if has_right then spread_gap +. dw_r else 0.0)
+        | [] -> dw_l
+      in
+      let max_dh =
+        List.fold_left (fun acc (_, _, dh) -> max acc dh) 0.0 pages
+      in
+      Some {
+        sm_pages = pages;
+        sm_base_scale = base_scale;
+        sm_scale = scale;
+        sm_total_dw = total_dw;
+        sm_max_dh = max_dh;
+      }
+  | _ -> None
+
+(** 当前双页并排的每页画布矩形（应用平移偏移） *)
+let spread_geometry () : spread_page_geom array =
+  match spread_metrics (), !engine_canvas with
+  | Some m, Some canvas ->
+      let cw = float (max 1 canvas.Engine.width) in
+      let ch = float (max 1 canvas.Engine.height) in
+      let base_x, base_y =
+        match !fixed_fit_ref with
+        | Engine.Fit_width -> (!fixed_pan_x_ref, !fixed_pan_y_ref)
+        | _ ->
+            ((cw -. m.sm_total_dw) /. 2.0 +. !fixed_pan_x_ref,
+             (ch -. m.sm_max_dh) /. 2.0 +. !fixed_pan_y_ref)
+      in
+      let n = List.length m.sm_pages in
+      let x = ref base_x in
+      let acc = ref [] in
+      List.iteri (fun k (idx, dw, dh) ->
+        acc := {
+          spg_index = idx;
+          spg_x = !x;
+          spg_y = base_y;
+          spg_w = max 1.0 dw;
+          spg_h = max 1.0 dh;
+        } :: !acc;
+        x := !x +. dw +. (if k < n - 1 then spread_gap else 0.0)
+      ) m.sm_pages;
+      Array.of_list (List.rev !acc)
+  | _ -> [||]
+
 let fixed_reset_pan () =
   fixed_pan_x_ref := 0.0;
   fixed_pan_y_ref := 0.0
 
 let fixed_clamp_pan () =
-  if !fixed_continuous_ref && !pdf_mode_ref then begin
+  if !fixed_spread_ref && !pdf_mode_ref && not !fixed_continuous_ref then begin
+    match spread_metrics (), !engine_canvas with
+    | Some m, Some canvas ->
+        let cw = float (max 1 canvas.Engine.width) in
+        let ch = float (max 1 canvas.Engine.height) in
+        (match !fixed_fit_ref with
+         | Engine.Fit_width ->
+             fixed_pan_x_ref := 0.0;
+             let max_y = max 0.0 (m.sm_max_dh -. ch) in
+             fixed_pan_y_ref := max (-.max_y) (min 0.0 !fixed_pan_y_ref)
+         | _ ->
+             let max_x = max 0.0 (m.sm_total_dw -. cw) /. 2.0 in
+             let max_y = max 0.0 (m.sm_max_dh -. ch) /. 2.0 in
+             fixed_pan_x_ref := max (-.max_x) (min max_x !fixed_pan_x_ref);
+             fixed_pan_y_ref := max (-.max_y) (min max_y !fixed_pan_y_ref))
+    | _ -> fixed_pan_x_ref := 0.0; fixed_pan_y_ref := 0.0
+  end else if !fixed_continuous_ref && !pdf_mode_ref then begin
     fixed_pan_y_ref := 0.0;
     match !engine_canvas with
     | None -> fixed_pan_x_ref := 0.0
@@ -1254,6 +1393,8 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
           fixed_zoom_ref := 1.0;
           fixed_fit_ref := Engine.Fit_page;
           fixed_continuous_ref := false;
+          fixed_spread_ref := false;
+          fixed_spread_geom_ref := [||];
           continuous_scroll_ref := 0.0;
           continuous_scroll_pending_ref := None;
           fixed_page_sizes_ref := [||];
@@ -1301,8 +1442,10 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
                              fixed_rotation_ref := ((rot / 90 * 90) mod 360 + 360) mod 360;
                              fixed_tool_ref :=
                                (if str "tool" "select" = "hand" then `Hand else `Select);
-                             fixed_continuous_ref :=
-                               is_pdf && bool "continuous" false
+                             let spread = is_pdf && bool "spread" false in
+                             let continuous = is_pdf && bool "continuous" false in
+                             fixed_spread_ref := spread;
+                             fixed_continuous_ref := continuous && not spread
                          | _ -> ()
                        with _ -> ())
                   | None -> ())
@@ -1363,6 +1506,8 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         fixed_zoom_ref := 1.0;
         fixed_fit_ref := Engine.Fit_page;
         fixed_continuous_ref := false;
+        fixed_spread_ref := false;
+        fixed_spread_geom_ref := [||];
         continuous_scroll_ref := 0.0;
         continuous_scroll_pending_ref := None;
         fixed_page_sizes_ref := [||];
@@ -1467,7 +1612,8 @@ let parse_fixed_rects (raw : string) : (float * float * float * float) list =
 
 let fixed_range_rects_for_page (ch : int) (s : int) (e : int) =
   if (not !fixed_mode_ref) || e <= s
-     || ((not !fixed_continuous_ref) && ch <> !engine_cur_page) then []
+     || ((not !fixed_continuous_ref) && (not !fixed_spread_ref)
+         && ch <> !engine_cur_page) then []
   else
     match !kernel_ref with
     | Some kernel ->
@@ -1665,15 +1811,105 @@ let render_fixed_continuous_cur () =
       ) geoms;
       Engine.render_fixed_continuous canvas (List.rev !pages)
 
+(** 渲染 PDF 双页并排模式：请求左右两页图片并按并排几何绘制，叠加两页的选区/高亮/笔记 *)
+let render_fixed_spread_cur () =
+  match !engine_canvas with
+  | None ->
+      fixed_view_rect_ref := None;
+      fixed_spread_geom_ref := [||]
+  | Some canvas ->
+      let theme_mode = match !kernel_ref with
+        | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
+        | None -> `Light
+      in
+      let theme = Styles.get_theme theme_mode in
+      let (br, bg, bb) = theme.Styles.bg_color in
+      (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
+      fixed_view_rect_ref := None;
+      let geoms = spread_geometry () in
+      fixed_spread_geom_ref := geoms;
+      let zoom_for_res =
+        match !fixed_fit_ref with
+        | Engine.Fit_zoom z -> max 1.0 (min 2.0 z)
+        | _ -> 1.0
+      in
+      let res_factor = 2.0 *. zoom_for_res in
+      let pages = ref [] in
+      Array.iter (fun (g : spread_page_geom) ->
+        let page1 = g.spg_index + 1 in
+        let max_w =
+          max 200 (min 4096
+            (int_of_float (g.spg_w *. res_factor +. 0.5)))
+        in
+        let max_h =
+          max 200 (min 6144
+            (int_of_float (g.spg_h *. res_factor +. 0.5)))
+        in
+        let path =
+          if !fixed_page_count_ref <= 0 then ""
+          else
+            match !kernel_ref with
+            | Some kernel ->
+                (match Kernel.request kernel "Reader"
+                   (fixed_page_render_request theme_mode theme
+                      page1 max_w max_h) with
+                 | Some p -> p
+                 | None -> "")
+            | None -> ""
+        in
+        if path <> "" then begin
+          let ovs = ref [] in
+          let add_range (color : int * int * int * int) ch_p s e =
+            if ch_p = g.spg_index && e > s then
+              List.iter (fun (x0, y0, x1, y1) ->
+                ovs := { Engine.fo_x0 = x0; fo_y0 = y0;
+                         fo_x1 = x1; fo_y1 = y1; fo_color = color } :: !ovs
+              ) (fixed_range_rects_for_page ch_p s e)
+          in
+          (match selection_range () with
+           | Some (ch_p, s, e) -> add_range (255, 235, 60, 90) ch_p s e
+           | None -> ());
+          (match !flash_range with
+           | Some (ch_p, s, e) -> add_range (255, 225, 90, 150) ch_p s e
+           | None -> ());
+          List.iter (fun (h : Db.highlight) ->
+            if h.Db.h_chapter_index = g.spg_index
+               && h.Db.h_end_offset > h.Db.h_start_offset then
+              add_range (255, 235, 59, 80)
+                g.spg_index h.Db.h_start_offset h.Db.h_end_offset
+          ) !all_highlights_ref;
+          List.iter (fun (n : Db.note) ->
+            if n.Db.n_chapter_index = g.spg_index
+               && n.Db.n_char_end_offset > n.Db.n_char_offset then
+              add_range (255, 140, 110, 80)
+                g.spg_index n.Db.n_char_offset n.Db.n_char_end_offset
+          ) !all_notes_ref;
+          pages := {
+            Engine.fcp_index = g.spg_index;
+            fcp_image_path = path;
+            fcp_x = g.spg_x;
+            fcp_y = g.spg_y;
+            fcp_w = g.spg_w;
+            fcp_h = g.spg_h;
+            fcp_rotation = !fixed_rotation_ref;
+            fcp_overlays = List.rev !ovs;
+          } :: !pages
+        end
+      ) geoms;
+      Engine.render_fixed_continuous canvas (List.rev !pages)
+
 (** 渲染固定版式当前页：向 Reader 请求页面图片后按适配模式绘制，
     并在页面上叠加选区、高亮与笔记范围的半透明色块 *)
 let render_fixed_cur () =
   if !fixed_continuous_ref && !pdf_mode_ref then
     render_fixed_continuous_cur ()
+  else if !fixed_spread_ref && !pdf_mode_ref then
+    render_fixed_spread_cur ()
   else
   match !engine_canvas with
   | None ->
-      fixed_view_rect_ref := None
+      fixed_view_rect_ref := None;
+      fixed_spread_geom_ref := [||]
   | Some canvas ->
       let theme_mode = match !kernel_ref with
         | Some k -> (Kernel.get_ctx k).Plugin_intf.theme
@@ -2280,9 +2516,25 @@ let refresh_statusbar () =
       let cur = if total = 0 then 0 else !engine_cur_page + 1 in
       let info = match ctx.Plugin_intf.current_book with
         | Some book ->
-            let fmt = Scanf.format_from_string (Locale.tr "status.page") "%d %d %s %s" in
-            Printf.sprintf fmt
-              cur total book.Plugin_intf.title book.Plugin_intf.author
+            let spread_range =
+              if !fixed_mode_ref && !pdf_mode_ref && !fixed_spread_ref
+                 && total > 0 then
+                let cur0 = max 0 (min (total - 1) !engine_cur_page) in
+                let left = (cur0 / 2) * 2 in
+                let right = min (total - 1) (left + 1) in
+                if right > left then Some (left, right) else None
+              else None
+            in
+            (match spread_range with
+             | Some (left, right) ->
+                 let fmt = Scanf.format_from_string
+                     (Locale.tr "status.page_spread") "%d %d %d %s %s" in
+                 Printf.sprintf fmt (left + 1) (right + 1) total
+                   book.Plugin_intf.title book.Plugin_intf.author
+             | None ->
+                 let fmt = Scanf.format_from_string (Locale.tr "status.page") "%d %d %s %s" in
+                 Printf.sprintf fmt
+                   cur total book.Plugin_intf.title book.Plugin_intf.author)
         | None -> Locale.tr "status.no_book" in
       status_text_ref := info;
       (match !status_canvas_ref with
@@ -2298,7 +2550,14 @@ let refresh_statusbar () =
 let go_page delta =
   let total = List.length !engine_pages in
   if total = 0 then () else
-  let new_page = !engine_cur_page + delta in
+  let new_page =
+    if !fixed_mode_ref && !pdf_mode_ref && !fixed_spread_ref then
+      let left = (!engine_cur_page / 2) * 2 in
+      if delta > 0 then left + 2
+      else if delta < 0 then left - 2
+      else !engine_cur_page
+    else !engine_cur_page + delta
+  in
   if new_page >= 0 && new_page < total then begin
     reset_selection ();
     engine_cur_page := new_page;
@@ -2473,7 +2732,17 @@ let refresh_pdf_toolbar () =
   try !do_refresh_toolbar () with _ -> ()
 
 let fixed_current_relative_zoom () =
-  if !fixed_continuous_ref && !pdf_mode_ref then begin
+  if !fixed_spread_ref && !pdf_mode_ref then begin
+    match spread_metrics () with
+    | Some m when m.sm_base_scale > 0.0 ->
+        (match !fixed_fit_ref with
+         | Engine.Fit_zoom z -> z
+         | _ -> m.sm_scale /. m.sm_base_scale)
+    | _ ->
+        (match !fixed_fit_ref with
+         | Engine.Fit_zoom z -> z
+         | _ -> !fixed_zoom_ref)
+  end else if !fixed_continuous_ref && !pdf_mode_ref then begin
     match !engine_canvas with
     | None -> !fixed_zoom_ref
     | Some canvas ->
@@ -2591,6 +2860,23 @@ let fixed_scroll_wheel ~(down : bool) : bool =
       true
     end else
       false
+  end else if !fixed_spread_ref && !pdf_mode_ref then begin
+    fixed_clamp_pan ();
+    match !engine_canvas with
+    | None -> false
+    | Some _ ->
+        let before_y = !fixed_pan_y_ref in
+        let step = 64.0 in
+        let dir = if down then -1.0 else 1.0 in
+        fixed_pan_y_ref := before_y +. dir *. step;
+        fixed_clamp_pan ();
+        if abs_float (!fixed_pan_y_ref -. before_y) > 0.01 then begin
+          render_cur ();
+          true
+        end else begin
+          fixed_pan_y_ref := before_y;
+          false
+        end
   end else begin
     fixed_clamp_pan ();
     match !engine_canvas, !fixed_view_rect_ref with
@@ -2646,6 +2932,7 @@ let save_pdf_view_state () =
                      ("rotation", `Int !fixed_rotation_ref);
                      ("tool", `String tool);
                      ("continuous", `Bool !fixed_continuous_ref);
+                     ("spread", `Bool !fixed_spread_ref);
                    ])
              in
              (try
@@ -2654,8 +2941,11 @@ let save_pdf_view_state () =
          | None -> ())
     | _ -> ()
 
-let pdf_view_action (action : string) : unit =
+let rec pdf_view_action (action : string) : unit =
   if !fixed_mode_ref && !pdf_mode_ref then begin
+    let refresh_menu () =
+      try !do_refresh_menubar () with _ -> ()
+    in
     (match action with
     | "select" ->
         fixed_tool_ref := `Select;
@@ -2686,6 +2976,8 @@ let pdf_view_action (action : string) : unit =
     | "fit_width" -> set_fixed_fit Engine.Fit_width
     | "toggle_continuous" ->
         fixed_continuous_ref := not !fixed_continuous_ref;
+        fixed_spread_ref := false;
+        fixed_spread_geom_ref := [||];
         if !fixed_continuous_ref then begin
           (match !fixed_fit_ref with
            | Engine.Fit_page ->
@@ -2693,6 +2985,7 @@ let pdf_view_action (action : string) : unit =
                fixed_zoom_ref := 1.0
            | _ -> ());
           fixed_reset_pan ();
+          fixed_view_rect_ref := None;
           continuous_last_canvas_ref := None;
           continuous_scroll_ref := 0.0;
           continuous_scroll_pending_ref := Some !engine_cur_page
@@ -2705,7 +2998,46 @@ let pdf_view_action (action : string) : unit =
         end;
         render_cur ();
         refresh_statusbar ();
-        refresh_pdf_toolbar ()
+        refresh_pdf_toolbar ();
+        refresh_menu ()
+    | "toggle_spread" ->
+        fixed_spread_ref := not !fixed_spread_ref;
+        if !fixed_spread_ref then begin
+          fixed_continuous_ref := false;
+          continuous_last_canvas_ref := None;
+          continuous_scroll_pending_ref := None;
+          fixed_continuous_geom_ref := [||];
+          fixed_view_rect_ref := None;
+          fixed_spread_geom_ref := [||];
+          fixed_reset_pan ()
+        end else begin
+          fixed_spread_geom_ref := [||];
+          fixed_view_rect_ref := None;
+          fixed_reset_pan ()
+        end;
+        render_cur ();
+        refresh_statusbar ();
+        refresh_pdf_toolbar ();
+        refresh_menu ()
+    | "mode_single" ->
+        if !fixed_continuous_ref || !fixed_spread_ref then begin
+          fixed_continuous_ref := false;
+          fixed_spread_ref := false;
+          continuous_last_canvas_ref := None;
+          continuous_scroll_pending_ref := None;
+          fixed_continuous_geom_ref := [||];
+          fixed_spread_geom_ref := [||];
+          fixed_view_rect_ref := None;
+          fixed_reset_pan ();
+          render_cur ();
+          refresh_statusbar ();
+          refresh_pdf_toolbar ();
+          refresh_menu ()
+        end
+    | "mode_continuous" ->
+        if not !fixed_continuous_ref then pdf_view_action "toggle_continuous"
+    | "mode_spread" ->
+        if not !fixed_spread_ref then pdf_view_action "toggle_spread"
     | _ -> ());
     save_pdf_view_state ()
   end
@@ -2721,6 +3053,7 @@ let () =
     | Engine.Fit_zoom _ -> "zoom"
     | Engine.Fit_actual -> "actual");
   Menubar.pdf_continuous_get := (fun () -> !fixed_continuous_ref);
+  Menubar.pdf_spread_get := (fun () -> !fixed_spread_ref);
   Menubar.pdf_action_cb := pdf_view_action
 
 (** TOC 布局引用 *)
@@ -6165,6 +6498,16 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_search_next = (fun () -> search_next ());
     on_search_prev = (fun () -> search_prev ());
     on_close_search = (fun () -> close_search ());
+    current_reading_mode = (fun () ->
+      if !fixed_spread_ref then "spread"
+      else if !fixed_continuous_ref then "continuous"
+      else "single");
+    on_set_reading_mode = (fun mode ->
+      match mode with
+      | "single" -> pdf_view_action "mode_single"
+      | "continuous" -> pdf_view_action "mode_continuous"
+      | "spread" -> pdf_view_action "mode_spread"
+      | _ -> ());
     is_menubar_visible = (fun () -> state.menu_visible);
     is_fullscreen = (fun () -> state.fullscreen);
     is_toc_visible = (fun () -> state.left_visible);
@@ -6258,7 +6601,32 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   (* 把窗口位置换算为固定页 (0-based 页索引, 归一化 x, y)，未旋转页面左上原点 *)
   let fixed_page_point_at_window_pos (px : int) (py : int)
       : (int * float * float) option =
-    if !fixed_continuous_ref && !pdf_mode_ref then
+    if !fixed_spread_ref && !pdf_mode_ref then
+      match !reader_room with
+      | None -> None
+      | Some room ->
+          let lx = float px -. float (Layout.xpos room) in
+          let ly = float py -. float (Layout.ypos room) in
+          let hit = ref None in
+          Array.iter (fun (g : spread_page_geom) ->
+            if lx >= g.spg_x && lx <= g.spg_x +. g.spg_w
+               && ly >= g.spg_y && ly <= g.spg_y +. g.spg_h then
+              hit := Some g
+          ) !fixed_spread_geom_ref;
+          (match !hit with
+           | None -> None
+           | Some g ->
+               let ru = (lx -. g.spg_x) /. max 1.0 g.spg_w in
+               let rv = (ly -. g.spg_y) /. max 1.0 g.spg_h in
+               let nx, ny =
+                 match ((!fixed_rotation_ref mod 360) + 360) mod 360 with
+                 | 90 -> (rv, 1.0 -. ru)
+                 | 180 -> (1.0 -. ru, 1.0 -. rv)
+                 | 270 -> (1.0 -. rv, ru)
+                 | _ -> (ru, rv)
+               in
+               Some (g.spg_index, nx, ny))
+    else if !fixed_continuous_ref && !pdf_mode_ref then
       match !reader_room with
       | None -> None
       | Some room ->
@@ -7717,7 +8085,9 @@ let refresh_toolbar () =
 
 let () = do_refresh_menubar := refresh_menubar
 let () = do_refresh_toolbar := refresh_toolbar
-let () = document_mode_changed_ref := refresh_toolbar
+let () = document_mode_changed_ref := (fun () ->
+  refresh_toolbar ();
+  refresh_menubar ())
 let () = bg_update_ref := (fun () -> render_cur (); refresh_statusbar (); refresh_toc ())
 
 (** 从应用自己的 SDL renderer 把整个布局渲染到离屏纹理并保存 PNG。

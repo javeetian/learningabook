@@ -23,6 +23,7 @@ let pdf_mode_get : (unit -> bool) ref = ref (fun () -> false)
 let pdf_tool_get : (unit -> string) ref = ref (fun () -> "select")
 let pdf_fit_get : (unit -> string) ref = ref (fun () -> "fit_page")
 let pdf_continuous_get : (unit -> bool) ref = ref (fun () -> false)
+let pdf_spread_get : (unit -> bool) ref = ref (fun () -> false)
 let pdf_action_cb : (string -> unit) ref = ref (fun _ -> ())
 
 (* ── 工具栏 ── *)
@@ -190,6 +191,7 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     let tool = !pdf_tool_get () in
     let fit = !pdf_fit_get () in
     let continuous = !pdf_continuous_get () in
+    let spread = !pdf_spread_get () in
     let row1 =
       make_bar [
         make_tool_button (Locale.tr "toolbar.pdf_select") "select" (tool = "select");
@@ -207,6 +209,8 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
           (fit = "fit_width");
         make_tool_button (Locale.tr "toolbar.pdf_continuous") "toggle_continuous"
           continuous;
+        make_tool_button (Locale.tr "toolbar.pdf_spread") "toggle_spread"
+          spread;
       ]
     in
     let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
@@ -248,6 +252,8 @@ type menu_callbacks = {
   on_search_next : unit -> unit;
   on_search_prev : unit -> unit;
   on_close_search : unit -> unit;
+  current_reading_mode : unit -> string;
+  on_set_reading_mode : string -> unit;
   is_menubar_visible : unit -> bool;
   is_fullscreen : unit -> bool;
   is_toc_visible : unit -> bool;
@@ -350,6 +356,24 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
               ((if callbacks.is_fullscreen () then "● " else "○ ")
                ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) };
+        { Menu.label = Menu.Text (Locale.tr "menu.read_mode");
+          Menu.content = Menu.Tower [
+            { Menu.label = Menu.Text
+                  ((if callbacks.current_reading_mode () = "single" then "● " else "○ ")
+                   ^ Locale.tr "menu.read_single");
+              Menu.content =
+                Menu.Action (fun () -> callbacks.on_set_reading_mode "single") };
+            { Menu.label = Menu.Text
+                  ((if callbacks.current_reading_mode () = "continuous" then "● " else "○ ")
+                   ^ Locale.tr "menu.read_continuous");
+              Menu.content =
+                Menu.Action (fun () -> callbacks.on_set_reading_mode "continuous") };
+            { Menu.label = Menu.Text
+                  ((if callbacks.current_reading_mode () = "spread" then "● " else "○ ")
+                   ^ Locale.tr "menu.read_spread");
+              Menu.content =
+                Menu.Action (fun () -> callbacks.on_set_reading_mode "spread") };
+          ] };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.search_menu");
       Menu.content = Menu.Tower [
