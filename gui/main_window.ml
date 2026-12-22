@@ -3036,9 +3036,74 @@ let card_title (content : string) (page : int) : string =
   if snippet = "" then note_page_label page
   else snippet ^ " · " ^ note_page_label page
 
-(** 单条笔记卡片：折叠按钮 + 页码（点击跳转）+ 删除按钮 + 自动换行的正文 *)
+(** 笔记引用的原文：优先按选区/锚点从当前文本缓存取出，
+    旧笔记锚点无效时回退到关联高亮的文本 *)
+let note_quote_source_text (note : Db.note) : string =
+  let raw =
+    if note.Db.n_chapter_index >= 0
+       && note.Db.n_char_end_offset > note.Db.n_char_offset then
+      selected_text note.Db.n_chapter_index note.Db.n_char_offset
+        note.Db.n_char_end_offset
+    else ""
+  in
+  if raw <> "" then raw
+  else
+    match note.Db.n_highlight_id with
+    | Some hid ->
+        (match List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = hid)
+                 !all_highlights_ref with
+         | Some h -> h.Db.h_text
+         | None -> "")
+    | None -> ""
+
+(** 折叠引用文本中的换行/连续空白为单个空格，保持单行显示 *)
+let normalize_quote_text (s : string) : string =
+  let buf = Buffer.create (String.length s) in
+  let last_space = ref true in
+  String.iter (fun c ->
+    match c with
+    | ' ' | '\n' | '\r' | '\t' ->
+        if not !last_space then begin
+          Buffer.add_char buf ' ';
+          last_space := true
+        end
+    | _ ->
+        Buffer.add_char buf c;
+        last_space := false
+  ) s;
+  String.trim (Buffer.contents buf)
+
+let card_quote_font = lazy (
+  try Engine.open_font ~size:11 Engine.default_font_path
+  with _ -> Engine.open_font ~size:14 Engine.default_font_path)
+
+(** 引用小字单行显示：完整放得下时加中文引号，放不下时截断并加省略号 *)
+let fit_quote_line (font : Engine.font) ~(max_w : int) (text : string) : string =
+  if text = "" then ""
+  else begin
+    let open_q = "“" and close_q = "”" and ell = "…" in
+    let width s = Engine.display_width font ~char_spacing:0 s in
+    let ow = width open_q and cw = width close_q and ew = width ell in
+    let max_inner = max_w - ow - cw in
+    let full_w = width text in
+    if max_w <= ew && max_w < full_w then ""
+    else if full_w + ow + cw <= max_w then open_q ^ text ^ close_q
+    else if max_inner <= ew then
+      if ew <= max_w then ell else ""
+    else
+      let rec loop end_pos =
+        let sub = String.sub text 0 end_pos in
+        if width sub + ew <= max_inner then open_q ^ sub ^ ell ^ close_q
+        else if end_pos = 0 then open_q ^ ell ^ close_q
+        else loop (prev_utf8_boundary text end_pos)
+      in
+      loop (String.length text)
+  end
+
+(** 单条笔记卡片：折叠按钮 + 页码（点击跳转）+ 删除按钮 + 引用小字 + 自动换行的正文 *)
 let build_note_card ~(width : int) ~(card_rgb : int * int * int)
     ~(text_rgb : int * int * int) ~(accent_rgb : int * int * int)
+    ~(muted_rgb : int * int * int)
     (note : Db.note) : Bogue.Layout.t =
   let open Bogue in
   let display_page = note_display_page note in
@@ -3082,6 +3147,21 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       Layout.resident delete_btn;
     ] in
   let content_w = max 80 (width - 22) in
+  let quote_row =
+    let raw = normalize_quote_text (note_quote_source_text note) in
+    if raw = "" then []
+    else
+      let line =
+        try fit_quote_line (Lazy.force card_quote_font)
+              ~max_w:(max 20 (content_w - 8)) raw
+        with _ -> raw
+      in
+      if line = "" then []
+      else
+        [ Layout.resident ~w:content_w
+            (Widget.label ~size:11 ~align:Draw.Min
+               ~fg:(Draw.opaque muted_rgb) line) ]
+  in
   match !editing_note_id with
   | Some id when id = note.Db.n_id ->
       (* 双击进入编辑：卡片位置显示多行编辑器（回车换行）+ 保存/取消 *)
@@ -3127,14 +3207,14 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       let cancel_btn = Widget.button ~kind:Button.Trigger
           (Locale.tr "notes.cancel") ~action:(fun _ -> cancel_note_edit ()) in
       Layout.tower ~sep:4 ~margins:3
-        ~background:(Layout.opaque_bg card_rgb) [
-          header;
+        ~background:(Layout.opaque_bg card_rgb)
+        (header :: (quote_row @ [
           editor_box;
           Layout.flat ~sep:6 ~hmargin:2 ~vmargin:0 ~align:Draw.Min [
             Layout.resident ~w:72 ~h:26 save_btn;
             Layout.resident ~w:72 ~h:26 cancel_btn;
           ];
-        ]
+        ]))
   | _ ->
       if collapsed then
         Layout.tower ~sep:2 ~margins:3
@@ -3154,10 +3234,10 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
          | Some c -> Widget.set_cursor content (Some c)
          | None -> ());
         Layout.tower ~sep:2 ~margins:3
-          ~background:(Layout.opaque_bg card_rgb) [
-            header;
+          ~background:(Layout.opaque_bg card_rgb)
+          (header :: (quote_row @ [
             Layout.resident ~w:content_w content;
-          ]
+          ]))
       end
 
 (** 单条高亮卡片：页码（点击跳转）+ 删除按钮 + 高亮原文 *)
@@ -3330,7 +3410,8 @@ let build_notes_panel () : Bogue.Layout.t =
     List.map (fun (n : Db.note) ->
       let focused = is_focused_note n in
       let rgb = if focused then focus_note_rgb else card_rgb in
-      (build_note_card ~width:card_w ~card_rgb:rgb ~text_rgb ~accent_rgb n,
+      (build_note_card ~width:card_w ~card_rgb:rgb ~text_rgb ~accent_rgb
+         ~muted_rgb n,
        focused)) notes in
   let tagged_cards = highlight_cards @ note_cards in
   let cards = List.map fst tagged_cards in
