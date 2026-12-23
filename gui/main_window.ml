@@ -933,6 +933,18 @@ let selection_menu_armed = ref false
 let selection_menu_poll : Bogue.Timeout.t option ref = ref None
 let selection_menu_opened_at = ref 0.0
 let selection_menu_gen = ref 0
+(* 「...」按钮单击/双击判定与延迟执行 *)
+let palette_click_pending = ref false
+let palette_click_last = ref 0.0
+let palette_click_timeout : Bogue.Timeout.t option ref = ref None
+let palette_click_gen = ref 0
+
+let cancel_palette_click () =
+  incr palette_click_gen;
+  (match !palette_click_timeout with
+   | Some t -> Bogue.Timeout.cancel t; palette_click_timeout := None
+   | None -> ());
+  palette_click_pending := false
 
 (** 当前书籍 ID；没有打开书籍时返回空串 *)
 let current_book_id () =
@@ -1682,6 +1694,37 @@ let highlight_palette = [
   "#D0B3FF"; (* 紫 *)
 ]
 
+(** 当前/上次设置的高亮颜色：通过右键色块、色盘或「...」单击修改后更新并写入设置，
+    之后新建的高亮（「高亮」按钮、样式按钮或单击「...」）都沿用该颜色 *)
+let current_highlight_color_ref = ref default_highlight_color
+
+let normalize_highlight_color (color : string) : string option =
+  match parse_hex_color color with
+  | Some rgb -> Some (hex_of_rgb rgb)
+  | None -> None
+
+let current_highlight_color () : string =
+  match normalize_highlight_color !current_highlight_color_ref with
+  | Some c -> c
+  | None -> default_highlight_color
+
+let current_highlight_rgb () : int * int * int =
+  match parse_hex_color (current_highlight_color ()) with
+  | Some rgb -> rgb
+  | None -> (255, 224, 102)
+
+let remember_highlight_color (color : string) : string =
+  let norm =
+    match normalize_highlight_color color with
+    | Some c -> c
+    | None -> default_highlight_color
+  in
+  current_highlight_color_ref := norm;
+  (match !db_ref with
+   | Some db -> (try Db.save_setting db "highlight_color" norm with _ -> ())
+   | None -> ());
+  norm
+
 let highlight_rgb (h : Db.highlight) : int * int * int =
   match parse_hex_color h.Db.h_color with
   | Some rgb -> rgb
@@ -2353,6 +2396,7 @@ let stop_selection_menu_poll () =
   selection_menu_armed := false
 
 let close_selection_menu () =
+  cancel_palette_click ();
   stop_selection_menu_poll ();
   match !selection_menu_ref with
   | Some (popup, screen) ->
@@ -2433,9 +2477,9 @@ let on_selection_menu_highlight () =
       reset_selection ();
       delete_highlight_by_id h.Db.h_id
   | Some (ch, s, e), None ->
-      (* 未高亮：正常创建高亮 *)
+      (* 未高亮：使用上次设置的颜色正常创建高亮 *)
       reset_selection ();
-      add_highlight_range ch s e
+      add_highlight_range ~color:(current_highlight_color ()) ch s e
   | _ -> ()
 
 let on_selection_menu_note () =
@@ -2458,6 +2502,7 @@ let on_selection_menu_note () =
 (* 右键调色板/样式：已有高亮则修改颜色或样式，未高亮则按点击的颜色/样式新建 *)
 let apply_highlight_color (ch : int) (s : int) (e : int)
     (existing : Db.highlight option) (color : string) =
+  let color = remember_highlight_color color in
   reset_selection ();
   match existing with
   | Some h ->
@@ -2479,13 +2524,31 @@ let on_selection_menu_color (color : string) =
   | Some (ch, s, e) -> apply_highlight_color ch s e existing color
   | None -> ()
 
-let on_selection_menu_palette () =
-  let range = !menu_range_ref in
-  let existing = !menu_highlight_ref in
-  close_selection_menu ();
-  match range with
-  | Some (ch, s, e) -> !show_highlight_palette_ref ch s e existing
+(** 「...」按钮：单击把当前高亮/选区改为上次设置的颜色，双击打开色盘选择颜色 *)
+let on_selection_menu_palette_click () =
+  let now = Unix.gettimeofday () in
+  match !menu_range_ref with
   | None -> ()
+  | Some (ch, s, e) ->
+      let existing = !menu_highlight_ref in
+      if !palette_click_pending && now -. !palette_click_last <= 0.35 then begin
+        cancel_palette_click ();
+        close_selection_menu ();
+        !show_highlight_palette_ref ch s e existing
+      end else begin
+        cancel_palette_click ();
+        palette_click_last := now;
+        palette_click_pending := true;
+        let gen = !palette_click_gen in
+        palette_click_timeout :=
+          Some (Bogue.Timeout.add 360 (fun () ->
+            if gen = !palette_click_gen && !palette_click_pending then begin
+              palette_click_pending := false;
+              palette_click_timeout := None;
+              close_selection_menu ();
+              apply_highlight_color ch s e existing (current_highlight_color ())
+            end))
+      end
 
 let on_selection_menu_style (style : string) =
   let range = !menu_range_ref in
@@ -2504,7 +2567,7 @@ let on_selection_menu_style (style : string) =
            render_underlines_only ();
            !refresh_notes_ref ()
        | None ->
-           add_highlight_range ~color:default_highlight_color ~style ch s e)
+           add_highlight_range ~color:(current_highlight_color ()) ~style ch s e)
   | None -> ()
 
 let show_translation_pending () =
@@ -2561,11 +2624,7 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
     Layout.resident ~w:22 ~h:22 box
   in
   let palette_btn =
-    let default_rgb =
-      match parse_hex_color default_highlight_color with
-      | Some c -> c
-      | None -> (255, 224, 102)
-    in
+    let default_rgb = current_highlight_rgb () in
     let (hover, press, border, fg) = palette_button_palette default_rgb in
     let label =
       Label.create ~size:12 ~align:Draw.Center ~fg:(Draw.opaque fg) "..."
@@ -2576,7 +2635,7 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
         ~bg_on:(Style.opaque_bg press)
         ~bg_over:(Some (Style.opaque_bg hover))
         ~border_color:(Draw.opaque border)
-        ~action:(fun _ -> on_selection_menu_palette ())
+        ~action:(fun _ -> on_selection_menu_palette_click ())
         "..."
     in
     selection_menu_palette_btn := Some btn;
@@ -2722,14 +2781,7 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
              (if existing_note <> None then Locale.tr "menu.delete_note"
               else Locale.tr "menu.new_note")
        | None -> ());
-      let palette_rgb =
-        match existing_highlight with
-        | Some h -> highlight_rgb h
-        | None ->
-            (match parse_hex_color default_highlight_color with
-             | Some c -> c
-             | None -> (255, 224, 102))
-      in
+      let palette_rgb = current_highlight_rgb () in
       set_palette_button_color palette_rgb;
       Bogue.Layout.show ~duration:0 popup;
       Bogue.Layout.show ~duration:0 screen;
@@ -6122,14 +6174,7 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
     (existing : Db.highlight option) : unit =
   let open Bogue in
   let c = dialog_colors () in
-  let initial_rgb =
-    match existing with
-    | Some h -> highlight_rgb h
-    | None ->
-        (match parse_hex_color default_highlight_color with
-         | Some rgb -> rgb
-         | None -> (255, 224, 102))
-  in
+  let initial_rgb = current_highlight_rgb () in
   let palette_cols = 10 in
   let cell = 26 in
   let gap = 4 in
@@ -9345,7 +9390,13 @@ let load_layout_params (db : Db.t) =
   load_int "margin_right" 0 100 Menubar.margin_right_ref;
   load_int "char_spacing" 0 20 Menubar.char_spacing_ref;
   load_int "line_spacing" 0 60 Menubar.line_spacing_ref;
-  load_int "brightness" 0 100 Menubar.brightness_ref
+  load_int "brightness" 0 100 Menubar.brightness_ref;
+  (match Db.load_setting db "highlight_color" with
+   | Some s ->
+       (match normalize_highlight_color s with
+        | Some c -> current_highlight_color_ref := c
+        | None -> ())
+   | None -> ())
 
 let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
