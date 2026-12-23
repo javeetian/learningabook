@@ -361,6 +361,10 @@ let toggle_statusbar_ref : (unit -> unit) ref = ref (fun () -> ())
 let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 在线翻译：目标语言设置（auto/zh-CN/en/...）与右键菜单触发回调 *)
+let translate_target_ref : string ref = ref "auto"
+let start_translation_ref : (int * int * int -> unit) ref = ref (fun _ -> ())
+let translate_request_gen = ref 0
 let ui_state_ready_ref = ref false
 
 (* Windows 标题栏深色模式与自绘标题栏（win_dark_title.c） *)
@@ -2755,14 +2759,6 @@ let on_selection_menu_style (style : string) =
            add_highlight_range ~color:(current_highlight_color ()) ~style ch s e)
   | None -> ()
 
-let show_translation_pending () =
-  match !root_layout_ref with
-  | Some root ->
-      Bogue.Sync.push (fun () ->
-        Bogue.Popup.info ~button:(Locale.tr "menu.cancel")
-          (Locale.tr "translate.pending") root)
-  | None -> ()
-
 (** 色块行末「...」按钮的配色：背景为当前高亮颜色，文字按亮度自动取黑/白 *)
 let palette_button_palette ((r, g, b) : int * int * int) =
   let dark = 0.299 *. float r +. 0.587 *. float g +. 0.114 *. float b < 150.0 in
@@ -2861,7 +2857,12 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
         style_row;
         divider;
         item (Locale.tr "menu.translate")
-          (fun _ -> close_selection_menu (); show_translation_pending ());
+          (fun _ ->
+            let range = !menu_range_ref in
+            close_selection_menu ();
+            match range with
+            | Some range -> !start_translation_ref range
+            | None -> ());
       ] in
   let screen = Popup.attach root popup in
   Layout.disable_resize popup;
@@ -6583,6 +6584,341 @@ let show_info_dialog (message : string) =
   in
   show_modal popup
 
+(** ── 在线翻译：设置、加载与结果弹窗 ── *)
+
+let translate_language_label (code : string) : string =
+  let code = String.lowercase_ascii (String.trim code) in
+  match code with
+  | "" -> Locale.tr "translate.lang_auto"
+  | "zh" | "zh-cn" | "zh-hans" -> Locale.tr "translate.lang_zh_cn"
+  | "zh-tw" | "zh-hant" -> Locale.tr "translate.lang_zh_tw"
+  | "en" -> Locale.tr "translate.lang_en"
+  | "ja" -> Locale.tr "translate.lang_ja"
+  | "ko" -> Locale.tr "translate.lang_ko"
+  | "fr" -> Locale.tr "translate.lang_fr"
+  | "de" -> Locale.tr "translate.lang_de"
+  | "es" -> Locale.tr "translate.lang_es"
+  | "ru" -> Locale.tr "translate.lang_ru"
+  | other -> String.uppercase_ascii other
+
+let translate_target_options () : (string * string) list =
+  [ ("auto", Locale.tr "translate.target_auto");
+    ("zh-CN", Locale.tr "translate.lang_zh_cn");
+    ("zh-TW", Locale.tr "translate.lang_zh_tw");
+    ("en", Locale.tr "translate.lang_en");
+    ("ja", Locale.tr "translate.lang_ja");
+    ("ko", Locale.tr "translate.lang_ko");
+    ("fr", Locale.tr "translate.lang_fr");
+    ("de", Locale.tr "translate.lang_de");
+    ("es", Locale.tr "translate.lang_es");
+    ("ru", Locale.tr "translate.lang_ru") ]
+
+(** 翻译设置弹窗：选择目标语言并保存到设置（auto 表示中↔英自动） *)
+let show_translate_settings_dialog () =
+  let open Bogue in
+  let c = dialog_colors () in
+  let content_w = 360 in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:16 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "translate.settings_title"))
+  in
+  let hint_lines =
+    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
+      ~fg:c.dc_muted (Locale.tr "translate.settings_hint")
+  in
+  let hint =
+    Layout.tower ~name:"translate_settings_hint" ~sep:2 ~margins:0
+      ~align:Draw.Min hint_lines
+  in
+  let target_label =
+    Layout.resident ~w:content_w ~h:22
+      (Widget.label ~size:13 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_accent) (Locale.tr "translate.target_label"))
+  in
+  let make_option (code, label) =
+    let selected = !translate_target_ref = code in
+    let text = (if selected then "● " else "○ ") ^ label in
+    let fg = if selected then c.dc_accent else c.dc_text in
+    let bg = if selected then c.dc_selected else c.dc_card in
+    let lbl = Widget.label ~size:13 ~align:Draw.Min ~fg:(Draw.opaque fg) text in
+    let btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label lbl)
+        ~bg_on:(Style.opaque_bg c.dc_btn_press)
+        ~bg_off:(Style.opaque_bg bg)
+        ~bg_over:(Some (Style.opaque_bg c.dc_btn_hover))
+        ~border_color:(Draw.opaque c.dc_line)
+        ~action:(fun _ ->
+          translate_target_ref := code;
+          (match !db_ref with
+           | Some db ->
+               (try Db.save_setting db "translate_target" code with _ -> ())
+           | None -> ());
+          close_modal ())
+        ""
+    in
+    Layout.resident ~w:content_w ~h:28 btn
+  in
+  let options = translate_target_options () in
+  let rows = List.map make_option options in
+  let list_content =
+    Layout.tower ~name:"translate_target_list" ~sep:4 ~margins:2 rows
+  in
+  let total_h = List.length rows * 32 + 4 in
+  let list_h = min 292 total_h in
+  let clip =
+    Layout.make_clip ~w:content_w ~h:list_h ~scrollbar:(total_h > list_h)
+      list_content
+  in
+  Layout.set_background clip (Some (Layout.opaque_bg c.dc_card));
+  let close_btn =
+    make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "translate.close")
+      ~primary:true ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"translate_settings_footer" ~sep:0 ~margins:0 [
+      Layout.empty ~w:(content_w - 96) ~h:30 ();
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"translate_settings_popup" ~sep:8 ~hmargin:18 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c) [
+      title;
+      dialog_separator ~w:content_w ~color:c.dc_line;
+      hint;
+      target_label;
+      clip;
+      footer;
+    ]
+  in
+  show_modal popup
+
+let show_translation_loading_dialog ~(on_close : unit -> unit) () =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 340 in
+  let content_w = w - 36 in
+  let title =
+    Layout.resident ~w:content_w ~h:24
+      (Widget.label ~size:16 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "translate.loading"))
+  in
+  let msg_lines =
+    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:19
+      ~fg:c.dc_muted (Locale.tr "translate.loading_hint")
+  in
+  let msg =
+    Layout.tower ~name:"translate_loading_msg" ~sep:2 ~margins:0
+      ~align:Draw.Min msg_lines
+  in
+  let popup =
+    Layout.tower ~name:"translate_loading_popup" ~sep:8 ~hmargin:18 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c) [
+      title;
+      dialog_separator ~w:content_w ~color:c.dc_line;
+      msg;
+    ]
+  in
+  show_modal ~on_close popup
+
+let show_translation_error_dialog (msg : string) =
+  show_info_dialog (Locale.tr "translate.failed" ^ "\n" ^ msg)
+
+(** 把译文保存为与选区锚定的笔记；已有同范围笔记时追加译文 *)
+let save_translation_note ~(range : int * int * int)
+    ~(highlight : Db.highlight option) (translated : string) : bool =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      let ch, s, e = range in
+      let highlight_id =
+        Option.map (fun (h : Db.highlight) -> h.Db.h_id) highlight
+      in
+      let existing = find_note_for_range ?highlight_id ch s e in
+      let ok = ref false in
+      (match existing with
+       | Some (n : Db.note) ->
+           let old = String.trim n.Db.n_content in
+           let content =
+             if old = "" then translated
+             else if old = translated then old
+             else old ^ "\n\n" ^ translated
+           in
+           (try
+              Db.update_note db n.Db.n_id content;
+              ok := true
+            with _ -> ());
+           if !ok then begin
+             Hashtbl.remove collapsed_note_ids n.Db.n_id;
+             focused_note_id := Some n.Db.n_id;
+             focused_highlight_id := None;
+             scroll_to_focused_ref := true
+           end
+       | None ->
+           (try
+              let nid =
+                Db.add_note ~chapter_index:ch ~char_offset:s
+                  ~char_end_offset:e db (current_book_id ())
+                  (current_page_1 ()) highlight_id translated
+              in
+              if nid >= 0 then begin
+                ok := true;
+                Hashtbl.remove collapsed_note_ids nid;
+                focused_note_id := Some nid;
+                focused_highlight_id := None;
+                scroll_to_focused_ref := true
+              end
+            with _ -> ()));
+      if !ok then begin
+        !ensure_notes_visible_ref ();
+        refresh_page_notes ();
+        render_underlines_only ();
+        !refresh_notes_ref ()
+      end;
+      !ok
+  | _ -> false
+
+let show_translation_result_dialog ~(range : int * int * int)
+    ~(highlight : Db.highlight option) (r : Translate.translation) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 520 in
+  let content_w = w - 40 in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:18 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "translate.title"))
+  in
+  let subtitle_text =
+    Printf.sprintf "%s → %s  ·  Google Translate"
+      (translate_language_label r.Translate.detected_lang)
+      (translate_language_label r.Translate.target_lang)
+  in
+  let subtitle =
+    Layout.resident ~w:content_w ~h:18
+      (Widget.label ~size:11 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_muted) subtitle_text)
+  in
+  let heading key =
+    Layout.resident ~w:content_w ~h:20
+      (Widget.label ~size:12 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_accent) (Locale.tr key))
+  in
+  let source_lines =
+    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:19
+      ~fg:c.dc_muted r.Translate.source_text
+  in
+  let result_lines =
+    wrapped_label_rooms ~w:content_w ~size:14 ~line_h:22
+      ~fg:c.dc_text r.Translate.translated_text
+  in
+  let trunc_note =
+    if r.Translate.truncated then
+      let fmt =
+        try Scanf.format_from_string (Locale.tr "translate.truncated") "%d"
+        with _ -> "Only the first %d characters were translated."
+      in
+      wrapped_label_rooms ~w:content_w ~size:11 ~line_h:17
+        ~fg:c.dc_muted (Printf.sprintf fmt Translate.max_chars)
+    else []
+  in
+  let items =
+    [heading "translate.source_label"]
+    @ source_lines
+    @ [heading "translate.result_label"]
+    @ result_lines
+    @ trunc_note
+  in
+  let total_h =
+    List.fold_left (fun acc l -> acc + Layout.height l + 4) 0 items
+  in
+  let clip_h = max 60 (min 300 total_h) in
+  let content =
+    Layout.tower ~name:"translate_result_content" ~sep:4 ~margins:2
+      ~align:Draw.Min items
+  in
+  let clip =
+    Layout.make_clip ~w:content_w ~h:clip_h ~scrollbar:(total_h > clip_h)
+      content
+  in
+  Layout.set_background clip (Some (Layout.opaque_bg c.dc_card));
+  let copy_btn =
+    make_dialog_button ~w:92 ~h:30 ~text:(Locale.tr "translate.copy")
+      ~primary:false
+      ~action:(fun () ->
+        (try ignore (Tsdl.Sdl.set_clipboard_text r.Translate.translated_text)
+         with _ -> ());
+        close_modal ())
+  in
+  let save_btn =
+    make_dialog_button ~w:104 ~h:30 ~text:(Locale.tr "translate.save_note")
+      ~primary:true
+      ~action:(fun () ->
+        close_modal ();
+        let saved =
+          save_translation_note ~range ~highlight r.Translate.translated_text
+        in
+        if not saved then
+          show_info_dialog (Locale.tr "translate.save_failed"))
+  in
+  let close_btn =
+    make_dialog_button ~w:84 ~h:30 ~text:(Locale.tr "translate.close")
+      ~primary:false ~action:(fun () -> close_modal ())
+  in
+  let buttons_w = 92 + 104 + 84 + 16 in
+  let footer =
+    Layout.flat ~name:"translate_result_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (content_w - buttons_w)) ~h:30 ();
+      copy_btn;
+      save_btn;
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"translate_result_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c) [
+      title;
+      subtitle;
+      dialog_separator ~w:content_w ~color:c.dc_line;
+      clip;
+      footer;
+    ]
+  in
+  show_modal popup
+
+(** 右键「翻译」入口：先显示加载弹窗，后台线程请求在线翻译，
+    完成后通过 Bogue.Sync 回到主线程显示结果 *)
+let start_translation (ch, s, e) =
+  let text = selected_text ch s e in
+  if String.trim text = "" then
+    show_info_dialog (Locale.tr "translate.empty")
+  else begin
+    let range = (ch, s, e) in
+    let highlight = find_highlight_for_range ch s e in
+    let target_pref = !translate_target_ref in
+    incr translate_request_gen;
+    let gen = !translate_request_gen in
+    show_translation_loading_dialog
+      ~on_close:(fun () ->
+        if gen = !translate_request_gen then incr translate_request_gen)
+      ();
+    ignore (Thread.create (fun () ->
+      let result =
+        try Translate.translate ~target_pref ~text
+        with exn -> Error (Printexc.to_string exn)
+      in
+      (try
+         Bogue.Sync.push (fun () ->
+           if gen = !translate_request_gen then
+             match result with
+             | Ok r -> show_translation_result_dialog ~range ~highlight r
+             | Error msg -> show_translation_error_dialog msg)
+       with _ -> ())) ())
+  end
+
+let () = start_translation_ref := start_translation
+
 (** 高亮颜色弹窗：点击色盘色块立即应用，或输入 #RRGGBB 自定义颜色。
     已有高亮只更新颜色并保留当前样式；未高亮则创建背景高亮。 *)
 let show_highlight_color_dialog (ch : int) (s : int) (e : int)
@@ -8448,6 +8784,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         (e.Styles.ct_id, e.Styles.ct_name)) (Styles.get_custom_themes ()));
     active_custom_theme_id = (fun () -> Styles.get_active_custom_id ());
     on_show_font_chooser = (fun () -> show_font_chooser ());
+    on_show_translate_settings = (fun () -> show_translate_settings_dialog ());
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
     on_show_classroom_pending = (fun () -> show_classroom_pending_dialog ());
@@ -10231,7 +10568,11 @@ let load_layout_params (db : Db.t) =
        (match normalize_highlight_color s with
         | Some c -> custom_highlight_color_ref := Some c
         | None -> ())
-   | None -> ())
+   | None -> ());
+  (match Db.load_setting db "translate_target" with
+   | Some s when Translate.is_supported_target s ->
+       translate_target_ref := s
+   | _ -> ())
 
 let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in

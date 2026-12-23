@@ -329,6 +329,7 @@ type menu_callbacks = {
   custom_theme_list : unit -> (int * string) list;
   active_custom_theme_id : unit -> int option;
   on_show_font_chooser : unit -> unit;
+  on_show_translate_settings : unit -> unit;
   on_show_help : unit -> unit;
   on_show_about : unit -> unit;
   on_show_classroom_pending : unit -> unit;
@@ -508,6 +509,8 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "menu.font");
           Menu.content = Menu.Action (fun () -> callbacks.on_show_font_chooser ()) };
+        { Menu.label = Menu.Text (Locale.tr "menu.translate_settings");
+          Menu.content = Menu.Action (fun () -> callbacks.on_show_translate_settings ()) };
         { Menu.label = Menu.Text (Locale.tr "menu.language");
           Menu.content = Menu.Tower [
             { Menu.label = Menu.Text "English";
