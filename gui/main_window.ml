@@ -359,6 +359,7 @@ let toggle_statusbar_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 窗口/视图状态持久化：build_layout 安装实现，run_app 在窗口就绪后恢复 *)
 let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
+let print_current_page_ref : (unit -> unit) ref = ref (fun () -> ())
 let ui_state_ready_ref = ref false
 
 (* Windows 标题栏深色模式与自绘标题栏（win_dark_title.c） *)
@@ -377,6 +378,8 @@ external open_url_system : string -> bool = "caml_open_url"
 (* SDL2 拖放文件监听（sdl_drop_stub.c） *)
 external init_drop_watch : unit -> bool = "caml_init_drop_watch"
 external poll_drop_file : unit -> string = "caml_poll_drop_file"
+(* 系统打印（win_print_stub.c）：1 成功，-1 取消，0 失败 *)
+external print_bitmap_file : string -> string -> int = "caml_print_bitmap_file"
 
 let open_external_url (raw : string) : bool =
   let url = String.trim raw in
@@ -7841,13 +7844,26 @@ let show_manage_custom_themes_dialog () =
 
 (* ── 主体内容区 ── *)
 
-(** 整体窗口布局：
+(* 整体窗口布局：
     tower [
       menu                              (* 第一行，Bogue Menu.bar 自身管理 *)
       toolbar_bar                       (* 第二行 *)
       flat [ left_toc | reader | right_notes ]  (* 第三行 *)
       statusbar                         (* 第四行 *)
     ] *)
+(** 把 SDL surface 转为 24 位 RGB 并保存为 BMP，供系统打印使用 *)
+let save_surface_bmp (surface : Tsdl.Sdl.surface) (path : string) : bool =
+  match Tsdl.Sdl.convert_surface_format surface Tsdl.Sdl.Pixel.format_rgb24 with
+  | Ok conv ->
+      let ok =
+        match Tsdl.Sdl.save_bmp conv path with
+        | Ok () -> true
+        | Error _ -> false
+      in
+      Tsdl.Sdl.free_surface conv;
+      ok
+  | Error _ -> false
+
 let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
   (* 默认书本内容区按 A4 纸高宽比（297:210）设置：560×792 精确满足 297/210 *)
@@ -7931,6 +7947,60 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           else open_book_with_password path ""
   in
   open_book_from_path_ref := Some open_book_from_path;
+  let save_fixed_page_bmp k path =
+    let page = !engine_cur_page + 1 in
+    match Kernel.request k "Reader"
+            (Printf.sprintf "get_fixed_page_render:%d:2000:2800" page) with
+    | Some src when src <> "" && Sys.file_exists src ->
+        (try Engine.ensure_image_init () with _ -> ());
+        (match Tsdl_image.Image.load src with
+         | Ok surf ->
+             let ok = save_surface_bmp surf path in
+             Tsdl.Sdl.free_surface surf;
+             ok
+         | Error _ -> false)
+    | _ -> false
+  in
+  let save_reader_bmp path =
+    match !reader_room with
+    | None -> false
+    | Some room_layout ->
+        let room : Bogue__B_layout.room = Obj.magic room_layout in
+        (match Bogue__B_snapshot.surface room with
+         | Some surf ->
+             let ok = save_surface_bmp surf path in
+             Tsdl.Sdl.free_surface surf;
+             ok
+         | None -> false)
+  in
+  let print_current_page () =
+    match !kernel_ref, !db_ref with
+    | Some k, Some _ ->
+        (match (Kernel.get_ctx k).Plugin_intf.current_book with
+         | None -> show_info_dialog (Locale.tr "export.no_book")
+         | Some book ->
+             let tmp = Filename.temp_file "learningabook_print_" ".bmp" in
+             let ok_img =
+               try
+                 if !fixed_mode_ref then save_fixed_page_bmp k tmp
+                 else save_reader_bmp tmp
+               with _ -> false
+             in
+             let title =
+               if String.trim book.Plugin_intf.title = "" then
+                 Locale.tr "print.title"
+               else book.Plugin_intf.title
+             in
+             let code =
+               if ok_img then
+                 (try print_bitmap_file tmp title with _ -> 0)
+               else 0
+             in
+             (try Sys.remove tmp with _ -> ());
+             if code = 0 then show_info_dialog (Locale.tr "print.failed"))
+    | _ -> show_info_dialog (Locale.tr "export.no_book")
+  in
+  print_current_page_ref := print_current_page;
   let menu_cbs : Menubar.menu_callbacks = {
     on_open_book_dialog = (fun () ->
       File_dialog.open_book_dialog
@@ -7968,6 +8038,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_export_notes_pdf = (fun () -> export_notes_pdf ());
     on_export_page_image = (fun () -> export_current_page_image ());
     on_export_page_text = (fun () -> export_current_page_text ());
+    on_print_page = (fun () -> print_current_page ());
     on_show_doc_properties = (fun () -> show_document_properties ());
     on_close = (fun () ->
         !save_ui_state_ref ();
@@ -9884,6 +9955,8 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
         pdf_view_action "toggle_continuous") in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.f (fun _ ->
       if not (text_editing_active ()) then open_search ()) in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.p (fun _ ->
+      if not (text_editing_active ()) then !print_current_page_ref ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f3 (fun _ ->
       if not (Note_editor.any_active ()) then search_next ()) in
   let shortcuts = Main.shortcuts_add shortcuts ~keymod:Tsdl.Sdl.Kmod.shift

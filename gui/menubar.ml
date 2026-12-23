@@ -316,6 +316,7 @@ type menu_callbacks = {
   on_export_notes_pdf : unit -> unit;
   on_export_page_image : unit -> unit;
   on_export_page_text : unit -> unit;
+  on_print_page : unit -> unit;
   on_show_doc_properties : unit -> unit;
   on_close : unit -> unit;
   on_switch_lang : Locale.lang -> unit;
@@ -383,6 +384,8 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       Menu.content = Menu.Action (fun () -> callbacks.on_export_page_image ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.export_page_text");
       Menu.content = Menu.Action (fun () -> callbacks.on_export_page_text ()) };
+    { Menu.label = Menu.Text (Locale.tr "menu.print_page");
+      Menu.content = Menu.Action (fun () -> callbacks.on_print_page ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.doc_properties");
       Menu.content = Menu.Action (fun () -> callbacks.on_show_doc_properties ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.close");
