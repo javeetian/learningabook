@@ -522,6 +522,22 @@ let remember_highlight_color (color : string) : string =
    | None -> ());
   norm
 
+(** 色盘弹窗（自定义颜色）单独记住的颜色：只由色盘弹窗中的选择更新并写入
+    `custom_highlight_color`，右键预设色块不会覆盖它 *)
+let custom_highlight_color_ref : string option ref = ref None
+
+let remember_custom_highlight_color (color : string) : string =
+  let norm =
+    match normalize_highlight_color color with
+    | Some c -> c
+    | None -> current_highlight_color ()
+  in
+  custom_highlight_color_ref := Some norm;
+  (match !db_ref with
+   | Some db -> (try Db.save_setting db "custom_highlight_color" norm with _ -> ())
+   | None -> ());
+  norm
+
 let load_bool_setting (db : Db.t) (key : string) (default : bool) : bool =
   match Db.load_setting db key with
   | Some "1" -> true
@@ -6179,7 +6195,14 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
     (existing : Db.highlight option) : unit =
   let open Bogue in
   let c = dialog_colors () in
-  let initial_rgb = current_highlight_rgb () in
+  let initial_rgb =
+    match !custom_highlight_color_ref with
+    | Some c ->
+        (match parse_hex_color c with
+         | Some rgb -> rgb
+         | None -> current_highlight_rgb ())
+    | None -> current_highlight_rgb ()
+  in
   let palette_cols = 10 in
   let cell = 26 in
   let gap = 4 in
@@ -6192,6 +6215,9 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
     Input_field.clear_active ();
     close_modal ();
     apply_highlight_color ch s e existing color
+  in
+  let finish_custom (color : string) =
+    finish (remember_custom_highlight_color color)
   in
   let error_label =
     Widget.label ~size:12 ~align:Draw.Min
@@ -6219,7 +6245,7 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
         (match parse_hex_color (Input_field.get_text inp) with
          | Some rgb ->
              clear_error ();
-             finish (hex_of_rgb rgb)
+             finish_custom (hex_of_rgb rgb)
          | None ->
              Widget.set_text error_label (Locale.tr "highlight.palette_error");
              Widget.update error_label)
@@ -6293,7 +6319,7 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
               && rx < cell && ry < cell then begin
              let idx = row * palette_cols + col in
              if idx < Array.length color_palette then
-               finish (hex_of_rgb color_palette.(idx))
+               finish_custom (hex_of_rgb color_palette.(idx))
            end
          end)
        Trigger.buttons_down);
@@ -9400,6 +9426,12 @@ let load_layout_params (db : Db.t) =
    | Some s ->
        (match normalize_highlight_color s with
         | Some c -> current_highlight_color_ref := c
+        | None -> ())
+   | None -> ());
+  (match Db.load_setting db "custom_highlight_color" with
+   | Some s ->
+       (match normalize_highlight_color s with
+        | Some c -> custom_highlight_color_ref := Some c
         | None -> ())
    | None -> ())
 
