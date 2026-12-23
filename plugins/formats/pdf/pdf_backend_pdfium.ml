@@ -9,11 +9,13 @@ let name = "pdfium"
 let available () =
   try Pdfium_stub.available () with _ -> false
 
-let open_document (path : string) : (doc, string) result =
+let open_document ?(password = "") (path : string) : (doc, string) result =
   if not (available ()) then
     Error "PDFium library (pdfium.dll) not found or incomplete"
   else
-    (try Ok (Pdfium_stub.open_doc path)
+    (try
+       Ok (if password = "" then Pdfium_stub.open_doc path
+           else Pdfium_stub.open_doc_password path password)
      with
      | Failure msg -> Error msg
      | e -> Error (Printexc.to_string e))

@@ -5,5 +5,6 @@ let version = "1.0.0"
 let description = "Comic Book ZIP (CBZ) image-page parser"
 let extensions = [".cbz"]
 
-let open_document (path : string) : (Book_format.fixed_document, string) result =
+let open_document ?password:_ (path : string)
+    : (Book_format.fixed_document, string) result =
   Cbz_parser.open_document path

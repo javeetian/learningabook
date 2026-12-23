@@ -2,7 +2,7 @@ type doc = int
 
 val name : string
 val available : unit -> bool
-val open_document : string -> (int, string) result
+val open_document : ?password:string -> string -> (int, string) result
 val page_count : int -> int
 val page_info : int -> int -> (Book_format.fixed_page_info, string) result
 val outline : int -> Book_format.fixed_outline_entry list

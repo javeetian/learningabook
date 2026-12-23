@@ -49,6 +49,10 @@ type continuous_page_geom = {
 let fixed_links_cache : (int, Book_format.fixed_link array) Hashtbl.t =
   Hashtbl.create 16
 let clear_fixed_links_cache () = Hashtbl.clear fixed_links_cache
+(* 本次会话内记住已验证的加密 PDF 密码（仅内存，不写入磁盘） *)
+let pdf_password_session : (string, string) Hashtbl.t = Hashtbl.create 4
+(* build_layout 安装：供启动时加密 PDF 弹出密码框后复用正常打开流程 *)
+let open_book_from_path_ref : (string -> unit) option ref = ref None
 let fixed_continuous_ref : bool ref = ref false
 (* PDF 双页并排模式（与连续滚动互斥） *)
 let fixed_spread_ref : bool ref = ref false
@@ -1645,22 +1649,60 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
 
 
 
-(** 当前页需要绘制的高亮/笔记下划线范围 *)
-let current_underlines () : (int * int * (int * int * int)) list =
+(* 高亮颜色调色板（背景高亮/下划线/删除线共用）与样式辅助 *)
+let default_highlight_color = "#FFE066"
+let highlight_palette = [
+  "#FFE066"; (* 黄 *)
+  "#A8E6A3"; (* 绿 *)
+  "#A3D5FF"; (* 蓝 *)
+  "#FFB3C7"; (* 粉 *)
+  "#FFC078"; (* 橙 *)
+  "#D0B3FF"; (* 紫 *)
+]
+
+let highlight_rgb (h : Db.highlight) : int * int * int =
+  match parse_hex_color h.Db.h_color with
+  | Some rgb -> rgb
+  | None -> (255, 224, 102)
+
+let highlight_style_code (h : Db.highlight) : string =
+  match h.Db.h_style with
+  | "underline" -> "underline"
+  | "strikethrough" -> "strikethrough"
+  | _ -> "highlight"
+
+let highlight_engine_style (h : Db.highlight) : Engine.text_annotation_style =
+  match highlight_style_code h with
+  | "underline" -> Engine.Mark_underline
+  | "strikethrough" -> Engine.Mark_strikethrough
+  | _ -> Engine.Mark_highlight
+
+let highlight_fixed_overlay_style (h : Db.highlight)
+    : Engine.fixed_overlay_style * int =
+  match highlight_style_code h with
+  | "underline" -> (Engine.Fo_underline, 235)
+  | "strikethrough" -> (Engine.Fo_strikethrough, 235)
+  | _ -> (Engine.Fo_fill, 95)
+
+(** 当前页需要绘制的高亮/笔记标注 *)
+let current_underlines () : Engine.text_annotation list =
   let dark_bg = theme_uses_dark_colors () in
-  (* 下划线颜色：高亮用金黄色，笔记用红色，两种都避开蓝色以免混淆 *)
-  let highlight_underline_rgb =
-    if dark_bg then (255, 205, 0) else (210, 150, 0) in
   let note_underline_rgb =
     if dark_bg then (255, 125, 105) else (220, 65, 55) in
   let highlights =
     List.filter_map (fun (h : Db.highlight) ->
       if h.Db.h_end_offset > h.Db.h_start_offset then
-        Some (h.Db.h_start_offset, h.Db.h_end_offset,
-              highlight_underline_rgb)
+        Some {
+          Engine.ta_start = h.Db.h_start_offset;
+          ta_end = h.Db.h_end_offset;
+          ta_rgb = highlight_rgb h;
+          ta_style = highlight_engine_style h;
+        }
       else None) !page_highlights in
   let notes =
-    List.map (fun (s, e) -> (s, e, note_underline_rgb))
+    List.map (fun (s, e) ->
+      { Engine.ta_start = s; ta_end = e;
+        ta_rgb = note_underline_rgb; ta_style = Engine.Mark_dotted })
       (note_underline_ranges ()) in
   highlights @ notes
 
@@ -1842,11 +1884,13 @@ let render_fixed_continuous_cur () =
           in
           if path <> "" then begin
             let ovs = ref [] in
-            let add_range (color : int * int * int * int) ch_p s e =
+            let add_range ?(style = Engine.Fo_fill)
+                (color : int * int * int * int) ch_p s e =
               if ch_p = i && e > s then
                 List.iter (fun (x0, y0, x1, y1) ->
                   ovs := { Engine.fo_x0 = x0; fo_y0 = y0;
-                           fo_x1 = x1; fo_y1 = y1; fo_color = color } :: !ovs
+                           fo_x1 = x1; fo_y1 = y1; fo_color = color;
+                           fo_style = style } :: !ovs
                 ) (fixed_range_rects_for_page ch_p s e)
             in
             (match selection_range () with
@@ -1857,9 +1901,12 @@ let render_fixed_continuous_cur () =
              | None -> ());
             List.iter (fun (h : Db.highlight) ->
               if h.Db.h_chapter_index = i
-                 && h.Db.h_end_offset > h.Db.h_start_offset then
-                add_range (255, 235, 59, 80)
+                 && h.Db.h_end_offset > h.Db.h_start_offset then begin
+                let (hr, hg, hb) = highlight_rgb h in
+                let style, alpha = highlight_fixed_overlay_style h in
+                add_range ~style (hr, hg, hb, alpha)
                   i h.Db.h_start_offset h.Db.h_end_offset
+              end
             ) !all_highlights_ref;
             List.iter (fun (n : Db.note) ->
               if n.Db.n_chapter_index = i
@@ -1930,11 +1977,13 @@ let render_fixed_spread_cur () =
         in
         if path <> "" then begin
           let ovs = ref [] in
-          let add_range (color : int * int * int * int) ch_p s e =
+          let add_range ?(style = Engine.Fo_fill)
+              (color : int * int * int * int) ch_p s e =
             if ch_p = g.spg_index && e > s then
               List.iter (fun (x0, y0, x1, y1) ->
                 ovs := { Engine.fo_x0 = x0; fo_y0 = y0;
-                         fo_x1 = x1; fo_y1 = y1; fo_color = color } :: !ovs
+                         fo_x1 = x1; fo_y1 = y1; fo_color = color;
+                         fo_style = style } :: !ovs
               ) (fixed_range_rects_for_page ch_p s e)
           in
           (match selection_range () with
@@ -1945,9 +1994,12 @@ let render_fixed_spread_cur () =
            | None -> ());
           List.iter (fun (h : Db.highlight) ->
             if h.Db.h_chapter_index = g.spg_index
-               && h.Db.h_end_offset > h.Db.h_start_offset then
-              add_range (255, 235, 59, 80)
+               && h.Db.h_end_offset > h.Db.h_start_offset then begin
+              let (hr, hg, hb) = highlight_rgb h in
+              let style, alpha = highlight_fixed_overlay_style h in
+              add_range ~style (hr, hg, hb, alpha)
                 g.spg_index h.Db.h_start_offset h.Db.h_end_offset
+            end
           ) !all_highlights_ref;
           List.iter (fun (n : Db.note) ->
             if n.Db.n_chapter_index = g.spg_index
@@ -2020,10 +2072,12 @@ let render_fixed_cur () =
       in
       fixed_render_path_ref := path;
       let overlays = ref [] in
-      let add_rects (color : int * int * int * int) ch s e =
+      let add_rects ?(style = Engine.Fo_fill)
+          (color : int * int * int * int) ch s e =
         List.iter (fun (x0, y0, x1, y1) ->
           overlays := { Engine.fo_x0 = x0; fo_y0 = y0;
-                        fo_x1 = x1; fo_y1 = y1; fo_color = color } :: !overlays
+                        fo_x1 = x1; fo_y1 = y1; fo_color = color;
+                        fo_style = style } :: !overlays
         ) (fixed_range_rects_for_page ch s e)
       in
       (match selection_range () with
@@ -2034,9 +2088,12 @@ let render_fixed_cur () =
        | None -> ());
       List.iter (fun (h : Db.highlight) ->
         if h.Db.h_chapter_index >= 0
-           && h.Db.h_end_offset > h.Db.h_start_offset then
-          add_rects (255, 235, 59, 80)
+           && h.Db.h_end_offset > h.Db.h_start_offset then begin
+          let (hr, hg, hb) = highlight_rgb h in
+          let style, alpha = highlight_fixed_overlay_style h in
+          add_rects ~style (hr, hg, hb, alpha)
             h.Db.h_chapter_index h.Db.h_start_offset h.Db.h_end_offset
+        end
       ) !page_highlights;
       List.iter (fun (n : Db.note) ->
         if n.Db.n_chapter_index >= 0
@@ -2205,15 +2262,16 @@ let delete_note_by_id (note_id : int) =
   !refresh_notes_ref ()
 
 (** 把选中范围保存为高亮；保存后高亮仍留在页面上 *)
-let add_highlight_range (ch : int) (s : int) (e : int) =
+let add_highlight_range ?(color = default_highlight_color)
+    ?(style = "highlight") (ch : int) (s : int) (e : int) =
   match !db_ref with
   | Some db when current_book_id () <> "" ->
       let text = selected_text ch s e in
       if text <> "" then begin
         (try
-           ignore (Db.add_highlight ~chapter_index:ch db
+           ignore (Db.add_highlight ~chapter_index:ch ~style db
                      (current_book_id ()) (current_page_1 ())
-                     s e text "#FFFF00")
+                     s e text color)
          with exn ->
            Printf.eprintf "[Highlight] add failed: %s\n%!"
              (Printexc.to_string exn));
@@ -2374,6 +2432,47 @@ let on_selection_menu_note () =
            create_blank_note_for_range ch s e existing_highlight)
   | None -> ()
 
+(* 右键调色板/样式：已有高亮则修改颜色或样式，未高亮则按点击的颜色/样式新建 *)
+let on_selection_menu_color (color : string) =
+  let range = !menu_range_ref in
+  let existing = !menu_highlight_ref in
+  close_selection_menu ();
+  match range with
+  | Some (ch, s, e) ->
+      reset_selection ();
+      (match existing with
+       | Some h ->
+           (match !db_ref with
+            | Some db ->
+                (try Db.update_highlight_color db h.Db.h_id color with _ -> ())
+            | None -> ());
+           refresh_page_highlights ();
+           render_underlines_only ();
+           !refresh_notes_ref ()
+       | None ->
+           add_highlight_range ~color ~style:"highlight" ch s e)
+  | None -> ()
+
+let on_selection_menu_style (style : string) =
+  let range = !menu_range_ref in
+  let existing = !menu_highlight_ref in
+  close_selection_menu ();
+  match range with
+  | Some (ch, s, e) ->
+      reset_selection ();
+      (match existing with
+       | Some h ->
+           (match !db_ref with
+            | Some db ->
+                (try Db.update_highlight_style db h.Db.h_id style with _ -> ())
+            | None -> ());
+           refresh_page_highlights ();
+           render_underlines_only ();
+           !refresh_notes_ref ()
+       | None ->
+           add_highlight_range ~color:default_highlight_color ~style ch s e)
+  | None -> ()
+
 let show_translation_pending () =
   match !root_layout_ref with
   | Some root ->
@@ -2390,8 +2489,9 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
     | None -> `Light
   in
   let (r, g, b) = (Styles.get_theme theme_mode).Styles.sidebar_bg in
+  let menu_w = 220 in
   let item text action =
-    Layout.resident ~w:120 ~h:30
+    Layout.resident ~w:menu_w ~h:30
       (Widget.button ~kind:Button.Trigger text ~action) in
   let highlight_btn =
     Widget.button ~kind:Button.Trigger (Locale.tr "menu.highlight")
@@ -2401,12 +2501,56 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
       ~action:(fun _ -> on_selection_menu_note ()) in
   selection_menu_highlight_btn := Some highlight_btn;
   selection_menu_note_btn := Some note_btn;
+  let swatch color =
+    let rgb =
+      match parse_hex_color color with Some c -> c | None -> (255, 224, 102)
+    in
+    let border_line =
+      Style.mk_line ~color:(Draw.opaque (110, 110, 110)) ~width:1 ()
+    in
+    let style =
+      Style.create
+        ~background:(Style.Solid (Draw.opaque rgb))
+        ~border:(Style.mk_border border_line) ()
+    in
+    let box = Widget.box ~w:22 ~h:22 ~style () in
+    Widget.on_click ~click:(fun _ -> on_selection_menu_color color) box;
+    Layout.resident ~w:22 ~h:22 box
+  in
+  let color_row =
+    Layout.flat ~sep:5 ~hmargin:4 ~vmargin:2 ~align:Draw.Center
+      (List.map swatch highlight_palette)
+  in
+  let style_button key style =
+    let text = Locale.tr key in
+    let btn = Widget.button ~kind:Button.Trigger text
+        ~action:(fun _ -> on_selection_menu_style style) in
+    Layout.resident ~w:68 ~h:26 btn
+  in
+  let style_row =
+    Layout.flat ~sep:4 ~hmargin:4 ~vmargin:2 ~align:Draw.Center [
+      style_button "menu.style_highlight" "highlight";
+      style_button "menu.style_underline" "underline";
+      style_button "menu.style_strikethrough" "strikethrough";
+    ]
+  in
+  let divider =
+    Layout.resident ~w:menu_w ~h:1
+      (Widget.box ~w:menu_w ~h:1
+         ~style:(Style.of_bg
+                   (Style.opaque_bg (rgb_mix (r, g, b) (255, 255, 255) 0.15)))
+         ())
+  in
   let popup = Layout.tower ~name:"selection_menu" ~sep:2 ~margins:6
       ~background:(Layout.opaque_bg (r, g, b)) [
         item (Locale.tr "menu.copy")
           (fun _ -> on_selection_menu_copy ());
-        Layout.resident ~w:120 ~h:30 highlight_btn;
-        Layout.resident ~w:120 ~h:30 note_btn;
+        Layout.resident ~w:menu_w ~h:30 highlight_btn;
+        Layout.resident ~w:menu_w ~h:30 note_btn;
+        divider;
+        color_row;
+        style_row;
+        divider;
         item (Locale.tr "menu.translate")
           (fun _ -> close_selection_menu (); show_translation_pending ());
       ] in
@@ -4712,8 +4856,15 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
       ~bg_off:(Style.color_bg Draw.none)
       ~bg_over:None
       ~action:(fun _ -> toggle_highlight_collapsed h.Db.h_id) "" in
+  let hl_rgb = highlight_rgb h in
+  let swatch_widget =
+    Widget.box ~w:10 ~h:10
+      ~style:(Style.of_bg (Style.opaque_bg hl_rgb)) ()
+  in
+  let swatch_room = Layout.resident ~w:12 ~h:12 swatch_widget in
   let header = Layout.flat ~sep:2 ~hmargin:2 ~vmargin:0 ~align:Draw.Center [
       Layout.resident toggle_btn;
+      swatch_room;
       Layout.resident page_btn;
       Layout.resident delete_btn;
     ] in
@@ -5832,11 +5983,18 @@ type custom_color_target = Custom_bg | Custom_text | Custom_sidebar | Custom_acc
 let show_info_dialog (message : string) =
   let open Bogue in
   let c = dialog_colors () in
-  let w = 300 in
+  let w = 380 in
+  let lines =
+    wrapped_label_rooms ~w:(w - 20) ~size:13 ~line_h:20
+      ~fg:c.dc_text message
+  in
   let msg =
-    Layout.resident ~w ~h:32
-      (Widget.label ~size:14 ~align:Draw.Center
-         ~fg:(Draw.opaque c.dc_text) message)
+    Layout.tower ~name:"info_msg" ~sep:2 ~margins:0
+      ~align:Draw.Min
+      (if lines = [] then
+         [Layout.resident ~w:(w - 20) ~h:20
+            (Widget.label ~size:13 ~fg:(Draw.opaque c.dc_text) " ")]
+       else lines)
   in
   let close_btn =
     make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "font.close")
@@ -5853,6 +6011,402 @@ let show_info_dialog (message : string) =
       ~align:Draw.Center ~background:(dialog_card_background c) [msg; footer]
   in
   show_modal popup
+
+(** 导出当前书籍的全部高亮/笔记为 Markdown 文件（默认保存到书籍同目录，
+    不可写时回退到应用数据目录 exports/） *)
+let export_notes_markdown () =
+  match !db_ref, !kernel_ref with
+  | Some db, Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | None -> show_info_dialog (Locale.tr "export.no_book")
+       | Some book ->
+           let book_id = book.Plugin_intf.id in
+           let highlights =
+             try Db.get_highlights_for_book db book_id with _ -> []
+           in
+           let notes =
+             try Db.get_notes_for_book db book_id with _ -> []
+           in
+           let buf = Buffer.create 4096 in
+           let add_line s =
+             Buffer.add_string buf s;
+             Buffer.add_char buf '\n'
+           in
+           let quote_text text =
+             let lines = String.split_on_char '\n' text in
+             List.iter (fun line ->
+               let len = String.length line in
+               let line =
+                 if len > 0 && line.[len - 1] = '\r' then
+                   String.sub line 0 (len - 1)
+                 else line
+               in
+               if String.trim line = "" then add_line ">"
+               else add_line ("> " ^ line)
+             ) lines
+           in
+           add_line ("# " ^ book.Plugin_intf.title
+                     ^ Locale.tr "export.notes_suffix");
+           add_line "";
+           add_line (Locale.tr "export.author_label"
+                     ^ book.Plugin_intf.author);
+           let tm = Unix.localtime (Unix.gettimeofday ()) in
+           add_line (Printf.sprintf "%s%04d-%02d-%02d %02d:%02d"
+             (Locale.tr "export.time_label")
+             (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1)
+             tm.Unix.tm_mday tm.Unix.tm_hour tm.Unix.tm_min);
+           add_line "";
+           let highlights_sorted =
+             List.map (fun (h : Db.highlight) ->
+               ((highlight_display_page h, h.Db.h_start_offset), `Highlight h)
+             ) highlights
+           in
+           let notes_sorted =
+             List.map (fun (n : Db.note) ->
+               ((note_display_page n, n.Db.n_char_offset), `Note n)
+             ) notes
+           in
+           let items =
+             List.sort (fun (k1, _) (k2, _) -> compare k1 k2)
+               (highlights_sorted @ notes_sorted)
+           in
+           if items = [] then add_line (Locale.tr "export.empty")
+           else
+             List.iter (fun (_, item) ->
+               match item with
+               | `Highlight h ->
+                   add_line "";
+                   add_line ("## " ^ note_page_label (highlight_display_page h)
+                             ^ " · " ^ Locale.tr "export.highlight_label");
+                   add_line "";
+                   quote_text h.Db.h_text;
+                   add_line ""
+               | `Note n ->
+                   add_line "";
+                   add_line ("## " ^ note_page_label (note_display_page n)
+                             ^ " · " ^ Locale.tr "export.note_label");
+                   add_line "";
+                   let raw_quote =
+                     let q = note_quote_source_text n in
+                     if q <> "" then q
+                     else
+                       match n.Db.n_highlight_id with
+                       | Some hid ->
+                           (match List.find_opt
+                                    (fun (h : Db.highlight) -> h.Db.h_id = hid)
+                                    highlights with
+                            | Some h -> h.Db.h_text
+                            | None -> "")
+                       | None -> ""
+                   in
+                   if raw_quote <> "" then begin
+                     quote_text raw_quote;
+                     add_line ""
+                   end;
+                   add_line n.Db.n_content;
+                   add_line ""
+             ) items;
+           let content = Buffer.contents buf in
+           let base_of name =
+             try Filename.chop_extension name with Invalid_argument _ -> name
+           in
+           let safe_base =
+             let b = base_of (Filename.basename book.Plugin_intf.file_path) in
+             if b = "" then "book" else b
+           in
+           let book_dir = Filename.dirname book.Plugin_intf.file_path in
+           let fallback_dir =
+             let d = Filename.concat (Engine.get_data_dir ()) "exports" in
+             (try
+                if not (Sys.file_exists d) then Unix.mkdir d 0o755
+              with _ -> ());
+             d
+           in
+           let candidates =
+             if book_dir <> "" then
+               [Filename.concat book_dir (safe_base ^ ".notes.md");
+                Filename.concat fallback_dir (safe_base ^ ".notes.md")]
+             else [Filename.concat fallback_dir (safe_base ^ ".notes.md")]
+           in
+           let rec write_first = function
+             | [] -> Error "cannot write file"
+             | path :: rest ->
+                 (try
+                    let oc = open_out_bin path in
+                    output_string oc content;
+                    close_out oc;
+                    Ok path
+                  with _ -> write_first rest)
+           in
+           (match write_first candidates with
+            | Ok path ->
+                show_info_dialog (Locale.tr "export.success" ^ "\n" ^ path)
+            | Error msg ->
+                show_info_dialog (Locale.tr "export.failed" ^ msg)))
+  | _ -> show_info_dialog (Locale.tr "export.no_book")
+
+let format_file_size (n : int) : string =
+  if n < 1024 then Printf.sprintf "%d B" n
+  else if n < 1024 * 1024 then Printf.sprintf "%.1f KB" (float n /. 1024.0)
+  else Printf.sprintf "%.2f MB" (float n /. (1024.0 *. 1024.0))
+
+let export_candidate_paths (book : Plugin_intf.book_handle) (suffix : string)
+    : string list =
+  let base =
+    let b = Filename.basename book.Plugin_intf.file_path in
+    let b = try Filename.chop_extension b with Invalid_argument _ -> b in
+    if b = "" then "book" else b
+  in
+  let dir = Filename.dirname book.Plugin_intf.file_path in
+  let fallback = Filename.concat (Engine.get_data_dir ()) "exports" in
+  (try
+     if not (Sys.file_exists fallback) then Unix.mkdir fallback 0o755
+   with _ -> ());
+  if dir <> "" then
+    [Filename.concat dir (base ^ suffix);
+     Filename.concat fallback (base ^ suffix)]
+  else [Filename.concat fallback (base ^ suffix)]
+
+let write_text_first (candidates : string list) (content : string) =
+  let rec loop = function
+    | [] -> Error "cannot write file"
+    | path :: rest ->
+        (try
+           let oc = open_out_bin path in
+           output_string oc content;
+           close_out oc;
+           Ok path
+         with _ -> loop rest)
+  in
+  loop candidates
+
+let copy_file_to (src : string) (dst : string) : unit =
+  let ic = open_in_bin src in
+  Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      let oc = open_out_bin dst in
+      Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
+          let buf = Bytes.create 65536 in
+          let rec loop () =
+            let n = input ic buf 0 65536 in
+            if n > 0 then begin
+              output oc buf 0 n;
+              loop ()
+            end
+          in
+          loop ()))
+
+let copy_file_first (candidates : string list) (src : string) =
+  let rec loop = function
+    | [] -> Error "cannot write file"
+    | path :: rest ->
+        (try copy_file_to src path; Ok path with _ -> loop rest)
+  in
+  loop candidates
+
+let show_document_properties () =
+  match !kernel_ref with
+  | None -> show_info_dialog (Locale.tr "export.no_book")
+  | Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | None -> show_info_dialog (Locale.tr "export.no_book")
+       | Some book ->
+           let pages =
+             if !fixed_mode_ref then !fixed_page_count_ref
+             else List.length !engine_pages
+           in
+           let fmt =
+             match Kernel.request k "Reader" "get_document_format" with
+             | Some f when f <> "" -> String.uppercase_ascii f
+             | _ ->
+                 let ext = Filename.extension book.Plugin_intf.file_path in
+                 if String.length ext > 1 then
+                   String.uppercase_ascii
+                     (String.sub ext 1 (String.length ext - 1))
+                 else "?"
+           in
+           let size =
+             try
+               format_file_size
+                 (Unix.stat book.Plugin_intf.file_path).Unix.st_size
+             with _ -> "?"
+           in
+           let lines = [
+             Locale.tr "docprops.title" ^ ": " ^ book.Plugin_intf.title;
+             Locale.tr "docprops.author" ^ ": " ^ book.Plugin_intf.author;
+             Locale.tr "docprops.format" ^ ": " ^ fmt;
+             Locale.tr "docprops.pages" ^ ": " ^ string_of_int pages;
+             Locale.tr "docprops.size" ^ ": " ^ size;
+             Locale.tr "docprops.path" ^ ": " ^ book.Plugin_intf.file_path;
+           ] in
+           show_info_dialog (String.concat "\n" lines))
+
+let fmt_page_suffix key page =
+  try Printf.sprintf (Scanf.format_from_string (Locale.tr key) "%d") page
+  with _ -> " - " ^ string_of_int page
+
+let export_current_page_image () =
+  if not (!fixed_mode_ref && !fixed_page_count_ref > 0) then
+    show_info_dialog (Locale.tr "export.page_image_unsupported")
+  else
+    match !kernel_ref with
+    | None -> show_info_dialog (Locale.tr "export.no_book")
+    | Some k ->
+        (match (Kernel.get_ctx k).Plugin_intf.current_book with
+         | None -> show_info_dialog (Locale.tr "export.no_book")
+         | Some book ->
+             let page = !engine_cur_page + 1 in
+             let src =
+               match Kernel.request k "Reader"
+                       (Printf.sprintf "get_fixed_page_render:%d:2000:2800" page) with
+               | Some p -> p
+               | None -> ""
+             in
+             if src = "" || not (Sys.file_exists src) then
+               show_info_dialog (Locale.tr "export.failed" ^ "render failed")
+             else begin
+               let ext =
+                 let e = Filename.extension src in
+                 if e = "" then ".png" else e
+               in
+               let suffix = fmt_page_suffix "export.page_image_suffix" page ^ ext in
+               match copy_file_first
+                       (export_candidate_paths book suffix) src with
+               | Ok path ->
+                   show_info_dialog (Locale.tr "export.success" ^ "\n" ^ path)
+               | Error msg ->
+                   show_info_dialog (Locale.tr "export.failed" ^ msg)
+             end)
+
+let export_current_page_text () =
+  match !kernel_ref with
+  | None -> show_info_dialog (Locale.tr "export.no_book")
+  | Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | None -> show_info_dialog (Locale.tr "export.no_book")
+       | Some book ->
+           let page = !engine_cur_page + 1 in
+           let text =
+             if !fixed_mode_ref then
+               match Kernel.request k "Reader"
+                       (Printf.sprintf "get_page_content:%d" page) with
+               | Some t -> t
+               | None -> ""
+             else
+               match List.nth_opt !engine_pages !engine_cur_page with
+               | None -> ""
+               | Some p ->
+                   let parts =
+                     List.filter_map (fun (l : Engine.line) ->
+                       match l.Engine.image with
+                       | Some _ -> None
+                       | None ->
+                           if l.Engine.parts <> [] then begin
+                             let s =
+                               List.fold_left (fun acc part ->
+                                 match part with
+                                 | Engine.LText s -> acc ^ s
+                                 | Engine.LImage _ -> acc
+                               ) "" l.Engine.parts
+                             in
+                             if s = "" then None else Some s
+                           end else Some l.Engine.text
+                     ) p.Engine.lines
+                   in
+                   String.concat "\n" parts
+           in
+           if String.trim text = "" then
+             show_info_dialog (Locale.tr "export.page_text_empty")
+           else begin
+             let suffix = fmt_page_suffix "export.page_text_suffix" page ^ ".txt" in
+             match write_text_first (export_candidate_paths book suffix) text with
+             | Ok path ->
+                 show_info_dialog (Locale.tr "export.success" ^ "\n" ^ path)
+             | Error msg ->
+                 show_info_dialog (Locale.tr "export.failed" ^ msg)
+           end)
+
+(** 加密 PDF 密码输入弹窗：用 probe_open 预先验证密码，验证通过后才真正打开书籍 *)
+let show_pdf_password_dialog ~(kernel : Kernel.t) ~(path : string)
+    ~(retry : bool) ~(on_ok : string -> unit) : unit =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 380 in
+  let content_w = w - 40 in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:16 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "pdf.password_title"))
+  in
+  let prompt_lines =
+    wrapped_label_rooms ~w:content_w ~size:13 ~line_h:20
+      ~fg:c.dc_text (Locale.tr "pdf.password_prompt")
+  in
+  let error_label =
+    Widget.label ~size:12 ~align:Draw.Min
+      ~fg:(Draw.opaque
+             (if rgb_is_dark c.dc_card then (255, 140, 130) else (190, 60, 50)))
+      (if retry then Locale.tr "pdf.password_error" else "")
+  in
+  let input_ref = ref None in
+  let submit () =
+    match !input_ref with
+    | None -> ()
+    | Some inp ->
+        let pw = Input_field.get_text inp in
+        let probe =
+          match Kernel.request kernel "Reader"
+                  ("probe_open:" ^ hex_encode_string pw ^ ":"
+                   ^ hex_encode_string path) with
+          | Some s -> s
+          | None -> "ok"
+        in
+        if probe = "password" then begin
+          Widget.set_text error_label (Locale.tr "pdf.password_error");
+          Widget.update error_label;
+          (try Input_field.focus inp with _ -> ())
+        end else begin
+          close_modal ();
+          on_ok pw
+        end
+  in
+  let input =
+    Input_field.create ~font_size:14 ~width:content_w ~height:30
+      ~prompt:(Locale.tr "pdf.password_prompt") ~max_chars:128
+      ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text ~prompt_rgb:c.dc_muted
+      ~border_rgb:c.dc_input_border
+      ~on_submit:(fun _ -> submit ()) ""
+  in
+  input_ref := Some input;
+  let input_room =
+    match Input_field.layout input with
+    | Some r -> r
+    | None -> Layout.empty ~w:content_w ~h:30 ()
+  in
+  let cancel_btn =
+    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "pdf.password_cancel")
+      ~primary:false ~action:(fun () -> close_modal ())
+  in
+  let ok_btn =
+    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "pdf.password_ok")
+      ~primary:true ~action:(fun () -> submit ())
+  in
+  let footer =
+    Layout.flat ~name:"pdf_password_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(content_w - 88 - 8 - 88) ~h:30 ();
+      cancel_btn;
+      ok_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"pdf_password_popup" ~sep:10 ~hmargin:20 ~vmargin:16
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      (title :: prompt_lines
+       @ [input_room;
+          Layout.resident ~w:content_w ~h:20 error_label;
+          footer])
+  in
+  show_modal popup;
+  Sync.push (fun () -> (try Input_field.focus input with _ -> ()))
 
 let show_custom_theme_dialog () =
   let open Bogue in
@@ -6477,12 +7031,17 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         | _ -> (try Sys.getenv "HOME" with Not_found -> "/"))
     | None -> (try Sys.getenv "HOME" with Not_found -> "/")
   in
-  let open_book_from_path path =
+  let open_book_with_password path password =
     let book = make_book_handle path in
     reset_search_state ();
     left_tab_ref := Left_tab_toc;
     clear_thumbnail_state ();
     clear_fixed_links_cache ();
+    if password <> "" then
+      ignore (Kernel.request kernel "Reader"
+                ("set_open_password:" ^ hex_encode_string password))
+    else
+      ignore (Kernel.request kernel "Reader" "clear_open_password");
     Kernel.open_book kernel book;
     reset_selection ();
     notes_scroll_ref := 0;
@@ -6501,12 +7060,47 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
      | Some d, Some b -> (try Db.upsert_book d b with _ -> ())
      | _ -> ())
   in
+  let open_book_from_path path =
+    let is_pdf =
+      String.lowercase_ascii (Filename.extension path) = ".pdf"
+    in
+    let probe pw =
+      match Kernel.request kernel "Reader"
+              ("probe_open:" ^ hex_encode_string pw ^ ":"
+               ^ hex_encode_string path) with
+      | Some s -> s
+      | None -> "ok"
+    in
+    let prompt_password () =
+      show_pdf_password_dialog ~kernel ~path ~retry:false
+        ~on_ok:(fun pw ->
+          Hashtbl.replace pdf_password_session path pw;
+          open_book_with_password path pw)
+    in
+    if not is_pdf then open_book_with_password path ""
+    else
+      match Hashtbl.find_opt pdf_password_session path with
+      | Some pw ->
+          if probe pw = "ok" then open_book_with_password path pw
+          else begin
+            Hashtbl.remove pdf_password_session path;
+            prompt_password ()
+          end
+      | None ->
+          if probe "" = "password" then prompt_password ()
+          else open_book_with_password path ""
+  in
+  open_book_from_path_ref := Some open_book_from_path;
   let menu_cbs : Menubar.menu_callbacks = {
     on_open_book_dialog = (fun () ->
       File_dialog.open_book_dialog
         ~theme:(current_theme_mode ())
         ~initial_dir:(get_last_dir ())
         ~on_open:open_book_from_path ());
+    on_export_notes = (fun () -> export_notes_markdown ());
+    on_export_page_image = (fun () -> export_current_page_image ());
+    on_export_page_text = (fun () -> export_current_page_text ());
+    on_show_doc_properties = (fun () -> show_document_properties ());
     on_close = (fun () ->
         !save_ui_state_ref ();
         (try save_current_anchor () with _ -> ());
@@ -8273,14 +8867,31 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   (try engine_font := Some (Engine.open_font ~size:!Menubar.font_size_ref font_path)
    with _ ->
      engine_font := Some (Engine.open_font ~size:!Menubar.font_size_ref Engine.default_font_path));
-  (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据 *)
+  (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据。
+     加密 PDF 延后到主界面就绪后弹出密码框（不破坏启动布局）。 *)
+  let startup_password_path = ref None in
   let has_book = match Db.load_setting db "last_file" with
     | Some path when Sys.file_exists path ->
-        let book = make_book_handle path in
-        Kernel.open_book kernel book;
-        reset_selection ();
-        notes_scroll_ref := 0;
-        true
+        let is_pdf =
+          String.lowercase_ascii (Filename.extension path) = ".pdf"
+        in
+        let needs_password =
+          is_pdf &&
+          match Kernel.request kernel "Reader"
+                  ("probe_open::" ^ hex_encode_string path) with
+          | Some "password" -> true
+          | _ -> false
+        in
+        if needs_password then begin
+          startup_password_path := Some path;
+          false
+        end else begin
+          let book = make_book_handle path in
+          Kernel.open_book kernel book;
+          reset_selection ();
+          notes_scroll_ref := 0;
+          true
+        end
     | _ -> false
   in
   (* 提前创建 canvas 并排版，确保 build_toc 拿到正确的章节页码 *)
@@ -8440,6 +9051,14 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     Palette.set_window_bg layout ~theme:(current_theme_mode ());
     left_align_menu_labels ();
     ensure_titlebar_init ());
+  (* 加密 PDF 的启动密码框放在窗口恢复之后再弹出，保证弹窗居中且尺寸正确 *)
+  (match !startup_password_path with
+   | Some path ->
+       Sync.push (fun () ->
+         match !open_book_from_path_ref with
+         | Some open_path -> open_path path
+         | None -> ())
+   | None -> ());
   Main.run ~before_display:(fun () -> ensure_brightness_on_top ())
     ~after_display:(fun () ->
       ensure_titlebar_init ();

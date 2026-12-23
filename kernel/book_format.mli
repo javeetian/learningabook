@@ -138,7 +138,9 @@ module type FIXED_PARSER = sig
   val description : string
   (* 小写、带前导点的扩展名列表，例如 [".pdf"] *)
   val extensions : string list
-  val open_document : string -> (fixed_document, string) result
+  val open_document :
+    ?password:string -> string -> (fixed_document, string) result
+  (** 打开固定版式文件；可选 [password] 用于加密 PDF 等需要密码的格式。 *)
 end
 
 type parsed_document =
@@ -171,6 +173,7 @@ val find_for_path : string -> (module PARSER) option
 val parse_file : string -> (document, string) result
 (** 按扩展名选择可重排解析器并解析文件；未知扩展名、固定版式格式或异常返回 [Error]。 *)
 
-val parse_file_any : string -> (parsed_document, string) result
+val parse_file_any : ?password:string -> string -> (parsed_document, string) result
 (** 按扩展名选择任意类型解析器并解析文件；Reader 使用此入口同时支持
-    可重排与固定版式文档。未知扩展名或解析异常返回 [Error]。 *)
+    可重排与固定版式文档。未知扩展名或解析异常返回 [Error]。
+    可选 [password] 传递给需要密码的固定版式解析器（如加密 PDF）。 *)

@@ -277,6 +277,10 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
 
 type menu_callbacks = {
   on_open_book_dialog : unit -> unit;
+  on_export_notes : unit -> unit;
+  on_export_page_image : unit -> unit;
+  on_export_page_text : unit -> unit;
+  on_show_doc_properties : unit -> unit;
   on_close : unit -> unit;
   on_switch_lang : Locale.lang -> unit;
   on_set_theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] -> unit;
@@ -319,6 +323,14 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
   let file_menu : Menu.entry list = [
     { Menu.label = Menu.Text (Locale.tr "menu.open");
       Menu.content = Menu.Action (fun () -> callbacks.on_open_book_dialog ()) };
+    { Menu.label = Menu.Text (Locale.tr "menu.export_notes");
+      Menu.content = Menu.Action (fun () -> callbacks.on_export_notes ()) };
+    { Menu.label = Menu.Text (Locale.tr "menu.export_page_image");
+      Menu.content = Menu.Action (fun () -> callbacks.on_export_page_image ()) };
+    { Menu.label = Menu.Text (Locale.tr "menu.export_page_text");
+      Menu.content = Menu.Action (fun () -> callbacks.on_export_page_text ()) };
+    { Menu.label = Menu.Text (Locale.tr "menu.doc_properties");
+      Menu.content = Menu.Action (fun () -> callbacks.on_show_doc_properties ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.close");
       Menu.content = Menu.Action (fun () -> callbacks.on_close ()) };
   ] in

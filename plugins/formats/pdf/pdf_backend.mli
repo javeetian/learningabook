@@ -21,8 +21,9 @@ module type S = sig
   val available : unit -> bool
   (** 当前运行环境是否可用（DLL/工具存在等） *)
 
-  val open_document : string -> (doc, string) result
-  (** 打开 PDF 文件；返回后端文档句柄。 *)
+  val open_document : ?password:string -> string -> (doc, string) result
+  (** 打开 PDF 文件；加密 PDF 可传入 [password]。打开失败时返回 [Error]，
+      需要密码或密码错误时返回包含 "PDF_PASSWORD_REQUIRED" 的错误信息。 *)
 
   val page_count : doc -> int
   (** 总页数（0 表示空文档）。 *)

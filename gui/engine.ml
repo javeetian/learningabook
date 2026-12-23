@@ -738,6 +738,19 @@ let char_offset_at_x ?(char_spacing = 0) (f : font) (l : line) (x : int) : int =
 
 (* ── Canvas Rendering ── *)
 
+type text_annotation_style =
+  | Mark_highlight     (* 半透明背景色块 *)
+  | Mark_underline     (* 实线下划线 *)
+  | Mark_strikethrough (* 删除线 *)
+  | Mark_dotted        (* 点状下划线（笔记） *)
+
+type text_annotation = {
+  ta_start : int;
+  ta_end : int;
+  ta_rgb : int * int * int;
+  ta_style : text_annotation_style;
+}
+
 type canvas = {
   widget : Bogue.Widget.t;
   area : Bogue.Sdl_area.t;
@@ -746,8 +759,8 @@ type canvas = {
   mutable bg_color : int * int * int;
   (* 选区/闪烁范围：画在缓存页内容之上，拖动选区时只重绘这一层 *)
   mutable marks : (int * int * (int * int * int)) list;
-  (* 点状下划线（高亮/笔记）也放在缓存之上的叠加层，增删笔记时无需整页重绘 *)
-  mutable underlines : (int * int * (int * int * int)) list;
+  (* 高亮/笔记标注也放在缓存之上的叠加层，增删/改色/改样式时无需整页重绘 *)
+  mutable underlines : text_annotation list;
 }
 
 let create_canvas ~(width : int) ~(height : int) () : canvas =
@@ -774,7 +787,7 @@ let glyph_cache_renderer : Tsdl.Sdl.renderer option ref = ref None
 
 let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     ?(marks : (int * int * (int * int * int)) list = [])
-    ?(underlines : (int * int * (int * int * int)) list = [])
+    ?(underlines : text_annotation list = [])
     ?(cover_image : string option = None)
     (c : canvas) (f : font) (page : page) (color : Tsdl.Sdl.color) : unit =
   let t0 = Unix.gettimeofday () in
@@ -1011,35 +1024,82 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
   c.marks <- marks;
   Bogue.Sdl_area.cache c.area;
   Bogue.Sdl_area.add c.area ~name:"overlays" (fun renderer ->
-    (* 点状下划线：标示已高亮/已有备注的文字 *)
-    if c.underlines <> [] then begin
-      ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_none);
-      List.iter (fun (start_off, end_off, (cr, cg, cb)) ->
-        List.iter (fun (l, line_y) ->
-          let a = max start_off l.start_off in
-          let b = min end_off l.end_off in
-          if b > a then begin
-            let la = clamp_utf8_boundary l.text (a - l.start_off) in
-            let lb = clamp_utf8_boundary l.text (b - l.start_off) in
-            if lb > la then begin
-              let x_a = margin + text_w (String.sub l.text 0 la) in
-              let x_b = margin + text_w (String.sub l.text 0 lb) in
-              if x_b > x_a then begin
-                ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 255);
-                let yline = line_y + max 1 (f.line_skip - 2) in
-                let px = ref x_a in
-                while !px < x_b do
-                  let w = min 2 (x_b - !px) in
-                  let rect = Tsdl.Sdl.Rect.create ~x:!px ~y:yline ~w ~h:1 in
-                  ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
-                  px := !px + 4
-                done
-              end
-            end
+    let light_bg = br + bg + bb > 380 in
+    let iter_annotation (ann : text_annotation)
+        (f : line -> int -> int -> int -> unit) =
+      List.iter (fun (l, line_y) ->
+        let a = max ann.ta_start l.start_off in
+        let b = min ann.ta_end l.end_off in
+        if b > a then begin
+          let la = clamp_utf8_boundary l.text (a - l.start_off) in
+          let lb = clamp_utf8_boundary l.text (b - l.start_off) in
+          if lb > la then begin
+            let x_a = margin + text_w (String.sub l.text 0 la) in
+            let x_b = margin + text_w (String.sub l.text 0 lb) in
+            if x_b > x_a then f l line_y x_a x_b
           end
-        ) geoms
+        end
+      ) geoms
+    in
+    (* 1. 高亮背景：浅色主题用正片叠底保留黑色文字，暗色主题用半透明叠加 *)
+    if List.exists (fun (a : text_annotation) ->
+         a.ta_style = Mark_highlight) c.underlines then begin
+      if light_bg then
+        ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                  Tsdl.Sdl.Blend.mode_mod)
+      else
+        ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                  Tsdl.Sdl.Blend.mode_blend);
+      List.iter (fun (ann : text_annotation) ->
+        if ann.ta_style = Mark_highlight then begin
+          let (cr, cg, cb) = ann.ta_rgb in
+          let alpha = if light_bg then 255 else 95 in
+          iter_annotation ann (fun l line_y x_a x_b ->
+            ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb alpha);
+            let rect = Tsdl.Sdl.Rect.create ~x:x_a ~y:line_y
+                ~w:(x_b - x_a)
+                ~h:(max 1 (min l.height f.line_skip - 1)) in
+            ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect)))
+        end
       ) c.underlines
     end;
+    (* 2. 下划线 / 删除线 / 点状笔记下划线 *)
+    ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_none);
+    List.iter (fun (ann : text_annotation) ->
+      if ann.ta_style <> Mark_highlight then begin
+        let (cr0, cg0, cb0) = ann.ta_rgb in
+        let (cr, cg, cb) =
+          if light_bg && ann.ta_style <> Mark_dotted then
+            (int_of_float (float cr0 *. 0.72 +. 0.5),
+             int_of_float (float cg0 *. 0.72 +. 0.5),
+             int_of_float (float cb0 *. 0.72 +. 0.5))
+          else (cr0, cg0, cb0)
+        in
+        ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb 255);
+        iter_annotation ann (fun _l line_y x_a x_b ->
+          match ann.ta_style with
+          | Mark_underline ->
+              let yline = line_y + max 1 (f.line_skip - 2) in
+              let rect = Tsdl.Sdl.Rect.create ~x:x_a ~y:yline
+                  ~w:(x_b - x_a) ~h:2 in
+              ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+          | Mark_strikethrough ->
+              let yline = line_y + max 1 (f.line_skip / 2 - 1) in
+              let rect = Tsdl.Sdl.Rect.create ~x:x_a ~y:yline
+                  ~w:(x_b - x_a) ~h:2 in
+              ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+          | Mark_dotted ->
+              let yline = line_y + max 1 (f.line_skip - 2) in
+              let px = ref x_a in
+              while !px < x_b do
+                let w = min 2 (x_b - !px) in
+                let rect = Tsdl.Sdl.Rect.create ~x:!px ~y:yline ~w ~h:1 in
+                ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
+                px := !px + 4
+              done
+          | Mark_highlight -> ())
+      end
+    ) c.underlines;
     draw_marks renderer c.marks);
   Bogue.Sdl_area.update c.area;
   (* Sdl_area.update 只把绘制表标记为待执行，不会请求窗口重绘；
@@ -1070,12 +1130,18 @@ type fixed_render_rect = {
   fx_base_scale : float;   (* 适合页面时的基础缩放系数 *)
 }
 
+type fixed_overlay_style =
+  | Fo_fill            (* 半透明色块（选区/笔记/背景高亮） *)
+  | Fo_underline       (* 实线下划线 *)
+  | Fo_strikethrough   (* 删除线 *)
+
 type fixed_overlay = {
   fo_x0 : float;   (* 归一化页面坐标 [0,1]，未旋转页面左上原点 *)
   fo_y0 : float;
   fo_x1 : float;
   fo_y1 : float;
   fo_color : int * int * int * int;  (* RGBA *)
+  fo_style : fixed_overlay_style;
 }
 
 (* 将未旋转页面归一化坐标按顺时针旋转角转换到旋转后页面坐标 *)
@@ -1085,6 +1151,25 @@ let rotate_normalized_rect (rotation : int) (x0, y0, x1, y1) =
   | 180 -> (1.0 -. x1, 1.0 -. y1, 1.0 -. x0, 1.0 -. y0)
   | 270 -> (y0, 1.0 -. x1, y1, 1.0 -. x0)
   | _ -> (x0, y0, x1, y1)
+
+(* 在固定页画布坐标中绘制一条叠加元素；下划线/删除线取文字矩形底边/中线 *)
+let draw_fixed_overlay (renderer : Tsdl.Sdl.renderer) ~x0 ~y0 ~x1 ~y1
+    (o : fixed_overlay) : unit =
+  let w = max 1 (x1 - x0) and h = max 1 (y1 - y0) in
+  let (rx, ry, rw, rh) =
+    match o.fo_style with
+    | Fo_fill -> (x0, y0, w, h)
+    | Fo_underline ->
+        let th = min 2 h in
+        (x0, y1 - th, w, th)
+    | Fo_strikethrough ->
+        let th = min 2 h in
+        (x0, y0 + (h - th) / 2, w, th)
+  in
+  let (cr, cg, cb, ca) = o.fo_color in
+  ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb ca);
+  let rect = Tsdl.Sdl.Rect.create ~x:rx ~y:ry ~w:rw ~h:rh in
+  ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
 
 let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
     ?(offset_y = 0) ?(rotation : int = 0)
@@ -1183,11 +1268,7 @@ let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
              let y0 = dy + int_of_float (ry0 *. float dh +. 0.5) in
              let x1 = dx + int_of_float (rx1 *. float dw +. 0.5) in
              let y1 = dy + int_of_float (ry1 *. float dh +. 0.5) in
-             let w = max 1 (x1 - x0) and h = max 1 (y1 - y0) in
-             let (cr, cg, cb, ca) = o.fo_color in
-             ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb ca);
-             let rect = Tsdl.Sdl.Rect.create ~x:x0 ~y:y0 ~w ~h in
-             ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+             draw_fixed_overlay renderer ~x0 ~y0 ~x1 ~y1 o
            ) overlays;
            ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
                      Tsdl.Sdl.Blend.mode_none)));
@@ -1397,11 +1478,7 @@ let render_fixed_continuous (c : canvas) (pages : fixed_continuous_page list)
           let y0 = int_of_float (Float.round (p.fcp_y +. ry0 *. p.fcp_h)) in
           let x1 = int_of_float (Float.round (p.fcp_x +. rx1 *. p.fcp_w)) in
           let y1 = int_of_float (Float.round (p.fcp_y +. ry1 *. p.fcp_h)) in
-          let w = max 1 (x1 - x0) and h = max 1 (y1 - y0) in
-          let (cr, cg, cb, ca) = o.fo_color in
-          ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb ca);
-          let rect = Tsdl.Sdl.Rect.create ~x:x0 ~y:y0 ~w ~h in
-          ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+          draw_fixed_overlay renderer ~x0 ~y0 ~x1 ~y1 o
         ) p.fcp_overlays;
         ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
                   Tsdl.Sdl.Blend.mode_none)
@@ -1417,8 +1494,7 @@ let update_marks (c : canvas) (marks : (int * int * (int * int * int)) list) : u
   Bogue.Widget.update c.widget
 
 (** 只更新高亮/笔记下划线叠加层（复用缓存页内容），增删笔记时避免整页重绘 *)
-let update_underlines (c : canvas)
-    (underlines : (int * int * (int * int * int)) list) : unit =
+let update_underlines (c : canvas) (underlines : text_annotation list) : unit =
   c.underlines <- underlines;
   Bogue.Sdl_area.update c.area;
   Bogue.Widget.update c.widget

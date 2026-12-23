@@ -56,6 +56,7 @@ let init (db_path : string) : t =
       end_offset   INTEGER NOT NULL,
       text        TEXT NOT NULL,
       color       TEXT DEFAULT '#FFFF00',
+      style       TEXT DEFAULT 'highlight',
       created_at  TEXT DEFAULT (datetime('now'))
     );
 
@@ -100,6 +101,7 @@ let init (db_path : string) : t =
   ensure_column db "notes" "char_offset" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "notes" "char_end_offset" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "highlights" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
+  ensure_column db "highlights" "style" "TEXT DEFAULT 'highlight'";
 
   db
 
@@ -156,6 +158,7 @@ type highlight = {
   h_end_offset : int;
   h_text : string;
   h_color : string;
+  h_style : string;       (* highlight / underline / strikethrough *)
   h_created_at : string;
 }
 
@@ -168,22 +171,23 @@ let read_highlight_row (stmt : Sqlite3.stmt) : highlight =
   let h_end_offset = Int64.to_int (match Sqlite3.column stmt 5 with Sqlite3.Data.INT n -> n | _ -> 0L) in
   let h_text = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "" in
   let h_color = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "#FFFF00" in
-  let h_created_at = match Sqlite3.column stmt 8 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let h_style = match Sqlite3.column stmt 8 with Sqlite3.Data.TEXT s when s <> "" -> s | _ -> "highlight" in
+  let h_created_at = match Sqlite3.column stmt 9 with Sqlite3.Data.TEXT s -> s | _ -> "" in
   { h_id; h_book_id; h_page; h_chapter_index; h_start_offset; h_end_offset;
-    h_text; h_color; h_created_at }
+    h_text; h_color; h_style; h_created_at }
 
 let highlight_select_columns =
   "id, book_id, page, chapter_index, start_offset, end_offset, \
-   text, color, created_at"
+   text, color, style, created_at"
 
-let add_highlight ?(chapter_index = -1)
+let add_highlight ?(chapter_index = -1) ?(style = "highlight")
                   (db : t) (book_id : string) (page : int)
                   (start_off : int) (end_off : int)
                   (text : string) (color : string) : int =
   let sql = {sql|
     INSERT INTO highlights
-      (book_id, page, chapter_index, start_offset, end_offset, text, color)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+      (book_id, page, chapter_index, start_offset, end_offset, text, color, style)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   |sql} in
   let stmt = Sqlite3.prepare db sql in
   _bind stmt 1 (Sqlite3.Data.TEXT book_id);
@@ -193,9 +197,26 @@ let add_highlight ?(chapter_index = -1)
   _bind stmt 5 (Sqlite3.Data.INT (Int64.of_int end_off));
   _bind stmt 6 (Sqlite3.Data.TEXT text);
   _bind stmt 7 (Sqlite3.Data.TEXT color);
+  _bind stmt 8 (Sqlite3.Data.TEXT style);
   _step stmt;
   _finalize stmt;
   Int64.to_int (Sqlite3.last_insert_rowid db)
+
+let update_highlight_color (db : t) (highlight_id : int) (color : string) : unit =
+  let sql = "UPDATE highlights SET color = ? WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT color);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int highlight_id));
+  _step stmt;
+  _finalize stmt
+
+let update_highlight_style (db : t) (highlight_id : int) (style : string) : unit =
+  let sql = "UPDATE highlights SET style = ? WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT style);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int highlight_id));
+  _step stmt;
+  _finalize stmt
 
 let get_highlights_for_page (db : t) (book_id : string) (page : int) : highlight list =
   let sql = Printf.sprintf

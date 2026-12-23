@@ -157,7 +157,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
 - 说明（描述）：
   > Learning A Book 是一款轻量、专注的桌面电子书阅读器，适合中文与多语言书籍、文档和漫画的阅读、划词高亮与笔记整理。
   >
-  > 支持 EPUB（EPUB 2/3）、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org mode 等流式电子书，以及 PDF、CBZ、CBR 等固定版式文档与漫画。流式书籍会按当前窗口宽度自动分页，支持中英文混排、目录树展开/折叠与章节跳转；PDF 提供选择/手形、放大、缩小、旋转、适合页面、适合宽度、连续垂直滚动与双页并排，支持目录跳转、页面内外部链接单击跳转/打开、文字划词、高亮和添加笔记；CBZ/CBR 可直接按页浏览图片漫画。
+  > 支持 EPUB（EPUB 2/3）、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org mode 等流式电子书，以及 PDF、CBZ、CBR 等固定版式文档与漫画。流式书籍会按当前窗口宽度自动分页，支持中英文混排、目录树展开/折叠与章节跳转；PDF 提供选择/手形、放大、缩小、旋转、适合页面、适合宽度、连续垂直滚动与双页并排，支持目录跳转、页面内外部链接单击跳转/打开、文字划词、高亮和添加笔记；支持打开加密 PDF（密码输入与错误重试）；CBZ/CBR 可直接按页浏览图片漫画。
   >
   > 阅读体验可按需调整：内置亮色、暗色、纸色、深海蓝、森林绿及自定义主题（支持色盘选色与 JSON 主题导入），PDF 页面内容也会跟随主题重新着色；工具栏提供亮度滑块可随时调暗整个应用显示（软件调光，不影响系统亮度）；可搜索阅读字体并实时预览；可调整页边距、行距、字间距与字号；可显示/隐藏工具栏、目录栏、笔记栏和状态栏，并拖动分隔线调整侧栏宽度。窗口缩放后正文会重新排版，高亮、笔记与阅读位置仍按原文锚定。
   >
@@ -165,7 +165,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   >
   > PDF / CBZ / CBR 等固定版式文档的目录栏还提供「缩略图」页签：按页懒加载页面缩略图并高亮当前页，滚动或点击缩略图即可快速跳转；缩略图会跟随当前主题着色。
   >
-  > 在正文中拖动鼠标即可划词，右键可复制、高亮/取消高亮、新建/删除笔记。笔记卡片会显示引用原文的小字摘要，支持多行编辑、折叠、删除和点击跳转。高亮、笔记、阅读进度以及每本书的 PDF 视图状态都保存在本地，重启后自动恢复。应用完全离线运行，不联网、无需账号、不收集个人数据，内置中文与 English 界面。
+  > 在正文中拖动鼠标即可划词，右键可复制、高亮/取消高亮、新建/删除笔记。右键菜单提供黄/绿/蓝/粉/橙/紫六种高亮颜色及背景高亮/下划线/删除线三种样式，已有高亮也可修改颜色和样式；笔记卡片会显示引用原文的小字摘要，支持多行编辑、折叠、删除和点击跳转。支持将全书高亮和笔记导出为 Markdown（文件 → 导出笔记/高亮）。高亮、笔记、阅读进度以及每本书的 PDF 视图状态都保存在本地，重启后自动恢复。应用完全离线运行，不联网、无需账号、不收集个人数据，内置中文与 English 界面。
 - 此版本的新增功能（1.1.2.0）：
   > V1.1.2.0 更新：
   > • 新增多格式支持：EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org mode、PDF、CBZ、CBR。
@@ -178,6 +178,9 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • 新增 PDF 链接跳转：单击页面中的链接注释，内部链接跳转到目标页，外部 URL 使用系统默认浏览器或邮件程序打开（拖动划词/平移不会误触发）。
   > • 新增 PDF 双页并排阅读：按两页一组并排显示，支持两页划词、高亮、笔记与链接，可通过 PDF 工具栏的连续滚动 / 双页按钮切换阅读模式。
   > • 工具栏新增亮度滑块：可调暗整个应用显示（软件调光，不修改系统亮度），设置自动保存。
+  > • 高亮/笔记增强：支持 6 种高亮颜色与背景高亮/下划线/删除线样式，右键可修改已有高亮外观；新增「文件 → 导出笔记/高亮 (Markdown)...」。
+  > • 新增加密 PDF 支持：打开或启动恢复加密 PDF 时弹出密码框，错误提示重试。
+  > • 新增文档属性、导出当前页图片（PDF/CBZ/CBR）与导出当前页文本。
   > • 优化安装包运行环境，修复商店/MSI 版本启动问题。
 - 产品功能（逐项添加，每项一条）：
   1. 支持 EPUB、MOBI / AZW / AZW3 / KF8、FB2、RTF、HTML、Markdown、TXT、Org、PDF、CBZ / CBR 等多种格式
@@ -198,7 +201,10 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   16. PDF 链接跳转：单击内部链接跳到目标页，外部 http/https/mailto 链接用系统默认程序打开
   17. PDF 双页并排阅读：两页并排显示，支持两页划词/高亮/笔记/链接，可通过 PDF 工具栏按钮切换单页/连续滚动/双页并排
   18. 工具栏亮度滑块：软件调光调暗整个应用显示，不影响系统亮度，设置自动保存
-  19. 完全本地离线运行，不联网、不收集或上传个人数据
+  19. 高亮颜色（黄/绿/蓝/粉/橙/紫）与背景/下划线/删除线样式，可修改已有高亮，支持导出笔记/高亮为 Markdown
+  20. 打开加密 PDF 支持密码输入、错误重试，并可记住本次会话密码
+  21. 文档属性查看，导出当前页图片（固定版式）与当前页文本
+  22. 完全本地离线运行，不联网、不收集或上传个人数据
 
 #### English (en-US)
 
@@ -215,7 +221,7 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   >
   > For fixed-layout documents (PDF / CBZ / CBR), the sidebar also offers a Thumbnails tab: page thumbnails load lazily, the current page is highlighted, and clicking a thumbnail jumps to that page; thumbnails follow the active theme.
   >
-  > Drag to select text in the reading pane, then right-click to copy, highlight/unhighlight, or create/delete a note. Note cards show a small excerpt of the quoted text, and support multi-line editing, collapsing, deleting, and click-to-jump. Highlights, notes, reading progress, and per-book PDF view state are stored locally and restored on restart. The app runs fully offline with no network access, no account, and no personal data collection, and includes Chinese and English interfaces.
+  > Drag to select text in the reading pane, then right-click to copy, highlight/unhighlight, or create/delete a note. The context menu offers six highlight colors (yellow/green/blue/pink/orange/purple) and Fill/Underline/Strike styles, and existing highlights can be recolored or restyled; note cards show a small excerpt of the quoted text and support multi-line editing, collapsing, deleting, and click-to-jump. Export all highlights and notes to Markdown via File → Export Notes / Highlights. Highlights, notes, reading progress, and per-book PDF view state are stored locally and restored on restart. The app runs fully offline with no network access, no account, and no personal data collection, and includes Chinese and English interfaces.
 - What's new in this version (1.1.2.0):
   > V1.1.2.0:
   > • Multi-format support: EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org mode, PDF, CBZ, and CBR.
@@ -228,6 +234,9 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   > • Added PDF link navigation: click a link annotation to jump to an internal destination page or open an external URL in the system default browser or mail client (dragging to select or pan does not trigger links).
   > • Added PDF two-page spread reading with selection, highlights, notes, and links on both pages, switchable between Single Page / Continuous Scroll / Two-Page Spread via PDF toolbar buttons.
   > • Added a toolbar Brightness slider to dim the whole app with a software overlay (no system brightness change); the setting is saved automatically.
+  > • Highlights & notes: six highlight colors and Fill/Underline/Strike styles, restyle existing highlights from the context menu, and export all highlights/notes to Markdown via File → Export Notes / Highlights.
+  > • Added encrypted PDF support: opening or restoring an encrypted PDF prompts for the password and retries on error.
+  > • Added Document Properties, Export Current Page Image (PDF/CBZ/CBR), and Export Current Page Text.
   > • Improved packaged runtime environment and fixed startup on Store/MSI builds.
 - Product features (add one per line):
   1. Supports EPUB, MOBI / AZW / AZW3 / KF8, FB2, RTF, HTML, Markdown, TXT, Org, PDF, and CBZ / CBR
@@ -248,7 +257,10 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   16. PDF link navigation: click internal links to jump pages or external links to open in the default browser / mail client
   17. PDF two-page spread: side-by-side pages with selection, highlights, notes, and links, switchable between Single Page / Continuous Scroll / Two-Page Spread via PDF toolbar buttons
   18. Toolbar Brightness slider: software dimming of the whole app, independent of system brightness, saved automatically
-  19. Fully offline; no network access and no collection or upload of personal data
+  19. Highlight colors (yellow/green/blue/pink/orange/purple) and Fill/Underline/Strike styles, editable on existing highlights, with Markdown export via File menu
+  20. Encrypted PDF support with password prompt, error retry, and in-memory session password cache
+  21. Document properties, current page image export (fixed-layout), and current page text export
+  22. Fully offline; no network access and no collection or upload of personal data
 
 ### 隐私政策（将来加入登录/联网学习时）
 

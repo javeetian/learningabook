@@ -1,5 +1,6 @@
 external available : unit -> bool = "lab_pdfium_available"
 external open_doc : string -> int = "lab_pdfium_open"
+external open_doc_password : string -> string -> int = "lab_pdfium_open_password"
 external close : int -> unit = "lab_pdfium_close"
 external page_count : int -> int = "lab_pdfium_page_count"
 external page_size : int -> int -> float * float = "lab_pdfium_page_size"

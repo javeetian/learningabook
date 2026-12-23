@@ -5,9 +5,9 @@
 
 open Book_format
 
-let open_with (module B : Pdf_backend.S) (path : string)
+let open_with ?(password = "") (module B : Pdf_backend.S) (path : string)
     : (fixed_document, string) result =
-  match B.open_document path with
+  match B.open_document ~password path with
   | Error msg -> Error msg
   | Ok doc ->
       let closed = ref false in

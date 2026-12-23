@@ -20,6 +20,8 @@ type state = {
   mutable fixed_cache_order : string list;  (* LRU 顺序，最多保留一定数量 *)
   mutable fixed_layout_cache : (int * fixed_text_layout) option;
   mutable current_format : string;  (* 当前书籍扩展名（小写、无点），如 "pdf"/"cbz" *)
+  mutable pending_password : string option;  (* 下一次打开加密文档时使用 *)
+  mutable last_open_error : string;           (* 最近一次打开错误（供 GUI 判断） *)
 }
 
 let st = {
@@ -41,7 +43,39 @@ let st = {
   fixed_cache_order = [];
   fixed_layout_cache = None;
   current_format = "";
+  pending_password = None;
+  last_open_error = "";
 }
+
+let hex_val c =
+  match c with
+  | '0' .. '9' -> Char.code c - Char.code '0'
+  | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+  | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+  | _ -> -1
+
+let hex_decode (s : string) : string =
+  let n = String.length s in
+  let buf = Buffer.create (n / 2) in
+  let i = ref 0 in
+  while !i + 1 < n do
+    let hi = hex_val s.[!i] and lo = hex_val s.[!i + 1] in
+    if hi >= 0 && lo >= 0 then
+      Buffer.add_char buf (Char.chr ((hi lsl 4) lor lo));
+    i := !i + 2
+  done;
+  Buffer.contents buf
+
+let contains_sub (hay : string) (needle : string) : bool =
+  let n = String.length hay and m = String.length needle in
+  if m = 0 then true
+  else
+    let rec loop i =
+      if i + m > n then false
+      else if String.sub hay i m = needle then true
+      else loop (i + 1)
+    in
+    loop 0
 
 let fixed_cache_max = 24
 
@@ -273,11 +307,21 @@ let on_book_open (book : book_handle) =
   remove_cover_temp_file ();
   close_fixed_document ();
   st.doc <- None;
+  let password =
+    match st.pending_password with
+    | Some p -> st.pending_password <- None; p
+    | None -> ""
+  in
   let t0 = Unix.gettimeofday () in
-  (match Book_format.parse_file_any book.file_path with
-   | Ok (Reflow_document doc) -> open_reflow_document book doc t0
-   | Ok (Fixed_document fd) -> open_fixed_document book fd t0
+  (match Book_format.parse_file_any ~password book.file_path with
+   | Ok (Reflow_document doc) ->
+       st.last_open_error <- "";
+       open_reflow_document book doc t0
+   | Ok (Fixed_document fd) ->
+       st.last_open_error <- "";
+       open_fixed_document book fd t0
    | Error msg ->
+       st.last_open_error <- msg;
        st.doc <- None;
        st.fixed_doc <- None;
        st.pages <- [];
@@ -665,4 +709,24 @@ let handle_request (req : string) : string option =
           page depth
       ) st.chapter_pages in
       Some ("[" ^ String.concat "," toc ^ "]")
+  | ["set_open_password"; hex_pw] ->
+      let pw = hex_decode hex_pw in
+      st.pending_password <- if pw = "" then None else Some pw;
+      Some "ok"
+  | ["clear_open_password"] ->
+      st.pending_password <- None;
+      Some "ok"
+  | ["get_last_open_error"] ->
+      Some st.last_open_error
+  | ["probe_open"; hex_pw; hex_path] ->
+      let pw = hex_decode hex_pw in
+      let path = hex_decode hex_path in
+      (match Book_format.parse_file_any ~password:pw path with
+       | Ok (Fixed_document fd) ->
+           (try fd.fd_close () with _ -> ());
+           Some "ok"
+       | Ok (Reflow_document _) -> Some "ok"
+       | Error msg ->
+           if contains_sub msg "PDF_PASSWORD_REQUIRED" then Some "password"
+           else Some "ok")
   | _ -> None

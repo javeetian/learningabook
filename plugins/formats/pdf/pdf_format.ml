@@ -5,5 +5,6 @@ let version = "1.0.0"
 let description = "PDF document parser (PDFium backend)"
 let extensions = [".pdf"]
 
-let open_document (path : string) : (Book_format.fixed_document, string) result =
-  Pdf_parser.open_with (module Pdf_backend_pdfium) path
+let open_document ?(password = "") (path : string)
+    : (Book_format.fixed_document, string) result =
+  Pdf_parser.open_with ~password (module Pdf_backend_pdfium) path

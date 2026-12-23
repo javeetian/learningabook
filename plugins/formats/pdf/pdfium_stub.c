@@ -237,14 +237,31 @@ CAMLprim value lab_pdfium_available(value unit) {
   return Val_bool(ensure_loaded());
 }
 
+static void *open_pdfium_document(const char *path, const char *password) {
+  void *doc = pLoadDocument(path, password);
+  if (!doc) {
+    unsigned long err = pGetLastError ? pGetLastError() : 1;
+    if (err == 4 /* FPDF_ERR_PASSWORD */) {
+      caml_failwith("PDF_PASSWORD_REQUIRED");
+    }
+    fail_pdfium("Failed to open PDF", err);
+  }
+  return doc;
+}
+
 CAMLprim value lab_pdfium_open(value vpath) {
   CAMLparam1(vpath);
   ensure_loaded_or_fail();
-  void *doc = pLoadDocument(String_val(vpath), NULL);
-  if (!doc) {
-    unsigned long err = pGetLastError ? pGetLastError() : 1;
-    fail_pdfium("Failed to open PDF", err);
-  }
+  void *doc = open_pdfium_document(String_val(vpath), NULL);
+  CAMLreturn(value_of_ptr(doc));
+}
+
+CAMLprim value lab_pdfium_open_password(value vpath, value vpass) {
+  CAMLparam2(vpath, vpass);
+  ensure_loaded_or_fail();
+  const char *pass = String_val(vpass);
+  void *doc = open_pdfium_document(String_val(vpath),
+                                   (pass && pass[0]) ? pass : NULL);
   CAMLreturn(value_of_ptr(doc));
 }
 
@@ -902,6 +919,10 @@ CAMLprim value lab_pdfium_available(value unit) {
 }
 CAMLprim value lab_pdfium_open(value vpath) {
   (void)vpath;
+  caml_failwith("PDFium backend is only available on Windows");
+}
+CAMLprim value lab_pdfium_open_password(value vpath, value vpass) {
+  (void)vpath; (void)vpass;
   caml_failwith("PDFium backend is only available on Windows");
 }
 CAMLprim value lab_pdfium_close(value vdoc) { (void)vdoc; return Val_unit; }
