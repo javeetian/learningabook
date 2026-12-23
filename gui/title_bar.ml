@@ -95,7 +95,7 @@ let render (t : t) : unit =
            in
            match entry with
            | Some (tex, _w, _hgt) ->
-               let ih = 18 in
+               let ih = 22 in
                let iw = max 1 t.icon_disp_w in
                ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
                          Tsdl.Sdl.Blend.mode_blend);
@@ -204,7 +204,7 @@ let create ~(icon_path : string option) ~(font_path : string) ~(title : string)
     try Engine.open_font ~size:14 font_path
     with _ -> Engine.open_font ~size:14 Engine.default_font_path
   in
-  let icon_h = 18 in
+  let icon_h = 22 in
   let icon_path, icon_disp_w =
     match icon_path with
     | Some p when p <> "" && Sys.file_exists p ->

@@ -404,10 +404,10 @@ let open_external_url (raw : string) : bool =
 (* Windows 统一使用应用内自绘标题栏（Win10/Win11 行为一致，跟随主题颜色） *)
 let use_custom_titlebar () = Sys.win32
 
-(** 查找应用图标 assets/icons/app.png：优先 exe 同目录，其次向上查找仓库根/当前目录 *)
-let find_app_icon_path () : string option =
+(** 查找 assets/icons/<name>：优先 exe 同目录，其次向上查找仓库根/当前目录 *)
+let find_icon_path (name : string) : string option =
   let rec find_up (dir : string) =
-    let candidate = Filename.concat dir "assets/icons/app.png" in
+    let candidate = Filename.concat dir (Filename.concat "assets/icons" name) in
     if Sys.file_exists candidate then Some candidate
     else
       let parent = Filename.dirname dir in
@@ -416,11 +416,20 @@ let find_app_icon_path () : string option =
   let exe_dir =
     try Filename.dirname Sys.executable_name with _ -> "." in
   let candidates =
-    [Filename.concat exe_dir "assets/icons/app.png"; "assets/icons/app.png"]
+    [Filename.concat exe_dir (Filename.concat "assets/icons" name);
+     Filename.concat "assets/icons" name]
   in
   match find_up exe_dir with
   | Some p -> Some p
   | None -> List.find_opt Sys.file_exists candidates
+
+let find_app_icon_path () : string option = find_icon_path "app.png"
+
+(** 标题栏使用预缩放的小尺寸图标，缩小时“书”字仍然清晰可辨 *)
+let find_titlebar_icon_path () : string option =
+  match find_icon_path "app-titlebar.png" with
+  | Some p -> Some p
+  | None -> find_app_icon_path ()
 
 let titlebar_obj_ref : Title_bar.t option ref = ref None
 let titlebar_room_ref : Bogue.Layout.t option ref = ref None
@@ -7188,7 +7197,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         | None -> ()
       in
       let tb =
-        Title_bar.create ~icon_path:(find_app_icon_path ())
+        Title_bar.create ~icon_path:(find_titlebar_icon_path ())
           ~font_path:Engine.default_font_path
           ~title:"Learning A Book" ~bg ~fg
           ~on_minimize ~on_toggle_max ~on_close
