@@ -530,13 +530,26 @@ let remember_custom_highlight_color (color : string) : string =
   let norm =
     match normalize_highlight_color color with
     | Some c -> c
-    | None -> current_highlight_color ()
+    | None -> default_highlight_color
   in
   custom_highlight_color_ref := Some norm;
   (match !db_ref with
    | Some db -> (try Db.save_setting db "custom_highlight_color" norm with _ -> ())
    | None -> ());
   norm
+
+let custom_highlight_color () : string =
+  match !custom_highlight_color_ref with
+  | Some c ->
+      (match normalize_highlight_color c with
+       | Some norm -> norm
+       | None -> default_highlight_color)
+  | None -> default_highlight_color
+
+let custom_highlight_rgb () : int * int * int =
+  match parse_hex_color (custom_highlight_color ()) with
+  | Some rgb -> rgb
+  | None -> (255, 224, 102)
 
 let load_bool_setting (db : Db.t) (key : string) (default : bool) : bool =
   match Db.load_setting db key with
@@ -2567,7 +2580,7 @@ let on_selection_menu_palette_click () =
               palette_click_pending := false;
               palette_click_timeout := None;
               close_selection_menu ();
-              apply_highlight_color ch s e existing (current_highlight_color ())
+              apply_highlight_color ch s e existing (custom_highlight_color ())
             end))
       end
 
@@ -2645,7 +2658,7 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
     Layout.resident ~w:22 ~h:22 box
   in
   let palette_btn =
-    let default_rgb = current_highlight_rgb () in
+    let default_rgb = custom_highlight_rgb () in
     let (hover, press, border, fg) = palette_button_palette default_rgb in
     let label =
       Label.create ~size:12 ~align:Draw.Center ~fg:(Draw.opaque fg) "..."
@@ -2802,7 +2815,7 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
              (if existing_note <> None then Locale.tr "menu.delete_note"
               else Locale.tr "menu.new_note")
        | None -> ());
-      let palette_rgb = current_highlight_rgb () in
+      let palette_rgb = custom_highlight_rgb () in
       set_palette_button_color palette_rgb;
       Bogue.Layout.show ~duration:0 popup;
       Bogue.Layout.show ~duration:0 screen;
@@ -6195,14 +6208,7 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
     (existing : Db.highlight option) : unit =
   let open Bogue in
   let c = dialog_colors () in
-  let initial_rgb =
-    match !custom_highlight_color_ref with
-    | Some c ->
-        (match parse_hex_color c with
-         | Some rgb -> rgb
-         | None -> current_highlight_rgb ())
-    | None -> current_highlight_rgb ()
-  in
+  let initial_rgb = custom_highlight_rgb () in
   let palette_cols = 10 in
   let cell = 26 in
   let gap = 4 in
