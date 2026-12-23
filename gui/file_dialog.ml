@@ -38,6 +38,14 @@ let looks_like_theme name =
   in
   ends_with ".json" || ends_with ".labtheme"
 
+let looks_like_notes_file name =
+  let lower = String.lowercase_ascii name in
+  let ends_with suffix =
+    let ll = String.length lower and ls = String.length suffix in
+    ll >= ls && String.sub lower (ll - ls) ls = suffix
+  in
+  ends_with ".md" || ends_with ".markdown" || ends_with ".txt"
+
 let active_dialog : Layout.t option ref = ref None
 
 let make_button ~w ~h ~text ~bg ~hover ~press ~fg ~border ~action =
@@ -418,3 +426,9 @@ let open_theme_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
   open_dialog ~theme ~initial_dir
     ~title_key:"theme.import_title" ~empty_key:"theme.import_empty"
     ~hint_key:"theme.import_hint" ~accept:looks_like_theme ~on_open ()
+
+let open_notes_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    ~(initial_dir : string) ~(on_open : string -> unit) () : unit =
+  open_dialog ~theme ~initial_dir
+    ~title_key:"file_import_notes.title" ~empty_key:"file_import_notes.empty"
+    ~hint_key:"file_import_notes.hint" ~accept:looks_like_notes_file ~on_open ()

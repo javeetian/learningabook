@@ -6075,16 +6075,54 @@ let export_notes_markdown () =
              List.iter (fun (_, item) ->
                match item with
                | `Highlight h ->
+                   let h_page = highlight_display_page h in
                    add_line "";
-                   add_line ("## " ^ note_page_label (highlight_display_page h)
+                   add_line ("## " ^ note_page_label h_page
                              ^ " · " ^ Locale.tr "export.highlight_label");
+                   add_line "";
+                   let h_ch, h_s, h_e =
+                     if h.Db.h_chapter_index >= 0
+                        && h.Db.h_end_offset > h.Db.h_start_offset then
+                       (Some h.Db.h_chapter_index, Some h.Db.h_start_offset,
+                        Some h.Db.h_end_offset)
+                     else (None, None, None)
+                   in
+                   add_line (Notes_import.format_anchor ~kind:"highlight"
+                     ~page:h_page ?ch:h_ch ?s:h_s ?e:h_e
+                     ~color:h.Db.h_color
+                     ~style:(highlight_style_code h) ());
                    add_line "";
                    quote_text h.Db.h_text;
                    add_line ""
                | `Note n ->
+                   let n_page = note_display_page n in
                    add_line "";
-                   add_line ("## " ^ note_page_label (note_display_page n)
+                   add_line ("## " ^ note_page_label n_page
                              ^ " · " ^ Locale.tr "export.note_label");
+                   add_line "";
+                   let n_ch, n_s, n_e =
+                     if n.Db.n_chapter_index >= 0
+                        && n.Db.n_char_end_offset > n.Db.n_char_offset then
+                       (Some n.Db.n_chapter_index, Some n.Db.n_char_offset,
+                        Some n.Db.n_char_end_offset)
+                     else if n.Db.n_chapter_index >= 0
+                             && n.Db.n_char_offset >= 0 then
+                       (Some n.Db.n_chapter_index, Some n.Db.n_char_offset, None)
+                     else
+                       match n.Db.n_highlight_id with
+                       | Some hid ->
+                           (match List.find_opt (fun (h : Db.highlight) ->
+                                    h.Db.h_id = hid) highlights with
+                            | Some h when h.Db.h_chapter_index >= 0
+                                          && h.Db.h_end_offset > h.Db.h_start_offset ->
+                                (Some h.Db.h_chapter_index,
+                                 Some h.Db.h_start_offset,
+                                 Some h.Db.h_end_offset)
+                            | _ -> (None, None, None))
+                       | None -> (None, None, None)
+                   in
+                   add_line (Notes_import.format_anchor ~kind:"note"
+                     ~page:n_page ?ch:n_ch ?s:n_s ?e:n_e ());
                    add_line "";
                    let raw_quote =
                      let q = note_quote_source_text n in
@@ -6143,6 +6181,190 @@ let export_notes_markdown () =
                 show_info_dialog (Locale.tr "export.success" ^ "\n" ^ path)
             | Error msg ->
                 show_info_dialog (Locale.tr "export.failed" ^ msg)))
+  | _ -> show_info_dialog (Locale.tr "export.no_book")
+
+(** 从 Markdown 文件导入高亮/笔记到当前书籍。
+    优先使用导出文件中的隐藏锚点并校验原文；没有锚点或校验失败时按引用文本
+    在书内搜索（兼容空白差异），按页码提示选择位置；重复条目跳过。 *)
+let import_notes_markdown (path : string) =
+  match !db_ref, !kernel_ref with
+  | Some db, Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | None -> show_info_dialog (Locale.tr "export.no_book")
+       | Some book ->
+           let raw =
+             try
+               let ic = open_in_bin path in
+               let len = in_channel_length ic in
+               let s = really_input_string ic len in
+               close_in ic;
+               Some s
+             with _ -> None
+           in
+           (match raw with
+            | None -> show_info_dialog (Locale.tr "import.failed")
+            | Some raw ->
+                let entries = Notes_import.parse_markdown raw in
+                if entries = [] then
+                  show_info_dialog (Locale.tr "import.empty")
+                else begin
+                  let texts = !ch_texts_cache in
+                  if Array.length texts = 0 then
+                    show_info_dialog (Locale.tr "import.no_text")
+                  else begin
+                    let book_id = book.Plugin_intf.id in
+                    let fixed = !fixed_mode_ref in
+                    let all_h =
+                      ref (try Db.get_highlights_for_book db book_id with _ -> [])
+                    in
+                    let all_n =
+                      ref (try Db.get_notes_for_book db book_id with _ -> [])
+                    in
+                    let added_h = ref 0 and added_n = ref 0 in
+                    let duplicate = ref 0 and unresolved = ref 0 in
+                    List.iter (fun (e : Notes_import.entry) ->
+                      let hint_page =
+                        match e.Notes_import.e_anchor with
+                        | Some a ->
+                            (match a.Notes_import.a_page with
+                             | Some _ as p -> p
+                             | None -> e.Notes_import.e_page)
+                        | None -> e.Notes_import.e_page
+                      in
+                      let page_for ch start =
+                        if fixed then ch + 1
+                        else
+                          match page_of_anchor ch start with
+                          | Some p -> p + 1
+                          | None -> Option.value hint_page ~default:1
+                      in
+                      match e.Notes_import.e_kind with
+                      | Notes_import.Highlight ->
+                          if e.Notes_import.e_quote = "" then incr unresolved
+                          else
+                            (match Notes_import.resolve_quote ~texts ~fixed
+                                     ~chapter_of_page ~page_of_anchor
+                                     ~hint_page ~anchor:e.Notes_import.e_anchor
+                                     ~quote:e.Notes_import.e_quote with
+                             | None -> incr unresolved
+                             | Some r ->
+                                 let is_dup =
+                                   List.exists (fun (h : Db.highlight) ->
+                                     h.Db.h_chapter_index = r.Notes_import.r_ch
+                                     && h.Db.h_start_offset = r.Notes_import.r_start
+                                     && h.Db.h_end_offset = r.Notes_import.r_end
+                                   ) !all_h
+                                 in
+                                 if is_dup then incr duplicate
+                                 else begin
+                                   let text =
+                                     let t = texts.(r.Notes_import.r_ch) in
+                                     if r.Notes_import.r_start >= 0
+                                        && r.Notes_import.r_end > r.Notes_import.r_start
+                                        && r.Notes_import.r_end <= String.length t
+                                     then String.trim
+                                            (String.sub t r.Notes_import.r_start
+                                               (r.Notes_import.r_end
+                                                - r.Notes_import.r_start))
+                                     else e.Notes_import.e_quote
+                                   in
+                                   let text =
+                                     if text = "" then e.Notes_import.e_quote else text
+                                   in
+                                   let color =
+                                     if Notes_import.normalize_color e.Notes_import.e_color <> None
+                                     then e.Notes_import.e_color
+                                     else Notes_import.default_color
+                                   in
+                                   let style =
+                                     if Notes_import.valid_style e.Notes_import.e_style
+                                     then e.Notes_import.e_style
+                                     else "highlight"
+                                   in
+                                   let page = page_for r.Notes_import.r_ch r.Notes_import.r_start in
+                                   (try
+                                      ignore (Db.add_highlight
+                                                ~chapter_index:r.Notes_import.r_ch
+                                                ~style db book_id page
+                                                r.Notes_import.r_start
+                                                r.Notes_import.r_end
+                                                text color);
+                                      all_h := Db.get_highlights_for_book db book_id;
+                                      incr added_h
+                                    with _ -> incr unresolved)
+                                 end)
+                      | Notes_import.Note ->
+                          if e.Notes_import.e_content = "" then incr unresolved
+                          else
+                            let span =
+                              if e.Notes_import.e_quote <> "" then
+                                Notes_import.resolve_quote ~texts ~fixed
+                                  ~chapter_of_page ~page_of_anchor
+                                  ~hint_page ~anchor:e.Notes_import.e_anchor
+                                  ~quote:e.Notes_import.e_quote
+                              else
+                                Notes_import.resolve_page_note ~texts ~fixed
+                                  ~chapter_of_page ~anchor_of_page
+                                  ~hint_page ~anchor:e.Notes_import.e_anchor
+                            in
+                            (match span with
+                             | None -> incr unresolved
+                             | Some r ->
+                                 let end_off =
+                                   if r.Notes_import.r_range then r.Notes_import.r_end
+                                   else -1
+                                 in
+                                 let is_dup =
+                                   List.exists (fun (n : Db.note) ->
+                                     n.Db.n_chapter_index = r.Notes_import.r_ch
+                                     && n.Db.n_char_offset = r.Notes_import.r_start
+                                     && n.Db.n_char_end_offset = end_off
+                                     && n.Db.n_content = e.Notes_import.e_content
+                                   ) !all_n
+                                 in
+                                 if is_dup then incr duplicate
+                                 else begin
+                                   let linked =
+                                     if r.Notes_import.r_range then
+                                       List.find_opt (fun (h : Db.highlight) ->
+                                         h.Db.h_chapter_index = r.Notes_import.r_ch
+                                         && h.Db.h_start_offset = r.Notes_import.r_start
+                                         && h.Db.h_end_offset = r.Notes_import.r_end
+                                       ) !all_h
+                                       |> Option.map (fun (h : Db.highlight) -> h.Db.h_id)
+                                     else None
+                                   in
+                                   let page = page_for r.Notes_import.r_ch r.Notes_import.r_start in
+                                   (try
+                                      ignore (Db.add_note
+                                                ~chapter_index:r.Notes_import.r_ch
+                                                ~char_offset:r.Notes_import.r_start
+                                                ~char_end_offset:end_off
+                                                db book_id page linked
+                                                e.Notes_import.e_content);
+                                      all_n := Db.get_notes_for_book db book_id;
+                                      incr added_n
+                                    with _ -> incr unresolved)
+                                 end)
+                    ) entries;
+                    refresh_page_highlights ();
+                    refresh_page_notes ();
+                    render_underlines_only ();
+                    (try !refresh_notes_ref () with _ -> ());
+                    let summary =
+                      try
+                        Printf.sprintf
+                          (Scanf.format_from_string (Locale.tr "import.done")
+                             "%d %d %d %d")
+                          !added_h !added_n !duplicate !unresolved
+                      with _ ->
+                        Printf.sprintf
+                          "Import complete: %d highlights, %d notes; %d duplicates skipped; %d not located."
+                          !added_h !added_n !duplicate !unresolved
+                    in
+                    show_info_dialog summary
+                  end
+                end))
   | _ -> show_info_dialog (Locale.tr "export.no_book")
 
 let format_file_size (n : int) : string =
@@ -7097,6 +7319,23 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         ~theme:(current_theme_mode ())
         ~initial_dir:(get_last_dir ())
         ~on_open:open_book_from_path ());
+    on_import_notes = (fun () ->
+      match !kernel_ref with
+      | Some k ->
+          (match (Kernel.get_ctx k).Plugin_intf.current_book with
+           | Some book ->
+               let dir = Filename.dirname book.Plugin_intf.file_path in
+               let initial_dir =
+                 if dir <> "" && Sys.file_exists dir && Sys.is_directory dir
+                 then dir
+                 else get_last_dir ()
+               in
+               File_dialog.open_notes_dialog
+                 ~theme:(current_theme_mode ())
+                 ~initial_dir
+                 ~on_open:import_notes_markdown ()
+           | None -> show_info_dialog (Locale.tr "export.no_book"))
+      | None -> show_info_dialog (Locale.tr "export.no_book"));
     on_export_notes = (fun () -> export_notes_markdown ());
     on_export_page_image = (fun () -> export_current_page_image ());
     on_export_page_text = (fun () -> export_current_page_text ());
