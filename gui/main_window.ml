@@ -799,6 +799,25 @@ let context_range_ref : (int * int * int) option ref = ref None
 let cleanup_new_note_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 根布局，用于挂载右键菜单/提示弹窗 *)
 let root_layout_ref : Bogue.Layout.t option ref = ref None
+(* 软件亮度遮罩：全屏半透明黑色层（不修改系统亮度，仅调暗本应用显示） *)
+let brightness_screen_ref : Bogue.Layout.t option ref = ref None
+let brightness_screen_widget_ref : Bogue.Widget.t option ref = ref None
+
+let apply_brightness () =
+  let v = max 0 (min 100 !Menubar.brightness_ref) in
+  (* 100% -> 完全透明；0% -> alpha 210，仍保留少量可视度避免全黑无法操作 *)
+  let alpha = int_of_float (float (100 - v) *. 2.1 +. 0.5) in
+  match !brightness_screen_widget_ref with
+  | None -> ()
+  | Some w ->
+      (try
+         let box = Bogue.Widget.get_box w in
+         Bogue.Box.set_style box
+           (Bogue.Style.of_bg
+              (Bogue.Style.Solid
+                 (Bogue.Draw.set_alpha alpha Bogue.Draw.black)));
+         Bogue.Widget.update w
+       with _ -> ())
 
 (** 把 Bogue 下拉菜单项文字改为左对齐（Bogue 默认在整行宽度内居中）。
     菜单项布局名称为 "menu entry label"，文字是其中的 Label 控件；
@@ -7152,6 +7171,16 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           statusbar]) in
   (* 根布局背景决定工具栏/正文之间留白和窗口边缘的颜色，跟随主题 *)
   Layout.set_background layout (Some (Layout.opaque_bg (chrome_bg_rgb ())));
+  (* 全屏软件亮度遮罩放在独立的最上层；禁用焦点，不拦截任何鼠标事件 *)
+  (try
+     let screen =
+       Popup.add_screen ~color:(Draw.set_alpha 0 Draw.black) layout
+     in
+     Layout.set_enabled screen false;
+     brightness_screen_ref := Some screen;
+     brightness_screen_widget_ref := Some (Layout.widget screen);
+     apply_brightness ()
+   with _ -> ());
 
   (* ── 窗口缩放 ──
      Bogue 的 tower/flat 按初始比例缩放子房间，多级嵌套时比例会失效
@@ -8170,7 +8199,8 @@ let load_layout_params (db : Db.t) =
   load_int "margin_left" 0 100 Menubar.margin_left_ref;
   load_int "margin_right" 0 100 Menubar.margin_right_ref;
   load_int "char_spacing" 0 20 Menubar.char_spacing_ref;
-  load_int "line_spacing" 0 60 Menubar.line_spacing_ref
+  load_int "line_spacing" 0 60 Menubar.line_spacing_ref;
+  load_int "brightness" 0 100 Menubar.brightness_ref
 
 let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
@@ -8189,6 +8219,12 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   end;
   Menubar.params_changed_cb := schedule_params_apply;
   Menubar.params_commit_cb := flush_params_apply;
+  Menubar.brightness_changed_cb := (fun v ->
+    apply_brightness ();
+    match !db_ref with
+    | Some db ->
+        (try Db.save_setting db "brightness" (string_of_int v) with _ -> ())
+    | None -> ());
   (* 让 Bogue 内置控件（菜单/标签/输入框/按钮）先使用当前主题的颜色，
      再构建界面；之后切换主题时会重新应用并重建相关控件。 *)
   Palette.apply (current_theme_mode ());

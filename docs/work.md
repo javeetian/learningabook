@@ -55,6 +55,7 @@
 | 页面缩略图侧栏（1.1.2.0） | 静态功能插件 `plugins/features/thumbnails` 注册为 `Thumbnails`；固定版式书籍（PDF/CBZ/CBR）左栏顶部「目录 / 缩略图」页签，Bogue `Long_list` 按可见区域懒加载（每项首次显示才请求渲染），当前页高亮并自动滚动跟随，点击缩略图跳页，PDF 缩略图跟随主题着色 |
 | PDF 链接跳转（1.1.2.0） | PDFium 后端读取链接注释（内部 Goto / 外部 URI）并归一化矩形，Reader `get_fixed_page_links:<page>` 输出 JSON；GUI 页级缓存，选择/手形工具单击链接（未拖动）时内部链接跳页、外部 URL 用系统默认程序打开；拖动划词/平移不误触发，支持旋转与连续滚动 |
 | PDF 双页并排（1.1.2.0） | 按 2 页一组并排显示（支持旋转/缩放/适合页面/适合宽度/手形平移/滚轮滚动），两页均可划词、右键高亮/笔记、点击链接并绘制叠加层，翻页跨 2 页，状态栏显示页码范围；通过 PDF 工具栏「连续滚动 / 双页」切换按钮切换单页/连续滚动/双页并排（仅 PDF 工具栏对 EPUB 等文本格式不显示），状态按书持久化 |
+| 软件亮度（1.1.2.0） | 文本书籍工具栏与 PDF 工具栏第二行均提供亮度滑块（0–100%，默认 100%），右侧显示百分比；通过最上层且禁用焦点的全屏半透明黑色遮罩调暗整个应用显示（不修改系统亮度、不拦截鼠标点击），数值实时生效并持久化到设置 `brightness`，启动时恢复；0% 保留约 18% 可视度避免全黑无法操作 |
 | Windows 打包辅助 | DLL 预加载（`Preload` 用 `LoadLibraryW` 加载同目录 SDL2/SDL2_image/SDL2_ttf，并自动设置 `BOGUE_DIR` 指向随包 `assets/bogue/themes` 避免运行时依赖 ocamlfind）、DLL 复制流程（含 libffi/libgcc/brotli/bz2/harfbuzz/glib 等 MinGW 传递依赖）；`tools/build-windows.sh` 可用 |
 | Microsoft Store 打包 | `tools/build-msix.sh` 生成全信任 MSIX（`main.exe` + 完整运行时 DLL 依赖 + 字体/i18n/图标/Bogue 主题配置）；`packaging/AppxManifest.xml.template`；商店图标/截图（`packaging/Assets`、`packaging/screenshots`）；exe 相对路径解析资源、新用户数据目录改用 `%LOCALAPPDATA%\LearningABook`（旧数据目录兼容）；步骤见 [store-publish.md](store-publish.md)；正式提交需 Partner Center App identity |
 | 本地 MSI 安装包 | `tools/build-msi.sh` + `tools/make_msi.py` 生成按当前用户安装的 MSI（`_build/msi/LearningABook_<版本>_x64.msi`，安装到 `%LOCALAPPDATA%\Programs\LearningABook`，带开始菜单快捷方式、最小安装界面、升级/卸载支持，无需管理员权限）；步骤见 [build-msi.md](build-msi.md) |

@@ -12,6 +12,11 @@ let char_spacing_ref  : int ref = ref 0
 let line_spacing_ref  : int ref = ref 0
 let font_size_ref     : int ref = ref 18
 
+(** 软件显示亮度（0–100，100 = 原始亮度）；由主窗口在后台用全屏半透明遮罩实现 *)
+let brightness_ref : int ref = ref 100
+let brightness_changed_cb : (int -> unit) ref = ref (fun _ -> ())
+let brightness_label_ref : Bogue.Widget.t option ref = ref None
+
 (** 任一排版参数变化后由主窗口设置，用于触发延迟重排 *)
 let params_changed_cb : (unit -> unit) ref = ref (fun () -> ())
 
@@ -132,6 +137,47 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     Layout.disable_resize group;
     group
   in
+  let make_brightness_control () =
+    let label_text = Locale.tr "toolbar.brightness" in
+    let lbl = Widget.label ~size:14 ~fg:(Draw.opaque text_rgb) label_text in
+    let pct_text () = Printf.sprintf "%d%%" !brightness_ref in
+    let pct_lbl = Widget.label ~size:13 ~fg:(Draw.opaque text_rgb) (pct_text ()) in
+    brightness_label_ref := Some pct_lbl;
+    let slider_len = 88 in
+    let slider_h = 14 in
+    let slider =
+      Widget.slider_with_action ~step:1 ~kind:Slider.HBar
+        ~value:!brightness_ref ~length:slider_len ~thickness:slider_h
+        ~action:(fun v ->
+          let v = max 0 (min 100 v) in
+          brightness_ref := v;
+          (try
+             Widget.set_text pct_lbl (pct_text ());
+             Widget.update pct_lbl
+           with _ -> ());
+          !brightness_changed_cb v)
+        100
+    in
+    let slider_room = Layout.resident ~w:slider_len ~h:slider_h slider in
+    let slider_wrap =
+      Layout.tower ~name:"brightness_slider" ~sep:0 ~hmargin:0
+        ~vmargin:((control_h - slider_h) / 2) [slider_room]
+    in
+    Layout.disable_resize slider_room;
+    Layout.disable_resize slider_wrap;
+    let label_room =
+      Layout.resident ~w:(label_width label_text) ~h:control_h lbl
+    in
+    let pct_room = Layout.resident ~w:40 ~h:control_h pct_lbl in
+    let group =
+      Layout.flat ~sep:4 ~hmargin:1 ~vmargin:0 ~align:Draw.Center
+        [label_room; slider_wrap; pct_room]
+    in
+    Layout.disable_resize label_room;
+    Layout.disable_resize pct_room;
+    Layout.disable_resize group;
+    group
+  in
   let margin_controls = [
     make_control (Locale.tr "toolbar.margin_top") margin_top_ref    0 100;
     make_control (Locale.tr "toolbar.margin_bottom") margin_bottom_ref 0 100;
@@ -143,6 +189,7 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     make_control (Locale.tr "toolbar.line_spacing") line_spacing_ref  0 60;
     make_control (Locale.tr "toolbar.font_size") font_size_ref     8 72;
   ] in
+  let brightness_control = make_brightness_control () in
   (* 控件组之间插入 1px 竖线 *)
   let rec with_seps = function
     | [] -> []
@@ -211,6 +258,7 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
           continuous;
         make_tool_button (Locale.tr "toolbar.pdf_spread") "toggle_spread"
           spread;
+        brightness_control;
       ]
     in
     let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
@@ -220,7 +268,7 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
   end else begin
     (* 两行紧凑工具栏：默认不显示两侧栏时窗口较窄，也能完整显示所有控件 *)
     let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
-        [make_bar margin_controls; make_bar text_controls] in
+        [make_bar margin_controls; make_bar (text_controls @ [brightness_control])] in
     Layout.disable_resize bar;
     bar
   end
