@@ -1045,6 +1045,124 @@ let make_book_handle (path : string) : Plugin_intf.book_handle =
     Plugin_intf.total_pages = 1;
   }
 
+(** ── 最近文件（设置 recent_files 保存 JSON 路径列表，最多 20 个） ── *)
+let recent_files_limit = 20
+
+(** 路径规范化：Windows 下把 / 转为 \，并为 `/soft/books/...` 这类缺少盘符的
+    根相对路径补上当前盘符；macOS/Linux 保持原有 POSIX 路径不变 *)
+let normalize_path (path : string) : string =
+  let path = String.trim path in
+  if path = "" || not Sys.win32 then path
+  else begin
+    let p = String.map (fun c -> if c = '/' then '\\' else c) path in
+    let is_letter c =
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    in
+    let has_drive =
+      String.length p >= 2 && p.[1] = ':' && is_letter p.[0]
+    in
+    let current_drive () =
+      let from_path s =
+        if String.length s >= 2 && s.[1] = ':' && is_letter s.[0] then
+          Some (String.sub s 0 2)
+        else None
+      in
+      match (try from_path (Sys.getcwd ()) with _ -> None) with
+      | Some _ as d -> d
+      | None ->
+          (match Sys.getenv_opt "SystemDrive" with
+           | Some s -> from_path s
+           | None -> None)
+    in
+    if has_drive then p
+    else if String.length p >= 2 && p.[0] = '\\' && p.[1] = '\\' then p
+    else if String.length p >= 1 && p.[0] = '\\' then
+      (match current_drive () with
+       | Some d -> d ^ p
+       | None -> p)
+    else
+      (try
+         let cwd =
+           String.map (fun c -> if c = '/' then '\\' else c) (Sys.getcwd ())
+         in
+         let n = String.length cwd in
+         let cwd =
+           if n > 0 && cwd.[n - 1] = '\\' then String.sub cwd 0 (n - 1)
+           else cwd
+         in
+         if cwd = "" then p else cwd ^ "\\" ^ p
+       with _ -> p)
+  end
+
+let take_n n xs =
+  let rec loop k acc = function
+    | [] -> List.rev acc
+    | _ when k <= 0 -> List.rev acc
+    | x :: rest -> loop (k - 1) (x :: acc) rest
+  in
+  loop n [] xs
+
+let same_path a b =
+  if Sys.win32 then String.lowercase_ascii a = String.lowercase_ascii b
+  else a = b
+
+let read_recent_files (db : Db.t) : string list =
+  match Db.load_setting db "recent_files" with
+  | None -> []
+  | Some raw ->
+      (try
+         match Yojson.Basic.from_string raw with
+         | `List items ->
+             items
+             |> List.filter_map (function
+                  | `String p when String.trim p <> "" -> Some p
+                  | _ -> None)
+         | _ -> []
+       with _ -> [])
+
+let save_recent_files (db : Db.t) (files : string list) : unit =
+  let files = take_n recent_files_limit files in
+  let json = `List (List.map (fun p -> `String p) files) in
+  (try Db.save_setting db "recent_files" (Yojson.Basic.to_string json)
+   with _ -> ())
+
+let remember_recent_file (db : Db.t) (path : string) : unit =
+  let path = normalize_path path in
+  if path <> "" then begin
+    let existing = read_recent_files db |> List.map normalize_path in
+    let files = path :: List.filter (fun p -> not (same_path p path)) existing in
+    let rec dedup seen = function
+      | [] -> []
+      | x :: rest ->
+          if List.exists (same_path x) seen then dedup seen rest
+          else x :: dedup (x :: seen) rest
+    in
+    save_recent_files db (dedup [] files)
+  end
+
+let recent_files_for_display (db : Db.t) : string list =
+  read_recent_files db
+  |> List.map normalize_path
+  |> List.filter (fun p -> try Sys.file_exists p with _ -> false)
+  |> take_n recent_files_limit
+
+let recent_file_label (path : string) : string =
+  let path = normalize_path path in
+  let base = Filename.basename path in
+  let dir = Filename.dirname path in
+  let raw =
+    if dir = "" || dir = "." || dir = base then base
+    else base ^ "  —  " ^ dir
+  in
+  let max_chars = 56 in
+  let n = String.length raw in
+  let i = ref 0 and count = ref 0 in
+  while !i < n && !count < max_chars do
+    i := Engine.utf8_next_pos raw !i;
+    incr count
+  done;
+  if !i < n then String.sub raw 0 !i ^ "…" else raw
+
 (** 阅读区显示的 1-based 页码 *)
 let current_page_1 () = !engine_cur_page + 1
 
@@ -7634,7 +7752,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let get_last_dir () =
     match !db_ref with
     | Some db -> (match Db.load_setting db "last_dir" with
-        | Some d when Sys.file_exists d && Sys.is_directory d -> d
+        | Some d ->
+            let d = normalize_path d in
+            if Sys.file_exists d && Sys.is_directory d then d
+            else (try Sys.getenv "HOME" with Not_found -> "/")
         | _ -> (try Sys.getenv "HOME" with Not_found -> "/"))
     | None -> (try Sys.getenv "HOME" with Not_found -> "/")
   in
@@ -7664,10 +7785,14 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     refresh_toc ();
     !refresh_notes_ref ();
     (match !db_ref, (Kernel.get_ctx kernel).Plugin_intf.current_book with
-     | Some d, Some b -> (try Db.upsert_book d b with _ -> ())
+     | Some d, Some b ->
+         (try Db.upsert_book d b with _ -> ());
+         (try remember_recent_file d path with _ -> ());
+         Sync.push (fun () -> try !do_refresh_menubar () with _ -> ())
      | _ -> ())
   in
   let open_book_from_path path =
+    let path = normalize_path path in
     let is_pdf =
       String.lowercase_ascii (Filename.extension path) = ".pdf"
     in
@@ -7704,6 +7829,16 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         ~theme:(current_theme_mode ())
         ~initial_dir:(get_last_dir ())
         ~on_open:open_book_from_path ());
+    recent_files = (fun () ->
+      match !db_ref with
+      | Some db ->
+          recent_files_for_display db
+          |> List.map (fun p -> (p, recent_file_label p))
+      | None -> []);
+    on_open_recent_file = (fun path ->
+      match !open_book_from_path_ref with
+      | Some open_path -> open_path path
+      | None -> ());
     on_import_notes = (fun () ->
       match !kernel_ref with
       | Some k ->
@@ -9539,26 +9674,31 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
      加密 PDF 延后到主界面就绪后弹出密码框（不破坏启动布局）。 *)
   let startup_password_path = ref None in
   let has_book = match Db.load_setting db "last_file" with
-    | Some path when Sys.file_exists path ->
-        let is_pdf =
-          String.lowercase_ascii (Filename.extension path) = ".pdf"
-        in
-        let needs_password =
-          is_pdf &&
-          match Kernel.request kernel "Reader"
-                  ("probe_open::" ^ hex_encode_string path) with
-          | Some "password" -> true
-          | _ -> false
-        in
-        if needs_password then begin
-          startup_password_path := Some path;
-          false
-        end else begin
-          let book = make_book_handle path in
-          Kernel.open_book kernel book;
-          reset_selection ();
-          notes_scroll_ref := 0;
-          true
+    | Some raw_path ->
+        let path = normalize_path raw_path in
+        if not (Sys.file_exists path) then false
+        else begin
+          let is_pdf =
+            String.lowercase_ascii (Filename.extension path) = ".pdf"
+          in
+          let needs_password =
+            is_pdf &&
+            match Kernel.request kernel "Reader"
+                    ("probe_open::" ^ hex_encode_string path) with
+            | Some "password" -> true
+            | _ -> false
+          in
+          if needs_password then begin
+            startup_password_path := Some path;
+            false
+          end else begin
+            let book = make_book_handle path in
+            Kernel.open_book kernel book;
+            reset_selection ();
+            notes_scroll_ref := 0;
+            (try remember_recent_file db path with _ -> ());
+            true
+          end
         end
     | _ -> false
   in
