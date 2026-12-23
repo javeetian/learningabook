@@ -819,6 +819,31 @@ let apply_brightness () =
          Bogue.Widget.update w
        with _ -> ())
 
+(** 把亮度遮罩所在图层移到所有图层（包括菜单栏/下拉菜单/弹窗图层）之上。
+    每帧显示前调用；若已在最上层则不做任何改动。 *)
+let ensure_brightness_on_top () =
+  match !brightness_screen_ref with
+  | None -> ()
+  | Some screen ->
+      if !Menubar.brightness_ref < 100 then
+        (try
+           let room : Bogue__B_layout.room = Obj.magic screen in
+           let layer = room.Bogue__B_layout.layer in
+           let is_top =
+             match layer, Bogue__B_chain.last layer with
+             | Some a, Some b -> a == b
+             | _ -> false
+           in
+           if not is_top then begin
+             let top = Bogue__B_chain.last layer in
+             ignore (Bogue__B_chain.remove layer);
+             let new_layer =
+               Bogue__B_chain.insert_after top (Bogue__B_draw.new_layer ())
+             in
+             Bogue__B_layout.set_layer ~debug:false room new_layer
+           end
+         with _ -> ())
+
 (** 把 Bogue 下拉菜单项文字改为左对齐（Bogue 默认在整行宽度内居中）。
     菜单项布局名称为 "menu entry label"，文字是其中的 Label 控件；
     这里直接将其 align 字段改为 Draw.Min。 *)
@@ -7179,7 +7204,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
      Layout.set_enabled screen false;
      brightness_screen_ref := Some screen;
      brightness_screen_widget_ref := Some (Layout.widget screen);
-     apply_brightness ()
+     apply_brightness ();
+     Sync.push (fun () -> ensure_brightness_on_top ())
    with _ -> ());
 
   (* ── 窗口缩放 ──
@@ -8403,10 +8429,11 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     Palette.set_window_bg layout ~theme:(current_theme_mode ());
     left_align_menu_labels ();
     ensure_titlebar_init ());
-  Main.run ~after_display:(fun () ->
-    ensure_titlebar_init ();
-    Note_editor.refresh_active_text_input_rect ();
-    Input_field.refresh_active_text_input_rect ()) board;
+  Main.run ~before_display:(fun () -> ensure_brightness_on_top ())
+    ~after_display:(fun () ->
+      ensure_titlebar_init ();
+      Note_editor.refresh_active_text_input_rect ();
+      Input_field.refresh_active_text_input_rect ()) board;
   !save_ui_state_ref ();
   (try save_current_anchor () with _ -> ());
   Kernel.shutdown kernel
