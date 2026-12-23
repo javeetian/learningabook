@@ -374,6 +374,9 @@ external enter_fullscreen : unit -> int = "caml_enter_fullscreen"
 external exit_fullscreen : unit -> int = "caml_exit_fullscreen"
 (* 用系统默认浏览器/邮件客户端打开外部链接（Windows 使用 ShellExecuteW） *)
 external open_url_system : string -> bool = "caml_open_url"
+(* SDL2 拖放文件监听（sdl_drop_stub.c） *)
+external init_drop_watch : unit -> bool = "caml_init_drop_watch"
+external poll_drop_file : unit -> string = "caml_poll_drop_file"
 
 let open_external_url (raw : string) : bool =
   let url = String.trim raw in
@@ -3567,6 +3570,8 @@ let toc_layout_ref : Bogue.Layout.t option ref = ref None
 let toc_clip_height : int ref = ref 530
 let menubar_ref : Bogue.Layout.t option ref = ref None
 let toolbar_room_ref : Bogue.Layout.t option ref = ref None
+let toolbar_refresh_for_width_ref : (int -> unit) ref = ref (fun _ -> ())
+let toolbar_width_ref : int ref = ref 572
 let topbar_ref : Bogue.Layout.t option ref = ref None
 
 (** 解析 TOC JSON 并构建带层级和折叠的目录内容 *)
@@ -7915,8 +7920,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   menubar_ref := Some menu;
   topbar_ref := Some menu;
 
-  (* ── 第二行：工具栏（Windows 风格，控件紧凑左对齐） ── *)
-  let toolbar = Menubar.build_top_toolbar ~theme:(current_theme_mode ()) () in
+  (* ── 第二行：工具栏（Windows 风格，控件紧凑左对齐；宽度足够单行，否则两行） ── *)
+  let toolbar =
+    Menubar.build_top_toolbar ~theme:(current_theme_mode ())
+      ~available_width:!toolbar_width_ref () in
   toolbar_room_ref := Some toolbar;
   let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2 ~align:Draw.Min
       ~background:(Layout.opaque_bg (chrome_bg_rgb ()))
@@ -7926,6 +7933,23 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   Layout.disable_resize toolbar;
   Layout.disable_resize toolbar_bar;
   Layout.set_width toolbar_bar 1200;
+  let toolbar_bar_extra_h =
+    max 0 (Layout.height toolbar_bar - Layout.height toolbar)
+  in
+  let toolbar_height_ref = ref (Layout.height toolbar_bar) in
+  let rebuild_toolbar_for_width available_width =
+    match !toolbar_room_ref with
+    | Some old_toolbar ->
+        let new_toolbar =
+          Menubar.build_top_toolbar ~theme:(current_theme_mode ())
+            ~available_width ()
+        in
+        let _ = Layout.replace_room ~by:new_toolbar old_toolbar in
+        toolbar_room_ref := Some new_toolbar;
+        toolbar_height_ref := Layout.height new_toolbar + toolbar_bar_extra_h
+    | None -> ()
+  in
+  toolbar_refresh_for_width_ref := rebuild_toolbar_for_width;
 
   (* ── 菜单栏与工具栏之间的 1px 分隔线 ── *)
   let menu_line_widget =
@@ -8596,7 +8620,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
      正文区内每个部件的尺寸和位置。 *)
   let menu_h = Layout.height menu in
   let menu_toolbar_line_h = Layout.height menu_toolbar_line in
-  let toolbar_h = Layout.height toolbar_bar in
   let margin = Theme.room_margin in
   (* 默认窗口尺寸：使阅读区（书本内容区）精确为 default_reader_w × default_reader_h *)
   let status_h_default =
@@ -8609,7 +8632,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   let default_w = default_reader_w + fixed_side_w + 2 * margin in
   let toolbar_extra_h =
-    if state.toolbar_visible then menu_toolbar_line_h + toolbar_h else 0
+    if state.toolbar_visible then menu_toolbar_line_h + !toolbar_height_ref else 0
   in
   let status_extra_h =
     if state.statusbar_visible then status_h_default else 0
@@ -8649,6 +8672,14 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let apply_window_layout root_w root_h =
     let root_w = max 320 root_w in
     let root_h = max 160 root_h in
+    (* 工具栏随窗口宽度在单行/两行之间切换 *)
+    let toolbar_avail = max 0 (root_w - 8) in
+    toolbar_width_ref := toolbar_avail;
+    let want_single =
+      toolbar_avail >= !Menubar.toolbar_single_row_min_width_ref
+    in
+    if want_single <> !Menubar.toolbar_single_row_ref then
+      rebuild_toolbar_for_width toolbar_avail;
     let size_changed = (root_w, root_h) <> !last_layout_size in
     if size_changed then last_layout_size := (root_w, root_h);
     (* 状态栏先按窗口宽度重新分行；行数决定状态栏高度，再决定正文行高度 *)
@@ -8661,7 +8692,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let titlebar_eff_h = if state.fullscreen then 0 else titlebar_h in
     let menu_eff_h = if menu_visible then menu_h else 0 in
     let chrome_line_h = if toolbar_visible then menu_toolbar_line_h else 0 in
-    let toolbar_eff_h = if toolbar_visible then toolbar_h else 0 in
+    let toolbar_eff_h = if toolbar_visible then !toolbar_height_ref else 0 in
     let status_eff_h = if statusbar_visible then status_content_h else 0 in
     let body_h =
       max 80 (root_h - titlebar_eff_h - menu_eff_h - chrome_line_h - toolbar_eff_h - status_eff_h)
@@ -8696,7 +8727,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       Layout.setx ~keep_resize:true menu_toolbar_line 0;
       Layout.sety ~keep_resize:true menu_toolbar_line (titlebar_eff_h + menu_eff_h);
       Layout.set_size ~keep_resize:true ~check_window:false
-        toolbar_bar ~w:root_w ~h:toolbar_h;
+        toolbar_bar ~w:root_w ~h:!toolbar_height_ref;
       (* Bogue 的布局背景纹理在窗口缩放后可能失效，重新设置以强制重绘 *)
       Layout.set_background toolbar_bar (Some (Layout.opaque_bg (chrome_bg_rgb ())));
       Layout.setx ~keep_resize:true toolbar_bar 0;
@@ -9039,7 +9070,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   (* 视图菜单切换工具栏显示：书内容高度与排版保持不变，通过上下调整窗口
      高度（并同步移动窗口顶边）显示/隐藏工具栏，不触发重排 *)
   let toggle_toolbar () =
-    let slot_h = menu_toolbar_line_h + toolbar_h in
+    let slot_h = menu_toolbar_line_h + !toolbar_height_ref in
     let was_visible = state.toolbar_visible in
     state.toolbar_visible <- not was_visible;
     let delta = if was_visible then -slot_h else slot_h in
@@ -9506,14 +9537,11 @@ let refresh_menubar () =
       !relayout_ref ()
   | _ -> ()
 
-(** 语言切换后重建工具栏，让标签跟随界面语言 *)
+(** 语言/主题/阅读模式或窗口宽度变化后重建工具栏 *)
 let refresh_toolbar () =
-  let open Bogue in
   match !toolbar_room_ref with
-  | Some old_toolbar ->
-      let new_toolbar = Menubar.build_top_toolbar ~theme:(current_theme_mode ()) () in
-      let _ = Layout.replace_room ~by:new_toolbar old_toolbar in
-      toolbar_room_ref := Some new_toolbar;
+  | Some _ ->
+      !toolbar_refresh_for_width_ref !toolbar_width_ref;
       !relayout_ref ()
   | None -> ()
 
@@ -9859,6 +9887,25 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     Palette.set_window_bg layout ~theme:(current_theme_mode ());
     left_align_menu_labels ();
     ensure_titlebar_init ());
+  (* 拖放文件打开：轮询 SDL_DROPFILE 事件中记录的路径 *)
+  Sync.push (fun () ->
+    ignore (init_drop_watch ());
+    let rec drop_loop () =
+      ignore (Timeout.add 150 (fun () ->
+        let dropped = poll_drop_file () in
+        if dropped <> "" then begin
+          let path = normalize_path dropped in
+          (try
+             if Sys.file_exists path && not (Sys.is_directory path)
+                && Book_format.looks_like_supported path then
+               match !open_book_from_path_ref with
+               | Some open_path -> open_path path
+               | None -> ()
+           with _ -> ())
+        end;
+        drop_loop ()))
+    in
+    drop_loop ());
   (* 加密 PDF 的启动密码框放在窗口恢复之后再弹出，保证弹窗居中且尺寸正确 *)
   (match !startup_password_path with
    | Some path ->

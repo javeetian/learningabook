@@ -36,12 +36,17 @@ let pdf_action_cb : (string -> unit) ref = ref (fun _ -> ())
 (** 工具栏输入框引用：窗口尺寸变化后 Bogue 可能重建纹理，需要重新绘制以保持可见 *)
 let toolbar_inputs : Input_field.t list ref = ref []
 
+(* 响应式工具栏：宽度足够时单行显示，否则两行显示 *)
+let toolbar_single_row_ref = ref false
+let toolbar_single_row_min_width_ref = ref 10000
+
 let refresh_toolbar_inputs () =
   List.iter (fun (inp : Input_field.t) ->
     try Input_field.render inp with _ -> ()) !toolbar_inputs
 
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
-let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] = `Light) () : Bogue.Layout.t =
+let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] = `Light)
+    ~(available_width : int) () : Bogue.Layout.t =
   let open Bogue in
   toolbar_inputs := [];
   let (sep_rgb, input_bg, input_border) =
@@ -202,6 +207,26 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     Layout.disable_resize bar;
     bar
   in
+  (* 估算把所有控件放在同一行时所需宽度：控件自然宽度 + 竖线 + 间距 + 左右边距 *)
+  let single_row_width controls =
+    let layout_width l =
+      try Layout.width l with _ -> 0
+    in
+    let n = List.length controls in
+    let controls_w =
+      List.fold_left (fun acc c -> acc + layout_width c) 0 controls
+    in
+    let seps_w = max 0 (n - 1) * 8 in
+    let gaps_w = max 0 (2 * n - 2) * 6 in
+    controls_w + seps_w + gaps_w + 12
+  in
+  let choose_rows controls ~split =
+    let need_w = single_row_width controls in
+    toolbar_single_row_min_width_ref := need_w;
+    let single = available_width >= need_w in
+    toolbar_single_row_ref := single;
+    if single then [make_bar controls] else split ()
+  in
   if !pdf_mode_get () then begin
     (* PDF 固定版式模式：两行工具栏改为页面视图控制（与参数工具栏等高） *)
     let mix (r1, g1, b1) (r2, g2, b2) t =
@@ -239,36 +264,43 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     let fit = !pdf_fit_get () in
     let continuous = !pdf_continuous_get () in
     let spread = !pdf_spread_get () in
-    let row1 =
-      make_bar [
-        make_tool_button (Locale.tr "toolbar.pdf_select") "select" (tool = "select");
-        make_tool_button (Locale.tr "toolbar.pdf_hand") "hand" (tool = "hand");
-        make_tool_button (Locale.tr "toolbar.pdf_zoom_in") "zoom_in" false;
-        make_tool_button (Locale.tr "toolbar.pdf_zoom_out") "zoom_out" false;
-        make_tool_button (Locale.tr "toolbar.pdf_rotate") "rotate" false;
-      ]
-    in
-    let row2 =
-      make_bar [
-        make_tool_button (Locale.tr "toolbar.pdf_fit_page") "fit_page"
-          (fit = "fit_page");
-        make_tool_button (Locale.tr "toolbar.pdf_fit_width") "fit_width"
-          (fit = "fit_width");
-        make_tool_button (Locale.tr "toolbar.pdf_continuous") "toggle_continuous"
-          continuous;
-        make_tool_button (Locale.tr "toolbar.pdf_spread") "toggle_spread"
-          spread;
-        brightness_control;
-      ]
+    let tool_buttons = [
+      make_tool_button (Locale.tr "toolbar.pdf_select") "select" (tool = "select");
+      make_tool_button (Locale.tr "toolbar.pdf_hand") "hand" (tool = "hand");
+      make_tool_button (Locale.tr "toolbar.pdf_zoom_in") "zoom_in" false;
+      make_tool_button (Locale.tr "toolbar.pdf_zoom_out") "zoom_out" false;
+      make_tool_button (Locale.tr "toolbar.pdf_rotate") "rotate" false;
+    ] in
+    let fit_buttons = [
+      make_tool_button (Locale.tr "toolbar.pdf_fit_page") "fit_page"
+        (fit = "fit_page");
+      make_tool_button (Locale.tr "toolbar.pdf_fit_width") "fit_width"
+        (fit = "fit_width");
+      make_tool_button (Locale.tr "toolbar.pdf_continuous") "toggle_continuous"
+        continuous;
+      make_tool_button (Locale.tr "toolbar.pdf_spread") "toggle_spread"
+        spread;
+    ] in
+    let rows =
+      choose_rows (tool_buttons @ fit_buttons @ [brightness_control])
+        ~split:(fun () ->
+          [make_bar tool_buttons;
+           make_bar (fit_buttons @ [brightness_control])])
     in
     let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
-        [row1; row2] in
+        rows in
     Layout.disable_resize bar;
     bar
   end else begin
-    (* 两行紧凑工具栏：默认不显示两侧栏时窗口较窄，也能完整显示所有控件 *)
+    (* 宽度足够时单行显示所有排版参数；窗口较窄时拆成两行以完整显示 *)
+    let rows =
+      choose_rows (margin_controls @ text_controls @ [brightness_control])
+        ~split:(fun () ->
+          [make_bar margin_controls;
+           make_bar (text_controls @ [brightness_control])])
+    in
     let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
-        [make_bar margin_controls; make_bar (text_controls @ [brightness_control])] in
+        rows in
     Layout.disable_resize bar;
     bar
   end
