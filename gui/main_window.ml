@@ -472,6 +472,23 @@ let parse_hex_color (s : string) : (int * int * int) option =
 let hex_of_rgb ((r, g, b) : int * int * int) =
   Printf.sprintf "#%02X%02X%02X" (clamp_byte r) (clamp_byte g) (clamp_byte b)
 
+(** 通用色盘（自定义主题与高亮颜色共用）：10 列，包含灰阶、红/橙/黄、
+    棕/肤色、绿、蓝、紫/粉及浅色高亮常用色 *)
+let color_palette = [|
+  (0,0,0); (26,26,26); (51,51,51); (77,77,77); (102,102,102);
+  (128,128,128); (153,153,153); (179,179,179); (217,217,217); (255,255,255);
+  (139,0,0); (178,34,34); (220,20,60); (255,69,0); (255,99,71);
+  (255,140,0); (255,165,0); (255,215,0); (255,255,0); (255,250,205);
+  (92,64,51); (139,69,19); (160,82,45); (205,133,63); (222,184,135);
+  (245,222,179); (210,180,140); (192,160,128); (230,210,181); (250,235,215);
+  (0,77,0); (0,100,0); (34,139,34); (46,139,87); (60,179,113);
+  (107,142,35); (143,188,143); (144,238,144); (199,217,168); (230,242,214);
+  (0,0,128); (0,0,139); (30,58,95); (47,79,79); (70,130,180);
+  (100,149,237); (135,206,235); (173,216,230); (176,224,230); (224,242,247);
+  (75,0,130); (106,90,205); (138,43,226); (147,112,219); (186,85,211);
+  (218,112,214); (221,160,221); (255,182,193); (240,230,140); (232,183,165);
+|]
+
 let load_bool_setting (db : Db.t) (key : string) (default : bool) : bool =
   match Db.load_setting db key with
   | Some "1" -> true
@@ -903,8 +920,13 @@ let close_selection_menu_ref : (unit -> unit) ref = ref (fun () -> ())
 let menu_range_ref : (int * int * int) option ref = ref None
 let menu_highlight_ref : Db.highlight option ref = ref None
 let menu_note_ref : Db.note option ref = ref None
+(* 高亮色盘弹窗在文件后部定义（依赖通用弹窗辅助函数），这里先留回调引用 *)
+let show_highlight_palette_ref :
+  (int -> int -> int -> Db.highlight option -> unit) ref =
+  ref (fun _ _ _ _ -> ())
 let selection_menu_highlight_btn : Bogue.Widget.t option ref = ref None
 let selection_menu_note_btn : Bogue.Widget.t option ref = ref None
+let selection_menu_palette_btn : Bogue.Widget.t option ref = ref None
 (* 右键菜单可见时的轮询：点击菜单外区域自动关闭菜单 *)
 let selection_menu_bounds : (int * int * int * int) option ref = ref None
 let selection_menu_armed = ref false
@@ -2365,7 +2387,8 @@ let reset_selection_menu () =
        | None -> ());
       selection_menu_ref := None;
       selection_menu_highlight_btn := None;
-      selection_menu_note_btn := None
+      selection_menu_note_btn := None;
+      selection_menu_palette_btn := None
 
 let rec poll_selection_menu gen =
   if gen <> !selection_menu_gen then ()
@@ -2433,24 +2456,35 @@ let on_selection_menu_note () =
   | None -> ()
 
 (* 右键调色板/样式：已有高亮则修改颜色或样式，未高亮则按点击的颜色/样式新建 *)
+let apply_highlight_color (ch : int) (s : int) (e : int)
+    (existing : Db.highlight option) (color : string) =
+  reset_selection ();
+  match existing with
+  | Some h ->
+      (match !db_ref with
+       | Some db ->
+           (try Db.update_highlight_color db h.Db.h_id color with _ -> ())
+       | None -> ());
+      refresh_page_highlights ();
+      render_underlines_only ();
+      !refresh_notes_ref ()
+  | None ->
+      add_highlight_range ~color ~style:"highlight" ch s e
+
 let on_selection_menu_color (color : string) =
   let range = !menu_range_ref in
   let existing = !menu_highlight_ref in
   close_selection_menu ();
   match range with
-  | Some (ch, s, e) ->
-      reset_selection ();
-      (match existing with
-       | Some h ->
-           (match !db_ref with
-            | Some db ->
-                (try Db.update_highlight_color db h.Db.h_id color with _ -> ())
-            | None -> ());
-           refresh_page_highlights ();
-           render_underlines_only ();
-           !refresh_notes_ref ()
-       | None ->
-           add_highlight_range ~color ~style:"highlight" ch s e)
+  | Some (ch, s, e) -> apply_highlight_color ch s e existing color
+  | None -> ()
+
+let on_selection_menu_palette () =
+  let range = !menu_range_ref in
+  let existing = !menu_highlight_ref in
+  close_selection_menu ();
+  match range with
+  | Some (ch, s, e) -> !show_highlight_palette_ref ch s e existing
   | None -> ()
 
 let on_selection_menu_style (style : string) =
@@ -2480,6 +2514,15 @@ let show_translation_pending () =
         Bogue.Popup.info ~button:(Locale.tr "menu.cancel")
           (Locale.tr "translate.pending") root)
   | None -> ()
+
+(** 色块行末「...」按钮的配色：背景为当前高亮颜色，文字按亮度自动取黑/白 *)
+let palette_button_palette ((r, g, b) : int * int * int) =
+  let dark = 0.299 *. float r +. 0.587 *. float g +. 0.114 *. float b < 150.0 in
+  let hover = if dark then rgb_shift (r, g, b) 24 else rgb_shift (r, g, b) (-16) in
+  let press = if dark then rgb_shift (r, g, b) 36 else rgb_shift (r, g, b) (-28) in
+  let border = if dark then rgb_shift (r, g, b) 45 else rgb_shift (r, g, b) (-45) in
+  let fg = if dark then (255, 255, 255) else (24, 24, 24) in
+  (hover, press, border, fg)
 
 let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout.t =
   let open Bogue in
@@ -2517,9 +2560,31 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
     Widget.on_click ~click:(fun _ -> on_selection_menu_color color) box;
     Layout.resident ~w:22 ~h:22 box
   in
+  let palette_btn =
+    let default_rgb =
+      match parse_hex_color default_highlight_color with
+      | Some c -> c
+      | None -> (255, 224, 102)
+    in
+    let (hover, press, border, fg) = palette_button_palette default_rgb in
+    let label =
+      Label.create ~size:12 ~align:Draw.Center ~fg:(Draw.opaque fg) "..."
+    in
+    let btn =
+      Widget.button ~kind:Button.Trigger ~label
+        ~bg_off:(Style.opaque_bg default_rgb)
+        ~bg_on:(Style.opaque_bg press)
+        ~bg_over:(Some (Style.opaque_bg hover))
+        ~border_color:(Draw.opaque border)
+        ~action:(fun _ -> on_selection_menu_palette ())
+        "..."
+    in
+    selection_menu_palette_btn := Some btn;
+    Layout.resident ~w:22 ~h:22 btn
+  in
   let color_row =
-    Layout.flat ~sep:5 ~hmargin:4 ~vmargin:2 ~align:Draw.Center
-      (List.map swatch highlight_palette)
+    Layout.flat ~sep:4 ~hmargin:4 ~vmargin:2 ~align:Draw.Center
+      (List.map swatch highlight_palette @ [palette_btn])
   in
   let style_button key style =
     let text = Locale.tr key in
@@ -2592,6 +2657,36 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
        Trigger.buttons_down);
   (popup, screen)
 
+(** 更新色块行末「...」按钮的背景为当前高亮颜色（无高亮时为默认黄色） *)
+let set_palette_button_color (rgb : int * int * int) =
+  match !selection_menu_palette_btn with
+  | None -> ()
+  | Some w ->
+      (try
+         let open Bogue in
+         let (hover, press, border, fg) = palette_button_palette rgb in
+         let mk bg border_col =
+           Bogue__B_style.create
+             ~background:(Bogue__B_style.opaque_bg bg)
+             ~border:(Bogue__B_style.mk_border
+                        (Bogue__B_style.mk_line
+                           ~color:(Bogue__B_draw.opaque border_col)
+                           ~width:1 ()))
+             ()
+         in
+         let btn = Bogue__B_widget.get_button (Obj.magic w : Bogue__B_widget.t) in
+         Bogue__B_box.set_style btn.Bogue__B_button.box_off (mk rgb border);
+         Bogue__B_box.set_style btn.Bogue__B_button.box_on (mk press border);
+         (match btn.Bogue__B_button.box_over with
+          | Some b -> Bogue__B_box.set_style b (mk hover border)
+          | None -> ());
+         Bogue__B_label.set_fg_color btn.Bogue__B_button.label_on
+           (Bogue__B_draw.opaque fg);
+         Bogue__B_label.set_fg_color btn.Bogue__B_button.label_off
+           (Bogue__B_draw.opaque fg);
+         Widget.update w
+       with _ -> ())
+
 let show_selection_menu (x : int) (y : int) (range : int * int * int) =
   match !root_layout_ref with
   | None -> ()
@@ -2627,6 +2722,15 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
              (if existing_note <> None then Locale.tr "menu.delete_note"
               else Locale.tr "menu.new_note")
        | None -> ());
+      let palette_rgb =
+        match existing_highlight with
+        | Some h -> highlight_rgb h
+        | None ->
+            (match parse_hex_color default_highlight_color with
+             | Some c -> c
+             | None -> (255, 224, 102))
+      in
+      set_palette_button_color palette_rgb;
       Bogue.Layout.show ~duration:0 popup;
       Bogue.Layout.show ~duration:0 screen;
       selection_menu_opened_at := Unix.gettimeofday ();
@@ -6012,6 +6116,190 @@ let show_info_dialog (message : string) =
   in
   show_modal popup
 
+(** 高亮颜色弹窗：点击色盘色块立即应用，或输入 #RRGGBB 自定义颜色。
+    已有高亮只更新颜色并保留当前样式；未高亮则创建背景高亮。 *)
+let show_highlight_color_dialog (ch : int) (s : int) (e : int)
+    (existing : Db.highlight option) : unit =
+  let open Bogue in
+  let c = dialog_colors () in
+  let initial_rgb =
+    match existing with
+    | Some h -> highlight_rgb h
+    | None ->
+        (match parse_hex_color default_highlight_color with
+         | Some rgb -> rgb
+         | None -> (255, 224, 102))
+  in
+  let palette_cols = 10 in
+  let cell = 26 in
+  let gap = 4 in
+  let palette_rows = Array.length color_palette / palette_cols in
+  let palette_w = palette_cols * cell + (palette_cols - 1) * gap in
+  let palette_h = palette_rows * cell + (palette_rows - 1) * gap in
+  let content_w = palette_w in
+  let input_w = content_w - 70 - 10 - 30 - 10 in
+  let finish (color : string) =
+    Input_field.clear_active ();
+    close_modal ();
+    apply_highlight_color ch s e existing color
+  in
+  let error_label =
+    Widget.label ~size:12 ~align:Draw.Min
+      ~fg:(Draw.opaque (if rgb_is_dark c.dc_card then (255, 140, 130)
+                         else (190, 60, 50))) ""
+  in
+  let clear_error () =
+    Widget.set_text error_label "";
+    Widget.update error_label
+  in
+  let preview_box =
+    Widget.box ~w:30 ~h:30
+      ~style:(Style.of_bg (Style.opaque_bg initial_rgb)) ()
+  in
+  let set_preview rgb =
+    Box.set_style (Widget.get_box preview_box)
+      (Style.of_bg (Style.opaque_bg rgb));
+    Widget.update preview_box
+  in
+  let input_ref : Input_field.t option ref = ref None in
+  let submit () =
+    match !input_ref with
+    | None -> ()
+    | Some inp ->
+        (match parse_hex_color (Input_field.get_text inp) with
+         | Some rgb ->
+             clear_error ();
+             finish (hex_of_rgb rgb)
+         | None ->
+             Widget.set_text error_label (Locale.tr "highlight.palette_error");
+             Widget.update error_label)
+  in
+  let input =
+    Input_field.create ~font_size:14 ~width:input_w ~height:30
+      ~prompt:"#RRGGBB" ~max_chars:7
+      ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text ~prompt_rgb:c.dc_muted
+      ~border_rgb:c.dc_input_border
+      ~on_change:(fun i ->
+        match parse_hex_color (Input_field.get_text i) with
+        | Some rgb -> set_preview rgb; clear_error ()
+        | None -> ())
+      (hex_of_rgb initial_rgb)
+  in
+  input_ref := Some input;
+  let input_widget = Input_field.widget input in
+  Widget.add_connection input_widget
+    (Widget.connect_main input_widget input_widget
+       (fun _ _ ev ->
+         if Trigger.event_kind ev = `Key_down then begin
+           let key = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.keyboard_keycode in
+           if key = Tsdl.Sdl.K.return || key = Tsdl.Sdl.K.kp_enter then submit ()
+         end)
+       [Trigger.key_down]);
+  let input_room =
+    match Input_field.layout input with
+    | Some r -> r
+    | None -> Layout.empty ~w:input_w ~h:30 ()
+  in
+  let grid_widget =
+    Widget.sdl_area ~w:palette_w ~h:palette_h
+      ~style:(Style.of_bg (Style.opaque_bg c.dc_card)) ()
+  in
+  let grid_area = Widget.get_sdl_area grid_widget in
+  let grid_room = Layout.resident ~w:palette_w ~h:palette_h grid_widget in
+  let (lr, lg, lb) = c.dc_line in
+  Sdl_area.clear grid_area;
+  Sdl_area.add grid_area ~name:"highlight_palette" (fun renderer ->
+      Array.iteri (fun i (r, g, b) ->
+          let col = i mod palette_cols in
+          let row = i / palette_cols in
+          let x = col * (cell + gap) in
+          let y = row * (cell + gap) in
+          let rect = Tsdl.Sdl.Rect.create ~x ~y ~w:cell ~h:cell in
+          ignore (Tsdl.Sdl.set_render_draw_color renderer r g b 255);
+          ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
+          ignore (Tsdl.Sdl.set_render_draw_color renderer lr lg lb 255);
+          ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect))
+        ) color_palette);
+  Sdl_area.update grid_area;
+  Widget.add_connection grid_widget
+    (Widget.connect_main grid_widget grid_widget
+       (fun _ _ ev ->
+         let kind = Trigger.event_kind ev in
+         let button =
+           if kind = `Mouse_button_down
+           then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
+           else 0
+         in
+         if kind = `Finger_down || button = 1 then begin
+           let mx, my = Mouse.pointer_pos ev in
+           let x = mx - Layout.xpos grid_room in
+           let y = my - Layout.ypos grid_room in
+           let col = x / (cell + gap) in
+           let row = y / (cell + gap) in
+           let rx = x - col * (cell + gap) in
+           let ry = y - row * (cell + gap) in
+           if col >= 0 && col < palette_cols
+              && row >= 0 && row < palette_rows
+              && rx < cell && ry < cell then begin
+             let idx = row * palette_cols + col in
+             if idx < Array.length color_palette then
+               finish (hex_of_rgb color_palette.(idx))
+           end
+         end)
+       Trigger.buttons_down);
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text)
+         (Locale.tr "highlight.palette_title"))
+  in
+  let hint_rooms =
+    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
+      ~fg:c.dc_muted (Locale.tr "highlight.palette_hint")
+  in
+  let hex_label =
+    Layout.resident ~w:70 ~h:30
+      (Widget.label ~size:13 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text)
+         (Locale.tr "highlight.palette_custom"))
+  in
+  let swatch_room = Layout.resident ~w:30 ~h:30 preview_box in
+  let hex_row =
+    Layout.flat ~name:"highlight_hex_row" ~sep:10 ~margins:0 ~align:Draw.Center
+      [hex_label; input_room; swatch_room]
+  in
+  let cancel_btn =
+    make_dialog_button ~w:88 ~h:30
+      ~text:(Locale.tr "custom.cancel") ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let apply_btn =
+    make_dialog_button ~w:88 ~h:30
+      ~text:(Locale.tr "highlight.palette_apply") ~primary:true
+      ~action:(fun () -> submit ())
+  in
+  let footer =
+    Layout.flat ~name:"highlight_palette_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(content_w - 88 - 8 - 88) ~h:30 ();
+      cancel_btn;
+      apply_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"highlight_palette_popup" ~sep:8 ~hmargin:16 ~vmargin:12
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      (title :: hint_rooms
+       @ [dialog_separator ~w:content_w ~color:c.dc_line;
+          grid_room;
+          hex_row;
+          Layout.resident ~w:content_w ~h:18 error_label;
+          footer])
+  in
+  show_modal popup;
+  Sync.push (fun () -> (try Input_field.focus input with _ -> ()))
+
+let () = show_highlight_palette_ref := show_highlight_color_dialog
+
 (** 导出当前书籍的全部高亮/笔记为 Markdown 文件（默认保存到书籍同目录，
     不可写时回退到应用数据目录 exports/） *)
 let export_notes_markdown () =
@@ -6861,20 +7149,7 @@ let show_custom_theme_dialog () =
      | None -> ());
     picker_bounds_ref := None
   in
-  let palette_colors = [|
-    (0,0,0); (26,26,26); (51,51,51); (77,77,77); (102,102,102);
-    (128,128,128); (153,153,153); (179,179,179); (217,217,217); (255,255,255);
-    (139,0,0); (178,34,34); (220,20,60); (255,69,0); (255,99,71);
-    (255,140,0); (255,165,0); (255,215,0); (255,255,0); (255,250,205);
-    (92,64,51); (139,69,19); (160,82,45); (205,133,63); (222,184,135);
-    (245,222,179); (210,180,140); (192,160,128); (230,210,181); (250,235,215);
-    (0,77,0); (0,100,0); (34,139,34); (46,139,87); (60,179,113);
-    (107,142,35); (143,188,143); (144,238,144); (199,217,168); (230,242,214);
-    (0,0,128); (0,0,139); (30,58,95); (47,79,79); (70,130,180);
-    (100,149,237); (135,206,235); (173,216,230); (176,224,230); (224,242,247);
-    (75,0,130); (106,90,205); (138,43,226); (147,112,219); (186,85,211);
-    (218,112,214); (221,160,221); (255,182,193); (240,230,140); (232,183,165);
-  |] in
+  let palette_colors = color_palette in
   let palette_cols = 10 in
   let cell = 24 in
   let gap = 4 in
