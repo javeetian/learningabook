@@ -23,6 +23,9 @@ type t = {
   on_toggle_max : unit -> unit;
   on_close : unit -> unit;
   mutable room : Bogue.Layout.t option;
+  icon_path : string option;
+  mutable icon_disp_w : int;
+  icon_tex : (Tsdl.Sdl.renderer * Tsdl.Sdl.texture * int * int) option ref;
 }
 
 let clamp_byte v = max 0 (min 255 v)
@@ -65,6 +68,49 @@ let render (t : t) : unit =
       ignore (Tsdl.Sdl.set_render_draw_color renderer lr lg lb 255);
       let rect = Tsdl.Sdl.Rect.create ~x:0 ~y:(h - 1) ~w:t.width ~h:1 in
       ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect)));
+  (* 左侧应用图标（与窗口/任务栏图标一致），标题文字排在图标右侧 *)
+  (match t.icon_path with
+   | None -> ()
+   | Some path ->
+       Bogue.Sdl_area.add t.area ~name:"icon" (fun renderer ->
+           let entry =
+             match !(t.icon_tex) with
+             | Some (r, tex, w, hgt) when r == renderer -> Some (tex, w, hgt)
+             | _ ->
+                 (try
+                    Engine.ensure_image_init ();
+                    match Tsdl_image.Image.load path with
+                    | Ok surface ->
+                        let w, hgt = Tsdl.Sdl.get_surface_size surface in
+                        (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+                         | Ok tex ->
+                             Tsdl.Sdl.free_surface surface;
+                             t.icon_tex := Some (renderer, tex, w, hgt);
+                             Some (tex, w, hgt)
+                         | Error _ ->
+                             Tsdl.Sdl.free_surface surface;
+                             None)
+                    | Error _ -> None
+                  with _ -> None)
+           in
+           match entry with
+           | Some (tex, _w, _hgt) ->
+               let ih = 18 in
+               let iw = max 1 t.icon_disp_w in
+               ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                         Tsdl.Sdl.Blend.mode_blend);
+               let dst =
+                 Tsdl.Sdl.Rect.create ~x:12 ~y:((h - ih) / 2) ~w:iw ~h:ih
+               in
+               ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+               ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                         Tsdl.Sdl.Blend.mode_none)
+           | None -> ()));
+  let title_x =
+    match t.icon_path with
+    | Some _ -> 12 + max 1 t.icon_disp_w + 8
+    | None -> 12
+  in
   if t.title <> "" then
     Bogue.Sdl_area.add t.area ~name:"title" (fun renderer ->
         let color = Tsdl.Sdl.Color.create ~r:fr ~g:fg ~b:fb ~a:255 in
@@ -75,7 +121,7 @@ let render (t : t) : unit =
                  (match Tsdl.Sdl.query_texture tex with
                   | Ok (_, _, (tw, th)) ->
                       let dst =
-                        Tsdl.Sdl.Rect.create ~x:12 ~y:((h - th) / 2)
+                        Tsdl.Sdl.Rect.create ~x:title_x ~y:((h - th) / 2)
                           ~w:tw ~h:th
                       in
                       ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
@@ -149,7 +195,7 @@ let attach_room (t : t) (r : Bogue.Layout.t) : unit =
 
 let refresh (t : t) : unit = render t
 
-let create ~(font_path : string) ~(title : string)
+let create ~(icon_path : string option) ~(font_path : string) ~(title : string)
     ~(bg : int * int * int) ~(fg : int * int * int)
     ~(on_minimize : unit -> unit)
     ~(on_toggle_max : unit -> unit)
@@ -157,6 +203,23 @@ let create ~(font_path : string) ~(title : string)
   let font =
     try Engine.open_font ~size:14 font_path
     with _ -> Engine.open_font ~size:14 Engine.default_font_path
+  in
+  let icon_h = 18 in
+  let icon_path, icon_disp_w =
+    match icon_path with
+    | Some p when p <> "" && Sys.file_exists p ->
+        (try
+           Engine.ensure_image_init ();
+           match Tsdl_image.Image.load p with
+           | Ok surface ->
+               let w, h = Tsdl.Sdl.get_surface_size surface in
+               Tsdl.Sdl.free_surface surface;
+               (Some p,
+                max 1 (int_of_float
+                         (float w *. float icon_h /. float (max 1 h) +. 0.5)))
+           | Error _ -> (None, 0)
+         with _ -> (None, 0))
+    | _ -> (None, 0)
   in
   let initial_w = 580 in
   let style = Bogue.Style.of_bg (Bogue.Style.opaque_bg bg) in
@@ -172,6 +235,8 @@ let create ~(font_path : string) ~(title : string)
     pressed = -1;
     on_minimize; on_toggle_max; on_close;
     room = None;
+    icon_path; icon_disp_w;
+    icon_tex = ref None;
   } in
   let pointer_x ev =
     try

@@ -404,6 +404,24 @@ let open_external_url (raw : string) : bool =
 (* Windows 统一使用应用内自绘标题栏（Win10/Win11 行为一致，跟随主题颜色） *)
 let use_custom_titlebar () = Sys.win32
 
+(** 查找应用图标 assets/icons/app.png：优先 exe 同目录，其次向上查找仓库根/当前目录 *)
+let find_app_icon_path () : string option =
+  let rec find_up (dir : string) =
+    let candidate = Filename.concat dir "assets/icons/app.png" in
+    if Sys.file_exists candidate then Some candidate
+    else
+      let parent = Filename.dirname dir in
+      if parent = dir || parent = "" then None else find_up parent
+  in
+  let exe_dir =
+    try Filename.dirname Sys.executable_name with _ -> "." in
+  let candidates =
+    [Filename.concat exe_dir "assets/icons/app.png"; "assets/icons/app.png"]
+  in
+  match find_up exe_dir with
+  | Some p -> Some p
+  | None -> List.find_opt Sys.file_exists candidates
+
 let titlebar_obj_ref : Title_bar.t option ref = ref None
 let titlebar_room_ref : Bogue.Layout.t option ref = ref None
 let custom_titlebar_active_ref = ref false
@@ -7170,7 +7188,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         | None -> ()
       in
       let tb =
-        Title_bar.create ~font_path:Engine.default_font_path
+        Title_bar.create ~icon_path:(find_app_icon_path ())
+          ~font_path:Engine.default_font_path
           ~title:"Learning A Book" ~bg ~fg
           ~on_minimize ~on_toggle_max ~on_close
       in
@@ -8130,24 +8149,7 @@ let set_window_icon (layout : Bogue.Layout.t) : unit =
   match Bogue.Layout.window_opt layout with
   | None -> ()
   | Some win ->
-      let rec find_up (dir : string) =
-        let candidate = Filename.concat dir "assets/icons/app.png" in
-        if Sys.file_exists candidate then Some candidate
-        else
-          let parent = Filename.dirname dir in
-          if parent = dir || parent = "" then None else find_up parent
-      in
-      let exe_dir =
-        try Filename.dirname Sys.executable_name with _ -> "." in
-      let candidates =
-        [Filename.concat exe_dir "assets/icons/app.png"; "assets/icons/app.png"]
-      in
-      let path =
-        match find_up exe_dir with
-        | Some p -> Some p
-        | None -> List.find_opt Sys.file_exists candidates
-      in
-      (match path with
+      (match find_app_icon_path () with
        | Some p ->
            (match Tsdl_image.Image.load p with
             | Ok surface ->
