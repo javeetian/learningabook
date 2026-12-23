@@ -522,8 +522,8 @@ let remember_highlight_color (color : string) : string =
    | None -> ());
   norm
 
-(** 色盘弹窗（自定义颜色）单独记住的颜色：只由色盘弹窗中的选择更新并写入
-    `custom_highlight_color`，右键预设色块不会覆盖它 *)
+(** 自定义颜色单独记住：只由色盘弹窗中的「自定义颜色」输入框应用更新并写入
+    `custom_highlight_color`，右键预设色块和色盘网格色块都不会覆盖它 *)
 let custom_highlight_color_ref : string option ref = ref None
 
 let remember_custom_highlight_color (color : string) : string =
@@ -6319,7 +6319,7 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
               && rx < cell && ry < cell then begin
              let idx = row * palette_cols + col in
              if idx < Array.length color_palette then
-               finish_custom (hex_of_rgb color_palette.(idx))
+               finish (hex_of_rgb color_palette.(idx))
            end
          end)
        Trigger.buttons_down);
