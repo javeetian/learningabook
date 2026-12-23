@@ -441,6 +441,10 @@ let custom_titlebar_active_ref = ref false
 
 let clamp_byte v = max 0 (min 255 v)
 let rgb_is_dark ((r, g, b) : int * int * int) = r + g + b < 360
+let rgb_luminance ((r, g, b) : int * int * int) =
+  0.299 *. float r +. 0.587 *. float g +. 0.114 *. float b
+let readable_text_rgb ((r, g, b) : int * int * int) : int * int * int =
+  if rgb_luminance (r, g, b) < 150.0 then (255, 255, 255) else (24, 24, 24)
 let rgb_shift ((r, g, b) : int * int * int) d =
   (clamp_byte (r + d), clamp_byte (g + d), clamp_byte (b + d))
 let rgb_mix ((r1, g1, b1) : int * int * int)
@@ -2264,12 +2268,15 @@ let render_marks_only () =
   | Some canvas -> Engine.update_marks canvas (selection_flash_marks ())
   | None -> ()
 
-(** 只刷新高亮/笔记下划线图层，不重绘整页文字（增删笔记/高亮时避免闪烁） *)
+(** 只刷新高亮/笔记下划线图层（复用缓存页内容），增删笔记时避免整页重绘。
+    同步刷新选区/闪烁层，避免应用高亮颜色后旧选区预览色块残留在新高亮之上。 *)
 let render_underlines_only () =
   if !fixed_mode_ref then render_cur ()
   else
   match !engine_canvas with
-  | Some canvas -> Engine.update_underlines canvas (current_underlines ())
+  | Some canvas ->
+      Engine.update_marks_and_underlines canvas
+        (selection_flash_marks ()) (current_underlines ())
   | None -> ()
 
 (** 短暂高亮一段原文（单击笔记/高亮卡片时提示对应段落） *)
@@ -4945,6 +4952,9 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
         | `Ocean | `Forest | `Custom -> (Styles.get_theme (current_theme_mode ())).Styles.bg_color
         | `Light -> (255, 255, 255)
       in
+      (* 编辑框背景独立于卡片高亮背景，文字颜色按编辑框背景取深/浅色，
+         避免卡片背景为深色时白字落在浅色编辑框上看不见 *)
+      let editor_fg = readable_text_rgb editor_bg in
       let editor_font =
         try Engine.open_font ~size:14 (reader_font_path ())
         with _ -> Engine.open_font ~size:14 Engine.default_font_path in
@@ -4955,7 +4965,7 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       in
       let editor =
         Note_editor.create ~width:(content_w - 2) ~initial:initial_text
-          ~font:editor_font ~bg_rgb:editor_bg ~fg_rgb:text_rgb
+          ~font:editor_font ~bg_rgb:editor_bg ~fg_rgb:editor_fg
           ~on_cancel:(fun () -> cancel_note_edit ())
           ~cursor_pos ~scroll
           ~on_change:(fun ed ->
@@ -5091,7 +5101,6 @@ let build_notes_panel () : Bogue.Layout.t =
   let is_derived =
     theme_mode = `Custom || theme_mode = `Ocean || theme_mode = `Forest
   in
-  let card_dark = if is_derived then theme_uses_dark_colors () else is_dark in
   let (sr, sg, sb) = theme.Styles.sidebar_bg in
   let (tr, tg, tb) = theme.Styles.text_color in
   let accent_rgb = theme.Styles.accent_color in
@@ -5101,12 +5110,6 @@ let build_notes_panel () : Bogue.Layout.t =
     else if is_paper then (120, 105, 85)
     else if is_derived then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
     else (120, 120, 120)
-  in
-  let card_rgb =
-    if is_dark then (32, 32, 32)
-    else if is_paper then (249, 242, 228)
-    else if is_derived then rgb_mix theme.Styles.bg_color theme.Styles.sidebar_bg 0.8
-    else (255, 255, 255)
   in
   let line_rgb =
     if is_dark then (54, 54, 54)
@@ -5156,23 +5159,43 @@ let build_notes_panel () : Bogue.Layout.t =
          ~style:(Style.of_bg (Style.opaque_bg line_rgb)) ())
   in
   let card_w = max 90 (w - 12) in
-  let highlight_rgb =
-    if is_dark then (56, 48, 20)
-    else if is_paper then (240, 224, 170)
-    else if card_dark then (56, 48, 20)
-    else (255, 248, 210)
+  (* 笔记/高亮卡片背景使用对应高亮颜色，文字颜色按背景亮度自动取黑/白；
+     focused 卡片在同色系上稍微加深/提亮以区分 *)
+  let card_colors_for (base : int * int * int) (focused : bool) =
+    let dark_bg = rgb_luminance base < 150.0 in
+    let bg =
+      if focused then
+        if dark_bg then rgb_mix base (255, 255, 255) 0.84
+        else rgb_mix base (0, 0, 0) 0.88
+      else base
+    in
+    let txt = readable_text_rgb bg in
+    let muted = rgb_mix txt bg 0.68 in
+    let accent =
+      if rgb_luminance bg < 150.0 then (225, 236, 255)
+      else rgb_mix accent_rgb bg 0.85
+    in
+    (bg, txt, muted, accent)
   in
-  let focus_note_rgb =
-    if is_dark then (40, 62, 88)
-    else if is_paper then (226, 210, 180)
-    else if card_dark then (40, 62, 88)
-    else (220, 235, 250)
+  let highlight_by_id (id : int) : Db.highlight option =
+    List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) highlights
   in
-  let focus_highlight_rgb =
-    if is_dark then (66, 56, 24)
-    else if is_paper then (234, 214, 150)
-    else if card_dark then (66, 56, 24)
-    else (255, 244, 180)
+  let note_base_rgb (n : Db.note) : int * int * int =
+    let linked =
+      match n.Db.n_highlight_id with
+      | Some hid -> highlight_by_id hid
+      | None ->
+          if n.Db.n_char_end_offset > n.Db.n_char_offset then
+            List.find_opt (fun (h : Db.highlight) ->
+              h.Db.h_chapter_index = n.Db.n_chapter_index
+              && h.Db.h_start_offset = n.Db.n_char_offset
+              && h.Db.h_end_offset = n.Db.n_char_end_offset
+            ) highlights
+          else None
+    in
+    match linked with
+    | Some h -> highlight_rgb h
+    | None -> current_highlight_rgb ()
   in
   let is_focused_note (n : Db.note) =
     !focused_note_id = Some n.Db.n_id in
@@ -5183,15 +5206,20 @@ let build_notes_panel () : Bogue.Layout.t =
   let highlight_cards =
     List.map (fun (h : Db.highlight) ->
       let focused = is_focused_highlight h in
-      let card_rgb = if focused then focus_highlight_rgb else highlight_rgb in
-      (build_highlight_card ~width:card_w ~card_rgb ~text_rgb ~accent_rgb h,
+      let (bg, txt, _muted, accent) =
+        card_colors_for (highlight_rgb h) focused
+      in
+      (build_highlight_card ~width:card_w ~card_rgb:bg ~text_rgb:txt
+         ~accent_rgb:accent h,
        focused)) highlights in
   let note_cards =
     List.map (fun (n : Db.note) ->
       let focused = is_focused_note n in
-      let rgb = if focused then focus_note_rgb else card_rgb in
-      (build_note_card ~width:card_w ~card_rgb:rgb ~text_rgb ~accent_rgb
-         ~muted_rgb n,
+      let (bg, txt, muted, accent) =
+        card_colors_for (note_base_rgb n) focused
+      in
+      (build_note_card ~width:card_w ~card_rgb:bg ~text_rgb:txt
+         ~accent_rgb:accent ~muted_rgb:muted n,
        focused)) notes in
   let tagged_cards = highlight_cards @ note_cards in
   let cards = List.map fst tagged_cards in
@@ -8710,6 +8738,29 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         done;
         !best
   in
+  (* 检查保存的窗口坐标是否至少有一部分落在某个显示器范围内；
+     避免窗口最小化时 GetWindowRect 返回的 -32000 等离屏坐标被恢复 *)
+  let window_pos_on_screen ~(x : int) ~(y : int) ~(w : int) ~(h : int) : bool =
+    match Tsdl.Sdl.get_num_video_displays () with
+    | Ok n when n > 0 ->
+        let rec loop i =
+          if i >= n then false
+          else
+            match Tsdl.Sdl.get_display_bounds i with
+            | Ok r ->
+                let rx = Tsdl.Sdl.Rect.x r
+                and ry = Tsdl.Sdl.Rect.y r
+                and rw = Tsdl.Sdl.Rect.w r
+                and rh = Tsdl.Sdl.Rect.h r in
+                if x + w > rx + 60 && x < rx + rw - 60
+                   && y + h > ry + 30 && y < ry + rh - 30
+                then true
+                else loop (i + 1)
+            | Error _ -> loop (i + 1)
+        in
+        loop 0
+    | _ -> true
+  in
   let set_window_size_exact win ~w ~h =
     if !custom_titlebar_active_ref then
       ignore (set_window_exact_size w h)
@@ -8763,16 +8814,23 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                   let maximized =
                     Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized
                   in
-                  Db.save_setting db "window_maximized" (b maximized);
-                  if not state.fullscreen && not maximized then begin
-                    let sdl_w, sdl_h = Tsdl.Sdl.get_window_size win in
-                    let lw = max 320 (logical_width_of_sdl sdl_w) in
-                    let lh = max 160 (logical_height_of_sdl sdl_h) in
-                    Db.save_setting db "window_w" (string_of_int lw);
-                    Db.save_setting db "window_h" (string_of_int lh);
-                    let x, y = get_window_pos_exact win in
-                    Db.save_setting db "window_x" (string_of_int x);
-                    Db.save_setting db "window_y" (string_of_int y)
+                  let minimized =
+                    Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.minimized
+                  in
+                  if not minimized then begin
+                    Db.save_setting db "window_maximized" (b maximized);
+                    if not state.fullscreen && not maximized then begin
+                      let sdl_w, sdl_h = Tsdl.Sdl.get_window_size win in
+                      let lw = max 320 (logical_width_of_sdl sdl_w) in
+                      let lh = max 160 (logical_height_of_sdl sdl_h) in
+                      let x, y = get_window_pos_exact win in
+                      if window_pos_on_screen ~x ~y ~w:lw ~h:lh then begin
+                        Db.save_setting db "window_w" (string_of_int lw);
+                        Db.save_setting db "window_h" (string_of_int lh);
+                        Db.save_setting db "window_x" (string_of_int x);
+                        Db.save_setting db "window_y" (string_of_int y)
+                      end
+                    end
                   end
               | None -> ());
              last_ui_sig := ui_signature ()
@@ -9099,7 +9157,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            let target_sdl_w = sdl_width_for_logical saved_w old_sdl_w old_lw in
            let target_sdl_h = sdl_height_for_logical saved_h old_sdl_h old_lh in
            (match saved_x, saved_y with
-            | Some x, Some y -> set_window_pos_exact_named win ~x ~y
+            | Some x, Some y
+              when window_pos_on_screen ~x ~y ~w:saved_w ~h:saved_h ->
+                set_window_pos_exact_named win ~x ~y
             | _ -> ());
            set_window_size_exact win ~w:target_sdl_w ~h:target_sdl_h;
            Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);

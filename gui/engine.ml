@@ -1499,4 +1499,13 @@ let update_underlines (c : canvas) (underlines : text_annotation list) : unit =
   Bogue.Sdl_area.update c.area;
   Bogue.Widget.update c.widget
 
+(** 同时更新高亮/笔记叠加层与选区/闪烁层：新增或改色后清掉旧的选区预览 *)
+let update_marks_and_underlines (c : canvas)
+    (marks : (int * int * (int * int * int)) list)
+    (underlines : text_annotation list) : unit =
+  c.marks <- marks;
+  c.underlines <- underlines;
+  Bogue.Sdl_area.update c.area;
+  Bogue.Widget.update c.widget
+
 let widget (c : canvas) = c.widget
