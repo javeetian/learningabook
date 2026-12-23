@@ -1,7 +1,7 @@
 (library
   (name gui)
   (wrapped false)
-  (libraries bogue tsdl tsdl-ttf tsdl-image yojson kernel storage)
+  (libraries bogue tsdl tsdl-ttf tsdl-image yojson camlzip kernel storage)
   (foreign_stubs
     (language c)
     (names win_dark_title sdl_drop_stub)))

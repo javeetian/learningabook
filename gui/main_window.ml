@@ -7068,6 +7068,109 @@ let export_current_page_text () =
                  show_info_dialog (Locale.tr "export.failed" ^ msg)
            end)
 
+(** 导出当前书籍的全部高亮/笔记为单文件 PDF（每页栅格化为图片并压缩嵌入 PDF） *)
+let export_notes_pdf () =
+  match !db_ref, !kernel_ref with
+  | Some db, Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | None -> show_info_dialog (Locale.tr "export.no_book")
+       | Some book ->
+           let book_id = book.Plugin_intf.id in
+           let highlights =
+             try Db.get_highlights_for_book db book_id with _ -> []
+           in
+           let notes =
+             try Db.get_notes_for_book db book_id with _ -> []
+           in
+           let note_raw_quote (n : Db.note) =
+             let q = note_quote_source_text n in
+             if q <> "" then q
+             else
+               match n.Db.n_highlight_id with
+               | Some hid ->
+                   (match List.find_opt
+                            (fun (h : Db.highlight) -> h.Db.h_id = hid)
+                            highlights with
+                    | Some h -> h.Db.h_text
+                    | None -> "")
+               | None -> ""
+           in
+           let note_color (n : Db.note) =
+             let linked =
+               match n.Db.n_highlight_id with
+               | Some hid ->
+                   List.find_opt
+                     (fun (h : Db.highlight) -> h.Db.h_id = hid) highlights
+               | None ->
+                   if n.Db.n_char_end_offset > n.Db.n_char_offset then
+                     List.find_opt (fun (h : Db.highlight) ->
+                       h.Db.h_chapter_index = n.Db.n_chapter_index
+                       && h.Db.h_start_offset = n.Db.n_char_offset
+                       && h.Db.h_end_offset = n.Db.n_char_end_offset
+                     ) highlights
+                   else None
+             in
+             Option.map highlight_rgb linked
+           in
+           let highlight_items =
+             List.map (fun (h : Db.highlight) ->
+               ((highlight_display_page h, h.Db.h_start_offset), `Highlight h)
+             ) highlights
+           in
+           let note_items =
+             List.map (fun (n : Db.note) ->
+               ((note_display_page n, n.Db.n_char_offset), `Note n)
+             ) notes
+           in
+           let items =
+             List.sort (fun (k1, _) (k2, _) -> compare k1 k2)
+               (highlight_items @ note_items)
+           in
+           let entries =
+             List.map (fun (_, item) ->
+               match item with
+               | `Highlight h ->
+                   { Pdf_export.page_label =
+                       note_page_label (highlight_display_page h);
+                     kind_label = Locale.tr "export.highlight_label";
+                     quote = h.Db.h_text;
+                     note = "";
+                     color = Some (highlight_rgb h) }
+               | `Note n ->
+                   { Pdf_export.page_label = note_page_label (note_display_page n);
+                     kind_label = Locale.tr "export.note_label";
+                     quote = note_raw_quote n;
+                     note = n.Db.n_content;
+                     color = note_color n }
+             ) items
+           in
+           let tm = Unix.localtime (Unix.gettimeofday ()) in
+           let exported =
+             Printf.sprintf "%04d-%02d-%02d %02d:%02d"
+               (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1)
+               tm.Unix.tm_mday tm.Unix.tm_hour tm.Unix.tm_min
+           in
+           let font_path =
+             let p = reader_font_path () in
+             if Sys.file_exists p then p else Engine.default_font_path
+           in
+           match
+             Pdf_export.render_notes_pdf ~font_path
+               ~title:(book.Plugin_intf.title ^ Locale.tr "export.notes_suffix")
+               ~author:book.Plugin_intf.author ~exported
+               ~empty_text:(Locale.tr "export.empty") entries
+           with
+           | Error msg ->
+               show_info_dialog (Locale.tr "export.failed" ^ msg)
+           | Ok pdf ->
+               (match write_text_first
+                        (export_candidate_paths book ".notes.pdf") pdf with
+                | Ok path ->
+                    show_info_dialog (Locale.tr "export.success" ^ "\n" ^ path)
+                | Error msg ->
+                    show_info_dialog (Locale.tr "export.failed" ^ msg)))
+  | _ -> show_info_dialog (Locale.tr "export.no_book")
+
 (** 加密 PDF 密码输入弹窗：用 probe_open 预先验证密码，验证通过后才真正打开书籍 *)
 let show_pdf_password_dialog ~(kernel : Kernel.t) ~(path : string)
     ~(retry : bool) ~(on_ok : string -> unit) : unit =
@@ -7862,6 +7965,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            | None -> show_info_dialog (Locale.tr "export.no_book"))
       | None -> show_info_dialog (Locale.tr "export.no_book"));
     on_export_notes = (fun () -> export_notes_markdown ());
+    on_export_notes_pdf = (fun () -> export_notes_pdf ());
     on_export_page_image = (fun () -> export_current_page_image ());
     on_export_page_text = (fun () -> export_current_page_text ());
     on_show_doc_properties = (fun () -> show_document_properties ());
