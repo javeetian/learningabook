@@ -69,6 +69,11 @@ let init (db_path : string) : t =
       char_end_offset INTEGER NOT NULL DEFAULT -1,
       highlight_id INTEGER REFERENCES highlights(id) ON DELETE SET NULL,
       content     TEXT NOT NULL,
+      region_x0   REAL NOT NULL DEFAULT -1,
+      region_y0   REAL NOT NULL DEFAULT -1,
+      region_x1   REAL NOT NULL DEFAULT -1,
+      region_y1   REAL NOT NULL DEFAULT -1,
+      region_color TEXT NOT NULL DEFAULT '',
       created_at  TEXT DEFAULT (datetime('now')),
       updated_at  TEXT DEFAULT (datetime('now'))
     );
@@ -102,6 +107,11 @@ let init (db_path : string) : t =
   ensure_column db "notes" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "notes" "char_offset" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "notes" "char_end_offset" "INTEGER NOT NULL DEFAULT -1";
+  ensure_column db "notes" "region_x0" "REAL NOT NULL DEFAULT -1";
+  ensure_column db "notes" "region_y0" "REAL NOT NULL DEFAULT -1";
+  ensure_column db "notes" "region_x1" "REAL NOT NULL DEFAULT -1";
+  ensure_column db "notes" "region_y1" "REAL NOT NULL DEFAULT -1";
+  ensure_column db "notes" "region_color" "TEXT NOT NULL DEFAULT ''";
   ensure_column db "highlights" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "highlights" "style" "TEXT DEFAULT 'highlight'";
   ensure_column db "bookmarks" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
@@ -275,6 +285,12 @@ type note = {
   n_char_end_offset : int; (* selected text end; -1 = page-level note *)
   n_highlight_id : int option;
   n_content : string;
+  (* 固定版式区域批注：归一化未旋转页面坐标 [0,1]；非区域笔记为 -1 *)
+  n_region_x0 : float;
+  n_region_y0 : float;
+  n_region_x1 : float;
+  n_region_y1 : float;
+  n_region_color : string;
   n_created_at : string;
   n_updated_at : string;
 }
@@ -314,12 +330,51 @@ let read_note_row (stmt : Sqlite3.stmt) : note =
   let n_content = match Sqlite3.column stmt 7 with Sqlite3.Data.TEXT s -> s | _ -> "" in
   let n_created_at = match Sqlite3.column stmt 8 with Sqlite3.Data.TEXT s -> s | _ -> "" in
   let n_updated_at = match Sqlite3.column stmt 9 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let read_real idx =
+    match Sqlite3.column stmt idx with
+    | Sqlite3.Data.FLOAT f -> f
+    | Sqlite3.Data.INT n -> Int64.to_float n
+    | _ -> -1.0
+  in
+  let n_region_x0 = read_real 10 in
+  let n_region_y0 = read_real 11 in
+  let n_region_x1 = read_real 12 in
+  let n_region_y1 = read_real 13 in
+  let n_region_color = match Sqlite3.column stmt 14 with Sqlite3.Data.TEXT s -> s | _ -> "" in
   { n_id; n_book_id; n_page; n_chapter_index; n_char_offset;
-    n_char_end_offset; n_highlight_id; n_content; n_created_at; n_updated_at }
+    n_char_end_offset; n_highlight_id; n_content;
+    n_region_x0; n_region_y0; n_region_x1; n_region_y1; n_region_color;
+    n_created_at; n_updated_at }
 
 let note_select_columns =
   "id, book_id, page, chapter_index, char_offset, char_end_offset, \
-   highlight_id, content, created_at, updated_at"
+   highlight_id, content, created_at, updated_at, \
+   region_x0, region_y0, region_x1, region_y1, region_color"
+
+(** 新增固定版式区域笔记：锚定到页索引与归一化矩形区域 *)
+let add_region_note (db : t) (book_id : string) (page : int)
+    (chapter_index : int) (x0 : float) (y0 : float) (x1 : float) (y1 : float)
+    (color : string) (content : string) : int =
+  let sql = {sql|
+    INSERT INTO notes
+      (book_id, page, chapter_index, char_offset, char_end_offset,
+       highlight_id, content, region_x0, region_y0, region_x1, region_y1,
+       region_color)
+    VALUES (?, ?, ?, 0, 0, NULL, ?, ?, ?, ?, ?, ?)
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
+  _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int chapter_index));
+  _bind stmt 4 (Sqlite3.Data.TEXT content);
+  _bind stmt 5 (Sqlite3.Data.FLOAT x0);
+  _bind stmt 6 (Sqlite3.Data.FLOAT y0);
+  _bind stmt 7 (Sqlite3.Data.FLOAT x1);
+  _bind stmt 8 (Sqlite3.Data.FLOAT y1);
+  _bind stmt 9 (Sqlite3.Data.TEXT color);
+  _step stmt;
+  _finalize stmt;
+  Int64.to_int (Sqlite3.last_insert_rowid db)
 
 let get_notes_for_page (db : t) (book_id : string) (page : int) : note list =
   let sql = Printf.sprintf

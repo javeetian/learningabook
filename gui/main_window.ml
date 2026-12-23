@@ -23,9 +23,13 @@ let fixed_page_count_ref : int ref = ref 0
 let fixed_fit_ref : Engine.page_fit ref = ref Engine.Fit_page
 let fixed_render_path_ref : string ref = ref ""
 let fixed_view_rect_ref : Engine.fixed_render_rect option ref = ref None
+(* 区域框选拖拽草稿：(页索引, x0, y0, x1, y1, 颜色 RGB) 归一化未旋转页面坐标 *)
+let region_draft_ref :
+    (int * float * float * float * float * (int * int * int)) option ref =
+  ref None
 (* PDF 阅读工具栏与视图状态（仅 PDF 显示工具栏按钮） *)
 let pdf_mode_ref : bool ref = ref false
-let fixed_tool_ref : [ `Select | `Hand ] ref = ref `Select
+let fixed_tool_ref : [ `Select | `Hand | `Region ] ref = ref `Select
 let fixed_rotation_ref : int ref = ref 0
 let fixed_zoom_ref : float ref = ref 1.0
 let fixed_pan_x_ref : float ref = ref 0.0
@@ -33,6 +37,10 @@ let fixed_pan_y_ref : float ref = ref 0.0
 let reader_widget_ref : Bogue.Widget.t option ref = ref None
 let pdf_hand_cursor = lazy (
   match Tsdl.Sdl.create_system_cursor Tsdl.Sdl.System_cursor.hand with
+  | Ok c -> Some c
+  | Error _ -> None)
+let pdf_region_cursor = lazy (
+  match Tsdl.Sdl.create_system_cursor Tsdl.Sdl.System_cursor.crosshair with
   | Ok c -> Some c
   | Error _ -> None)
 let document_mode_changed_ref : (unit -> unit) ref = ref (fun () -> ())
@@ -312,8 +320,12 @@ let update_reader_cursor () =
   match !reader_widget_ref with
   | None -> ()
   | Some w ->
-      if !fixed_mode_ref && !pdf_mode_ref && !fixed_tool_ref = `Hand then
+      if !fixed_mode_ref && !fixed_tool_ref = `Hand then
         (match Lazy.force pdf_hand_cursor with
+         | Some c -> (try Bogue.Widget.set_cursor w (Some c) with _ -> ())
+         | None -> ())
+      else if !fixed_mode_ref && !fixed_tool_ref = `Region then
+        (match Lazy.force pdf_region_cursor with
          | Some c -> (try Bogue.Widget.set_cursor w (Some c) with _ -> ())
          | None -> ())
       else
@@ -1700,6 +1712,7 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
                | None -> 0)
         in
         let was_pdf = !pdf_mode_ref in
+        let was_fixed = !fixed_mode_ref in
         let fmt =
           match Kernel.request kernel "Reader" "get_document_format" with
           | Some f -> f
@@ -1707,11 +1720,12 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         in
         let is_pdf = fmt = "pdf" in
         pdf_mode_ref := is_pdf;
-        if was_pdf <> is_pdf then !document_mode_changed_ref ();
+        if was_pdf <> is_pdf || not was_fixed then !document_mode_changed_ref ();
         fixed_mode_ref := true;
         fixed_page_count_ref := total;
         if book_changed then begin
           clear_fixed_links_cache ();
+          region_draft_ref := None;
           fixed_tool_ref := `Select;
           fixed_rotation_ref := 0;
           fixed_zoom_ref := 1.0;
@@ -1765,7 +1779,10 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
                              let rot = int "rotation" 0 in
                              fixed_rotation_ref := ((rot / 90 * 90) mod 360 + 360) mod 360;
                              fixed_tool_ref :=
-                               (if str "tool" "select" = "hand" then `Hand else `Select);
+                               (match str "tool" "select" with
+                                | "hand" -> `Hand
+                                | "region" -> `Region
+                                | _ -> `Select);
                              let spread = is_pdf && bool "spread" false in
                              let continuous = is_pdf && bool "continuous" false in
                              fixed_spread_ref := spread;
@@ -1821,8 +1838,9 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         if save_anchor then save_current_anchor ()
       end else begin
         let was_pdf = !pdf_mode_ref in
+        let was_fixed = !fixed_mode_ref in
         pdf_mode_ref := false;
-        if was_pdf then !document_mode_changed_ref ();
+        if was_pdf || was_fixed then !document_mode_changed_ref ();
         fixed_mode_ref := false;
         fixed_page_count_ref := 0;
         fixed_tool_ref := `Select;
@@ -1931,6 +1949,43 @@ let highlight_fixed_overlay_style (h : Db.highlight)
   | "underline" -> (Engine.Fo_underline, 235)
   | "strikethrough" -> (Engine.Fo_strikethrough, 235)
   | _ -> (Engine.Fo_fill, 95)
+
+(** 区域批注笔记：归一化矩形有效且非空 *)
+let note_is_region (n : Db.note) : bool =
+  n.Db.n_region_x0 >= 0.0 && n.Db.n_region_y0 >= 0.0
+  && n.Db.n_region_x1 > n.Db.n_region_x0
+  && n.Db.n_region_y1 > n.Db.n_region_y0
+
+let note_region_rgb (n : Db.note) : int * int * int =
+  match parse_hex_color n.Db.n_region_color with
+  | Some rgb -> rgb
+  | None -> current_highlight_rgb ()
+
+let region_overlay_for_note (n : Db.note) : Engine.fixed_overlay option =
+  if note_is_region n then
+    let (r, g, b) = note_region_rgb n in
+    Some { Engine.fo_x0 = n.Db.n_region_x0; fo_y0 = n.Db.n_region_y0;
+           fo_x1 = n.Db.n_region_x1; fo_y1 = n.Db.n_region_y1;
+           fo_color = (r, g, b, 225); fo_style = Engine.Fo_region }
+  else None
+
+let region_draft_overlay_for_page (page_idx : int) : Engine.fixed_overlay option =
+  match !region_draft_ref with
+  | Some (p, x0, y0, x1, y1, (r, g, b)) when p = page_idx ->
+      Some { Engine.fo_x0 = min x0 x1; fo_y0 = min y0 y1;
+             fo_x1 = max x0 x1; fo_y1 = max y0 y1;
+             fo_color = (r, g, b, 235); fo_style = Engine.Fo_region }
+  | _ -> None
+
+let region_note_at_point (page_idx : int) (nx : float) (ny : float)
+    : Db.note option =
+  let tol = 0.004 in
+  List.find_opt (fun (n : Db.note) ->
+    note_is_region n
+    && n.Db.n_chapter_index = page_idx
+    && nx >= n.Db.n_region_x0 -. tol && nx <= n.Db.n_region_x1 +. tol
+    && ny >= n.Db.n_region_y0 -. tol && ny <= n.Db.n_region_y1 +. tol
+  ) !all_notes_ref
 
 (** 当前页需要绘制的高亮/笔记标注 *)
 let current_underlines () : Engine.text_annotation list =
@@ -2163,6 +2218,15 @@ let render_fixed_continuous_cur () =
                 add_range (255, 140, 110, 80)
                   i n.Db.n_char_offset n.Db.n_char_end_offset
             ) !all_notes_ref;
+            List.iter (fun (n : Db.note) ->
+              if n.Db.n_chapter_index = i then
+                match region_overlay_for_note n with
+                | Some o -> ovs := o :: !ovs
+                | None -> ()
+            ) !all_notes_ref;
+            (match region_draft_overlay_for_page i with
+             | Some o -> ovs := o :: !ovs
+             | None -> ());
             pages := {
               Engine.fcp_index = i;
               fcp_image_path = path;
@@ -2257,6 +2321,15 @@ let render_fixed_spread_cur () =
               add_range (255, 140, 110, 80)
                 g.spg_index n.Db.n_char_offset n.Db.n_char_end_offset
           ) !all_notes_ref;
+          List.iter (fun (n : Db.note) ->
+            if n.Db.n_chapter_index = g.spg_index then
+              match region_overlay_for_note n with
+              | Some o -> ovs := o :: !ovs
+              | None -> ()
+          ) !all_notes_ref;
+          (match region_draft_overlay_for_page g.spg_index with
+           | Some o -> ovs := o :: !ovs
+           | None -> ());
           pages := {
             Engine.fcp_index = g.spg_index;
             fcp_image_path = path;
@@ -2352,6 +2425,15 @@ let render_fixed_cur () =
           add_rects (255, 140, 110, 80)
             n.Db.n_chapter_index n.Db.n_char_offset n.Db.n_char_end_offset
       ) !page_notes;
+      List.iter (fun (n : Db.note) ->
+        if n.Db.n_chapter_index = !engine_cur_page then
+          match region_overlay_for_note n with
+          | Some o -> overlays := o :: !overlays
+          | None -> ()
+      ) !page_notes;
+      (match region_draft_overlay_for_page !engine_cur_page with
+       | Some o -> overlays := o :: !overlays
+       | None -> ());
       let rect =
         Engine.render_fixed_page ~fit:!fixed_fit_ref
           ~offset_x:(int_of_float (Float.round !fixed_pan_x_ref))
@@ -3479,7 +3561,10 @@ let save_pdf_view_state () =
                | Engine.Fit_zoom _ -> "zoom"
              in
              let tool =
-               match !fixed_tool_ref with `Hand -> "hand" | `Select -> "select"
+               match !fixed_tool_ref with
+               | `Hand -> "hand"
+               | `Region -> "region"
+               | `Select -> "select"
              in
              let json =
                Yojson.Basic.to_string
@@ -3499,16 +3584,34 @@ let save_pdf_view_state () =
     | _ -> ()
 
 let pdf_view_action (action : string) : unit =
-  if !fixed_mode_ref && !pdf_mode_ref then begin
+  if !fixed_mode_ref then begin
     (match action with
     | "select" ->
         fixed_tool_ref := `Select;
+        region_draft_ref := None;
         reset_selection ();
         update_reader_cursor ();
         render_cur ();
         refresh_pdf_toolbar ()
     | "hand" ->
         fixed_tool_ref := `Hand;
+        region_draft_ref := None;
+        reset_selection ();
+        update_reader_cursor ();
+        render_cur ();
+        refresh_pdf_toolbar ()
+    | "region" ->
+        fixed_tool_ref := `Region;
+        region_draft_ref := None;
+        reset_selection ();
+        update_reader_cursor ();
+        render_cur ();
+        refresh_pdf_toolbar ()
+    | "toggle_region" ->
+        (match !fixed_tool_ref with
+         | `Region -> fixed_tool_ref := `Select
+         | _ -> fixed_tool_ref := `Region);
+        region_draft_ref := None;
         reset_selection ();
         update_reader_cursor ();
         render_cur ();
@@ -3529,6 +3632,7 @@ let pdf_view_action (action : string) : unit =
     | "fit_page" -> set_fixed_fit Engine.Fit_page
     | "fit_width" -> set_fixed_fit Engine.Fit_width
     | "toggle_continuous" ->
+        if !pdf_mode_ref then begin
         fixed_continuous_ref := not !fixed_continuous_ref;
         fixed_spread_ref := false;
         fixed_spread_geom_ref := [||];
@@ -3553,7 +3657,9 @@ let pdf_view_action (action : string) : unit =
         render_cur ();
         refresh_statusbar ();
         refresh_pdf_toolbar ()
+        end
     | "toggle_spread" ->
+        if !pdf_mode_ref then begin
         fixed_spread_ref := not !fixed_spread_ref;
         if !fixed_spread_ref then begin
           fixed_continuous_ref := false;
@@ -3571,14 +3677,19 @@ let pdf_view_action (action : string) : unit =
         render_cur ();
         refresh_statusbar ();
         refresh_pdf_toolbar ()
+        end
     | _ -> ());
     save_pdf_view_state ()
   end
 
 let () =
-  Menubar.pdf_mode_get := (fun () -> !pdf_mode_ref);
+  Menubar.pdf_mode_get := (fun () -> !fixed_mode_ref);
+  Menubar.pdf_page_modes_get := (fun () -> !pdf_mode_ref);
   Menubar.pdf_tool_get := (fun () ->
-    match !fixed_tool_ref with `Hand -> "hand" | `Select -> "select");
+    match !fixed_tool_ref with
+    | `Hand -> "hand"
+    | `Region -> "region"
+    | `Select -> "select");
   Menubar.pdf_fit_get := (fun () ->
     match !fixed_fit_ref with
     | Engine.Fit_page -> "fit_page"
@@ -5242,9 +5353,17 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
   let open Bogue in
   let display_page = note_display_page note in
   let accent = Draw.opaque accent_rgb in
+  let title_text =
+    if note_is_region note then begin
+      let base =
+        Locale.tr "notes.region_prefix" ^ " · " ^ note_page_label display_page
+      in
+      let snippet = title_snippet note.Db.n_content in
+      if snippet = "" then base else snippet ^ " · " ^ base
+    end else card_title note.Db.n_content display_page
+  in
   let page_label =
-    Widget.label ~size:11 ~fg:accent
-      (card_title note.Db.n_content display_page) in
+    Widget.label ~size:11 ~fg:accent title_text in
   let page_btn = Widget.button ~kind:Button.Trigger
       ~label:(Widget.get_label page_label)
       ~bg_on:(Style.color_bg Draw.none)
@@ -5535,21 +5654,24 @@ let build_notes_panel () : Bogue.Layout.t =
     List.find_opt (fun (h : Db.highlight) -> h.Db.h_id = id) highlights
   in
   let note_base_rgb (n : Db.note) : int * int * int =
-    let linked =
-      match n.Db.n_highlight_id with
-      | Some hid -> highlight_by_id hid
-      | None ->
-          if n.Db.n_char_end_offset > n.Db.n_char_offset then
-            List.find_opt (fun (h : Db.highlight) ->
-              h.Db.h_chapter_index = n.Db.n_chapter_index
-              && h.Db.h_start_offset = n.Db.n_char_offset
-              && h.Db.h_end_offset = n.Db.n_char_end_offset
-            ) highlights
-          else None
-    in
-    match linked with
-    | Some h -> highlight_rgb h
-    | None -> current_highlight_rgb ()
+    if note_is_region n then note_region_rgb n
+    else begin
+      let linked =
+        match n.Db.n_highlight_id with
+        | Some hid -> highlight_by_id hid
+        | None ->
+            if n.Db.n_char_end_offset > n.Db.n_char_offset then
+              List.find_opt (fun (h : Db.highlight) ->
+                h.Db.h_chapter_index = n.Db.n_chapter_index
+                && h.Db.h_start_offset = n.Db.n_char_offset
+                && h.Db.h_end_offset = n.Db.n_char_end_offset
+              ) highlights
+            else None
+      in
+      match linked with
+      | Some h -> highlight_rgb h
+      | None -> current_highlight_rgb ()
+    end
   in
   let is_focused_note (n : Db.note) =
     !focused_note_id = Some n.Db.n_id in
@@ -6779,8 +6901,8 @@ let save_translation_note ~(range : int * int * int)
       !ok
   | _ -> false
 
-let show_translation_result_dialog ~(range : int * int * int)
-    ~(highlight : Db.highlight option) (r : Translate.translation) =
+let show_translation_result_dialog ~(on_save : string -> bool)
+    (r : Translate.translation) =
   let open Bogue in
   let c = dialog_colors () in
   let w = 520 in
@@ -6856,9 +6978,7 @@ let show_translation_result_dialog ~(range : int * int * int)
       ~primary:true
       ~action:(fun () ->
         close_modal ();
-        let saved =
-          save_translation_note ~range ~highlight r.Translate.translated_text
-        in
+        let saved = on_save r.Translate.translated_text in
         if not saved then
           show_info_dialog (Locale.tr "translate.save_failed"))
   in
@@ -6887,15 +7007,12 @@ let show_translation_result_dialog ~(range : int * int * int)
   in
   show_modal popup
 
-(** 右键「翻译」入口：先显示加载弹窗，后台线程请求在线翻译，
-    完成后通过 Bogue.Sync 回到主线程显示结果 *)
-let start_translation (ch, s, e) =
-  let text = selected_text ch s e in
+(** 通用在线翻译入口：显示加载弹窗，后台线程请求，完成后显示结果；
+    on_save 决定「保存为笔记」如何落库（文本选区笔记或固定页区域笔记） *)
+let start_translation_text ~(text : string) ~(on_save : string -> bool) =
   if String.trim text = "" then
     show_info_dialog (Locale.tr "translate.empty")
   else begin
-    let range = (ch, s, e) in
-    let highlight = find_highlight_for_range ch s e in
     let target_pref = !translate_target_ref in
     incr translate_request_gen;
     let gen = !translate_request_gen in
@@ -6912,12 +7029,210 @@ let start_translation (ch, s, e) =
          Bogue.Sync.push (fun () ->
            if gen = !translate_request_gen then
              match result with
-             | Ok r -> show_translation_result_dialog ~range ~highlight r
+             | Ok r -> show_translation_result_dialog ~on_save r
              | Error msg -> show_translation_error_dialog msg)
        with _ -> ())) ())
   end
 
+(** 右键「翻译」入口：选区文字 -> 译文可保存为选区笔记 *)
+let start_translation (ch, s, e) =
+  let text = selected_text ch s e in
+  let range = (ch, s, e) in
+  let highlight = find_highlight_for_range ch s e in
+  start_translation_text ~text
+    ~on_save:(fun translated ->
+      save_translation_note ~range ~highlight translated)
+
 let () = start_translation_ref := start_translation
+
+(** ── 固定版式区域框选批注：区域笔记创建、区域文本翻译与操作弹窗 ── *)
+
+let normalize_region (x0, y0, x1, y1) =
+  let cl v = max 0.0 (min 1.0 v) in
+  (cl (min x0 x1), cl (min y0 y1), cl (max x0 x1), cl (max y0 y1))
+
+let fixed_region_text_request (page_idx : int) (x0 : float) (y0 : float)
+    (x1 : float) (y1 : float) : string =
+  match !kernel_ref with
+  | Some kernel ->
+      let req =
+        Printf.sprintf "get_fixed_region_text:%d:%.6f:%.6f:%.6f:%.6f"
+          (page_idx + 1) x0 y0 x1 y1
+      in
+      (match Kernel.request kernel "Reader" req with
+       | Some s -> String.trim s
+       | None -> "")
+  | None -> ""
+
+let create_blank_region_note ~page_idx ~x0 ~y0 ~x1 ~y1 ~color : bool =
+  let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      if x1 -. x0 < 0.005 || y1 -. y0 < 0.005 then false
+      else
+        (try
+           let nid =
+             Db.add_region_note db (current_book_id ()) (page_idx + 1)
+               page_idx x0 y0 x1 y1 color ""
+           in
+           if nid < 0 then false
+           else begin
+             reset_selection ();
+             Hashtbl.remove collapsed_note_ids nid;
+             refresh_page_notes ();
+             editing_note_id := Some nid;
+             new_note_editing_id := Some nid;
+             note_edit_draft := None;
+             focused_note_id := Some nid;
+             focused_highlight_id := None;
+             scroll_to_focused_ref := true;
+             !ensure_notes_visible_ref ();
+             render_underlines_only ();
+             !refresh_notes_ref ();
+             true
+           end
+         with _ -> false)
+  | _ -> false
+
+let save_region_translation_note ~page_idx ~x0 ~y0 ~x1 ~y1 ~color
+    ~(existing_id : int option) (translated : string) : bool =
+  let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      let ok = ref false in
+      (match existing_id with
+       | Some nid ->
+           (try
+              let existing =
+                List.find_opt (fun (n : Db.note) -> n.Db.n_id = nid)
+                  !all_notes_ref
+              in
+              let old_content =
+                match existing with
+                | Some n -> String.trim n.Db.n_content
+                | None -> ""
+              in
+              let content =
+                if old_content = "" then translated
+                else if old_content = translated then old_content
+                else old_content ^ "\n\n" ^ translated
+              in
+              Db.update_note db nid content;
+              Hashtbl.remove collapsed_note_ids nid;
+              focused_note_id := Some nid;
+              focused_highlight_id := None;
+              scroll_to_focused_ref := true;
+              ok := true
+            with _ -> ())
+       | None ->
+           (try
+              let nid =
+                Db.add_region_note db (current_book_id ()) (page_idx + 1)
+                  page_idx x0 y0 x1 y1 color translated
+              in
+              if nid >= 0 then begin
+                Hashtbl.remove collapsed_note_ids nid;
+                focused_note_id := Some nid;
+                focused_highlight_id := None;
+                scroll_to_focused_ref := true;
+                ok := true
+              end
+            with _ -> ()));
+      if !ok then begin
+        !ensure_notes_visible_ref ();
+        refresh_page_notes ();
+        render_underlines_only ();
+        !refresh_notes_ref ()
+      end;
+      !ok
+  | _ -> false
+
+(** 区域框选操作弹窗：新建区域笔记 / 编辑已有区域笔记 / 翻译区域文本 / 删除 *)
+let show_region_action_dialog ~(page_idx : int) ~x0 ~y0 ~x1 ~y1
+    ~(color : string) ~(existing : Db.note option) : unit =
+  let open Bogue in
+  let c = dialog_colors () in
+  let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
+  let content_w = 260 in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:16 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "region.title"))
+  in
+  let subtitle =
+    Layout.resident ~w:content_w ~h:18
+      (Widget.label ~size:11 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_muted) (note_page_label (page_idx + 1)))
+  in
+  let translate_action () =
+    close_modal ();
+    let text = fixed_region_text_request page_idx x0 y0 x1 y1 in
+    if String.trim text = "" then
+      show_info_dialog (Locale.tr "region.no_text")
+    else
+      let existing_id =
+        Option.map (fun (n : Db.note) -> n.Db.n_id) existing
+      in
+      start_translation_text ~text
+        ~on_save:(fun translated ->
+          save_region_translation_note ~page_idx ~x0 ~y0 ~x1 ~y1 ~color
+            ~existing_id translated)
+  in
+  let main_btn =
+    match existing with
+    | Some n ->
+        make_dialog_button ~w:content_w ~h:32
+          ~text:(Locale.tr "region.edit_note") ~primary:true
+          ~action:(fun () ->
+            close_modal ();
+            let nid = n.Db.n_id in
+            Hashtbl.remove collapsed_note_ids nid;
+            editing_note_id := Some nid;
+            new_note_editing_id := None;
+            note_edit_draft := None;
+            focused_note_id := Some nid;
+            focused_highlight_id := None;
+            scroll_to_focused_ref := true;
+            !ensure_notes_visible_ref ();
+            !refresh_notes_ref ())
+    | None ->
+        make_dialog_button ~w:content_w ~h:32
+          ~text:(Locale.tr "region.add_note") ~primary:true
+          ~action:(fun () ->
+            close_modal ();
+            if not (create_blank_region_note ~page_idx ~x0 ~y0 ~x1 ~y1
+                      ~color) then
+              show_info_dialog (Locale.tr "region.add_failed"))
+  in
+  let translate_btn =
+    make_dialog_button ~w:content_w ~h:32
+      ~text:(Locale.tr "region.translate") ~primary:false
+      ~action:translate_action
+  in
+  let delete_btns =
+    match existing with
+    | Some n ->
+        [ make_dialog_button ~w:content_w ~h:32
+            ~text:(Locale.tr "region.delete") ~primary:false
+            ~action:(fun () ->
+              close_modal ();
+              delete_note_by_id n.Db.n_id) ]
+    | None -> []
+  in
+  let cancel_btn =
+    make_dialog_button ~w:content_w ~h:32
+      ~text:(Locale.tr "region.cancel") ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let popup =
+    Layout.tower ~name:"region_action_popup" ~sep:6 ~hmargin:18 ~vmargin:14
+      ~align:Draw.Center ~background:(dialog_card_background c)
+      ([ title; subtitle;
+         dialog_separator ~w:content_w ~color:c.dc_line;
+         main_btn; translate_btn ]
+       @ delete_btns @ [ cancel_btn ])
+  in
+  show_modal popup
 
 (** 高亮颜色弹窗：点击色盘色块立即应用，或输入 #RRGGBB 自定义颜色。
     已有高亮只更新颜色并保留当前样式；未高亮则创建背景高亮。 *)
@@ -9190,6 +9505,14 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let fixed_hand_start_pan_x = ref 0.0 in
   let fixed_hand_start_pan_y = ref 0.0 in
   let fixed_hand_start_scroll = ref 0.0 in
+  (* 区域框选拖拽状态 *)
+  let region_dragging = ref false in
+  let region_drag_page = ref (-1) in
+  let region_drag_start_mx = ref 0 in
+  let region_drag_start_my = ref 0 in
+  let region_drag_start_nx = ref 0.0 in
+  let region_drag_start_ny = ref 0.0 in
+  let region_drag_existing : Db.note option ref = ref None in
   let select_mouse_down = ref false in
   let select_created_selection = ref false in
   let select_start_mx = ref 0 in
@@ -9209,7 +9532,27 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          in
          if (not mouse_down) || button = 1 then begin
            let mx, my = Mouse.pointer_pos ev in
-           if !fixed_mode_ref && !pdf_mode_ref && !fixed_tool_ref = `Hand then begin
+           if !fixed_mode_ref && !fixed_tool_ref = `Region then begin
+             if mouse_down && button = 1 then begin
+               select_mouse_down := false;
+               sel_dragging := false;
+               region_dragging := false;
+               match fixed_page_point_at_window_pos mx my with
+               | Some (idx, nx, ny) ->
+                   reset_selection ();
+                   region_dragging := true;
+                   region_drag_page := idx;
+                   region_drag_start_mx := mx;
+                   region_drag_start_my := my;
+                   region_drag_start_nx := nx;
+                   region_drag_start_ny := ny;
+                   region_drag_existing := region_note_at_point idx nx ny;
+                   let (cr, cg, cb) = current_highlight_rgb () in
+                   region_draft_ref := Some (idx, nx, ny, nx, ny, (cr, cg, cb));
+                   render_cur ()
+               | None -> ()
+             end
+           end else if !fixed_mode_ref && !fixed_tool_ref = `Hand then begin
              if mouse_down && button = 1 then begin
                reset_selection ();
                select_mouse_down := false;
@@ -9261,9 +9604,21 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   Widget.add_connection reader_widget
     (Widget.connect_main reader_widget reader_widget
        (fun _ _ ev ->
-         if !fixed_hand_dragging then begin
+         let mx, my = Mouse.pointer_pos ev in
+         if !region_dragging then begin
            if mouse_left_pressed () then begin
-             let mx, my = Mouse.pointer_pos ev in
+             match fixed_page_point_at_window_pos mx my with
+             | Some (idx, nx, ny) when idx = !region_drag_page ->
+                 let (cr, cg, cb) = current_highlight_rgb () in
+                 region_draft_ref :=
+                   Some (idx, !region_drag_start_nx, !region_drag_start_ny,
+                         nx, ny, (cr, cg, cb));
+                 throttle_render ()
+             | _ -> ()
+           end else
+             region_dragging := false
+         end else if !fixed_hand_dragging then begin
+           if mouse_left_pressed () then begin
              let dx = float (mx - !fixed_hand_start_mx) in
              let dy = float (my - !fixed_hand_start_my) in
              if !fixed_continuous_ref && !pdf_mode_ref then begin
@@ -9303,7 +9658,58 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            kind = `Mouse_button_up
            && Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button = 3
          in
-         if !fixed_hand_dragging then begin
+         if !region_dragging then begin
+           region_dragging := false;
+           select_mouse_down := false;
+           let mx, my = Mouse.pointer_pos ev in
+           let draft = !region_draft_ref in
+           region_draft_ref := None;
+           render_cur ();
+           let moved =
+             abs (mx - !region_drag_start_mx) > 4
+             || abs (my - !region_drag_start_my) > 4
+           in
+           if moved then begin
+             match draft with
+             | Some (idx, x0, y0, x1, y1, _) ->
+                 let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
+                 if x1 -. x0 >= 0.01 && y1 -. y0 >= 0.01 then
+                   show_region_action_dialog ~page_idx:idx ~x0 ~y0 ~x1 ~y1
+                     ~color:(current_highlight_color ()) ~existing:None
+             | None -> ()
+           end else begin
+             match !region_drag_existing with
+             | Some n ->
+                 let color =
+                   if String.trim n.Db.n_region_color <> "" then
+                     n.Db.n_region_color
+                   else current_highlight_color ()
+                 in
+                 show_region_action_dialog ~page_idx:n.Db.n_chapter_index
+                   ~x0:n.Db.n_region_x0 ~y0:n.Db.n_region_y0
+                   ~x1:n.Db.n_region_x1 ~y1:n.Db.n_region_y1
+                   ~color ~existing:(Some n)
+             | None -> ()
+           end
+         end else if right_up && !fixed_mode_ref && !fixed_tool_ref = `Region then begin
+           select_mouse_down := false;
+           let mx, my = Mouse.pointer_pos ev in
+           (match fixed_page_point_at_window_pos mx my with
+            | Some (idx, nx, ny) ->
+                (match region_note_at_point idx nx ny with
+                 | Some n ->
+                     let color =
+                       if String.trim n.Db.n_region_color <> "" then
+                         n.Db.n_region_color
+                       else current_highlight_color ()
+                     in
+                     show_region_action_dialog ~page_idx:n.Db.n_chapter_index
+                       ~x0:n.Db.n_region_x0 ~y0:n.Db.n_region_y0
+                       ~x1:n.Db.n_region_x1 ~y1:n.Db.n_region_y1
+                       ~color ~existing:(Some n)
+                 | None -> ())
+            | None -> ())
+         end else if !fixed_hand_dragging then begin
            fixed_hand_dragging := false;
            select_mouse_down := false;
            let mx, my = Mouse.pointer_pos ev in
@@ -9382,7 +9788,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            let wy = Mouse.wheel_y ev in
            let now = Unix.gettimeofday () in
            if wy <> 0 then begin
-             if !fixed_mode_ref && !pdf_mode_ref then begin
+             if !fixed_mode_ref then begin
                let ctrl =
                  Tsdl.Sdl.get_mod_state () land Tsdl.Sdl.Kmod.ctrl <> 0
                in
@@ -9394,7 +9800,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                end else if now -. !last_wheel_turn >= 0.05 then begin
                  last_wheel_turn := now;
                  let down = wy < 0 in
-                 if !fixed_continuous_ref then
+                 if !fixed_continuous_ref && !pdf_mode_ref then
                    ignore (fixed_scroll_wheel ~down)
                  else if not (fixed_scroll_wheel ~down) then
                    go_page (if down then 1 else -1)
@@ -10018,7 +10424,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   toggle_toolbar_ref := (fun () -> if not state.fullscreen then toggle_toolbar ());
   ensure_pdf_toolbar_ref := (fun () ->
-    if !pdf_mode_ref && not state.toolbar_visible && not state.fullscreen then
+    if !fixed_mode_ref && not state.toolbar_visible && not state.fullscreen then
       toggle_toolbar ());
   (* 视图菜单切换状态栏显示：书内容高度与排版保持不变，窗口顶部位置不变，
      仅从底部收拢/展开状态栏高度，不触发重排 *)
@@ -10651,7 +11057,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
     left_visible = load_bool_setting db "view_toc_visible" false;
     right_visible = load_bool_setting db "view_notes_visible" false;
     toolbar_visible =
-      load_bool_setting db "view_toolbar_visible" false || !pdf_mode_ref;
+      load_bool_setting db "view_toolbar_visible" false || !fixed_mode_ref;
     statusbar_visible = load_bool_setting db "view_statusbar_visible" false;
     fullscreen = false;
     left_width =
@@ -10677,16 +11083,19 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.pagedown (fun _ ->
       if not (text_editing_active ()) then go_chapter 1) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.h (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "hand") in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.v (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "select") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.b (fun _ ->
+      if not (text_editing_active ()) && !fixed_mode_ref then
+        pdf_view_action "toggle_region") in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.r (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "rotate") in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.c (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref && !pdf_mode_ref then
         pdf_view_action "toggle_continuous") in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.f (fun _ ->
       if not (text_editing_active ()) then open_search ()) in
@@ -10700,27 +11109,27 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       Tsdl.Sdl.K.f3 (fun _ ->
       if not (Note_editor.any_active ()) then search_prev ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.home (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then go_page_abs 1) in
+      if not (text_editing_active ()) && !fixed_mode_ref then go_page_abs 1) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.kend (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         go_page_abs (List.length !engine_pages)) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.equals (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "zoom_in") in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.plus (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "zoom_in") in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.kp_plus (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "zoom_in") in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.minus (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "zoom_out") in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.kp_minus (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "zoom_out") in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.k0 (fun _ ->
-      if not (text_editing_active ()) && !pdf_mode_ref then
+      if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "fit_page") in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f6 (fun _ ->
       !toggle_toolbar_ref ()) in

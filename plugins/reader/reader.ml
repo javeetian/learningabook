@@ -544,6 +544,47 @@ let fixed_range_rects (page : int) (sb : int) (eb : int) : string =
              Printf.sprintf "%.5f,%.5f,%.5f,%.5f" x0 y0 x1 y1)
         |> String.concat ";"
 
+(** 提取归一化矩形区域内的文本层文字（按字符框中心落入选区筛选，
+    同一行字符按间距补空格，换行处补 \n） *)
+let fixed_region_text (page : int) (x0 : float) (y0 : float)
+    (x1 : float) (y1 : float) : string =
+  let idx = clamp_page_index page in
+  if idx < 0 then ""
+  else
+    let rx0 = min x0 x1 and rx1 = max x0 x1 in
+    let ry0 = min y0 y1 and ry1 = max y0 y1 in
+    match get_fixed_layout idx with
+    | None -> ""
+    | Some layout ->
+        let text = get_page_text (idx + 1) in
+        let tlen = String.length text in
+        let selected = ref [] in
+        Array.iter (fun (b : fixed_text_box) ->
+          let cx = (b.ftb_x0 +. b.ftb_x1) /. 2.0 in
+          let cy = (b.ftb_y0 +. b.ftb_y1) /. 2.0 in
+          if cx >= rx0 -. 0.001 && cx <= rx1 +. 0.001
+             && cy >= ry0 -. 0.001 && cy <= ry1 +. 0.001 then
+            selected := b :: !selected
+        ) layout.ftl_boxes;
+        let boxes = List.rev !selected in
+        let buf = Buffer.create 64 in
+        let prev : fixed_text_box option ref = ref None in
+        List.iter (fun (b : fixed_text_box) ->
+          (match !prev with
+           | None -> ()
+           | Some pb ->
+               let cy b = (b.ftb_y0 +. b.ftb_y1) /. 2.0 in
+               if abs_float (cy b -. cy pb) > 0.02 then
+                 Buffer.add_char buf '\n'
+               else if b.ftb_x0 -. pb.ftb_x1 > 0.008 then
+                 Buffer.add_char buf ' ');
+          let s = max 0 (min tlen b.ftb_start) in
+          let e = max s (min tlen b.ftb_end) in
+          if e > s then Buffer.add_substring buf text s (e - s);
+          prev := Some b
+        ) boxes;
+        String.trim (Buffer.contents buf)
+
 (* ── 固定版式页面链接（PDF 链接注释） ── *)
 
 let fixed_page_links_json (page : int) : string =
@@ -664,6 +705,10 @@ let handle_request (req : string) : string option =
       let s = int_of_string_opt start_str |> Option.value ~default:0 in
       let e = int_of_string_opt end_str |> Option.value ~default:0 in
       Some (fixed_range_rects page s e)
+  | ["get_fixed_region_text"; page_str; x0_str; y0_str; x1_str; y1_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      let f s = float_of_string_opt s |> Option.value ~default:0.0 in
+      Some (fixed_region_text page (f x0_str) (f y0_str) (f x1_str) (f y1_str))
   | ["get_fixed_page_links"; page_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       Some (fixed_page_links_json page)

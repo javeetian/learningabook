@@ -25,6 +25,7 @@ let params_commit_cb : (unit -> unit) ref = ref (fun () -> ())
 
 (** ── PDF 阅读工具栏状态与回调（由主窗口注入） ── *)
 let pdf_mode_get : (unit -> bool) ref = ref (fun () -> false)
+let pdf_page_modes_get : (unit -> bool) ref = ref (fun () -> false)
 let pdf_tool_get : (unit -> string) ref = ref (fun () -> "select")
 let pdf_fit_get : (unit -> string) ref = ref (fun () -> "fit_page")
 let pdf_continuous_get : (unit -> bool) ref = ref (fun () -> false)
@@ -267,20 +268,23 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     let tool_buttons = [
       make_tool_button (Locale.tr "toolbar.pdf_select") "select" (tool = "select");
       make_tool_button (Locale.tr "toolbar.pdf_hand") "hand" (tool = "hand");
+      make_tool_button (Locale.tr "toolbar.pdf_region") "region" (tool = "region");
       make_tool_button (Locale.tr "toolbar.pdf_zoom_in") "zoom_in" false;
       make_tool_button (Locale.tr "toolbar.pdf_zoom_out") "zoom_out" false;
       make_tool_button (Locale.tr "toolbar.pdf_rotate") "rotate" false;
     ] in
-    let fit_buttons = [
-      make_tool_button (Locale.tr "toolbar.pdf_fit_page") "fit_page"
-        (fit = "fit_page");
-      make_tool_button (Locale.tr "toolbar.pdf_fit_width") "fit_width"
-        (fit = "fit_width");
-      make_tool_button (Locale.tr "toolbar.pdf_continuous") "toggle_continuous"
-        continuous;
-      make_tool_button (Locale.tr "toolbar.pdf_spread") "toggle_spread"
-        spread;
-    ] in
+    let fit_buttons =
+      [ make_tool_button (Locale.tr "toolbar.pdf_fit_page") "fit_page"
+          (fit = "fit_page");
+        make_tool_button (Locale.tr "toolbar.pdf_fit_width") "fit_width"
+          (fit = "fit_width"); ]
+      @ (if !pdf_page_modes_get () then
+           [ make_tool_button (Locale.tr "toolbar.pdf_continuous") "toggle_continuous"
+               continuous;
+             make_tool_button (Locale.tr "toolbar.pdf_spread") "toggle_spread"
+               spread; ]
+         else [])
+    in
     let rows =
       choose_rows (tool_buttons @ fit_buttons @ [brightness_control])
         ~split:(fun () ->

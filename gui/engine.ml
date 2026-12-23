@@ -1134,6 +1134,7 @@ type fixed_overlay_style =
   | Fo_fill            (* 半透明色块（选区/笔记/背景高亮） *)
   | Fo_underline       (* 实线下划线 *)
   | Fo_strikethrough   (* 删除线 *)
+  | Fo_region          (* 区域批注：半透明填充 + 实线边框 *)
 
 type fixed_overlay = {
   fo_x0 : float;   (* 归一化页面坐标 [0,1]，未旋转页面左上原点 *)
@@ -1156,20 +1157,29 @@ let rotate_normalized_rect (rotation : int) (x0, y0, x1, y1) =
 let draw_fixed_overlay (renderer : Tsdl.Sdl.renderer) ~x0 ~y0 ~x1 ~y1
     (o : fixed_overlay) : unit =
   let w = max 1 (x1 - x0) and h = max 1 (y1 - y0) in
-  let (rx, ry, rw, rh) =
-    match o.fo_style with
-    | Fo_fill -> (x0, y0, w, h)
-    | Fo_underline ->
-        let th = min 2 h in
-        (x0, y1 - th, w, th)
-    | Fo_strikethrough ->
-        let th = min 2 h in
-        (x0, y0 + (h - th) / 2, w, th)
-  in
   let (cr, cg, cb, ca) = o.fo_color in
-  ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb ca);
-  let rect = Tsdl.Sdl.Rect.create ~x:rx ~y:ry ~w:rw ~h:rh in
-  ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+  let fill r g b a x y rw rh =
+    ignore (Tsdl.Sdl.set_render_draw_color renderer r g b a);
+    let rect = Tsdl.Sdl.Rect.create ~x ~y ~w:rw ~h:rh in
+    ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect))
+  in
+  match o.fo_style with
+  | Fo_region ->
+      let fa = max 18 (min 110 (ca / 3)) in
+      fill cr cg cb fa x0 y0 w h;
+      let th = max 2 (min 3 (min w h / 30)) in
+      fill cr cg cb ca x0 y0 w th;
+      fill cr cg cb ca x0 (y1 - th) w th;
+      fill cr cg cb ca x0 y0 th h;
+      fill cr cg cb ca (x1 - th) y0 th h
+  | Fo_fill ->
+      fill cr cg cb ca x0 y0 w h
+  | Fo_underline ->
+      let th = min 2 h in
+      fill cr cg cb ca x0 (y1 - th) w th
+  | Fo_strikethrough ->
+      let th = min 2 h in
+      fill cr cg cb ca x0 (y0 + (h - th) / 2) w th
 
 let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
     ?(offset_y = 0) ?(rotation : int = 0)
