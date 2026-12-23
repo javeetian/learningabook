@@ -77,6 +77,8 @@ let init (db_path : string) : t =
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
       page        INTEGER NOT NULL,
+      chapter_index INTEGER NOT NULL DEFAULT -1,
+      char_offset   INTEGER NOT NULL DEFAULT -1,
       label       TEXT DEFAULT '',
       created_at  TEXT DEFAULT (datetime('now'))
     );
@@ -102,6 +104,8 @@ let init (db_path : string) : t =
   ensure_column db "notes" "char_end_offset" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "highlights" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
   ensure_column db "highlights" "style" "TEXT DEFAULT 'highlight'";
+  ensure_column db "bookmarks" "chapter_index" "INTEGER NOT NULL DEFAULT -1";
+  ensure_column db "bookmarks" "char_offset" "INTEGER NOT NULL DEFAULT -1";
 
   db
 
@@ -380,12 +384,42 @@ let delete_note (db : t) (note_id : int) : unit =
 
 (** ── 书签操作 ── *)
 
-let add_bookmark (db : t) (book_id : string) (page : int) (label : string) : unit =
-  let sql = "INSERT INTO bookmarks (book_id, page, label) VALUES (?, ?, ?)" in
+(** 书签记录：page 为添加时的页码显示快照，chapter_index/char_offset
+    为稳定锚点（固定版式 chapter_index 为页索引、char_offset 为 0） *)
+type bookmark = {
+  bm_id : int;
+  bm_book_id : string;
+  bm_page : int;
+  bm_chapter_index : int;
+  bm_char_offset : int;
+  bm_label : string;
+  bm_created_at : string;
+}
+
+let bookmark_select_columns =
+  "id, book_id, page, chapter_index, char_offset, label, created_at"
+
+let read_bookmark_row (stmt : Sqlite3.stmt) : bookmark =
+  let bm_id = Int64.to_int (match Sqlite3.column stmt 0 with Sqlite3.Data.INT n -> n | _ -> 0L) in
+  let bm_book_id = match Sqlite3.column stmt 1 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let bm_page = Int64.to_int (match Sqlite3.column stmt 2 with Sqlite3.Data.INT n -> n | _ -> 1L) in
+  let bm_chapter_index = Int64.to_int (match Sqlite3.column stmt 3 with Sqlite3.Data.INT n -> n | _ -> -1L) in
+  let bm_char_offset = Int64.to_int (match Sqlite3.column stmt 4 with Sqlite3.Data.INT n -> n | _ -> -1L) in
+  let bm_label = match Sqlite3.column stmt 5 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  let bm_created_at = match Sqlite3.column stmt 6 with Sqlite3.Data.TEXT s -> s | _ -> "" in
+  { bm_id; bm_book_id; bm_page; bm_chapter_index; bm_char_offset;
+    bm_label; bm_created_at }
+
+let add_bookmark ?(chapter_index = -1) ?(char_offset = -1)
+    (db : t) (book_id : string) (page : int) (label : string) : unit =
+  let sql = "INSERT INTO bookmarks (book_id, page, chapter_index, char_offset, label) \
+             VALUES (?, ?, ?, ?, ?)" in
   let stmt = Sqlite3.prepare db sql in
   _bind stmt 1 (Sqlite3.Data.TEXT book_id);
   _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page));
-  _bind stmt 3 (Sqlite3.Data.TEXT label);
+  _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int chapter_index));
+  _bind stmt 4 (Sqlite3.Data.INT (Int64.of_int char_offset));
+  _bind stmt 5 (Sqlite3.Data.TEXT label);
   _step stmt;
   _finalize stmt
 
@@ -407,6 +441,41 @@ let get_bookmarks (db : t) (book_id : string) : (int * string * string) list =
   loop ();
   _finalize stmt;
   List.rev !results
+
+(** 读取一本书的全部书签（含锚点），用于书签列表与当前页判断 *)
+let get_bookmarks_for_book (db : t) (book_id : string) : bookmark list =
+  let sql = Printf.sprintf
+      "SELECT %s FROM bookmarks WHERE book_id = ? ORDER BY page, created_at, id"
+      bookmark_select_columns in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW -> results := read_bookmark_row stmt :: !results; loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  List.rev !results
+
+(** 旧书签回填稳定锚点（固定版式用页索引，流式书籍用章节字符偏移） *)
+let update_bookmark_anchor (db : t) (bookmark_id : int)
+                           (chapter_index : int) (char_offset : int) : unit =
+  let sql = "UPDATE bookmarks SET chapter_index = ?, char_offset = ? WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int chapter_index));
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int char_offset));
+  _bind stmt 3 (Sqlite3.Data.INT (Int64.of_int bookmark_id));
+  _step stmt;
+  _finalize stmt
+
+let delete_bookmark (db : t) (bookmark_id : int) : unit =
+  let sql = "DELETE FROM bookmarks WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int bookmark_id));
+  _step stmt;
+  _finalize stmt
 
 (** ── 设置操作 ── *)
 

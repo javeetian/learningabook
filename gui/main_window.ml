@@ -351,6 +351,7 @@ let hide_toc_if_visible_ref : (unit -> unit) ref = ref (fun () -> ())
 let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
 (* 前向声明：当前页变化后更新左栏缩略图高亮并保持当前页可见 *)
 let thumbnails_page_changed_ref : (unit -> unit) ref = ref (fun () -> ())
+let bookmarks_page_changed_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_fullscreen_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ())
@@ -1530,6 +1531,24 @@ let highlight_display_page (h : Db.highlight) : int =
       | Some p -> p + 1
       | None -> max 1 h.Db.h_page
   else max 1 h.Db.h_page
+
+(** 书签在当前排版下的显示页码：优先使用稳定锚点换算，旧书签回退到保存页码 *)
+let bookmark_display_page (bm : Db.bookmark) : int =
+  if bm.Db.bm_chapter_index >= 0 then
+    if !fixed_mode_ref then bm.Db.bm_chapter_index + 1
+    else
+      match page_of_anchor bm.Db.bm_chapter_index bm.Db.bm_char_offset with
+      | Some p -> p + 1
+      | None -> max 1 bm.Db.bm_page
+  else max 1 bm.Db.bm_page
+
+(** 读取当前书籍书签，按当前排版下的页码排序（旧版仅记录页码的书签仍按页码显示） *)
+let load_book_bookmarks (db : Db.t) (book_id : string) : Db.bookmark list =
+  let list = Db.get_bookmarks_for_book db book_id in
+  List.sort (fun (a : Db.bookmark) (b : Db.bookmark) ->
+    let pa = bookmark_display_page a and pb = bookmark_display_page b in
+    if pa <> pb then compare pa pb else compare a.Db.bm_id b.Db.bm_id
+  ) list
 
 (** 刷新当前页笔记缓存；旧笔记按当前排版回填锚点 *)
 let refresh_page_notes () =
@@ -3698,7 +3717,7 @@ let build_toc_content ~(width : int) ~(height : int) () : Bogue.Layout.t =
 
 (* ── 左栏页签与固定页缩略图（Thumbnails 静态功能插件的前端） ── *)
 
-type left_panel_tab = Left_tab_toc | Left_tab_thumbnails
+type left_panel_tab = Left_tab_toc | Left_tab_thumbnails | Left_tab_bookmarks
 let left_tab_ref : left_panel_tab ref = ref Left_tab_toc
 
 type thumbnail_list_metrics = {
@@ -4027,13 +4046,15 @@ let refresh_thumbnail_highlights () =
     end;
     if (not !fixed_continuous_ref) && !is_left_sidebar_visible_ref () then
       scroll_thumbnails_to_current ()
-  end
+  end;
+  if !left_tab_ref = Left_tab_bookmarks then
+    (try !bookmarks_page_changed_ref () with _ -> ())
 
 let () =
   thumbnails_page_changed_ref := refresh_thumbnail_highlights
 
-(** 左栏顶部「目录 / 缩略图」页签（仅固定版式文档显示） *)
-let build_left_tabs ~(width : int) () : Bogue.Layout.t =
+(** 左栏顶部页签（目录 / 缩略图 / 书签；缩略图仅固定版式文档提供） *)
+let build_left_tabs ~(width : int) ~(tabs : (left_panel_tab * string) list) () : Bogue.Layout.t =
   let open Bogue in
   let theme_mode = current_theme_mode () in
   let theme = Styles.get_theme theme_mode in
@@ -4059,7 +4080,8 @@ let build_left_tabs ~(width : int) () : Bogue.Layout.t =
   let active_bg = rgb_mix accent_rgb panel_bg 0.22 in
   let hover_bg = rgb_mix accent_rgb panel_bg 0.10 in
   let press_bg = rgb_mix accent_rgb panel_bg 0.30 in
-  let tab_w = max 40 ((width - 12) / 2) in
+  let n = max 1 (List.length tabs) in
+  let tab_w = max 36 ((width - 8 - 4 * (n - 1)) / n) in
   let make_tab tab key =
     let active = !left_tab_ref = tab in
     let fg = if active then accent_rgb else muted_rgb in
@@ -4085,8 +4107,7 @@ let build_left_tabs ~(width : int) () : Bogue.Layout.t =
   let row =
     Layout.flat ~name:"left_tabs" ~sep:4 ~hmargin:4 ~vmargin:3
       ~background:(Layout.opaque_bg panel_bg)
-      [ make_tab Left_tab_toc "sidebar.toc";
-        make_tab Left_tab_thumbnails "sidebar.thumbnails" ]
+      (List.map (fun (tab, key) -> make_tab tab key) tabs)
   in
   Layout.disable_resize row;
   row
@@ -4219,6 +4240,152 @@ let truncate_single_line (font : Engine.font) ~(max_w : int) (s : string) : stri
         else loop (prev_utf8_boundary s end_pos)
       in
       loop (String.length s)
+
+(** ── 左栏「书签」页签内容 ── *)
+
+let bookmark_fmt1 (key : string) (n : int) : string =
+  try Printf.sprintf (Scanf.format_from_string (Locale.tr key) "%d") n
+  with _ -> Printf.sprintf "Page %d" n
+
+let bookmark_page_label (page : int) : string =
+  bookmark_fmt1 "bookmarks.page" page
+
+(** 书签锚点后的正文摘要（折叠空白，截取前一小段供列表单行显示）；
+    旧版仅记录页码的书签按当前排版映射到页首再取摘要 *)
+let bookmark_source_snippet (bm : Db.bookmark) : string =
+  let ch_idx, off =
+    if bm.Db.bm_chapter_index >= 0 then (bm.Db.bm_chapter_index, bm.Db.bm_char_offset)
+    else if !fixed_mode_ref then (bm.Db.bm_page - 1, 0)
+    else
+      match anchor_of_page (max 0 (bm.Db.bm_page - 1)) with
+      | Some (ch, o) -> (ch, o)
+      | None -> (-1, -1)
+  in
+  if ch_idx >= 0 && ch_idx < Array.length !ch_texts_cache then begin
+    let text = !ch_texts_cache.(ch_idx) in
+    let n = String.length text in
+    let start = max 0 (min n off) in
+    let max_bytes = 240 in
+    let end_pos =
+      if start + max_bytes >= n then n
+      else prev_utf8_boundary text (start + max_bytes)
+    in
+    let raw =
+      if end_pos > start then String.sub text start (end_pos - start) else ""
+    in
+    let buf = Buffer.create (String.length raw) in
+    let last_ws = ref true in
+    String.iter (fun c ->
+      match c with
+      | ' ' | '\n' | '\r' | '\t' ->
+          if not !last_ws then begin
+            Buffer.add_char buf ' ';
+            last_ws := true
+          end
+      | _ ->
+          Buffer.add_char buf c;
+          last_ws := false
+    ) raw;
+    String.trim (Buffer.contents buf)
+  end else ""
+
+let build_bookmark_content ~(width : int) ~(height : int) () : Bogue.Layout.t =
+  let open Bogue in
+  let theme_mode = current_theme_mode () in
+  let theme = Styles.get_theme theme_mode in
+  let panel_bg =
+    if theme_mode = `Light then (240, 240, 240)
+    else theme.Styles.sidebar_bg
+  in
+  let text_rgb = theme.Styles.text_color in
+  let accent_rgb = theme.Styles.accent_color in
+  let muted_rgb =
+    if theme_mode = `Dark then (160, 160, 160)
+    else if theme_mode = `Paper then (120, 105, 85)
+    else if theme_mode = `Ocean || theme_mode = `Forest || theme_mode = `Custom
+    then rgb_mix text_rgb theme.Styles.sidebar_bg 0.45
+    else (120, 120, 120)
+  in
+  let active_bg = rgb_mix accent_rgb panel_bg 0.22 in
+  let press_bg = rgb_mix accent_rgb panel_bg 0.30 in
+  let hover_bg = rgb_mix accent_rgb panel_bg 0.10 in
+  let book_id = current_book_id () in
+  let bookmarks =
+    match !db_ref with
+    | Some db when book_id <> "" ->
+        (try load_book_bookmarks db book_id with _ -> [])
+    | _ -> []
+  in
+  if bookmarks = [] then
+    Layout.resident ~name:"bookmark_placeholder"
+      (Widget.label ~size:12 ~fg:(Draw.opaque muted_rgb) (Locale.tr "bookmarks.empty"))
+  else begin
+    let font = Lazy.force search_result_font in
+    let row_w = max 60 (width - 16) in
+    let delete_w = 24 in
+    let main_w = max 40 (row_w - delete_w) in
+    let cur_page = current_page_1 () in
+    let rows =
+      List.map (fun (bm : Db.bookmark) ->
+        let page = bookmark_display_page bm in
+        let snippet = bookmark_source_snippet bm in
+        let page_label = bookmark_page_label page in
+        let raw = if snippet = "" then page_label else page_label ^ "  " ^ snippet in
+        let line = truncate_single_line font ~max_w:(max 20 (main_w - 10)) raw in
+        let active = page = cur_page in
+        let fg = if active then accent_rgb else text_rgb in
+        let bg = if active then active_bg else panel_bg in
+        let lbl =
+          Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque fg) line
+        in
+        let main_btn =
+          Widget.button ~kind:Button.Trigger
+            ~label:(Widget.get_label lbl)
+            ~bg_on:(Style.opaque_bg press_bg)
+            ~bg_off:(Style.opaque_bg bg)
+            ~bg_over:(Some (Style.opaque_bg hover_bg))
+            ~border_color:(Draw.opaque panel_bg)
+            ~action:(fun _ -> !go_page_abs_ref page) ""
+        in
+        let main_room =
+          Layout.resident ~name:("bookmark_item_" ^ string_of_int bm.Db.bm_id)
+            ~w:main_w ~h:24 main_btn
+        in
+        let del_lbl =
+          Widget.label ~size:12 ~fg:(Draw.opaque (190, 90, 90)) "×"
+        in
+        let del_btn =
+          Widget.button ~kind:Button.Trigger
+            ~label:(Widget.get_label del_lbl)
+            ~bg_on:(Style.opaque_bg press_bg)
+            ~bg_off:(Style.opaque_bg bg)
+            ~bg_over:(Some (Style.opaque_bg hover_bg))
+            ~border_color:(Draw.opaque panel_bg)
+            ~action:(fun _ ->
+              (match !db_ref with
+               | Some db -> (try Db.delete_bookmark db bm.Db.bm_id with _ -> ())
+               | None -> ());
+              !do_refresh_toc ();
+              (try !do_refresh_menubar () with _ -> ()))
+            ""
+        in
+        let del_room =
+          Layout.resident ~name:("bookmark_del_" ^ string_of_int bm.Db.bm_id)
+            ~w:delete_w ~h:24 del_btn
+        in
+        Layout.flat ~name:("bookmark_row_" ^ string_of_int bm.Db.bm_id)
+          ~sep:0 ~hmargin:0 ~vmargin:0 ~align:Draw.Center
+          [ main_room; del_room ]
+      ) bookmarks
+    in
+    let list = Layout.tower ~name:"bookmark_list" ~sep:2 ~margins:4
+        ~background:(Layout.opaque_bg panel_bg) rows in
+    let clip =
+      Layout.make_clip ~w:width ~h:(max 40 height) ~scrollbar:true list
+    in
+    Layout.set_background clip (Some (Layout.opaque_bg panel_bg));
+    clip
+  end
 
 let search_count_text () : string =
   let q = String.trim !search_query_ref in
@@ -4478,14 +4645,25 @@ let build_left_panel () : Bogue.Layout.t =
     search_input_ref := None;
     search_count_label_ref := None;
     search_content_ref := None;
-    if !fixed_mode_ref && !fixed_page_count_ref > 0 then begin
-      let tabs = build_left_tabs ~width:w () in
+    if current_book_id () <> "" then begin
+      let has_thumbs = !fixed_mode_ref && !fixed_page_count_ref > 0 in
+      if !left_tab_ref = Left_tab_thumbnails && not has_thumbs then
+        left_tab_ref := Left_tab_toc;
+      let tabs_spec =
+        [(Left_tab_toc, "sidebar.toc")]
+        @ (if has_thumbs then [(Left_tab_thumbnails, "sidebar.thumbnails")] else [])
+        @ [(Left_tab_bookmarks, "sidebar.bookmarks")]
+      in
+      let tabs = build_left_tabs ~width:w ~tabs:tabs_spec () in
       let tab_h = Layout.height tabs in
       let content_h = max 60 (total_h - tab_h) in
       let content =
         match !left_tab_ref with
         | Left_tab_thumbnails ->
             build_thumbnail_content ~width:w ~height:content_h ()
+        | Left_tab_bookmarks ->
+            clear_thumbnail_state ();
+            build_bookmark_content ~width:w ~height:content_h ()
         | Left_tab_toc ->
             clear_thumbnail_state ();
             build_toc_content ~width:w ~height:content_h ()
@@ -4627,6 +4805,12 @@ let refresh_toc () =
 
 let () = do_refresh_toc := refresh_toc
 
+let () =
+  bookmarks_page_changed_ref := (fun () ->
+    if !left_tab_ref = Left_tab_bookmarks && not !search_active_ref
+       && current_book_id () <> "" then
+      refresh_toc ())
+
 (** 打开搜索：切换搜索模式、展开左栏并聚焦搜索框 *)
 let open_search () =
   if !search_active_ref then begin
@@ -4666,6 +4850,48 @@ let close_search () =
   end
 
 let () = close_search_ref := close_search
+
+(** ── 书签管理：添加/移除当前页书签 ── *)
+
+let current_page_bookmarks () : Db.bookmark list =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      let page = current_page_1 () in
+      (try
+         load_book_bookmarks db (current_book_id ())
+         |> List.filter (fun (bm : Db.bookmark) ->
+              bookmark_display_page bm = page)
+       with _ -> [])
+  | _ -> []
+
+let is_current_page_bookmarked () : bool =
+  current_page_bookmarks () <> []
+
+let toggle_bookmark_current_page () : unit =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      let book_id = current_book_id () in
+      let page = current_page_1 () in
+      let existing = current_page_bookmarks () in
+      (match existing with
+       | _ :: _ ->
+           List.iter (fun (bm : Db.bookmark) ->
+             (try Db.delete_bookmark db bm.Db.bm_id with _ -> ())
+           ) existing
+       | [] ->
+           let ch_idx, off =
+             if !fixed_mode_ref then (!engine_cur_page, 0)
+             else match anchor_of_page !engine_cur_page with
+                  | Some (ch, o) -> (ch, o)
+                  | None -> (-1, -1)
+           in
+           (try Db.add_bookmark ~chapter_index:ch_idx ~char_offset:off
+                  db book_id page ""
+            with _ -> ()));
+      if !left_tab_ref = Left_tab_bookmarks && not !search_active_ref then
+        refresh_toc ();
+      (try !do_refresh_menubar () with _ -> ())
+  | _ -> ()
 
 (** 设置主题（亮色 / 暗色 / 纸色）：更新 Bogue 配色、窗口清屏色、标题栏，
     并重建菜单/工具栏/目录/笔记栏 *)
@@ -8078,6 +8304,17 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_search_next = (fun () -> search_next ());
     on_search_prev = (fun () -> search_prev ());
     on_close_search = (fun () -> close_search ());
+    on_toggle_bookmark = (fun () -> toggle_bookmark_current_page ());
+    on_show_bookmarks = (fun () ->
+      if current_book_id () = "" then
+        show_info_dialog (Locale.tr "export.no_book")
+      else begin
+        if !search_active_ref then reset_search_state ();
+        left_tab_ref := Left_tab_bookmarks;
+        !ensure_toc_visible_ref ();
+        refresh_toc ()
+      end);
+    is_bookmarked = (fun () -> is_current_page_bookmarked ());
     is_menubar_visible = (fun () -> state.menu_visible);
     is_fullscreen = (fun () -> state.fullscreen);
     is_toc_visible = (fun () -> state.left_visible);
@@ -9957,6 +10194,8 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       if not (text_editing_active ()) then open_search ()) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.p (fun _ ->
       if not (text_editing_active ()) then !print_current_page_ref ()) in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.d (fun _ ->
+      if not (text_editing_active ()) then toggle_bookmark_current_page ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f3 (fun _ ->
       if not (Note_editor.any_active ()) then search_next ()) in
   let shortcuts = Main.shortcuts_add shortcuts ~keymod:Tsdl.Sdl.Kmod.shift
