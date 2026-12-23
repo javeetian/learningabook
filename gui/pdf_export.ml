@@ -233,9 +233,12 @@ let make_pdf (pages : (int * int * string) list) : string =
        (total_objs + 1) xref_pos);
   Buffer.contents buf
 
-let render_notes_pdf ~(font_path : string)
+(** 将笔记/高亮排版渲染为若干页 RGB 原始像素（每页 w, h, raw RGB bytes）。
+    PDF 导出与系统打印共用同一套分页与绘制。 *)
+let render_notes_pages ~(font_path : string)
     ~(title : string) ~(author : string) ~(exported : string)
-    ~(empty_text : string) (entries : entry list) : (string, string) result =
+    ~(empty_text : string) (entries : entry list)
+    : ((int * int * string) list, string) result =
   try
     let title_font = Engine.open_font ~size:44 font_path in
     let heading_font = Engine.open_font ~size:28 font_path in
@@ -264,9 +267,8 @@ let render_notes_pdf ~(font_path : string)
           draw_text surf small_font (page_w - margin_x - lw)
             (page_h - 50) label (130, 130, 130);
           let raw = read_surface_rgb buf in
-          let comp = zcompress raw in
           Sdl.free_surface surf;
-          pages := (page_w, page_h, comp) :: !pages;
+          pages := (page_w, page_h, raw) :: !pages;
           current := None
     in
     let start_page () =
@@ -345,7 +347,21 @@ let render_notes_pdf ~(font_path : string)
       ) entries;
     finalize_current ();
     Sdl.free_format pf;
-    let pdf = make_pdf (List.rev !pages) in
-    Ok pdf
+    Ok (List.rev !pages)
   with exn -> Error (Printexc.to_string exn)
+
+let render_notes_pdf ~(font_path : string)
+    ~(title : string) ~(author : string) ~(exported : string)
+    ~(empty_text : string) (entries : entry list) : (string, string) result =
+  match
+    render_notes_pages ~font_path ~title ~author ~exported ~empty_text entries
+  with
+  | Error _ as err -> err
+  | Ok pages ->
+      try
+        let compressed =
+          List.map (fun (w, h, raw) -> (w, h, zcompress raw)) pages
+        in
+        Ok (make_pdf compressed)
+      with exn -> Error (Printexc.to_string exn)
 

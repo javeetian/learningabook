@@ -360,7 +360,7 @@ let toggle_statusbar_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 窗口/视图状态持久化：build_layout 安装实现，run_app 在窗口就绪后恢复 *)
 let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
-let print_current_page_ref : (unit -> unit) ref = ref (fun () -> ())
+let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())
 let ui_state_ready_ref = ref false
 
 (* Windows 标题栏深色模式与自绘标题栏（win_dark_title.c） *)
@@ -380,7 +380,8 @@ external open_url_system : string -> bool = "caml_open_url"
 external init_drop_watch : unit -> bool = "caml_init_drop_watch"
 external poll_drop_file : unit -> string = "caml_poll_drop_file"
 (* 系统打印（win_print_stub.c）：1 成功，-1 取消，0 失败 *)
-external print_bitmap_file : string -> string -> int = "caml_print_bitmap_file"
+external print_bitmap_files : string array -> string -> int = "caml_print_bitmap_files"
+external print_bitmap_pages : int -> int -> (int -> string) -> string -> int = "caml_print_pages_with"
 
 let open_external_url (raw : string) : bool =
   let url = String.trim raw in
@@ -7297,6 +7298,122 @@ let export_current_page_text () =
                  show_info_dialog (Locale.tr "export.failed" ^ msg)
            end)
 
+(** 构建笔记/高亮导出条目（PDF 导出与系统打印共用） *)
+let notes_export_entries (db : Db.t) (book_id : string) : Pdf_export.entry list =
+  let highlights =
+    try Db.get_highlights_for_book db book_id with _ -> []
+  in
+  let notes =
+    try Db.get_notes_for_book db book_id with _ -> []
+  in
+  let note_raw_quote (n : Db.note) =
+    let q = note_quote_source_text n in
+    if q <> "" then q
+    else
+      match n.Db.n_highlight_id with
+      | Some hid ->
+          (match List.find_opt
+                   (fun (h : Db.highlight) -> h.Db.h_id = hid)
+                   highlights with
+           | Some h -> h.Db.h_text
+           | None -> "")
+      | None -> ""
+  in
+  let note_color (n : Db.note) =
+    let linked =
+      match n.Db.n_highlight_id with
+      | Some hid ->
+          List.find_opt
+            (fun (h : Db.highlight) -> h.Db.h_id = hid) highlights
+      | None ->
+          if n.Db.n_char_end_offset > n.Db.n_char_offset then
+            List.find_opt (fun (h : Db.highlight) ->
+              h.Db.h_chapter_index = n.Db.n_chapter_index
+              && h.Db.h_start_offset = n.Db.n_char_offset
+              && h.Db.h_end_offset = n.Db.n_char_end_offset
+            ) highlights
+          else None
+    in
+    Option.map highlight_rgb linked
+  in
+  let highlight_items =
+    List.map (fun (h : Db.highlight) ->
+      ((highlight_display_page h, h.Db.h_start_offset), `Highlight h)
+    ) highlights
+  in
+  let note_items =
+    List.map (fun (n : Db.note) ->
+      ((note_display_page n, n.Db.n_char_offset), `Note n)
+    ) notes
+  in
+  let items =
+    List.sort (fun (k1, _) (k2, _) -> compare k1 k2)
+      (highlight_items @ note_items)
+  in
+  List.map (fun (_, item) ->
+    match item with
+    | `Highlight h ->
+        { Pdf_export.page_label =
+            note_page_label (highlight_display_page h);
+          kind_label = Locale.tr "export.highlight_label";
+          quote = h.Db.h_text;
+          note = "";
+          color = Some (highlight_rgb h) }
+    | `Note n ->
+        { Pdf_export.page_label = note_page_label (note_display_page n);
+          kind_label = Locale.tr "export.note_label";
+          quote = note_raw_quote n;
+          note = n.Db.n_content;
+          color = note_color n }
+  ) items
+
+(** 把 RGB 原始像素页保存为 24 位 BMP（供系统打印多页使用） *)
+let save_raw_rgb_bmp ~(w : int) ~(h : int) (raw : string) (path : string) : bool =
+  let total = w * h * 3 in
+  if w <= 0 || h <= 0 || String.length raw < total then false
+  else begin
+    let buf =
+      Bigarray.Array1.create Bigarray.int8_unsigned Bigarray.c_layout total
+    in
+    for i = 0 to total - 1 do
+      Bigarray.Array1.set buf i (Char.code raw.[i])
+    done;
+    match
+      Tsdl.Sdl.create_rgb_surface_with_format_from buf ~w ~h ~depth:24
+        ~pitch:(w * 3) Tsdl.Sdl.Pixel.format_rgb24
+    with
+    | Ok surf ->
+        let ok =
+          match Tsdl.Sdl.convert_surface_format surf Tsdl.Sdl.Pixel.format_rgb24 with
+          | Ok conv ->
+              let ok =
+                match Tsdl.Sdl.save_bmp conv path with
+                | Ok () -> true
+                | Error _ -> false
+              in
+              Tsdl.Sdl.free_surface conv;
+              ok
+          | Error _ -> false
+        in
+        Tsdl.Sdl.free_surface surf;
+        ignore (Bigarray.Array1.dim buf);
+        ok
+    | Error _ -> false
+  end
+
+let notes_export_meta ~(title : string) : string * string * string =
+  let tm = Unix.localtime (Unix.gettimeofday ()) in
+  let exported =
+    Printf.sprintf "%04d-%02d-%02d %02d:%02d"
+      (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1)
+      tm.Unix.tm_mday tm.Unix.tm_hour tm.Unix.tm_min
+  in
+  let font_path =
+    let p = reader_font_path () in
+    if Sys.file_exists p then p else Engine.default_font_path
+  in
+  (font_path, title, exported)
+
 (** 导出当前书籍的全部高亮/笔记为单文件 PDF（每页栅格化为图片并压缩嵌入 PDF） *)
 let export_notes_pdf () =
   match !db_ref, !kernel_ref with
@@ -7304,88 +7421,13 @@ let export_notes_pdf () =
       (match (Kernel.get_ctx k).Plugin_intf.current_book with
        | None -> show_info_dialog (Locale.tr "export.no_book")
        | Some book ->
-           let book_id = book.Plugin_intf.id in
-           let highlights =
-             try Db.get_highlights_for_book db book_id with _ -> []
-           in
-           let notes =
-             try Db.get_notes_for_book db book_id with _ -> []
-           in
-           let note_raw_quote (n : Db.note) =
-             let q = note_quote_source_text n in
-             if q <> "" then q
-             else
-               match n.Db.n_highlight_id with
-               | Some hid ->
-                   (match List.find_opt
-                            (fun (h : Db.highlight) -> h.Db.h_id = hid)
-                            highlights with
-                    | Some h -> h.Db.h_text
-                    | None -> "")
-               | None -> ""
-           in
-           let note_color (n : Db.note) =
-             let linked =
-               match n.Db.n_highlight_id with
-               | Some hid ->
-                   List.find_opt
-                     (fun (h : Db.highlight) -> h.Db.h_id = hid) highlights
-               | None ->
-                   if n.Db.n_char_end_offset > n.Db.n_char_offset then
-                     List.find_opt (fun (h : Db.highlight) ->
-                       h.Db.h_chapter_index = n.Db.n_chapter_index
-                       && h.Db.h_start_offset = n.Db.n_char_offset
-                       && h.Db.h_end_offset = n.Db.n_char_end_offset
-                     ) highlights
-                   else None
-             in
-             Option.map highlight_rgb linked
-           in
-           let highlight_items =
-             List.map (fun (h : Db.highlight) ->
-               ((highlight_display_page h, h.Db.h_start_offset), `Highlight h)
-             ) highlights
-           in
-           let note_items =
-             List.map (fun (n : Db.note) ->
-               ((note_display_page n, n.Db.n_char_offset), `Note n)
-             ) notes
-           in
-           let items =
-             List.sort (fun (k1, _) (k2, _) -> compare k1 k2)
-               (highlight_items @ note_items)
-           in
-           let entries =
-             List.map (fun (_, item) ->
-               match item with
-               | `Highlight h ->
-                   { Pdf_export.page_label =
-                       note_page_label (highlight_display_page h);
-                     kind_label = Locale.tr "export.highlight_label";
-                     quote = h.Db.h_text;
-                     note = "";
-                     color = Some (highlight_rgb h) }
-               | `Note n ->
-                   { Pdf_export.page_label = note_page_label (note_display_page n);
-                     kind_label = Locale.tr "export.note_label";
-                     quote = note_raw_quote n;
-                     note = n.Db.n_content;
-                     color = note_color n }
-             ) items
-           in
-           let tm = Unix.localtime (Unix.gettimeofday ()) in
-           let exported =
-             Printf.sprintf "%04d-%02d-%02d %02d:%02d"
-               (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1)
-               tm.Unix.tm_mday tm.Unix.tm_hour tm.Unix.tm_min
-           in
-           let font_path =
-             let p = reader_font_path () in
-             if Sys.file_exists p then p else Engine.default_font_path
+           let entries = notes_export_entries db book.Plugin_intf.id in
+           let font_path, title, exported =
+             notes_export_meta
+               ~title:(book.Plugin_intf.title ^ Locale.tr "export.notes_suffix")
            in
            match
-             Pdf_export.render_notes_pdf ~font_path
-               ~title:(book.Plugin_intf.title ^ Locale.tr "export.notes_suffix")
+             Pdf_export.render_notes_pdf ~font_path ~title
                ~author:book.Plugin_intf.author ~exported
                ~empty_text:(Locale.tr "export.empty") entries
            with
@@ -7398,6 +7440,59 @@ let export_notes_pdf () =
                     show_info_dialog (Locale.tr "export.success" ^ "\n" ^ path)
                 | Error msg ->
                     show_info_dialog (Locale.tr "export.failed" ^ msg)))
+  | _ -> show_info_dialog (Locale.tr "export.no_book")
+
+(** 系统打印全书笔记/高亮：复用 PDF 导出的排版分页，把每页渲染为 BMP
+    后通过原生打印对话框一次打印多页 *)
+let print_notes_highlights () =
+  match !db_ref, !kernel_ref with
+  | Some db, Some k ->
+      (match (Kernel.get_ctx k).Plugin_intf.current_book with
+       | None -> show_info_dialog (Locale.tr "export.no_book")
+       | Some book ->
+           let entries = notes_export_entries db book.Plugin_intf.id in
+           if entries = [] then
+             show_info_dialog (Locale.tr "export.empty")
+           else begin
+             let font_path, title, exported =
+               notes_export_meta
+                 ~title:(book.Plugin_intf.title ^ Locale.tr "export.notes_suffix")
+             in
+             match
+               Pdf_export.render_notes_pages ~font_path ~title
+                 ~author:book.Plugin_intf.author ~exported
+                 ~empty_text:(Locale.tr "export.empty") entries
+             with
+             | Error msg ->
+                 show_info_dialog (Locale.tr "export.failed" ^ msg)
+             | Ok pages ->
+                 let tmp_paths =
+                   List.map (fun (w, h, _raw) ->
+                     Filename.temp_file
+                       (Printf.sprintf "learningabook_notes_print_%dx%d_" w h)
+                       ".bmp"
+                   ) pages
+                 in
+                 let pairs =
+                   List.combine pages tmp_paths
+                 in
+                 let save_ok = ref true in
+                 List.iter (fun ((w, h, raw), path) ->
+                   if not (save_raw_rgb_bmp ~w ~h raw path) then
+                     save_ok := false
+                 ) pairs;
+                 let code =
+                   if !save_ok then
+                     try
+                       print_bitmap_files
+                         (Array.of_list tmp_paths) title
+                     with _ -> 0
+                   else 0
+                 in
+                 List.iter (fun p -> (try Sys.remove p with _ -> ())) tmp_paths;
+                 if code = 0 then
+                   show_info_dialog (Locale.tr "print.failed")
+           end)
   | _ -> show_info_dialog (Locale.tr "export.no_book")
 
 (** 加密 PDF 密码输入弹窗：用 probe_open 预先验证密码，验证通过后才真正打开书籍 *)
@@ -8173,8 +8268,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           else open_book_with_password path ""
   in
   open_book_from_path_ref := Some open_book_from_path;
-  let save_fixed_page_bmp k path =
-    let page = !engine_cur_page + 1 in
+  let save_fixed_page_bmp ?page k path =
+    let page = match page with Some p -> p | None -> !engine_cur_page + 1 in
     match Kernel.request k "Reader"
             (Printf.sprintf "get_fixed_page_render:%d:2000:2800" page) with
     | Some src when src <> "" && Sys.file_exists src ->
@@ -8192,6 +8287,13 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     | None -> false
     | Some room_layout ->
         let room : Bogue__B_layout.room = Obj.magic room_layout in
+        (* 画布元素（正文 + 高亮叠加层）分多个绘制步骤执行；Bogue Sdl_area
+           默认 50ms 可能在一帧内只画完正文就把叠加层推迟到下一次重绘。
+           离屏快照不会等待下一次重绘，因此先触发一次让剩余步骤继续执行，
+           再取第二次快照，确保高亮/下划线等叠加层也在画面中。 *)
+        (match Bogue__B_snapshot.surface room with
+         | Some s -> Tsdl.Sdl.free_surface s
+         | None -> ());
         (match Bogue__B_snapshot.surface room with
          | Some surf ->
              let ok = save_surface_bmp surf path in
@@ -8199,34 +8301,88 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
              ok
          | None -> false)
   in
-  let print_current_page () =
+  (* 打印多页正文：原生打印对话框支持全部、当前页或页码范围，逐页渲染为临时 BMP；
+     文本页按当前排版/主题/高亮笔记渲染，固定版式输出高清页 *)
+  let print_pages () =
     match !kernel_ref, !db_ref with
     | Some k, Some _ ->
         (match (Kernel.get_ctx k).Plugin_intf.current_book with
          | None -> show_info_dialog (Locale.tr "export.no_book")
          | Some book ->
-             let tmp = Filename.temp_file "learningabook_print_" ".bmp" in
-             let ok_img =
-               try
-                 if !fixed_mode_ref then save_fixed_page_bmp k tmp
-                 else save_reader_bmp tmp
-               with _ -> false
+             let total =
+               if !fixed_mode_ref then !fixed_page_count_ref
+               else List.length !engine_pages
              in
-             let title =
-               if String.trim book.Plugin_intf.title = "" then
-                 Locale.tr "print.title"
-               else book.Plugin_intf.title
-             in
-             let code =
-               if ok_img then
-                 (try print_bitmap_file tmp title with _ -> 0)
-               else 0
-             in
-             (try Sys.remove tmp with _ -> ());
-             if code = 0 then show_info_dialog (Locale.tr "print.failed"))
+             if total <= 0 then
+               show_info_dialog (Locale.tr "print.no_pages")
+             else begin
+               let title =
+                 if String.trim book.Plugin_intf.title = "" then
+                   Locale.tr "print.pages_title"
+                 else book.Plugin_intf.title
+               in
+               let temp_files = ref [] in
+               let fresh_temp () =
+                 let p =
+                   Filename.temp_file "learningabook_print_page_" ".bmp"
+                 in
+                 temp_files := p :: !temp_files;
+                 p
+               in
+               let render_page (page : int) : string =
+                 try
+                   let tmp = fresh_temp () in
+                   let ok =
+                     if !fixed_mode_ref then
+                       save_fixed_page_bmp ~page k tmp
+                     else begin
+                       let idx = page - 1 in
+                       if idx < 0 || idx >= List.length !engine_pages then
+                         false
+                       else begin
+                         engine_cur_page := idx;
+                         refresh_page_highlights ();
+                         refresh_page_notes ();
+                         render_cur ();
+                         save_reader_bmp tmp
+                       end
+                     end
+                   in
+                   if ok then tmp else ""
+                 with _ -> ""
+               in
+               let orig_page = !engine_cur_page in
+               let orig_anchor = !sel_anchor in
+               let orig_cursor = !sel_cursor in
+               let orig_flash = !flash_range in
+               let orig_context = !context_range_ref in
+               sel_anchor := None;
+               sel_cursor := None;
+               flash_range := None;
+               context_range_ref := None;
+               let current_page = !engine_cur_page + 1 in
+               let code =
+                 try print_bitmap_pages total current_page render_page title
+                 with _ -> 0
+               in
+               if not !fixed_mode_ref then begin
+                 (try
+                    engine_cur_page := orig_page;
+                    refresh_page_highlights ();
+                    refresh_page_notes ();
+                    sel_anchor := orig_anchor;
+                    sel_cursor := orig_cursor;
+                    flash_range := orig_flash;
+                    context_range_ref := orig_context;
+                    render_cur ()
+                  with _ -> ())
+               end;
+               List.iter (fun p -> (try Sys.remove p with _ -> ())) !temp_files;
+               if code = 0 then show_info_dialog (Locale.tr "print.failed")
+             end)
     | _ -> show_info_dialog (Locale.tr "export.no_book")
   in
-  print_current_page_ref := print_current_page;
+  print_pages_ref := print_pages;
   let menu_cbs : Menubar.menu_callbacks = {
     on_open_book_dialog = (fun () ->
       File_dialog.open_book_dialog
@@ -8264,7 +8420,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_export_notes_pdf = (fun () -> export_notes_pdf ());
     on_export_page_image = (fun () -> export_current_page_image ());
     on_export_page_text = (fun () -> export_current_page_text ());
-    on_print_page = (fun () -> print_current_page ());
+    on_print_pages = (fun () -> print_pages ());
+    on_print_notes = (fun () -> print_notes_highlights ());
     on_show_doc_properties = (fun () -> show_document_properties ());
     on_close = (fun () ->
         !save_ui_state_ref ();
@@ -10193,7 +10350,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.f (fun _ ->
       if not (text_editing_active ()) then open_search ()) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.p (fun _ ->
-      if not (text_editing_active ()) then !print_current_page_ref ()) in
+      if not (text_editing_active ()) then !print_pages_ref ()) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.d (fun _ ->
       if not (text_editing_active ()) then toggle_bookmark_current_page ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f3 (fun _ ->
