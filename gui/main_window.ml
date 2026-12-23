@@ -489,6 +489,39 @@ let color_palette = [|
   (218,112,214); (221,160,221); (255,182,193); (240,230,140); (232,183,165);
 |]
 
+let default_highlight_color = "#FFE066"
+
+(** 当前/上次设置的高亮颜色：通过右键色块、色盘或「...」单击修改后更新并写入设置，
+    之后新建的高亮（「高亮」按钮、样式按钮或单击「...」）与拖动划词预览都使用该颜色 *)
+let current_highlight_color_ref = ref default_highlight_color
+
+let normalize_highlight_color (color : string) : string option =
+  match parse_hex_color color with
+  | Some rgb -> Some (hex_of_rgb rgb)
+  | None -> None
+
+let current_highlight_color () : string =
+  match normalize_highlight_color !current_highlight_color_ref with
+  | Some c -> c
+  | None -> default_highlight_color
+
+let current_highlight_rgb () : int * int * int =
+  match parse_hex_color (current_highlight_color ()) with
+  | Some rgb -> rgb
+  | None -> (255, 224, 102)
+
+let remember_highlight_color (color : string) : string =
+  let norm =
+    match normalize_highlight_color color with
+    | Some c -> c
+    | None -> default_highlight_color
+  in
+  current_highlight_color_ref := norm;
+  (match !db_ref with
+   | Some db -> (try Db.save_setting db "highlight_color" norm with _ -> ())
+   | None -> ());
+  norm
+
 let load_bool_setting (db : Db.t) (key : string) (default : bool) : bool =
   match Db.load_setting db key with
   | Some "1" -> true
@@ -1258,10 +1291,11 @@ let selection_marks () : (int * int) list =
       [(s, e)]
   | _ -> []
 
-(** 当前页需要叠加绘制的高亮范围：选区 + 短暂闪烁 *)
+(** 当前页需要叠加绘制的高亮范围：选区 + 短暂闪烁；选区预览使用上次设置的高亮颜色 *)
 let selection_flash_marks () : (int * int * (int * int * int)) list =
+  let sel_rgb = current_highlight_rgb () in
   let selection =
-    List.map (fun (s, e) -> (s, e, (255, 235, 59))) (selection_marks ())
+    List.map (fun (s, e) -> (s, e, sel_rgb)) (selection_marks ())
   in
   let flash =
     match !flash_range with
@@ -1684,7 +1718,6 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
 
 
 (* 高亮颜色调色板（背景高亮/下划线/删除线共用）与样式辅助 *)
-let default_highlight_color = "#FFE066"
 let highlight_palette = [
   "#FFE066"; (* 黄 *)
   "#A8E6A3"; (* 绿 *)
@@ -1693,37 +1726,6 @@ let highlight_palette = [
   "#FFC078"; (* 橙 *)
   "#D0B3FF"; (* 紫 *)
 ]
-
-(** 当前/上次设置的高亮颜色：通过右键色块、色盘或「...」单击修改后更新并写入设置，
-    之后新建的高亮（「高亮」按钮、样式按钮或单击「...」）都沿用该颜色 *)
-let current_highlight_color_ref = ref default_highlight_color
-
-let normalize_highlight_color (color : string) : string option =
-  match parse_hex_color color with
-  | Some rgb -> Some (hex_of_rgb rgb)
-  | None -> None
-
-let current_highlight_color () : string =
-  match normalize_highlight_color !current_highlight_color_ref with
-  | Some c -> c
-  | None -> default_highlight_color
-
-let current_highlight_rgb () : int * int * int =
-  match parse_hex_color (current_highlight_color ()) with
-  | Some rgb -> rgb
-  | None -> (255, 224, 102)
-
-let remember_highlight_color (color : string) : string =
-  let norm =
-    match normalize_highlight_color color with
-    | Some c -> c
-    | None -> default_highlight_color
-  in
-  current_highlight_color_ref := norm;
-  (match !db_ref with
-   | Some db -> (try Db.save_setting db "highlight_color" norm with _ -> ())
-   | None -> ());
-  norm
 
 let highlight_rgb (h : Db.highlight) : int * int * int =
   match parse_hex_color h.Db.h_color with
@@ -1958,8 +1960,9 @@ let render_fixed_continuous_cur () =
                            fo_style = style } :: !ovs
                 ) (fixed_range_rects_for_page ch_p s e)
             in
+            let (sel_r, sel_g, sel_b) = current_highlight_rgb () in
             (match selection_range () with
-             | Some (ch_p, s, e) -> add_range (255, 235, 60, 90) ch_p s e
+             | Some (ch_p, s, e) -> add_range (sel_r, sel_g, sel_b, 90) ch_p s e
              | None -> ());
             (match !flash_range with
              | Some (ch_p, s, e) -> add_range (255, 225, 90, 150) ch_p s e
@@ -2051,8 +2054,9 @@ let render_fixed_spread_cur () =
                          fo_style = style } :: !ovs
               ) (fixed_range_rects_for_page ch_p s e)
           in
+          let (sel_r, sel_g, sel_b) = current_highlight_rgb () in
           (match selection_range () with
-           | Some (ch_p, s, e) -> add_range (255, 235, 60, 90) ch_p s e
+           | Some (ch_p, s, e) -> add_range (sel_r, sel_g, sel_b, 90) ch_p s e
            | None -> ());
           (match !flash_range with
            | Some (ch_p, s, e) -> add_range (255, 225, 90, 150) ch_p s e
@@ -2145,8 +2149,9 @@ let render_fixed_cur () =
                         fo_style = style } :: !overlays
         ) (fixed_range_rects_for_page ch s e)
       in
+      let (sel_r, sel_g, sel_b) = current_highlight_rgb () in
       (match selection_range () with
-       | Some (ch, s, e) -> add_rects (255, 235, 60, 90) ch s e
+       | Some (ch, s, e) -> add_rects (sel_r, sel_g, sel_b, 90) ch s e
        | None -> ());
       (match !flash_range with
        | Some (ch, s, e) -> add_rects (255, 225, 90, 150) ch s e
