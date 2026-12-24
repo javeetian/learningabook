@@ -32,5 +32,8 @@ Thumbs.db
 *.db-wal
 *.db-shm
 
+# Log
+*.log
+
 # Store packaging (per-account identity, generated packages)
 packaging/store-identity.env

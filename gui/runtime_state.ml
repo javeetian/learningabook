@@ -135,3 +135,5 @@ let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *
 let sel_cursor : (int * int) option ref = ref None
 let sel_dragging = ref false
 let last_wheel_turn = ref 0.0
+let cleanup_new_note_ref : (unit -> unit) ref = ref (fun () -> ())
+let cover_front_page_ref : bool ref = ref false

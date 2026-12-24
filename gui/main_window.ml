@@ -14,6 +14,7 @@ type window_state = {
 }
 
 include Runtime_state
+include Path_utils
 include Fixed_layout
 include Drawing_annotations
 let pdf_hand_cursor = lazy (
@@ -207,7 +208,6 @@ include Ui_theme_files
 (* 鼠标滚轮翻页的节流时间戳，避免触控板一次滑动翻很多页 *)
 (* 当前书籍的封面图片临时文件与封面章节索引 *)
 (* 封面作为第一章前的一页插入（书籍没有独立封面章节时） *)
-let cover_front_page_ref : bool ref = ref false
 (* 点击点状下划线后，右侧笔记栏需要定位/高亮的条目 *)
 (* 下次重建笔记栏时滚动到 focused 卡片（保持列表顺序，不置顶） *)
 (* 正在编辑的笔记 id；单击笔记后短暂高亮原文的范围 (章节, start, end) *)
@@ -217,7 +217,6 @@ let cover_front_page_ref : bool ref = ref false
 (* 阅读区最近一次左键按下的窗口坐标与时间，用于识别双击文字下划线区域 *)
 (* 阅读区当前上下文范围：点击/双击下划线后，右键菜单作用于该高亮范围 *)
 (* 清理正在编辑的空白新笔记（reset_selection 早于 DB/刷新函数定义，用回调延后绑定） *)
-let cleanup_new_note_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 根布局，用于挂载右键菜单/提示弹窗 *)
 (* 软件亮度遮罩：全屏半透明黑色层（不修改系统亮度，仅调暗本应用显示） *)
 let brightness_screen_ref : Bogue.Layout.t option ref = ref None
@@ -318,76 +317,7 @@ let make_book_handle (path : string) : Plugin_intf.book_handle =
     Plugin_intf.total_pages = 1;
   }
 
-(** ── 最近文件（设置 recent_files 保存 JSON 路径列表，最多 20 个） ── *)
-let recent_files_limit = 20
-
-include Path_utils
-let take_n n xs =
-  let rec loop k acc = function
-    | [] -> List.rev acc
-    | _ when k <= 0 -> List.rev acc
-    | x :: rest -> loop (k - 1) (x :: acc) rest
-  in
-  loop n [] xs
-
-let read_recent_files (db : Db.t) : string list =
-  match Db.load_setting db "recent_files" with
-  | None -> []
-  | Some raw ->
-      (try
-         match Yojson.Basic.from_string raw with
-         | `List items ->
-             items
-             |> List.filter_map (function
-                  | `String p when String.trim p <> "" -> Some p
-                  | _ -> None)
-         | _ -> []
-       with _ -> [])
-
-let save_recent_files (db : Db.t) (files : string list) : unit =
-  let files = take_n recent_files_limit files in
-  let json = `List (List.map (fun p -> `String p) files) in
-  (try Db.save_setting db "recent_files" (Yojson.Basic.to_string json)
-   with _ -> ())
-
-let remember_recent_file (db : Db.t) (path : string) : unit =
-  let path = normalize_path path in
-  if path <> "" then begin
-    let existing = read_recent_files db |> List.map normalize_path in
-    let files = path :: List.filter (fun p -> not (same_path p path)) existing in
-    let rec dedup seen = function
-      | [] -> []
-      | x :: rest ->
-          if List.exists (same_path x) seen then dedup seen rest
-          else x :: dedup (x :: seen) rest
-    in
-    save_recent_files db (dedup [] files)
-  end
-
-let recent_files_for_display (db : Db.t) : string list =
-  read_recent_files db
-  |> List.map normalize_path
-  |> List.filter (fun p -> try Sys.file_exists p with _ -> false)
-  |> take_n recent_files_limit
-
-let recent_file_label (path : string) : string =
-  let path = normalize_path path in
-  let base = Filename.basename path in
-  let dir = Filename.dirname path in
-  let raw =
-    if dir = "" || dir = "." || dir = base then base
-    else base ^ "  —  " ^ dir
-  in
-  let max_chars = 56 in
-  let n = String.length raw in
-  let i = ref 0 and count = ref 0 in
-  while !i < n && !count < max_chars do
-    i := Engine.utf8_next_pos raw !i;
-    incr count
-  done;
-  if !i < n then String.sub raw 0 !i ^ "…" else raw
-
-(** 阅读区显示的 1-based 页码 *)
+include Recent_files
 let current_page_1 () = !engine_cur_page + 1
 
 (** 获取全书文本 *)
@@ -517,230 +447,10 @@ let layout_chapter ?(log = true) (i : int) : unit =
 (* 后台 UI 刷新函数引用 *)
 let bg_update_ref : (unit -> unit) ref = ref (fun () -> ())
 
-(** ── 分页 ↔ 章节字符偏移 ──
-    页码会随窗口尺寸/字号变化，不能作为持久化锚点。
-    用 (章节索引, 章节内字节偏移) 记录位置，再按当前排版换算成页码。 *)
-
-let chapter_of_page (page : int) : int =
-  let ch = ref 0 in
-  if Array.length !ch_page_offset > 0 then
-    for i = 0 to Array.length !ch_page_offset - 1 do
-      if !ch_page_offset.(i) <= page then ch := i
-    done;
-  !ch
-
-let page_in_chapter (ch : int) (page : int) : int =
-  max 0 (page - !ch_page_offset.(ch))
-
-(** 当前页是否为插入在最前面的独立封面页 *)
-let is_front_cover_page (page : int) : bool =
-  !cover_front_page_ref
-  && Array.length !ch_page_offset > 0
-  && chapter_of_page page = 0
-  && page_in_chapter 0 page = 0
-
-(** 全局页 -> (章节索引, 页首字符偏移) *)
-let anchor_of_page (page : int) : (int * int) option =
-  if Array.length !ch_page_offset = 0
-     || page < 0 || page >= List.length !engine_pages
-     || is_front_cover_page page
-  then None
-  else begin
-    let ch = chapter_of_page page in
-    match !ch_pages_cache.(ch) with
-    | Some pages ->
-        let local = page_in_chapter ch page in
-        (match List.nth_opt pages local with
-         | Some p ->
-             let (start_off, _) = Engine.page_source_range p in
-             Some (ch, start_off)
-         | None -> None)
-    | None -> None
-  end
-
-(** (章节索引, 字符偏移) -> 当前排版下的全局页 *)
-let page_of_anchor (ch : int) (off : int) : int option =
-  if ch < 0 || ch >= Array.length !ch_pages_cache then None
-  else
-    match !ch_pages_cache.(ch) with
-    | None | Some [] -> None
-    | Some pages ->
-        let rec find idx = function
-          | [] -> None
-          | p :: rest ->
-              let (_, e) = Engine.page_source_range p in
-              if off < e then Some idx else find (idx + 1) rest
-        in
-        (match find 0 pages with
-         | Some local -> Some (!ch_page_offset.(ch) + local)
-         | None -> Some (!ch_page_offset.(ch) + List.length pages - 1))
-
-let anchor_setting_key (book_id : string) = "anchor_" ^ book_id
-
-let parse_anchor (s : string) : (int * int) option =
-  match String.split_on_char ':' s with
-  | [a; b] ->
-      (match int_of_string_opt a, int_of_string_opt b with
-       | Some ch, Some off when ch >= 0 && off >= 0 -> Some (ch, off)
-       | _ -> None)
-  | _ -> None
-
-let load_saved_anchor () : (int * int) option =
-  match !db_ref, !kernel_ref with
-  | Some db, Some k ->
-      (match (Kernel.get_ctx k).Plugin_intf.current_book with
-       | Some book ->
-           Option.bind
-             (Db.load_setting db (anchor_setting_key book.Plugin_intf.id))
-             parse_anchor
-       | None -> None)
-  | _ -> None
-
-let reading_pos_key (book_id : string) = "reading_pos_" ^ book_id
-
-(** 当前排版参数签名：书本内容区尺寸、上下左右边距、字号、字间距与字体。
-    相同签名下分页固定，可直接恢复上次的具体页码；签名变化时回退到锚点重排。 *)
-let current_layout_signature () : string =
-  match !engine_canvas with
-  | None -> ""
-  | Some c ->
-      let font_size =
-        match !engine_font with
-        | Some f -> f.Engine.size
-        | None -> !Menubar.font_size_ref
-      in
-      Printf.sprintf "%dx%d|%d,%d,%d,%d|%d|%d|%d|%s"
-        c.Engine.width c.Engine.height
-        !Menubar.margin_left_ref !Menubar.margin_top_ref
-        !Menubar.margin_right_ref !Menubar.margin_bottom_ref
-        font_size !Menubar.char_spacing_ref !Menubar.line_spacing_ref
-        (reader_font_path ())
-
-let parse_reading_pos (s : string) : (int * string) option =
-  try
-    match Yojson.Basic.from_string s with
-    | `Assoc fields ->
-        let int_field k =
-          match List.assoc_opt k fields with
-          | Some (`Int n) -> Some n
-          | _ -> None
-        in
-        let str_field k =
-          match List.assoc_opt k fields with
-          | Some (`String v) -> Some v
-          | _ -> None
-        in
-        (match int_field "page", str_field "layout" with
-         | Some page, Some layout -> Some (page, layout)
-         | _ -> None)
-    | _ -> None
-  with _ -> None
-
-(** 把当前页锚点/页码与排版签名写回设置；锚点用于布局变化后的重排定位，
-    排版签名相同时则直接恢复到同一具体页码。 *)
-let save_current_anchor () =
-  match !db_ref, !kernel_ref with
-  | Some db, Some k ->
-      (match (Kernel.get_ctx k).Plugin_intf.current_book with
-       | Some book ->
-           let book_id = book.Plugin_intf.id in
-           Db.save_setting db ("page_" ^ book_id)
-             (string_of_int !engine_cur_page);
-           if not !fixed_mode_ref then begin
-             (match anchor_of_page !engine_cur_page with
-              | Some (ch, off) ->
-                  Db.save_setting db (anchor_setting_key book_id)
-                    (Printf.sprintf "%d:%d" ch off)
-              | None -> ());
-             let pos_json =
-               Yojson.Basic.to_string
-                 (`Assoc [
-                     ("page", `Int !engine_cur_page);
-                     ("layout", `String (current_layout_signature ()));
-                   ])
-             in
-             Db.save_setting db (reading_pos_key book_id) pos_json
-           end
-       | None -> ())
-  | _ -> ()
-
-(** 全书排版：加载文本缓存，排版第一章，启动后台排版 *)
-(* ── 阅读区划词 ── *)
-
-let reset_selection () =
-  !cleanup_new_note_ref ();
-  sel_anchor := None;
-  sel_cursor := None;
-  sel_dragging := false;
-  context_range_ref := None;
-  focused_note_id := None;
-  focused_highlight_id := None;
-  editing_note_id := None;
-  Note_editor.clear_active_editor ();
-  note_edit_draft := None;
-  new_note_editing_id := None;
-  flash_range := None;
-  (match !flash_timeout with
-   | Some t -> Bogue.Timeout.cancel t; flash_timeout := None
-   | None -> ());
-  !close_selection_menu_ref ();
-  (match !kernel_ref with
-   | Some k -> Kernel.clear_selection k
-   | None -> ());
-  Gui_plugin_registry.dispatch_selection Gui_plugin_registry.default "" None
-
-(** 当前选区的 (章节, 起始偏移, 结束偏移)；没有有效选区时 None *)
-let selection_range () : (int * int * int) option =
-  match !sel_anchor, !sel_cursor with
-  | Some (ch1, o1), Some (ch2, o2) when ch1 = ch2 ->
-      let s = min o1 o2 and e = max o1 o2 in
-      if e > s then Some (ch1, s, e) else None
-  | _ -> None
-
-(** 当前页需要绘制的选区范围（章节内字节偏移） *)
-let selection_marks () : (int * int) list =
-  match selection_range () with
-  | Some (ch, s, e)
-    when Array.length !ch_page_offset > 0
-         && ch = chapter_of_page !engine_cur_page ->
-      [(s, e)]
-  | _ -> []
-
-(** 当前页需要叠加绘制的高亮范围：选区 + 短暂闪烁；选区预览使用上次设置的高亮颜色 *)
-let selection_flash_marks () : (int * int * (int * int * int)) list =
-  let sel_rgb = current_highlight_rgb () in
-  let selection =
-    List.map (fun (s, e) -> (s, e, sel_rgb)) (selection_marks ())
-  in
-  let flash =
-    match !flash_range with
-    | Some (ch, s, e)
-      when Array.length !ch_page_offset > 0
-           && ch = chapter_of_page !engine_cur_page ->
-        [(s, e, (255, 225, 90))]
-    | _ -> []
-  in
-  selection @ flash
-
-let selected_text (ch : int) (s : int) (e : int) : string =
-  if ch < 0 || ch >= Array.length !ch_texts_cache then ""
-  else begin
-    let text = !ch_texts_cache.(ch) in
-    let n = String.length text in
-    let s = max 0 (min n s) and e = max 0 (min n e) in
-    if e > s then String.trim (String.sub text s (e - s)) else ""
-  end
-
-let mouse_left_pressed () =
-  let m, _ = Tsdl.Sdl.get_mouse_state () in
-  Int32.logand m Tsdl.Sdl.Button.lmask = Tsdl.Sdl.Button.lmask
-
-let current_page_source_range () : int * int =
-  match List.nth_opt !engine_pages !engine_cur_page with
-  | Some p -> Engine.page_source_range p
-  | None -> (0, 0)
-
-(** 刷新当前页高亮缓存：新数据按锚点筛，旧数据回退到 page 字段 *)
+include Page_anchor
+(* 全书排版：加载文本缓存，排版第一章，启动后台排版 *)
+include Selection_model
+(* 刷新当前页高亮缓存：新数据按锚点筛，旧数据回退到 page 字段 *)
 (* 固定版式文本层按需惰性加载：只请求当前页，缓存到 ch_texts_cache *)
 let fixed_lazy_page_text (idx : int) : string =
   if idx < 0 then ""
