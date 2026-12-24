@@ -325,11 +325,157 @@ let test_pdf_export () =
        check "export pdf has page object" (contains_sub pdf "/Type /Page")
    | Error msg -> check ("export pdf failed: " ^ msg) false)
 
+module Gui_plugin_test_a = struct
+  include Gui_plugin_intf.Defaults
+  let name = "GuiPluginTestA"
+  let version = "1.0.0"
+  let description = "GUI plugin registry test A"
+  let loads = ref 0
+  let unloads = ref 0
+  let book_opens = ref 0
+  let book_closes = ref 0
+  let app_closes = ref 0
+  let last_page = ref 0
+  let last_theme : Gui_plugin_intf.theme_mode option ref = ref None
+  let last_lang : Locale.lang option ref = ref None
+  let last_selection : (string * (int * int) option) option ref = ref None
+  let menu_action = ref 0
+  let toolbar_action = ref 0
+  let on_gui_load (_ctx : Gui_plugin_intf.gui_context) = incr loads
+  let on_gui_unload () = incr unloads
+  let on_book_open (_ctx : Gui_plugin_intf.gui_context)
+      (_book : Plugin_intf.book_handle) = incr book_opens
+  let on_book_close (_ctx : Gui_plugin_intf.gui_context) = incr book_closes
+  let on_page_change (_ctx : Gui_plugin_intf.gui_context) p = last_page := p
+  let on_theme_change (_ctx : Gui_plugin_intf.gui_context) t = last_theme := Some t
+  let on_language_change (_ctx : Gui_plugin_intf.gui_context) l = last_lang := Some l
+  let on_selection (_ctx : Gui_plugin_intf.gui_context) text range =
+    last_selection := Some (text, range)
+  let on_app_close (_ctx : Gui_plugin_intf.gui_context) = incr app_closes
+  let menu_items (_ctx : Gui_plugin_intf.gui_context) =
+    [ { Gui_plugin_intf.mi_id = "b"; mi_label = "B";
+        mi_section = Gui_plugin_intf.Menu_tools; mi_order = 20;
+        mi_enabled = Some (fun _ -> true);
+        mi_action = (fun _ -> incr menu_action) };
+      { Gui_plugin_intf.mi_id = "a"; mi_label = "A";
+        mi_section = Gui_plugin_intf.Menu_tools; mi_order = 10;
+        mi_enabled = None;
+        mi_action = (fun _ -> incr menu_action) };
+      { Gui_plugin_intf.mi_id = "hidden"; mi_label = "Hidden";
+        mi_section = Gui_plugin_intf.Menu_tools; mi_order = 1;
+        mi_enabled = Some (fun _ -> false);
+        mi_action = (fun _ -> incr menu_action) };
+    ]
+  let toolbar_items (_ctx : Gui_plugin_intf.gui_context) =
+    [ { Gui_plugin_intf.ti_id = "t1"; ti_label = "Tool";
+        ti_order = 5; ti_visible = Some (fun _ -> true);
+        ti_active = Some (fun _ -> true);
+        ti_action = (fun _ -> incr toolbar_action) } ]
+  let handle_request (_ctx : Gui_plugin_intf.gui_context) req =
+    if req = "ping" then Some "pong-a" else None
+end
+
+module Gui_plugin_test_b = struct
+  include Gui_plugin_intf.Defaults
+  let name = "GuiPluginTestB"
+  let version = "1.0.0"
+  let description = "GUI plugin registry test B"
+  let menu_items (_ctx : Gui_plugin_intf.gui_context) =
+    [ { Gui_plugin_intf.mi_id = "s1"; mi_label = "Setting";
+        mi_section = Gui_plugin_intf.Menu_settings; mi_order = 0;
+        mi_enabled = None; mi_action = (fun _ -> ()) } ]
+  let handle_request (_ctx : Gui_plugin_intf.gui_context) req =
+    if req = "ping" then Some "pong-b" else None
+end
+
+let test_gui_plugin_registry () =
+  let reg = Gui_plugin_registry.create () in
+  let kernel = Kernel.create () in
+  let ctx : Gui_plugin_intf.gui_context = {
+    kernel;
+    db = None;
+    current_book = (fun () -> None);
+    current_page = (fun () -> 1);
+    total_pages = (fun () -> 1);
+    is_fixed_layout = (fun () -> false);
+    is_pdf = (fun () -> false);
+    theme = (fun () -> `Light);
+    language = (fun () -> Locale.En);
+    current_selection = (fun () -> ("", None));
+    show_info = (fun _ -> ());
+    show_modal = (fun ?on_close:_ _ -> ());
+    close_modal = (fun () -> ());
+    request_reader = (fun _ -> "");
+    go_to_page = (fun _ -> ());
+    refresh_ui = (fun () -> ());
+    open_book_in_new_tab = (fun _ -> ());
+    load_setting = (fun _ -> None);
+    save_setting = (fun _ _ -> ());
+  } in
+  Gui_plugin_registry.register reg (module Gui_plugin_test_a);
+  Gui_plugin_registry.register reg (module Gui_plugin_test_b);
+  eq_int "gui plugins registered" (List.length (Gui_plugin_registry.list_plugins reg)) 2;
+  Gui_plugin_registry.init reg ctx;
+  eq_int "gui plugin load hook" !Gui_plugin_test_a.loads 1;
+  let menu = Gui_plugin_registry.resolved_menu_items reg in
+  let labels = List.map (fun (r : Gui_plugin_registry.resolved_menu_item) ->
+      r.Gui_plugin_registry.rmi_label) menu in
+  check "gui menu sorted and disabled filtered"
+    (labels = ["Setting"; "A"; "B"]);
+  (match List.find_opt (fun (r : Gui_plugin_registry.resolved_menu_item) ->
+       r.Gui_plugin_registry.rmi_label = "A") menu with
+   | Some item -> item.Gui_plugin_registry.rmi_action ()
+   | None -> ());
+  eq_int "gui menu action" !Gui_plugin_test_a.menu_action 1;
+  let tools = List.filter (fun (r : Gui_plugin_registry.resolved_menu_item) ->
+      r.Gui_plugin_registry.rmi_section = Gui_plugin_intf.Menu_tools) menu in
+  eq_int "gui tools menu count" (List.length tools) 2;
+  let toolbar = Gui_plugin_registry.resolved_toolbar_items reg in
+  eq_int "gui toolbar count" (List.length toolbar) 1;
+  (match toolbar with
+   | ti :: _ ->
+       check "gui toolbar active" ti.Gui_plugin_registry.rti_active;
+       ti.Gui_plugin_registry.rti_action ()
+   | [] -> ());
+  eq_int "gui toolbar action" !Gui_plugin_test_a.toolbar_action 1;
+  Gui_plugin_registry.dispatch_page_change reg 7;
+  eq_int "gui page hook" !Gui_plugin_test_a.last_page 7;
+  Gui_plugin_registry.dispatch_theme_change reg `Dark;
+  check "gui theme hook" (!Gui_plugin_test_a.last_theme = Some `Dark);
+  Gui_plugin_registry.dispatch_language_change reg Locale.Zh;
+  check "gui language hook" (!Gui_plugin_test_a.last_lang = Some Locale.Zh);
+  Gui_plugin_registry.dispatch_selection reg "hello" (Some (2, 5));
+  check "gui selection hook"
+    (!Gui_plugin_test_a.last_selection = Some ("hello", Some (2, 5)));
+  let book : Plugin_intf.book_handle = {
+    id = "b1"; title = "Book"; author = "Author";
+    file_path = "/tmp/b1.epub"; total_pages = 10;
+  } in
+  Gui_plugin_registry.dispatch_book_open reg book;
+  eq_int "gui book open hook" !Gui_plugin_test_a.book_opens 1;
+  Gui_plugin_registry.dispatch_book_close reg;
+  eq_int "gui book close hook" !Gui_plugin_test_a.book_closes 1;
+  check "gui plugin request first wins"
+    (Gui_plugin_registry.request reg "ping" = Some "pong-a");
+  check "gui plugin request none" (Gui_plugin_registry.request reg "nope" = None);
+  Gui_plugin_registry.set_enabled reg "GuiPluginTestA" false;
+  eq_int "gui plugin disable unload" !Gui_plugin_test_a.unloads 1;
+  eq_int "gui menu without disabled plugin"
+    (List.length (Gui_plugin_registry.resolved_menu_items reg)) 1;
+  check "gui request skips disabled plugin"
+    (Gui_plugin_registry.request reg "ping" = Some "pong-b");
+  Gui_plugin_registry.set_enabled reg "GuiPluginTestA" true;
+  eq_int "gui plugin re-enable load" !Gui_plugin_test_a.loads 2;
+  Gui_plugin_registry.shutdown reg;
+  eq_int "gui plugin app close hook" !Gui_plugin_test_a.app_closes 1;
+  eq_int "gui plugin shutdown unload" !Gui_plugin_test_a.unloads 2
+
 let () =
   test_db ();
   test_translate ();
   test_notes_import ();
   test_pdf_lazy_text ();
   test_pdf_export ();
+  test_gui_plugin_registry ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

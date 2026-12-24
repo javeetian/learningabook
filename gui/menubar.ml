@@ -47,7 +47,9 @@ let refresh_toolbar_inputs () =
 
 (** 构建右侧工具栏，数值参数用输入框（只接受数字） *)
 let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] = `Light)
-    ~(available_width : int) () : Bogue.Layout.t =
+    ~(available_width : int)
+    ?(plugin_buttons : (string * bool * (unit -> unit)) list = []) ()
+    : Bogue.Layout.t =
   let open Bogue in
   toolbar_inputs := [];
   let (sep_rgb, input_bg, input_border) =
@@ -228,6 +230,36 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     toolbar_single_row_ref := single;
     if single then [make_bar controls] else split ()
   in
+  let plugin_controls =
+    List.map (fun (label, active, action) ->
+      let th = Styles.get_theme theme in
+      let mix (r1, g1, b1) (r2, g2, b2) t =
+        let clamp v = max 0 (min 255 v) in
+        let f x y = clamp (int_of_float (float x *. t +. float y *. (1. -. t) +. 0.5)) in
+        (f r1 r2, f g1 g2, f b1 b2)
+      in
+      let text_rgb = th.Styles.text_color in
+      let accent = th.Styles.accent_color in
+      let bg = th.Styles.bg_color in
+      let border = mix text_rgb bg 0.32 in
+      let off = if active then mix accent bg 0.32 else mix text_rgb bg 0.06 in
+      let hover = if active then mix accent bg 0.45 else mix accent bg 0.18 in
+      let press = mix accent bg 0.50 in
+      let lbl =
+        Label.create ~size:14 ~align:Draw.Center
+          ~fg:(Draw.opaque text_rgb) label
+      in
+      let btn =
+        Widget.button ~kind:Button.Trigger ~label:lbl
+          ~bg_off:(Style.opaque_bg off)
+          ~bg_on:(Style.opaque_bg press)
+          ~bg_over:(Some (Style.opaque_bg hover))
+          ~border_color:(Draw.opaque (if active then accent else border))
+          ~action:(fun _ -> action ()) label
+      in
+      Layout.resident ~w:(max 44 (label_width label)) ~h:control_h btn
+    ) plugin_buttons
+  in
   if !pdf_mode_get () then begin
     (* PDF 固定版式模式：两行工具栏改为页面视图控制（与参数工具栏等高） *)
     let mix (r1, g1, b1) (r2, g2, b2) t =
@@ -289,7 +321,9 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
                spread; ]
          else [])
     in
-    let all_controls = tool_buttons @ fit_buttons @ [brightness_control] in
+    let all_controls =
+      tool_buttons @ fit_buttons @ plugin_controls @ [brightness_control]
+    in
     let pack_rows controls =
       let rec loop acc current rest =
         match rest with
@@ -314,11 +348,11 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
     bar
   end else begin
     (* 宽度足够时单行显示所有排版参数；窗口较窄时拆成两行以完整显示 *)
+    let rest_controls = text_controls @ plugin_controls @ [brightness_control] in
     let rows =
-      choose_rows (margin_controls @ text_controls @ [brightness_control])
+      choose_rows (margin_controls @ rest_controls)
         ~split:(fun () ->
-          [make_bar margin_controls;
-           make_bar (text_controls @ [brightness_control])])
+          [make_bar margin_controls; make_bar rest_controls])
     in
     let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
         rows in
@@ -381,6 +415,8 @@ type menu_callbacks = {
   is_toolbar_visible : unit -> bool;
   is_statusbar_visible : unit -> bool;
   load_setting : string -> string option;
+  plugin_menu_items : Gui_plugin_intf.menu_section -> (string * (unit -> unit)) list;
+  plugin_toolbar_items : unit -> (string * bool * (unit -> unit)) list;
   get_last_dir : unit -> string;
   get_home : unit -> string;
 }
@@ -570,6 +606,40 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
           Menu.content = Menu.Action (fun () -> callbacks.on_show_about ()) };
       ] };
   ] in
+  let plugin_entries section =
+    callbacks.plugin_menu_items section
+    |> List.map (fun (label, action) ->
+         { Menu.label = Menu.Text label;
+           Menu.content = Menu.Action (fun () -> action ()) })
+  in
+  let append_plugins title_key section entries_list =
+    match plugin_entries section with
+    | [] -> entries_list
+    | plugin_items ->
+        List.map (fun (e : Menu.entry) ->
+          if e.Menu.label = Menu.Text (Locale.tr title_key) then
+            match e.Menu.content with
+            | Menu.Tower sub ->
+                { e with Menu.content = Menu.Tower (sub @ plugin_items) }
+            | _ -> e
+          else e
+        ) entries_list
+  in
+  let entries =
+    entries
+    |> append_plugins "menu.file" Gui_plugin_intf.Menu_file
+    |> append_plugins "menu.view" Gui_plugin_intf.Menu_view
+    |> append_plugins "menu.settings" Gui_plugin_intf.Menu_settings
+    |> append_plugins "menu.help" Gui_plugin_intf.Menu_help
+  in
+  let entries =
+    match plugin_entries Gui_plugin_intf.Menu_tools with
+    | [] -> entries
+    | tools ->
+        entries
+        @ [ { Menu.label = Menu.Text (Locale.tr "menu.tools");
+              Menu.content = Menu.Tower tools } ]
+  in
   let bar = Menu.bar entries in
   (* 菜单项保持文字的自然宽度并左对齐，窗口变宽时右侧留白；
      否则 Bogue 会把各菜单项按比例拉伸到整个窗口宽度 *)

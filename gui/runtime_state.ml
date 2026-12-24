@@ -72,3 +72,15 @@ let last_note_click : (int * float) option ref = ref None
 let show_highlight_palette_ref :
   (int -> int -> int -> Db.highlight option -> unit) ref =
   ref (fun _ _ _ _ -> ())
+
+(* 左侧栏/布局/流式分页共享状态与回调 *)
+let relayout_ref : (unit -> unit) ref = ref (fun () -> ())
+let ensure_toc_visible_ref : (unit -> unit) ref = ref (fun () -> ())
+let is_left_sidebar_visible_ref : (unit -> bool) ref = ref (fun () -> true)
+let hide_toc_if_visible_ref : (unit -> unit) ref = ref (fun () -> ())
+let go_page_abs_ref : (int -> unit) ref = ref (fun _ -> ())
+let thumbnails_page_changed_ref : (unit -> unit) ref = ref (fun () -> ())
+let bookmarks_page_changed_ref : (unit -> unit) ref = ref (fun () -> ())
+let corrected_pages : int array ref = ref [||]
+let ch_pages_cache : (Engine.page list) option array ref = ref [||]
+let ch_page_offset : int array ref = ref [||]  (* 每章在 engine_pages 中的起始 0-based 索引 *)

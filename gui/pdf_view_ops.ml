@@ -137,6 +137,8 @@ let sync_continuous_current_page () =
         (match !kernel_ref with
          | Some k -> (try Kernel.go_to_page k (idx + 1) with _ -> ())
          | None -> ());
+        Gui_plugin_registry.dispatch_page_change Gui_plugin_registry.default
+          (idx + 1);
         (try !refresh_notes_ref () with _ -> ())
       end
     end

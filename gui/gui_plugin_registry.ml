@@ -1,0 +1,277 @@
+(** GUI 功能插件注册表：注册/启停插件、初始化上下文、派发生命周期事件、
+    汇总菜单与工具栏贡献，以及插件间请求转发。 *)
+
+open Gui_plugin_intf
+
+type registered = {
+  plugin : (module GUI_PLUGIN);
+  enabled : bool ref;
+  order : int;
+}
+
+type t = {
+  mutable plugins : registered list;
+  mutable ctx : gui_context option;
+  mutable next_order : int;
+  mutable started : bool;
+}
+
+type resolved_menu_item = {
+  rmi_id : string;
+  rmi_label : string;
+  rmi_section : menu_section;
+  rmi_order : int;
+  rmi_action : unit -> unit;
+}
+
+type resolved_toolbar_item = {
+  rti_id : string;
+  rti_label : string;
+  rti_order : int;
+  rti_active : bool;
+  rti_action : unit -> unit;
+}
+
+let create () = {
+  plugins = [];
+  ctx = None;
+  next_order = 0;
+  started = false;
+}
+
+(** 全局默认注册表：main.ml 注册内置 GUI 插件，主窗口在构建界面时初始化 *)
+let default = create ()
+
+let plugin_name (r : registered) : string =
+  let module P = (val r.plugin : GUI_PLUGIN) in
+  P.name
+
+let log_error name hook exn =
+  Printf.eprintf "[GuiPlugin] %s.%s raised: %s\n%!"
+    name hook (Printexc.to_string exn)
+
+let safe name hook f =
+  try f () with exn -> log_error name hook exn
+
+let register (t : t) (module P : GUI_PLUGIN) : unit =
+  t.plugins <-
+    List.filter (fun r -> plugin_name r <> P.name) t.plugins;
+  let entry = {
+    plugin = (module P : GUI_PLUGIN);
+    enabled = ref true;
+    order = t.next_order;
+  } in
+  t.next_order <- t.next_order + 1;
+  t.plugins <- t.plugins @ [entry];
+  match t.ctx with
+  | Some ctx when t.started ->
+      safe P.name "on_gui_load" (fun () -> P.on_gui_load ctx)
+  | _ -> ()
+
+let unregister (t : t) (name : string) : unit =
+  let found = List.find_opt (fun r -> plugin_name r = name) t.plugins in
+  (match found with
+   | Some r ->
+       if !(r.enabled) then
+         (match t.ctx with
+          | Some _ ->
+              let module P = (val r.plugin : GUI_PLUGIN) in
+              safe name "on_gui_unload" P.on_gui_unload
+          | None -> ())
+   | None -> ());
+  t.plugins <- List.filter (fun r -> plugin_name r <> name) t.plugins
+
+let set_enabled (t : t) (name : string) (flag : bool) : unit =
+  match List.find_opt (fun r -> plugin_name r = name) t.plugins with
+  | None -> ()
+  | Some r ->
+      let was = !(r.enabled) in
+      r.enabled := flag;
+      if was <> flag then begin
+        let module P = (val r.plugin : GUI_PLUGIN) in
+        match flag, t.ctx with
+        | true, Some ctx when t.started ->
+            safe name "on_gui_load" (fun () -> P.on_gui_load ctx)
+        | false, Some _ ->
+            safe name "on_gui_unload" P.on_gui_unload
+        | _ -> ()
+      end
+
+let is_enabled (t : t) (name : string) : bool =
+  match List.find_opt (fun r -> plugin_name r = name) t.plugins with
+  | Some r -> !(r.enabled)
+  | None -> false
+
+(** 已注册插件列表：(name, version, description, enabled) *)
+let list_plugins (t : t) : (string * string * string * bool) list =
+  List.map (fun r ->
+    let module P = (val r.plugin : GUI_PLUGIN) in
+    (P.name, P.version, P.description, !(r.enabled))
+  ) t.plugins
+
+let iter_enabled (t : t) (f : (module GUI_PLUGIN) -> gui_context -> unit) : unit =
+  match t.ctx with
+  | None -> ()
+  | Some ctx ->
+      List.iter (fun r ->
+        if !(r.enabled) then begin
+          let module P = (val r.plugin : GUI_PLUGIN) in
+          f (module P) ctx
+        end
+      ) t.plugins
+
+(** 注入主窗口上下文并调用各插件的 on_gui_load（重复调用不重复加载） *)
+let init (t : t) (ctx : gui_context) : unit =
+  t.ctx <- Some ctx;
+  if not t.started then begin
+    t.started <- true;
+    iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
+      safe P.name "on_gui_load" (fun () -> P.on_gui_load ctx))
+  end
+
+(** 关闭应用：依次调用 on_app_close 与 on_gui_unload *)
+let shutdown (t : t) : unit =
+  if t.started then begin
+    iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
+      safe P.name "on_app_close" (fun () -> P.on_app_close ctx));
+    iter_enabled t (fun (module P : GUI_PLUGIN) _ctx ->
+      safe P.name "on_gui_unload" P.on_gui_unload);
+    t.started <- false;
+    t.ctx <- None
+  end
+
+(* ── 生命周期事件派发 ── *)
+
+let dispatch_book_open (t : t) (book : Plugin_intf.book_handle) : unit =
+  iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
+    safe P.name "on_book_open" (fun () -> P.on_book_open ctx book))
+
+let dispatch_book_close (t : t) : unit =
+  iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
+    safe P.name "on_book_close" (fun () -> P.on_book_close ctx))
+
+let dispatch_page_change (t : t) (page : int) : unit =
+  iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
+    safe P.name "on_page_change" (fun () -> P.on_page_change ctx page))
+
+let dispatch_theme_change (t : t) (theme : theme_mode) : unit =
+  iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
+    safe P.name "on_theme_change" (fun () -> P.on_theme_change ctx theme))
+
+let dispatch_language_change (t : t) (lang : Locale.lang) : unit =
+  iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
+    safe P.name "on_language_change" (fun () -> P.on_language_change ctx lang))
+
+let dispatch_selection (t : t) (text : string) (range : (int * int) option) : unit =
+  iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
+    safe P.name "on_selection" (fun () -> P.on_selection ctx text range))
+
+(* ── 贡献点解析 ── *)
+
+let resolved_menu_items (t : t) : resolved_menu_item list =
+  match t.ctx with
+  | None -> []
+  | Some ctx ->
+      let collected =
+        List.concat_map (fun r ->
+          if not !(r.enabled) then []
+          else begin
+            let module P = (val r.plugin : GUI_PLUGIN) in
+            try
+              P.menu_items ctx
+              |> List.filter_map (fun (mi : menu_item) ->
+                   let enabled =
+                     match mi.mi_enabled with
+                     | None -> true
+                     | Some f -> (try f ctx with exn -> log_error P.name "mi_enabled" exn; false)
+                   in
+                   if not enabled then None
+                   else
+                     Some (r.order, mi.mi_order, mi.mi_id, {
+                       rmi_id = mi.mi_id;
+                       rmi_label = mi.mi_label;
+                       rmi_section = mi.mi_section;
+                       rmi_order = mi.mi_order;
+                       rmi_action = (fun () ->
+                         safe P.name "mi_action" (fun () -> mi.mi_action ctx));
+                     }))
+            with exn ->
+              log_error P.name "menu_items" exn;
+              []
+          end
+        ) t.plugins
+      in
+      collected
+      |> List.sort (fun (o1, i1, id1, _) (o2, i2, id2, _) ->
+           let c = compare i1 i2 in
+           if c <> 0 then c
+           else let c = compare o1 o2 in
+                if c <> 0 then c else String.compare id1 id2)
+      |> List.map (fun (_, _, _, item) -> item)
+
+let resolved_toolbar_items (t : t) : resolved_toolbar_item list =
+  match t.ctx with
+  | None -> []
+  | Some ctx ->
+      let collected =
+        List.concat_map (fun r ->
+          if not !(r.enabled) then []
+          else begin
+            let module P = (val r.plugin : GUI_PLUGIN) in
+            try
+              P.toolbar_items ctx
+              |> List.filter_map (fun (ti : toolbar_item) ->
+                   let visible =
+                     match ti.ti_visible with
+                     | None -> true
+                     | Some f -> (try f ctx with exn -> log_error P.name "ti_visible" exn; false)
+                   in
+                   if not visible then None
+                   else
+                     let active =
+                       match ti.ti_active with
+                       | None -> false
+                       | Some f -> (try f ctx with exn -> log_error P.name "ti_active" exn; false)
+                     in
+                     Some (r.order, ti.ti_order, ti.ti_id, {
+                       rti_id = ti.ti_id;
+                       rti_label = ti.ti_label;
+                       rti_order = ti.ti_order;
+                       rti_active = active;
+                       rti_action = (fun () ->
+                         safe P.name "ti_action" (fun () -> ti.ti_action ctx));
+                     }))
+            with exn ->
+              log_error P.name "toolbar_items" exn;
+              []
+          end
+        ) t.plugins
+      in
+      collected
+      |> List.sort (fun (o1, i1, id1, _) (o2, i2, id2, _) ->
+           let c = compare i1 i2 in
+           if c <> 0 then c
+           else let c = compare o1 o2 in
+                if c <> 0 then c else String.compare id1 id2)
+      |> List.map (fun (_, _, _, item) -> item)
+
+(** 插件间请求：按注册顺序转发，第一个返回 [Some _] 的结果生效 *)
+let request (t : t) (req : string) : string option =
+  match t.ctx with
+  | None -> None
+  | Some ctx ->
+      let rec loop = function
+        | [] -> None
+        | r :: rest ->
+            if not !(r.enabled) then loop rest
+            else begin
+              let module P = (val r.plugin : GUI_PLUGIN) in
+              match
+                (try P.handle_request ctx req with exn ->
+                   log_error P.name "handle_request" exn; None)
+              with
+              | Some _ as result -> result
+              | None -> loop rest
+            end
+      in
+      loop t.plugins

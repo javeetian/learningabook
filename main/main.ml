@@ -194,6 +194,12 @@ let () =
   Thumbnails.set_kernel kernel;
   Kernel.register kernel (module Thumbnails);
 
+  (* GUI 功能插件：实现 Gui_plugin_intf.GUI_PLUGIN 后在此注册到默认注册表。
+     主窗口构建界面时会注入 gui_context 并调用 on_gui_load、派发书籍/翻页/主题等事件；
+     插件可通过 menu_items / toolbar_items 向“工具”等菜单与工具栏添加界面入口。 *)
+  (* 示例：
+     Gui_plugin_registry.register Gui_plugin_registry.default (module My_gui_plugin); *)
+
   (match Db.load_setting db "theme" with
    | Some "dark" -> Kernel.set_theme kernel `Dark
    | Some "paper" -> Kernel.set_theme kernel `Paper
