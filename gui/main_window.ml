@@ -5439,6 +5439,304 @@ let wrap_cjk ~(max_units : int) (text : string) : string =
   done;
   Buffer.contents buf
 
+(* ── 翻译文本字体回退：默认 UI 字体（如微软雅黑）不含韩文音节，
+   翻译结果/历史等按字符选择后备字体（Arial Unicode / Malgun Gothic 等） ── *)
+
+let fallback_path_key (p : string) : string =
+  let b = Buffer.create (String.length p) in
+  String.iter (fun ch ->
+    Buffer.add_char b (if ch = '\\' then '/' else Char.lowercase_ascii ch)) p;
+  Buffer.contents b
+
+let fallback_font_paths : string list Lazy.t = lazy (
+  let candidates = [
+    (* Windows：Arial Unicode 同时覆盖简繁中文、日文、韩文与西里尔文 *)
+    "C:/Windows/Fonts/ARIALUNI.ttf";
+    "C:/Windows/Fonts/malgun.ttf";
+    "C:/Windows/Fonts/malgunbd.ttf";
+    "C:/Windows/Fonts/YuGothR.ttc";
+    "C:/Windows/Fonts/msjh.ttc";
+    "C:/Windows/Fonts/msgothic.ttc";
+    (* macOS *)
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf";
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc";
+    "/System/Library/Fonts/Supplemental/AppleGothic.ttf";
+    "/System/Library/Fonts/Hiragino Sans GB.ttc";
+    (* Linux *)
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc";
+    "/usr/share/fonts/truetype/unfonts-core/UnDotum.ttf";
+    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf";
+  ] in
+  let primary = fallback_path_key Engine.default_font_path in
+  let seen = Hashtbl.create 8 in
+  List.filter (fun p ->
+    if not (Sys.file_exists p) then false
+    else
+      let np = fallback_path_key p in
+      if np = primary || Hashtbl.mem seen np then false
+      else begin
+        Hashtbl.add seen np ();
+        true
+      end
+  ) candidates)
+
+let fallback_font_cache : (string * int, Engine.font) Hashtbl.t =
+  Hashtbl.create 16
+let fallback_font_failed : (string * int, bool) Hashtbl.t =
+  Hashtbl.create 16
+
+let get_fallback_font (path : string) (size : int) : Engine.font option =
+  match Hashtbl.find_opt fallback_font_cache (path, size) with
+  | Some f -> Some f
+  | None ->
+      if Hashtbl.mem fallback_font_failed (path, size) then None
+      else
+        (try
+           let f = Engine.open_font ~size path in
+           Hashtbl.add fallback_font_cache (path, size) f;
+           Some f
+         with _ ->
+           Hashtbl.add fallback_font_failed (path, size) true;
+           None)
+
+let fallback_primary_font (size : int) : Engine.font option =
+  get_fallback_font Engine.default_font_path size
+
+let translate_glyph_support_cache : (int * int, bool) Hashtbl.t =
+  Hashtbl.create 4096
+
+let font_has_glyph (f : Engine.font) (cp : int) : bool =
+  if cp < 128 then true
+  else
+    match Hashtbl.find_opt translate_glyph_support_cache (f.Engine.id, cp) with
+    | Some b -> b
+    | None ->
+        let b =
+          try Tsdl_ttf.Ttf.glyph_is_provided f.Engine.ttf cp
+          with _ -> true
+        in
+        Hashtbl.replace translate_glyph_support_cache (f.Engine.id, cp) b;
+        b
+
+let utf8_codepoint_list (s : string) : (int * string) list =
+  let n = String.length s in
+  let rec loop i acc =
+    if i >= n then List.rev acc
+    else begin
+      let dec = String.get_utf_8_uchar s i in
+      let len = max 1 (Uchar.utf_decode_length dec) in
+      let len = min len (n - i) in
+      let sub = String.sub s i len in
+      let cp =
+        if Uchar.utf_decode_is_valid dec
+        then Uchar.to_int (Uchar.utf_decode_uchar dec)
+        else 0xFFFD
+      in
+      loop (i + len) ((cp, sub) :: acc)
+    end
+  in
+  loop 0 []
+
+let fallback_display_fonts (size : int) : Engine.font option * Engine.font list =
+  match fallback_primary_font size with
+  | None -> (None, [])
+  | Some primary ->
+      let fallbacks =
+        List.filter_map (fun path ->
+          match get_fallback_font path size with
+          | Some f when f.Engine.id <> primary.Engine.id -> Some f
+          | _ -> None) (Lazy.force fallback_font_paths)
+      in
+      (Some primary, fallbacks)
+
+(** 为单行 Bogue Label 选择能完整覆盖文本的后备字体；默认字体已覆盖时返回 None *)
+let choose_label_font_for_text ~(size : int) (text : string)
+    : Bogue.Label.font option =
+  match fallback_display_fonts size with
+  | None, _ -> None
+  | Some primary, _fallbacks ->
+      let cps =
+        utf8_codepoint_list text |> List.map fst
+        |> List.filter (fun cp -> cp >= 128)
+      in
+      if cps = [] || List.for_all (font_has_glyph primary) cps then None
+      else begin
+        let missing f =
+          List.length (List.filter (fun cp -> not (font_has_glyph f cp)) cps)
+        in
+        let m_primary = missing primary in
+        let cands =
+          List.filter_map (fun path ->
+            match get_fallback_font path size with
+            | None -> None
+            | Some f -> Some (missing f, path)) (Lazy.force fallback_font_paths)
+        in
+        let best =
+          List.fold_left (fun acc (m, p) ->
+            match acc with
+            | None -> Some (m, p)
+            | Some (bm, _) when m < bm -> Some (m, p)
+            | _ -> acc) None cands
+        in
+        match best with
+        | Some (m, path) when m < m_primary ->
+            Some (Bogue.Label.font_from_file path)
+        | _ -> None
+      end
+
+(** 为 Engine 字体（笔记编辑器等）选择能覆盖文本的后备字体 *)
+let choose_engine_font_for_text ~(size : int) ~(primary_path : string)
+    (text : string) : Engine.font =
+  let primary =
+    try Engine.open_font ~size primary_path
+    with _ ->
+      (try Engine.open_font ~size Engine.default_font_path
+       with _ -> Engine.open_font ~size primary_path)
+  in
+  let cps =
+    utf8_codepoint_list text |> List.map fst
+    |> List.filter (fun cp -> cp >= 128)
+  in
+  if cps = [] || List.for_all (font_has_glyph primary) cps then primary
+  else begin
+    let missing f =
+      List.length (List.filter (fun cp -> not (font_has_glyph f cp)) cps)
+    in
+    let m_primary = missing primary in
+    let cands =
+      List.filter_map (fun path ->
+        match get_fallback_font path size with
+        | None -> None
+        | Some f -> Some (missing f, path)) (Lazy.force fallback_font_paths)
+    in
+    let best =
+      List.fold_left (fun acc (m, p) ->
+        match acc with
+        | None -> Some (m, p)
+        | Some (bm, _) when m < bm -> Some (m, p)
+        | _ -> acc) None cands
+    in
+    match best with
+    | Some (m, path) when m < m_primary ->
+        (match get_fallback_font path size with
+         | Some f -> f
+         | None -> primary)
+    | _ -> primary
+  end
+
+let make_fallback_label ?(align = Bogue.Draw.Center) ~size ~fg (text : string) =
+  match choose_label_font_for_text ~size text with
+  | Some font -> Bogue.Widget.label ~size ~align ~fg ~font text
+  | None -> Bogue.Widget.label ~size ~align ~fg text
+
+(** 在 Sdl_area 中按字符集混合后备字体绘制一行文字，用于翻译结果/历史正文 *)
+let draw_fallback_text_line ?(y_off = 0) (renderer : Tsdl.Sdl.renderer)
+    ~(size : int) ~(line_h : int) ~(fg : int * int * int) (text : string) : unit =
+  match fallback_display_fonts size with
+  | None, _ -> ()
+  | Some primary, fallbacks ->
+      let pick_font cp =
+        if cp < 128 then primary
+        else if font_has_glyph primary cp then primary
+        else
+          match List.find_opt (fun f -> font_has_glyph f cp) fallbacks with
+          | Some f -> f
+          | None -> primary
+      in
+      let runs = ref [] in
+      let cur_font = ref None in
+      let buf = Buffer.create 64 in
+      let flush_run () =
+        match !cur_font with
+        | Some f when Buffer.length buf > 0 ->
+            runs := (f, Buffer.contents buf) :: !runs;
+            Buffer.clear buf
+        | _ -> ()
+      in
+      List.iter (fun (cp, sub) ->
+        let f = pick_font cp in
+        (match !cur_font with
+         | Some cf when cf.Engine.id = f.Engine.id -> ()
+         | Some _ ->
+             flush_run ();
+             cur_font := Some f
+         | None -> cur_font := Some f);
+        Buffer.add_string buf sub) (utf8_codepoint_list text);
+      flush_run ();
+      let runs = List.rev !runs in
+      let ascent f =
+        try Tsdl_ttf.Ttf.font_ascent f.Engine.ttf with _ -> size
+      in
+      let font_height f =
+        try Tsdl_ttf.Ttf.font_height f.Engine.ttf with _ -> line_h
+      in
+      let baseline = y_off + (line_h - font_height primary) / 2 + ascent primary in
+      let (r, g, b) = fg in
+      let color = Tsdl.Sdl.Color.create ~r ~g ~b ~a:255 in
+      let x = ref 0 in
+      List.iter (fun (f, s) ->
+        match Tsdl_ttf.Ttf.render_utf8_blended f.Engine.ttf s color with
+        | Ok surface ->
+            (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+             | Ok tex ->
+                 (match Tsdl.Sdl.query_texture tex with
+                  | Ok (_, _, (tw, th)) ->
+                      let y = baseline - ascent f in
+                      let dst =
+                        Tsdl.Sdl.Rect.create ~x:!x ~y ~w:tw ~h:th
+                      in
+                      ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                      x := !x + tw
+                  | Error _ -> ());
+                 Tsdl.Sdl.destroy_texture tex
+             | Error _ -> ());
+            Tsdl.Sdl.free_surface surface
+        | Error _ -> ()) runs
+
+(** 构建多行文本 Sdl_area 控件（卡片等需要点击连接而无法用单行 Label 的场景） *)
+let build_fallback_text_widget ~(w : int) ~(h : int) ~(size : int)
+    ~(line_h : int) ~(fg : int * int * int) ~(bg : int * int * int)
+    (wrapped : string) : Bogue.Widget.t =
+  let open Bogue in
+  let widget =
+    Widget.sdl_area ~w ~h ~style:(Style.of_bg (Style.opaque_bg bg)) ()
+  in
+  let area = Widget.get_sdl_area widget in
+  Sdl_area.clear area;
+  Sdl_area.add area ~name:"fallback_text" (fun renderer ->
+    let lines = String.split_on_char '
+' wrapped in
+    List.iteri (fun i line ->
+      if line <> "" then
+        draw_fallback_text_line ~y_off:(i * line_h) renderer
+          ~size ~line_h ~fg line) lines);
+  Sdl_area.update area;
+  widget
+
+(** 与 wrapped_label_rooms 相同的换行方式，但每行用支持字符回退的 Sdl_area 绘制 *)
+let wrapped_fallback_label_rooms ~(w : int) ~(size : int) ~(line_h : int)
+    ~(fg : int * int * int) ~(bg : int * int * int) (text : string)
+    : Bogue.Layout.t list =
+  let open Bogue in
+  let max_units = max 16 (w / 8) in
+  let wrapped = wrap_cjk ~max_units text in
+  let lines =
+    String.split_on_char '\n' wrapped |> List.filter (fun l -> l <> "")
+  in
+  List.map (fun line ->
+    let widget =
+      Widget.sdl_area ~w ~h:line_h
+        ~style:(Style.of_bg (Style.opaque_bg bg)) ()
+    in
+    let area = Widget.get_sdl_area widget in
+    Sdl_area.clear area;
+    Sdl_area.add area ~name:"fallback_text" (fun renderer ->
+      draw_fallback_text_line renderer ~size ~line_h ~fg line);
+    Sdl_area.update area;
+    Layout.resident ~w ~h:line_h widget
+  ) lines
+
 (** 把笔记正文转成带颜色的简单 HTML：Bogue 的 text_display 不支持文字颜色，
     用 html 控件的 <font color> 保证暗色主题下仍可读。 *)
 let note_html ~(text_rgb : int * int * int) (text : string) =
@@ -5679,7 +5977,7 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
     end else card_title note.Db.n_content display_page
   in
   let page_label =
-    Widget.label ~size:11 ~fg:accent title_text in
+    make_fallback_label ~size:11 ~fg:accent title_text in
   let page_btn = Widget.button ~kind:Button.Trigger
       ~label:(Widget.get_label page_label)
       ~bg_on:(Style.color_bg Draw.none)
@@ -5728,7 +6026,7 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       if line = "" then []
       else
         [ Layout.resident ~w:content_w
-            (Widget.label ~size:11 ~align:Draw.Min
+            (make_fallback_label ~size:11 ~align:Draw.Min
                ~fg:(Draw.opaque muted_rgb) line) ]
   in
   match !editing_note_id with
@@ -5744,13 +6042,19 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
       (* 编辑框背景独立于卡片高亮背景，文字颜色按编辑框背景取深/浅色，
          避免卡片背景为深色时白字落在浅色编辑框上看不见 *)
       let editor_fg = readable_text_rgb editor_bg in
-      let editor_font =
-        try Engine.open_font ~size:14 (reader_font_path ())
-        with _ -> Engine.open_font ~size:14 Engine.default_font_path in
       let initial_text, cursor_pos, scroll =
         match !note_edit_draft with
         | Some (id, txt, cur, scr) when id = note.Db.n_id -> (txt, cur, scr)
         | _ -> (note.Db.n_content, -1, 0)
+      in
+      let editor_font =
+        let primary_path =
+          try
+            let p = reader_font_path () in
+            if Sys.file_exists p then p else Engine.default_font_path
+          with _ -> Engine.default_font_path
+        in
+        choose_engine_font_for_text ~size:14 ~primary_path initial_text
       in
       let editor =
         Note_editor.create ~width:(content_w - 2) ~initial:initial_text
@@ -5795,8 +6099,10 @@ let build_note_card ~(width : int) ~(card_rgb : int * int * int)
         (* Bogue 的换行按空格切分，中文长句需要预先按显示宽度插入换行 *)
         let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) note.Db.n_content in
         let content =
-          Widget.html ~w:content_w ~h:(card_html_height ~wrapped)
-            (note_html ~text_rgb wrapped) in
+          build_fallback_text_widget ~w:content_w
+            ~h:(card_html_height ~wrapped) ~size:14
+            ~line_h:(Lazy.force card_text_line_skip)
+            ~fg:text_rgb ~bg:card_rgb wrapped in
         (* 单击显示对应段落；双击编辑笔记 *)
         Widget.add_connection content
           (Widget.connect_main content content
@@ -5820,7 +6126,7 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
   let display_page = highlight_display_page h in
   let accent = Draw.opaque accent_rgb in
   let page_label =
-    Widget.label ~size:11 ~fg:accent
+    make_fallback_label ~size:11 ~fg:accent
       (card_title h.Db.h_text display_page) in
   let page_btn = Widget.button ~kind:Button.Trigger
       ~label:(Widget.get_label page_label)
@@ -5864,8 +6170,10 @@ let build_highlight_card ~(width : int) ~(card_rgb : int * int * int)
   else begin
     let wrapped = wrap_cjk ~max_units:(max 16 (content_w / 8)) h.Db.h_text in
     let content =
-      Widget.html ~w:content_w ~h:(card_html_height ~wrapped)
-        (note_html ~text_rgb wrapped) in
+      build_fallback_text_widget ~w:content_w
+        ~h:(card_html_height ~wrapped) ~size:14
+        ~line_h:(Lazy.force card_text_line_skip)
+        ~fg:text_rgb ~bg:card_rgb wrapped in
     Widget.add_connection content
       (Widget.connect_main content content
          (fun _ _ _ -> handle_highlight_click h)
@@ -7577,12 +7885,12 @@ let show_translation_result_dialog ~(on_save : string -> bool)
          ~fg:(Draw.opaque c.dc_accent) (Locale.tr key))
   in
   let source_lines =
-    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:19
-      ~fg:c.dc_muted r.Translate.source_text
+    wrapped_fallback_label_rooms ~w:content_w ~size:12 ~line_h:19
+      ~fg:c.dc_muted ~bg:c.dc_card r.Translate.source_text
   in
   let result_lines =
-    wrapped_label_rooms ~w:content_w ~size:14 ~line_h:22
-      ~fg:c.dc_text r.Translate.translated_text
+    wrapped_fallback_label_rooms ~w:content_w ~size:14 ~line_h:22
+      ~fg:c.dc_text ~bg:c.dc_card r.Translate.translated_text
   in
   let trunc_note =
     if r.Translate.truncated then
@@ -7796,7 +8104,8 @@ let rec show_translate_history_dialog () =
     let make_entry (h : Db.translation_history) =
       let text = row_text h in
       let lbl =
-        Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque c.dc_text) text
+        make_fallback_label ~size:12 ~align:Draw.Min
+          ~fg:(Draw.opaque c.dc_text) text
       in
       let btn =
         Widget.button ~kind:Button.Trigger
@@ -7910,12 +8219,12 @@ and show_translation_history_detail (h : Db.translation_history) =
          ~fg:(Draw.opaque c.dc_accent) (Locale.tr key))
   in
   let source_lines =
-    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:19
-      ~fg:c.dc_muted h.Db.th_source_text
+    wrapped_fallback_label_rooms ~w:content_w ~size:12 ~line_h:19
+      ~fg:c.dc_muted ~bg:c.dc_card h.Db.th_source_text
   in
   let result_lines =
-    wrapped_label_rooms ~w:content_w ~size:14 ~line_h:22
-      ~fg:c.dc_text h.Db.th_translated_text
+    wrapped_fallback_label_rooms ~w:content_w ~size:14 ~line_h:22
+      ~fg:c.dc_text ~bg:c.dc_card h.Db.th_translated_text
   in
   let items =
     [heading "translate.source_label"] @ source_lines
