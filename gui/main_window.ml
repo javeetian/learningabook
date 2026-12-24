@@ -415,6 +415,8 @@ let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 在线翻译：目标语言设置（auto/zh-CN/en/...）、服务配置与右键菜单触发回调 *)
 let translate_target_ref : string ref = ref "auto"
+(* 自定义/更多语言按钮记住的语言；单击选中它，双击打开语言选择面板 *)
+let translate_custom_target_ref : string ref = ref "auto"
 let translate_provider_ref : string ref = ref "google"
 let translate_deepl_key_ref : string ref = ref ""
 let translate_openai_key_ref : string ref = ref ""
@@ -7917,12 +7919,80 @@ let rec show_translate_settings_dialog ?(draft = None)
     Layout.tower ~name:"translate_target_grid" ~sep:4 ~margins:0
       ~align:Draw.Min target_rows
   in
-  let custom_target_selected = not (List.mem_assoc !translate_target_ref options) in
+  let preset_target_selected = List.mem_assoc !translate_target_ref options in
+  let custom_target_selected =
+    (not preset_target_selected)
+    && !translate_target_ref = !translate_custom_target_ref
+  in
   let custom_target_label =
     let base = Locale.tr "translate.custom_target" in
-    if custom_target_selected then
-      "● " ^ base ^ "：" ^ translate_language_label !translate_target_ref
-    else "○ " ^ base
+    (if custom_target_selected then "● " else "○ ")
+    ^ base ^ "：" ^ translate_language_label !translate_custom_target_ref
+  in
+  let custom_click_pending = ref false in
+  let custom_click_last = ref 0.0 in
+  let custom_click_gen = ref 0 in
+  let custom_click_timeout : Timeout.t option ref = ref None in
+  let cancel_custom_click () =
+    incr custom_click_gen;
+    (match !custom_click_timeout with
+     | Some t -> Timeout.cancel t; custom_click_timeout := None
+     | None -> ());
+    custom_click_pending := false
+  in
+  let custom_draft () =
+    read_inputs ();
+    make_draft !provider_ref
+  in
+  let select_custom_target () =
+    let d = custom_draft () in
+    let code = !translate_custom_target_ref in
+    translate_target_ref := code;
+    (match !db_ref with
+     | Some db ->
+         (try Db.save_setting db "translate_target" code with _ -> ())
+     | None -> ());
+    close_modal ();
+    show_translate_settings_dialog ~draft:(Some d) ()
+  in
+  let open_custom_palette () =
+    let d = custom_draft () in
+    close_modal ();
+    show_translate_language_palette ~current:!translate_custom_target_ref
+      ~title:(Locale.tr "translate.palette_title")
+      ~hint:(Locale.tr "translate.palette_hint")
+      ~on_cancel:(fun () ->
+        show_translate_settings_dialog ~draft:(Some d) ())
+      ~on_pick:(fun code ->
+        translate_target_ref := code;
+        translate_custom_target_ref := code;
+        (match !db_ref with
+         | Some db ->
+             (try
+                Db.save_setting db "translate_target" code;
+                Db.save_setting db "translate_custom_target" code
+              with _ -> ())
+         | None -> ());
+        show_translate_settings_dialog ~draft:(Some d) ())
+  in
+  let on_custom_click () =
+    let now = Unix.gettimeofday () in
+    if !custom_click_pending && now -. !custom_click_last <= 0.35 then begin
+      cancel_custom_click ();
+      open_custom_palette ()
+    end else begin
+      cancel_custom_click ();
+      custom_click_last := now;
+      custom_click_pending := true;
+      let gen = !custom_click_gen in
+      custom_click_timeout :=
+        Some (Timeout.add 360 (fun () ->
+          if gen = !custom_click_gen && !custom_click_pending then begin
+            custom_click_pending := false;
+            custom_click_timeout := None;
+            select_custom_target ()
+          end))
+    end
   in
   let custom_target_btn =
     let fg =
@@ -7946,25 +8016,7 @@ let rec show_translate_settings_dialog ?(draft = None)
         ~border_color:(Draw.opaque
                          (if custom_target_selected then c.dc_accent
                           else c.dc_line))
-        ~action:(fun _ ->
-          read_inputs ();
-          let d = make_draft !provider_ref in
-          close_modal ();
-          let reopen () =
-            show_translate_settings_dialog ~draft:(Some d) ()
-          in
-          show_translate_language_palette ~current:!translate_target_ref
-            ~title:(Locale.tr "translate.palette_title")
-            ~hint:(Locale.tr "translate.palette_hint")
-            ~on_cancel:reopen
-            ~on_pick:(fun code ->
-              translate_target_ref := code;
-              (match !db_ref with
-               | Some db ->
-                   (try Db.save_setting db "translate_target" code
-                    with _ -> ())
-               | None -> ());
-              reopen ()))
+        ~action:(fun _ -> on_custom_click ())
         custom_target_label
     in
     Layout.resident ~w:content_w ~h:28 btn
@@ -8061,7 +8113,7 @@ let rec show_translate_settings_dialog ?(draft = None)
           error_room;
           footer])
   in
-  show_modal popup
+  show_modal ~on_close:(fun () -> cancel_custom_click ()) popup
 
 let show_translation_loading_dialog ~(on_close : unit -> unit) () =
   let open Bogue in
@@ -8230,7 +8282,7 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
   let options = translate_target_options () in
   let preset_codes = List.map fst options in
   let custom_target_selected = not (List.mem target_pref preset_codes) in
-  let count = List.length options + 1 in
+  let count = List.length options in
   let sep = 4 in
   let target_btn_w = (content_w - (count - 1) * sep) / count in
   let make_target_button (code, _label) =
@@ -8262,47 +8314,100 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
     in
     Layout.resident ~w:target_btn_w ~h:26 btn
   in
-  let make_custom_target_button () =
-    let selected = custom_target_selected in
-    let text = "..." in
-    let fg = if selected then c.dc_accent else c.dc_text in
-    let bg = if selected then c.dc_selected else c.dc_btn in
-    let lbl = Widget.label ~size:11 ~align:Draw.Center ~fg:(Draw.opaque fg) text in
+  let target_row =
+    Layout.flat ~name:"translate_target_selector" ~sep ~hmargin:0 ~vmargin:0
+      (List.map make_target_button options)
+  in
+  let custom_click_pending = ref false in
+  let custom_click_last = ref 0.0 in
+  let custom_click_gen = ref 0 in
+  let custom_click_timeout : Timeout.t option ref = ref None in
+  let cancel_custom_click () =
+    incr custom_click_gen;
+    (match !custom_click_timeout with
+     | Some t -> Timeout.cancel t; custom_click_timeout := None
+     | None -> ());
+    custom_click_pending := false
+  in
+  let reopen_result () =
+    show_translation_result_dialog ~on_save ~on_retranslate ~target_pref r
+  in
+  let select_custom_target () =
+    let code = !translate_custom_target_ref in
+    if code <> target_pref then begin
+      translate_target_ref := code;
+      (match !db_ref with
+       | Some db ->
+           (try Db.save_setting db "translate_target" code with _ -> ())
+       | None -> ());
+      close_modal ();
+      on_retranslate code
+    end
+  in
+  let open_custom_palette () =
+    close_modal ();
+    show_translate_language_palette ~current:!translate_custom_target_ref
+      ~title:(Locale.tr "translate.palette_title")
+      ~hint:(Locale.tr "translate.palette_hint")
+      ~on_cancel:reopen_result
+      ~on_pick:(fun code ->
+        translate_target_ref := code;
+        translate_custom_target_ref := code;
+        (match !db_ref with
+         | Some db ->
+             (try
+                Db.save_setting db "translate_target" code;
+                Db.save_setting db "translate_custom_target" code
+              with _ -> ())
+         | None -> ());
+        if code <> target_pref then on_retranslate code
+        else reopen_result ())
+  in
+  let on_custom_click () =
+    let now = Unix.gettimeofday () in
+    if !custom_click_pending && now -. !custom_click_last <= 0.35 then begin
+      cancel_custom_click ();
+      open_custom_palette ()
+    end else begin
+      cancel_custom_click ();
+      custom_click_last := now;
+      custom_click_pending := true;
+      let gen = !custom_click_gen in
+      custom_click_timeout :=
+        Some (Timeout.add 360 (fun () ->
+          if gen = !custom_click_gen && !custom_click_pending then begin
+            custom_click_pending := false;
+            custom_click_timeout := None;
+            select_custom_target ()
+          end))
+    end
+  in
+  let custom_target_text =
+    (if custom_target_selected then "● " else "○ ")
+    ^ "... " ^ translate_language_label !translate_custom_target_ref
+  in
+  let custom_target_row =
+    let fg = if custom_target_selected then c.dc_accent else c.dc_text in
+    let bg = if custom_target_selected then c.dc_selected else c.dc_card in
+    let lbl =
+      Widget.label ~size:12 ~align:Draw.Center ~fg:(Draw.opaque fg)
+        custom_target_text
+    in
     let btn =
       Widget.button ~kind:Button.Trigger
         ~label:(Widget.get_label lbl)
         ~bg_on:(Style.opaque_bg c.dc_btn_press)
         ~bg_off:(Style.opaque_bg bg)
         ~bg_over:(Some (Style.opaque_bg
-                          (if selected then c.dc_selected_hover
-                           else c.dc_btn_hover)))
-        ~border_color:(Draw.opaque (if selected then c.dc_accent else c.dc_line))
-        ~action:(fun _ ->
-          close_modal ();
-          let reopen () =
-            show_translation_result_dialog ~on_save ~on_retranslate
-              ~target_pref r
-          in
-          show_translate_language_palette ~current:target_pref
-            ~title:(Locale.tr "translate.palette_title")
-            ~hint:(Locale.tr "translate.palette_hint")
-            ~on_cancel:reopen
-            ~on_pick:(fun code ->
-              translate_target_ref := code;
-              (match !db_ref with
-               | Some db ->
-                   (try Db.save_setting db "translate_target" code
-                    with _ -> ())
-               | None -> ());
-              if code <> target_pref then on_retranslate code
-              else reopen ()))
-        text
+                          (if custom_target_selected
+                           then c.dc_selected_hover else c.dc_hover)))
+        ~border_color:(Draw.opaque
+                         (if custom_target_selected then c.dc_accent
+                          else c.dc_line))
+        ~action:(fun _ -> on_custom_click ())
+        custom_target_text
     in
-    Layout.resident ~w:target_btn_w ~h:26 btn
-  in
-  let target_row =
-    Layout.flat ~name:"translate_target_selector" ~sep ~hmargin:0 ~vmargin:0
-      (List.map make_target_button options @ [make_custom_target_button ()])
+    Layout.resident ~w:content_w ~h:26 btn
   in
   let copy_btn =
     make_dialog_button ~w:92 ~h:30 ~text:(Locale.tr "translate.copy")
@@ -8343,10 +8448,11 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
       clip;
       retranslate_label;
       target_row;
+      custom_target_row;
       footer;
     ]
   in
-  show_modal popup
+  show_modal ~on_close:(fun () -> cancel_custom_click ()) popup
 
 (** 记录一次成功的翻译到翻译历史（仅保留最近 200 条） *)
 let record_translation_history (r : Translate.translation) : unit =
@@ -14217,6 +14323,12 @@ let load_layout_params (db : Db.t) =
         | Some code -> translate_target_ref := code
         | None -> ())
    | None -> ());
+  (match Db.load_setting db "translate_custom_target" with
+   | Some s ->
+       (match Translate.normalize_target_code_input s with
+        | Some code -> translate_custom_target_ref := code
+        | None -> translate_custom_target_ref := !translate_target_ref)
+   | None -> translate_custom_target_ref := !translate_target_ref);
   (match Db.load_setting db "translate_provider" with
    | Some s when Translate.is_supported_provider s ->
        translate_provider_ref := Translate.normalize_provider s
