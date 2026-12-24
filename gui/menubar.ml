@@ -269,6 +269,10 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
       make_tool_button (Locale.tr "toolbar.pdf_select") "select" (tool = "select");
       make_tool_button (Locale.tr "toolbar.pdf_hand") "hand" (tool = "hand");
       make_tool_button (Locale.tr "toolbar.pdf_region") "region" (tool = "region");
+      make_tool_button (Locale.tr "toolbar.pdf_ink") "ink" (tool = "ink");
+      make_tool_button (Locale.tr "toolbar.pdf_arrow") "arrow" (tool = "arrow");
+      make_tool_button (Locale.tr "toolbar.pdf_rect") "rect" (tool = "rect");
+      make_tool_button (Locale.tr "toolbar.pdf_stamp") "stamp" (tool = "stamp");
       make_tool_button (Locale.tr "toolbar.pdf_zoom_in") "zoom_in" false;
       make_tool_button (Locale.tr "toolbar.pdf_zoom_out") "zoom_out" false;
       make_tool_button (Locale.tr "toolbar.pdf_rotate") "rotate" false;
@@ -285,11 +289,24 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
                spread; ]
          else [])
     in
+    let all_controls = tool_buttons @ fit_buttons @ [brightness_control] in
+    let pack_rows controls =
+      let rec loop acc current rest =
+        match rest with
+        | [] ->
+            List.rev
+              (if current = [] then acc else make_bar (List.rev current) :: acc)
+        | c :: tl ->
+            let candidate = List.rev (c :: current) in
+            if current = [] || single_row_width candidate <= available_width then
+              loop acc (c :: current) tl
+            else
+              loop (make_bar (List.rev current) :: acc) [ c ] tl
+      in
+      loop [] [] controls
+    in
     let rows =
-      choose_rows (tool_buttons @ fit_buttons @ [brightness_control])
-        ~split:(fun () ->
-          [make_bar tool_buttons;
-           make_bar (fit_buttons @ [brightness_control])])
+      choose_rows all_controls ~split:(fun () -> pack_rows all_controls)
     in
     let bar = Layout.tower ~name:"top_toolbar" ~sep:0 ~margins:0 ~align:Draw.Min
         rows in

@@ -1208,6 +1208,19 @@ type fixed_overlay = {
   fo_style : fixed_overlay_style;
 }
 
+(** 固定版式图形标注（手写笔迹 / 箭头 / 矩形 / 图章），坐标均为未旋转页面归一化坐标 *)
+type fixed_drawing_kind =
+  | Fd_ink of (float * float) list
+  | Fd_rect of float * float * float * float
+  | Fd_arrow of float * float * float * float
+  | Fd_stamp of float * float * string * float
+
+type fixed_drawing = {
+  fd_kind : fixed_drawing_kind;
+  fd_color : int * int * int * int;
+  fd_width : float;  (* 线宽：页面短边归一化比例 *)
+}
+
 (* 将未旋转页面归一化坐标按顺时针旋转角转换到旋转后页面坐标 *)
 let rotate_normalized_rect (rotation : int) (x0, y0, x1, y1) =
   match ((rotation mod 360) + 360) mod 360 with
@@ -1215,6 +1228,183 @@ let rotate_normalized_rect (rotation : int) (x0, y0, x1, y1) =
   | 180 -> (1.0 -. x1, 1.0 -. y1, 1.0 -. x0, 1.0 -. y0)
   | 270 -> (y0, 1.0 -. x1, y1, 1.0 -. x0)
   | _ -> (x0, y0, x1, y1)
+
+let rotate_normalized_point (rotation : int) (x, y) =
+  match ((rotation mod 360) + 360) mod 360 with
+  | 90 -> (1.0 -. y, x)
+  | 180 -> (1.0 -. x, 1.0 -. y)
+  | 270 -> (y, 1.0 -. x)
+  | _ -> (x, y)
+
+let stamp_font_cache : (int, Tsdl_ttf.Ttf.font) Hashtbl.t = Hashtbl.create 8
+
+let get_stamp_font (px : int) : Tsdl_ttf.Ttf.font option =
+  let px = max 10 (min 240 px) in
+  match Hashtbl.find_opt stamp_font_cache px with
+  | Some f -> Some f
+  | None ->
+      (try
+         init_ttf ();
+         match Tsdl_ttf.Ttf.open_font default_font_path px with
+         | Ok f ->
+             Hashtbl.add stamp_font_cache px f;
+             Some f
+         | Error _ -> None
+       with _ -> None)
+
+let draw_thick_segment (renderer : Tsdl.Sdl.renderer)
+    ~(color : Tsdl.Sdl.color) ~(thickness : float)
+    (x0 : float) (y0 : float) (x1 : float) (y1 : float) : unit =
+  let dx = x1 -. x0 and dy = y1 -. y0 in
+  let len = sqrt (dx *. dx +. dy *. dy) in
+  if len < 0.01 then ()
+  else begin
+    let half = max 0.5 (thickness /. 2.0) in
+    let nx = -. dy /. len *. half and ny = dx /. len *. half in
+    let fp x y = Tsdl.Sdl.Fpoint.create ~x ~y in
+    let tex = fp 0.0 0.0 in
+    let v x y = Tsdl.Sdl.Vertex.create ~position:(fp x y) ~color ~tex_coord:tex in
+    let verts =
+      [ v (x0 +. nx) (y0 +. ny);
+        v (x1 +. nx) (y1 +. ny);
+        v (x1 -. nx) (y1 -. ny);
+        v (x0 -. nx) (y0 -. ny) ]
+    in
+    ignore (Tsdl.Sdl.render_geometry ~indices:[0; 1; 2; 0; 2; 3] renderer verts)
+  end
+
+let draw_disc (renderer : Tsdl.Sdl.renderer) ~(color : Tsdl.Sdl.color)
+    ~(radius : float) (cx : float) (cy : float) : unit =
+  let r = max 0.6 radius in
+  let seg = 14 in
+  let fp x y = Tsdl.Sdl.Fpoint.create ~x ~y in
+  let tex = fp 0.0 0.0 in
+  let v x y = Tsdl.Sdl.Vertex.create ~position:(fp x y) ~color ~tex_coord:tex in
+  let center = v cx cy in
+  let ring =
+    List.init seg (fun i ->
+        let a = 2.0 *. Float.pi *. float i /. float seg in
+        v (cx +. r *. cos a) (cy +. r *. sin a))
+  in
+  let verts = center :: ring in
+  let indices =
+    List.concat (List.init seg (fun i ->
+        [0; 1 + i; 1 + ((i + 1) mod seg)]))
+  in
+  ignore (Tsdl.Sdl.render_geometry ~indices renderer verts)
+
+let draw_stamp_text (renderer : Tsdl.Sdl.renderer) ~(color : Tsdl.Sdl.color)
+    ~(px : int) ~(cx : float) ~(cy : float) (text : string) : unit =
+  match get_stamp_font px with
+  | None -> ()
+  | Some font ->
+      let (tw, th) =
+        try match Tsdl_ttf.Ttf.size_utf8 font text with
+          | Ok d -> d
+          | Error _ -> (px * max 1 (String.length text), px)
+        with _ -> (px * max 1 (String.length text), px)
+      in
+      let pad_x = 8.0 and pad_y = 5.0 in
+      let bx = cx -. float tw /. 2.0 -. pad_x in
+      let by = cy -. float th /. 2.0 -. pad_y in
+      let bw = float tw +. pad_x *. 2.0 and bh = float th +. pad_y *. 2.0 in
+      let frame_col =
+        Tsdl.Sdl.Color.create ~r:(Tsdl.Sdl.Color.r color)
+          ~g:(Tsdl.Sdl.Color.g color) ~b:(Tsdl.Sdl.Color.b color)
+          ~a:(min 255 (max 120 (Tsdl.Sdl.Color.a color / 2)))
+      in
+      let frame_th = max 1.5 (float px *. 0.07) in
+      draw_thick_segment renderer ~color:frame_col ~thickness:frame_th
+        bx by (bx +. bw) by;
+      draw_thick_segment renderer ~color:frame_col ~thickness:frame_th
+        (bx +. bw) by (bx +. bw) (by +. bh);
+      draw_thick_segment renderer ~color:frame_col ~thickness:frame_th
+        (bx +. bw) (by +. bh) bx (by +. bh);
+      draw_thick_segment renderer ~color:frame_col ~thickness:frame_th
+        bx (by +. bh) bx by;
+      (try
+         match Tsdl_ttf.Ttf.render_utf8_blended font text color with
+         | Ok surface ->
+             let sw, sh = Tsdl.Sdl.get_surface_size surface in
+             (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+              | Ok tex ->
+                  let dst =
+                    Tsdl.Sdl.Rect.create
+                      ~x:(int_of_float (cx -. float sw /. 2.0 +. 0.5))
+                      ~y:(int_of_float (cy -. float sh /. 2.0 +. 0.5))
+                      ~w:sw ~h:sh
+                  in
+                  ignore (Tsdl.Sdl.render_copy renderer tex ~dst);
+                  Tsdl.Sdl.destroy_texture tex
+              | Error _ -> ());
+             Tsdl.Sdl.free_surface surface
+         | Error _ -> ()
+       with _ -> ())
+
+(** 将归一化图形标注绘制到旋转后的页面显示矩形中 *)
+let draw_fixed_drawing (renderer : Tsdl.Sdl.renderer) ~(x0 : float) ~(y0 : float)
+    ~(w : float) ~(h : float) ~(rotation : int) (d : fixed_drawing) : unit =
+  let w = max 1.0 w and h = max 1.0 h in
+  let (r, g, b, a) = d.fd_color in
+  let color = Tsdl.Sdl.Color.create ~r ~g ~b ~a in
+  let map x y =
+    let rx, ry = rotate_normalized_point rotation (x, y) in
+    (x0 +. rx *. w, y0 +. ry *. h)
+  in
+  let thickness =
+    max 2.0 (d.fd_width *. float (min (int_of_float (w +. 0.5)) (int_of_float (h +. 0.5))))
+  in
+  match d.fd_kind with
+  | Fd_ink points ->
+      let pts = List.map (fun (x, y) -> map x y) points in
+      (match pts with
+       | [] -> ()
+       | [ (px, py) ] -> draw_disc renderer ~color ~radius:(max 1.0 (thickness /. 2.0)) px py
+       | (sx, sy) :: rest ->
+           draw_disc renderer ~color ~radius:(max 1.0 (thickness /. 2.0)) sx sy;
+           let rec loop ax ay = function
+             | [] -> ()
+             | (bx, by) :: tl ->
+                 draw_thick_segment renderer ~color ~thickness ax ay bx by;
+                 loop bx by tl
+           in
+           loop sx sy rest;
+           (match List.rev rest with
+            | (ex, ey) :: _ ->
+                draw_disc renderer ~color ~radius:(max 1.0 (thickness /. 2.0)) ex ey
+            | [] -> ()))
+  | Fd_rect (xa, ya, xb, yb) ->
+      let px0, py0 = map xa ya in
+      let px1, py1 = map xb yb in
+      draw_thick_segment renderer ~color ~thickness px0 py0 px1 py0;
+      draw_thick_segment renderer ~color ~thickness px1 py0 px1 py1;
+      draw_thick_segment renderer ~color ~thickness px1 py1 px0 py1;
+      draw_thick_segment renderer ~color ~thickness px0 py1 px0 py0
+  | Fd_arrow (xa, ya, xb, yb) ->
+      let px0, py0 = map xa ya in
+      let px1, py1 = map xb yb in
+      draw_thick_segment renderer ~color ~thickness px0 py0 px1 py1;
+      let dx = px1 -. px0 and dy = py1 -. py0 in
+      let len = sqrt (dx *. dx +. dy *. dy) in
+      if len > 1.0 then begin
+        let ang = atan2 dy dx in
+        let head = max 8.0 (thickness *. 3.5) in
+        let spread = 0.55 in
+        let hx1 = px1 -. head *. cos (ang -. spread) in
+        let hy1 = py1 -. head *. sin (ang -. spread) in
+        let hx2 = px1 -. head *. cos (ang +. spread) in
+        let hy2 = py1 -. head *. sin (ang +. spread) in
+        draw_thick_segment renderer ~color ~thickness px1 py1 hx1 hy1;
+        draw_thick_segment renderer ~color ~thickness px1 py1 hx2 hy2
+      end
+  | Fd_stamp (cx, cy, text, size) ->
+      let px, py = map cx cy in
+      let font_px =
+        max 12 (int_of_float (size *. float (min (int_of_float (w +. 0.5))
+                                               (int_of_float (h +. 0.5))) +. 0.5))
+      in
+      draw_stamp_text renderer ~color:(Tsdl.Sdl.Color.create ~r ~g ~b
+                                        ~a:(max 190 a)) ~px:font_px ~cx:px ~cy:py text
 
 (* 在固定页画布坐标中绘制一条叠加元素；下划线/删除线取文字矩形底边/中线 *)
 let draw_fixed_overlay (renderer : Tsdl.Sdl.renderer) ~x0 ~y0 ~x1 ~y1
@@ -1315,6 +1505,7 @@ let get_fixed_texture (renderer : Tsdl.Sdl.renderer) (path : string)
 let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
     ?(offset_y = 0) ?(rotation : int = 0)
     ?(overlays : fixed_overlay list = [])
+    ?(drawings : fixed_drawing list = [])
     (c : canvas) (image_path : string) : fixed_render_rect option =
   let (br, bg, bb) = c.bg_color in
   let rot = ((rotation mod 360) + 360) mod 360 in
@@ -1403,6 +1594,18 @@ let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
              draw_fixed_overlay renderer ~x0 ~y0 ~x1 ~y1 o
            ) overlays;
            ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                     Tsdl.Sdl.Blend.mode_none));
+       if drawings <> [] then
+         Bogue.Sdl_area.add c.area ~name:"fixed_drawings" (fun renderer ->
+           ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                     Tsdl.Sdl.Blend.mode_blend);
+           List.iter (fun (d : fixed_drawing) ->
+               draw_fixed_drawing renderer
+                 ~x0:(float dx) ~y0:(float dy)
+                 ~w:(float dw) ~h:(float dh)
+                 ~rotation:r.fx_rotation d
+             ) drawings;
+           ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
                      Tsdl.Sdl.Blend.mode_none)));
   Bogue.Sdl_area.update c.area;
   Bogue.Widget.update c.widget;
@@ -1419,6 +1622,7 @@ type fixed_continuous_page = {
   fcp_h : float;
   fcp_rotation : int;
   fcp_overlays : fixed_overlay list;
+  fcp_drawings : fixed_drawing list;
 }
 
 (* 缩略图纹理缓存：尺寸很小，可缓存更多条目；仅供侧栏缩略图使用，
@@ -1544,6 +1748,17 @@ let render_fixed_continuous (c : canvas) (pages : fixed_continuous_page list)
           let y1 = int_of_float (Float.round (p.fcp_y +. ry1 *. p.fcp_h)) in
           draw_fixed_overlay renderer ~x0 ~y0 ~x1 ~y1 o
         ) p.fcp_overlays;
+        ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                  Tsdl.Sdl.Blend.mode_none)
+      end;
+      if p.fcp_drawings <> [] then begin
+        ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                  Tsdl.Sdl.Blend.mode_blend);
+        List.iter (fun (d : fixed_drawing) ->
+            draw_fixed_drawing renderer
+              ~x0:p.fcp_x ~y0:p.fcp_y ~w:p.fcp_w ~h:p.fcp_h
+              ~rotation:rot d
+          ) p.fcp_drawings;
         ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
                   Tsdl.Sdl.Blend.mode_none)
       end

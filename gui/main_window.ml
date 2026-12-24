@@ -35,9 +35,39 @@ type region_drag_mode =
   | Region_drag_resize of int * int
 (* 正在拖动的已有区域笔记 id：绘制叠加层时暂时隐藏原位置，仅显示草稿 *)
 let region_drag_note_id_ref : int option ref = ref None
+(* ── 固定版式图形标注：手写笔迹 / 箭头 / 矩形 / 图章 ── *)
+type drawing_kind =
+  | Dk_ink of (float * float) list
+  | Dk_arrow of float * float * float * float
+  | Dk_rect of float * float * float * float
+  | Dk_stamp of float * float * string * float
+type drawing_info = {
+  di_id : int option;
+  di_page : int;              (* 0-based 页索引 *)
+  di_kind : drawing_kind;
+  di_color : int * int * int;
+  di_width : float;           (* 页面短边归一化线宽 *)
+}
+type drawing_drag_mode =
+  | Drawing_move
+  | Drawing_resize of int * int
+let all_annotations_ref : Db.annotation list ref = ref []
+(* 草稿：新建笔迹/形状或拖动移动/缩放中的实时预览 *)
+let drawing_draft_ref : drawing_info option ref = ref None
+(* 正在拖动的已有标注 id：隐藏原位置，仅显示草稿 *)
+let drawing_drag_id_ref : int option ref = ref None
+(* 当前选中的图形标注（显示四角缩放手柄） *)
+let selected_drawing_id_ref : int option ref = ref None
+let default_drawing_color = (229, 57, 53)
+let default_drawing_color_hex = "#E53935"
+let default_ink_width = 0.004
+let default_shape_width = 0.0035
+let stamp_default_size = 0.075
 (* PDF 阅读工具栏与视图状态（仅 PDF 显示工具栏按钮） *)
 let pdf_mode_ref : bool ref = ref false
-let fixed_tool_ref : [ `Select | `Hand | `Region ] ref = ref `Select
+let fixed_tool_ref :
+    [ `Select | `Hand | `Region | `Ink | `Arrow | `Rect | `Stamp ] ref =
+  ref `Select
 let fixed_rotation_ref : int ref = ref 0
 let fixed_zoom_ref : float ref = ref 1.0
 let fixed_pan_x_ref : float ref = ref 0.0
@@ -353,7 +383,10 @@ let update_reader_cursor () =
         (match Lazy.force pdf_hand_cursor with
          | Some c -> (try Bogue.Widget.set_cursor w (Some c) with _ -> ())
          | None -> ())
-      else if !fixed_mode_ref && !fixed_tool_ref = `Region then
+      else if !fixed_mode_ref
+              && (match !fixed_tool_ref with
+                  | `Region | `Ink | `Arrow | `Rect | `Stamp -> true
+                  | _ -> false) then
         (match Lazy.force pdf_region_cursor with
          | Some c -> (try Bogue.Widget.set_cursor w (Some c) with _ -> ())
          | None -> ())
@@ -1817,8 +1850,21 @@ let load_book_bookmarks (db : Db.t) (book_id : string) : Db.bookmark list =
     if pa <> pb then compare pa pb else compare a.Db.bm_id b.Db.bm_id
   ) list
 
+(** 读取当前书籍的图形标注缓存 *)
+let refresh_annotations () : unit =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      (try
+         all_annotations_ref := Db.get_annotations_for_book db (current_book_id ())
+       with e ->
+         Printf.eprintf "[Annotation] load failed: %s\n%!"
+           (Printexc.to_string e);
+         all_annotations_ref := [])
+  | _ -> all_annotations_ref := []
+
 (** 刷新当前页笔记缓存；旧笔记按当前排版回填锚点 *)
 let refresh_page_notes () =
+  refresh_annotations ();
   match !db_ref with
   | Some db when current_book_id () <> "" ->
       (try
@@ -1976,6 +2022,10 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         if book_changed then begin
           clear_fixed_links_cache ();
           region_draft_ref := None;
+          drawing_draft_ref := None;
+          drawing_drag_id_ref := None;
+          selected_drawing_id_ref := None;
+          all_annotations_ref := [];
           fixed_tool_ref := `Select;
           fixed_rotation_ref := 0;
           fixed_zoom_ref := 1.0;
@@ -2032,6 +2082,10 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
                                (match str "tool" "select" with
                                 | "hand" -> `Hand
                                 | "region" -> `Region
+                                | "ink" -> `Ink
+                                | "arrow" -> `Arrow
+                                | "rect" -> `Rect
+                                | "stamp" -> `Stamp
                                 | _ -> `Select);
                              let spread = is_pdf && bool "spread" false in
                              let continuous = is_pdf && bool "continuous" false in
@@ -2305,6 +2359,309 @@ let region_hit_test (page_idx : int) (nx : float) (ny : float)
         end
     ) !all_notes_ref
 
+(* ── 图形标注几何解析、变换、命中测试与叠加层 ── *)
+
+let json_number (j : Yojson.Basic.t) : float option =
+  match j with
+  | `Float f -> Some f
+  | `Int n -> Some (float_of_int n)
+  | _ -> None
+
+let drawing_kind_of_annotation (a : Db.annotation) : drawing_kind option =
+  try
+    let json = Yojson.Basic.from_string a.Db.an_data in
+    match a.Db.an_kind, json with
+    | "ink", `Assoc fields ->
+        (match List.assoc_opt "points" fields with
+         | Some (`List pts) ->
+             let points =
+               List.filter_map (function
+                 | `List [ x; y ] ->
+                     (match json_number x, json_number y with
+                      | Some fx, Some fy -> Some (fx, fy)
+                      | _ -> None)
+                 | _ -> None) pts
+             in
+             if points = [] then None else Some (Dk_ink points)
+         | _ -> None)
+    | ("arrow" | "rect"), `Assoc fields ->
+        let num k =
+          match List.assoc_opt k fields with
+          | Some v -> json_number v
+          | None -> None
+        in
+        (match num "x0", num "y0", num "x1", num "y1" with
+         | Some x0, Some y0, Some x1, Some y1 ->
+             if a.Db.an_kind = "arrow" then Some (Dk_arrow (x0, y0, x1, y1))
+             else Some (Dk_rect (x0, y0, x1, y1))
+         | _ -> None)
+    | "stamp", `Assoc fields ->
+        let num k =
+          match List.assoc_opt k fields with
+          | Some v -> json_number v
+          | None -> None
+        in
+        (match num "x", num "y", List.assoc_opt "text" fields with
+         | Some x, Some y, Some (`String text) ->
+             let size =
+               match num "size" with
+               | Some sz when sz > 0.0 -> sz
+               | _ -> stamp_default_size
+             in
+             Some (Dk_stamp (x, y, text, size))
+         | _ -> None)
+    | _ -> None
+  with _ -> None
+
+let drawing_kind_to_data (kind : drawing_kind) : string =
+  match kind with
+  | Dk_ink points ->
+      Yojson.Basic.to_string
+        (`Assoc [
+           ("points",
+            `List (List.map (fun (x, y) -> `List [ `Float x; `Float y ])
+                     points)) ])
+  | Dk_arrow (x0, y0, x1, y1) | Dk_rect (x0, y0, x1, y1) ->
+      Yojson.Basic.to_string
+        (`Assoc [
+           ("x0", `Float x0); ("y0", `Float y0);
+           ("x1", `Float x1); ("y1", `Float y1) ])
+  | Dk_stamp (x, y, text, size) ->
+      Yojson.Basic.to_string
+        (`Assoc [
+           ("x", `Float x); ("y", `Float y);
+           ("text", `String text); ("size", `Float size) ])
+
+let drawing_kind_name (kind : drawing_kind) : string =
+  match kind with
+  | Dk_ink _ -> "ink"
+  | Dk_arrow _ -> "arrow"
+  | Dk_rect _ -> "rect"
+  | Dk_stamp _ -> "stamp"
+
+let drawing_of_annotation (a : Db.annotation) : drawing_info option =
+  match drawing_kind_of_annotation a with
+  | None -> None
+  | Some kind ->
+      let color =
+        match parse_hex_color a.Db.an_color with
+        | Some rgb -> rgb
+        | None -> default_drawing_color
+      in
+      let width =
+        if a.Db.an_width > 0.0005 then a.Db.an_width
+        else if a.Db.an_kind = "ink" then default_ink_width
+        else default_shape_width
+      in
+      Some { di_id = Some a.Db.an_id; di_page = a.Db.an_page_index;
+             di_kind = kind; di_color = color; di_width = width }
+
+let utf8_char_count (s : string) : int =
+  let n = String.length s in
+  let i = ref 0 and c = ref 0 in
+  while !i < n do
+    let dec = String.get_utf_8_uchar s !i in
+    i := !i + max 1 (Uchar.utf_decode_length dec);
+    incr c
+  done;
+  !c
+
+(** 图形标注在未旋转页面归一化坐标中的包围盒 *)
+let drawing_bounds (kind : drawing_kind) : float * float * float * float =
+  match kind with
+  | Dk_ink points ->
+      (match points with
+       | [] -> (0.0, 0.0, 0.0, 0.0)
+       | (x, y) :: rest ->
+           List.fold_left (fun (x0, y0, x1, y1) (px, py) ->
+               (min x0 px, min y0 py, max x1 px, max y1 py))
+             (x, y, x, y) rest)
+  | Dk_arrow (x0, y0, x1, y1) | Dk_rect (x0, y0, x1, y1) ->
+      (min x0 x1, min y0 y1, max x0 x1, max y0 y1)
+  | Dk_stamp (cx, cy, text, size) ->
+      let chars = max 1 (utf8_char_count text) in
+      let hw = max (size *. 0.6) (0.31 *. float chars *. size) in
+      let hh = max (size *. 0.65) (size *. 0.625 +. 0.01) in
+      (max 0.0 (cx -. hw), max 0.0 (cy -. hh),
+       min 1.0 (cx +. hw), min 1.0 (cy +. hh))
+
+let clamp01 v = max 0.0 (min 1.0 v)
+
+(** 将原始图形从 orig_rect 线性变换到 new_rect 内 *)
+let transform_drawing_kind (kind : drawing_kind)
+    ~(orig_rect : float * float * float * float)
+    ~(new_rect : float * float * float * float) : drawing_kind =
+  let (ox0, oy0, ox1, oy1) = orig_rect in
+  let (nx0, ny0, nx1, ny1) = new_rect in
+  let ow = max 0.0005 (ox1 -. ox0) and oh = max 0.0005 (oy1 -. oy0) in
+  let sx = (nx1 -. nx0) /. ow and sy = (ny1 -. ny0) /. oh in
+  let map (x, y) =
+    (clamp01 (nx0 +. (x -. ox0) *. sx),
+     clamp01 (ny0 +. (y -. oy0) *. sy))
+  in
+  match kind with
+  | Dk_ink points -> Dk_ink (List.map map points)
+  | Dk_arrow (x0, y0, x1, y1) ->
+      let a, b = map (x0, y0) in
+      let c, d = map (x1, y1) in
+      Dk_arrow (a, b, c, d)
+  | Dk_rect (x0, y0, x1, y1) ->
+      let a, b = map (x0, y0) in
+      let c, d = map (x1, y1) in
+      Dk_rect (min a c, min b d, max a c, max b d)
+  | Dk_stamp (cx, cy, text, size) ->
+      let ncx, ncy = map (cx, cy) in
+      let scale = (sx +. sy) /. 2.0 in
+      Dk_stamp (ncx, ncy, text, max 0.025 (min 0.45 (size *. scale)))
+
+let drawing_to_engine (d : drawing_info) ~(alpha : int) : Engine.fixed_drawing =
+  let (r, g, b) = d.di_color in
+  let kind =
+    match d.di_kind with
+    | Dk_ink pts -> Engine.Fd_ink pts
+    | Dk_arrow (x0, y0, x1, y1) -> Engine.Fd_arrow (x0, y0, x1, y1)
+    | Dk_rect (x0, y0, x1, y1) -> Engine.Fd_rect (x0, y0, x1, y1)
+    | Dk_stamp (cx, cy, text, size) ->
+        Engine.Fd_stamp (cx, cy, text, size)
+  in
+  { Engine.fd_kind = kind; fd_color = (r, g, b, alpha);
+    fd_width = d.di_width }
+
+(** 某页需要绘制的已保存图形标注 + 当前草稿 *)
+let drawing_overlays_for_page (page_idx : int) : Engine.fixed_drawing list =
+  let saved =
+    List.filter_map (fun (a : Db.annotation) ->
+        if a.Db.an_page_index <> page_idx then None
+        else if !drawing_drag_id_ref = Some a.Db.an_id then None
+        else
+          match drawing_of_annotation a with
+          | Some d -> Some (drawing_to_engine d ~alpha:230)
+          | None -> None
+      ) !all_annotations_ref
+  in
+  let draft =
+    match !drawing_draft_ref with
+    | Some d when d.di_page = page_idx ->
+        [ drawing_to_engine d ~alpha:235 ]
+    | _ -> []
+  in
+  saved @ draft
+
+(** 选中图形的四角缩放手柄 *)
+let drawing_handles_overlays_for_page (page_idx : int) : Engine.fixed_overlay list =
+  match !selected_drawing_id_ref with
+  | None -> []
+  | Some id ->
+      if !drawing_drag_id_ref = Some id then []
+      else
+        (match List.find_map (fun (a : Db.annotation) ->
+            if a.Db.an_id <> id || a.Db.an_page_index <> page_idx then None
+            else
+              match drawing_of_annotation a with
+              | None -> None
+              | Some d ->
+                  let (x0, y0, x1, y1) = drawing_bounds d.di_kind in
+                  let (r, g, b) = d.di_color in
+                  let hs = 0.012 in
+                  Some (List.map (fun (cx, cy) ->
+                      { Engine.fo_x0 = cx -. hs; fo_y0 = cy -. hs;
+                        fo_x1 = cx +. hs; fo_y1 = cy +. hs;
+                        fo_color = (r, g, b, 240);
+                        fo_style = Engine.Fo_fill })
+                      [ (x0, y0); (x1, y0); (x0, y1); (x1, y1) ])
+          ) !all_annotations_ref with
+         | Some handles -> handles
+         | None -> [])
+
+let drawing_point_to_segment_dist (px, py) (x0, y0) (x1, y1) : float =
+  let vx = x1 -. x0 and vy = y1 -. y0 in
+  let l2 = vx *. vx +. vy *. vy in
+  if l2 < 1e-12 then sqrt ((px -. x0) ** 2.0 +. (py -. y0) ** 2.0)
+  else begin
+    let t = clamp01 (((px -. x0) *. vx +. (py -. y0) *. vy) /. l2) in
+    let cx = x0 +. t *. vx and cy = y0 +. t *. vy in
+    sqrt ((px -. cx) ** 2.0 +. (py -. cy) ** 2.0)
+  end
+
+let drawing_ink_hit (points : (float * float) list) (nx : float) (ny : float)
+    ~(tol : float) : bool =
+  match points with
+  | [] -> false
+  | [ (x, y) ] ->
+      let dx = nx -. x and dy = ny -. y in
+      sqrt (dx *. dx +. dy *. dy) <= tol *. 2.0
+  | first :: rest ->
+      let rec loop prev = function
+        | [] -> false
+        | cur :: tl ->
+            if drawing_point_to_segment_dist (nx, ny) prev cur <= tol then true
+            else loop cur tl
+      in
+      loop first rest
+
+let drawing_hit_test (page_idx : int) (nx : float) (ny : float)
+    : (drawing_info * drawing_drag_mode) option =
+  let tol = 0.022 in
+  let handle_tol = 0.02 in
+  let selected_hit =
+    match !selected_drawing_id_ref with
+    | None -> None
+    | Some id ->
+        List.find_map (fun (a : Db.annotation) ->
+            if a.Db.an_id <> id || a.Db.an_page_index <> page_idx then None
+            else
+              match drawing_of_annotation a with
+              | None -> None
+              | Some d ->
+                  let (x0, y0, x1, y1) = drawing_bounds d.di_kind in
+                  let dl = Float.abs (nx -. x0) and dr = Float.abs (nx -. x1) in
+                  let dt = Float.abs (ny -. y0) and db = Float.abs (ny -. y1) in
+                  let hx = if min dl dr <= handle_tol then
+                      (if dl <= dr then -1 else 1) else 0 in
+                  let hy = if min dt db <= handle_tol then
+                      (if dt <= db then -1 else 1) else 0 in
+                  if hx <> 0 && hy <> 0 then
+                    Some (d, Drawing_resize (hx, hy))
+                  else if nx >= x0 -. tol && nx <= x1 +. tol
+                       && ny >= y0 -. tol && ny <= y1 +. tol then
+                    Some (d, Drawing_move)
+                  else None) !all_annotations_ref
+  in
+  match selected_hit with
+  | Some _ as hit -> hit
+  | None ->
+      List.find_map (fun (a : Db.annotation) ->
+          if a.Db.an_page_index <> page_idx then None
+          else
+            match drawing_of_annotation a with
+            | None -> None
+            | Some d ->
+                let hit =
+                  match d.di_kind with
+                  | Dk_ink pts -> drawing_ink_hit pts nx ny ~tol
+                  | Dk_arrow (x0, y0, x1, y1) ->
+                      drawing_point_to_segment_dist (nx, ny) (x0, y0) (x1, y1)
+                      <= tol
+                  | Dk_rect (x0, y0, x1, y1) ->
+                      let bx0 = min x0 x1 -. tol and bx1 = max x0 x1 +. tol in
+                      let by0 = min y0 y1 -. tol and by1 = max y0 y1 +. tol in
+                      nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1
+                  | Dk_stamp _ ->
+                      let (x0, y0, x1, y1) = drawing_bounds d.di_kind in
+                      nx >= x0 -. tol && nx <= x1 +. tol
+                      && ny >= y0 -. tol && ny <= y1 +. tol
+                in
+                if hit then Some (d, Drawing_move) else None
+        ) (List.rev !all_annotations_ref)
+
+let fixed_drawing_tool () =
+  match !fixed_tool_ref with
+  | `Ink -> Some `Ink
+  | `Arrow -> Some `Arrow
+  | `Rect -> Some `Rect
+  | `Stamp -> Some `Stamp
+  | _ -> None
+
 (** 当前页需要绘制的高亮/笔记标注 *)
 let current_underlines () : Engine.text_annotation list =
   let dark_bg = theme_uses_dark_colors () in
@@ -2544,6 +2901,8 @@ let render_fixed_continuous_cur () =
             (match region_draft_overlay_for_page i with
              | Some o -> ovs := o :: !ovs
              | None -> ());
+            List.iter (fun o -> ovs := o :: !ovs)
+              (drawing_handles_overlays_for_page i);
             pages := {
               Engine.fcp_index = i;
               fcp_image_path = path;
@@ -2553,6 +2912,7 @@ let render_fixed_continuous_cur () =
               fcp_h = g.cg_h;
               fcp_rotation = !fixed_rotation_ref;
               fcp_overlays = List.rev !ovs;
+              fcp_drawings = drawing_overlays_for_page i;
             } :: !pages
           end
         end
@@ -2646,6 +3006,8 @@ let render_fixed_spread_cur () =
           (match region_draft_overlay_for_page g.spg_index with
            | Some o -> ovs := o :: !ovs
            | None -> ());
+          List.iter (fun o -> ovs := o :: !ovs)
+            (drawing_handles_overlays_for_page g.spg_index);
           pages := {
             Engine.fcp_index = g.spg_index;
             fcp_image_path = path;
@@ -2655,6 +3017,7 @@ let render_fixed_spread_cur () =
             fcp_h = g.spg_h;
             fcp_rotation = !fixed_rotation_ref;
             fcp_overlays = List.rev !ovs;
+            fcp_drawings = drawing_overlays_for_page g.spg_index;
           } :: !pages
         end
       ) geoms;
@@ -2749,12 +3112,16 @@ let render_fixed_cur () =
       (match region_draft_overlay_for_page !engine_cur_page with
        | Some o -> overlays := o :: !overlays
        | None -> ());
+      List.iter (fun o -> overlays := o :: !overlays)
+        (drawing_handles_overlays_for_page !engine_cur_page);
       let rect =
         Engine.render_fixed_page ~fit:!fixed_fit_ref
           ~offset_x:(int_of_float (Float.round !fixed_pan_x_ref))
           ~offset_y:(int_of_float (Float.round !fixed_pan_y_ref))
           ~rotation:!fixed_rotation_ref
-          ~overlays:(List.rev !overlays) canvas path
+          ~overlays:(List.rev !overlays)
+          ~drawings:(drawing_overlays_for_page !engine_cur_page)
+          canvas path
       in
       fixed_view_rect_ref := rect;
       if path = "" then
@@ -3879,6 +4246,10 @@ let save_pdf_view_state () =
                match !fixed_tool_ref with
                | `Hand -> "hand"
                | `Region -> "region"
+               | `Ink -> "ink"
+               | `Arrow -> "arrow"
+               | `Rect -> "rect"
+               | `Stamp -> "stamp"
                | `Select -> "select"
              in
              let json =
@@ -3900,37 +4271,35 @@ let save_pdf_view_state () =
 
 let pdf_view_action (action : string) : unit =
   if !fixed_mode_ref then begin
+    let choose_tool tool =
+      fixed_tool_ref := tool;
+      region_draft_ref := None;
+      drawing_draft_ref := None;
+      drawing_drag_id_ref := None;
+      selected_drawing_id_ref := None;
+      reset_selection ();
+      update_reader_cursor ();
+      render_cur ();
+      refresh_pdf_toolbar ()
+    in
     (match action with
-    | "select" ->
-        fixed_tool_ref := `Select;
-        region_draft_ref := None;
-        reset_selection ();
-        update_reader_cursor ();
-        render_cur ();
-        refresh_pdf_toolbar ()
-    | "hand" ->
-        fixed_tool_ref := `Hand;
-        region_draft_ref := None;
-        reset_selection ();
-        update_reader_cursor ();
-        render_cur ();
-        refresh_pdf_toolbar ()
-    | "region" ->
-        fixed_tool_ref := `Region;
-        region_draft_ref := None;
-        reset_selection ();
-        update_reader_cursor ();
-        render_cur ();
-        refresh_pdf_toolbar ()
+    | "select" -> choose_tool `Select
+    | "hand" -> choose_tool `Hand
+    | "region" -> choose_tool `Region
+    | "ink" -> choose_tool `Ink
+    | "arrow" -> choose_tool `Arrow
+    | "rect" -> choose_tool `Rect
+    | "stamp" -> choose_tool `Stamp
     | "toggle_region" ->
-        (match !fixed_tool_ref with
-         | `Region -> fixed_tool_ref := `Select
-         | _ -> fixed_tool_ref := `Region);
-        region_draft_ref := None;
-        reset_selection ();
-        update_reader_cursor ();
-        render_cur ();
-        refresh_pdf_toolbar ()
+        choose_tool (if !fixed_tool_ref = `Region then `Select else `Region)
+    | "toggle_ink" ->
+        choose_tool (if !fixed_tool_ref = `Ink then `Select else `Ink)
+    | "toggle_arrow" ->
+        choose_tool (if !fixed_tool_ref = `Arrow then `Select else `Arrow)
+    | "toggle_rect" ->
+        choose_tool (if !fixed_tool_ref = `Rect then `Select else `Rect)
+    | "toggle_stamp" ->
+        choose_tool (if !fixed_tool_ref = `Stamp then `Select else `Stamp)
     | "zoom_in" ->
         let z = fixed_current_relative_zoom () *. 1.25 in
         set_fixed_fit (Engine.Fit_zoom (max 0.25 (min 8.0 z)))
@@ -4004,6 +4373,10 @@ let () =
     match !fixed_tool_ref with
     | `Hand -> "hand"
     | `Region -> "region"
+    | `Ink -> "ink"
+    | `Arrow -> "arrow"
+    | `Rect -> "rect"
+    | `Stamp -> "stamp"
     | `Select -> "select");
   Menubar.pdf_fit_get := (fun () ->
     match !fixed_fit_ref with
@@ -9529,6 +9902,267 @@ let rec show_region_action_dialog ~(page_idx : int) ~x0 ~y0 ~x1 ~y1
   in
   show_modal ~on_close:(fun () -> cancel_custom_click ()) popup
 
+(** ── 图形标注的增删改与操作弹窗 ── *)
+
+let create_drawing_annotation ~(page_idx : int) ~(kind : drawing_kind)
+    ~(color : int * int * int) ~(width : float) : int option =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      (try
+         let id =
+           Db.add_annotation db (current_book_id ()) page_idx
+             (drawing_kind_name kind) (hex_of_rgb color) width
+             (drawing_kind_to_data kind)
+         in
+         refresh_annotations ();
+         selected_drawing_id_ref := Some id;
+         render_cur ();
+         Some id
+       with e ->
+         Printf.eprintf "[Drawing] create failed: %s\n%!"
+           (Printexc.to_string e);
+         None)
+  | _ -> None
+
+let commit_drawing_geometry (annotation_id : int) (kind : drawing_kind) : unit =
+  match !db_ref with
+  | Some db ->
+      (try
+         Db.update_annotation_data db annotation_id (drawing_kind_to_data kind);
+         refresh_annotations ();
+         render_cur ()
+       with e ->
+         Printf.eprintf "[Drawing] update failed: %s\n%!"
+           (Printexc.to_string e))
+  | None -> ()
+
+let update_drawing_color (annotation_id : int) (rgb : int * int * int) : unit =
+  match !db_ref with
+  | Some db ->
+      (try
+         Db.update_annotation_color db annotation_id (hex_of_rgb rgb);
+         refresh_annotations ();
+         render_cur ()
+       with e ->
+         Printf.eprintf "[Drawing] recolor failed: %s\n%!"
+           (Printexc.to_string e))
+  | None -> ()
+
+let delete_drawing_annotation (annotation_id : int) : unit =
+  match !db_ref with
+  | Some db ->
+      (try
+         Db.delete_annotation db annotation_id;
+         if !selected_drawing_id_ref = Some annotation_id then
+           selected_drawing_id_ref := None;
+         if !drawing_drag_id_ref = Some annotation_id then begin
+           drawing_drag_id_ref := None;
+           drawing_draft_ref := None
+         end;
+         refresh_annotations ();
+         render_cur ()
+       with e ->
+         Printf.eprintf "[Drawing] delete failed: %s\n%!"
+           (Printexc.to_string e))
+  | None -> ()
+
+let drawing_kind_label (kind : drawing_kind) : string =
+  match kind with
+  | Dk_ink _ -> Locale.tr "toolbar.pdf_ink"
+  | Dk_arrow _ -> Locale.tr "toolbar.pdf_arrow"
+  | Dk_rect _ -> Locale.tr "toolbar.pdf_rect"
+  | Dk_stamp _ -> Locale.tr "toolbar.pdf_stamp"
+
+let rec show_drawing_action_dialog (d : drawing_info) : unit =
+  match d.di_id with
+  | None -> ()
+  | Some annotation_id ->
+      let open Bogue in
+      let c = dialog_colors () in
+      let content_w = 240 in
+      let title =
+        Layout.resident ~w:content_w ~h:26
+          (Widget.label ~size:16 ~align:Draw.Min
+             ~fg:(Draw.opaque c.dc_text) (Locale.tr "drawing.title"))
+      in
+      let subtitle =
+        Layout.resident ~w:content_w ~h:18
+          (Widget.label ~size:11 ~align:Draw.Min
+             ~fg:(Draw.opaque c.dc_muted)
+             (drawing_kind_label d.di_kind))
+      in
+      let color_label =
+        Layout.resident ~w:content_w ~h:20
+          (Widget.label ~size:12 ~align:Draw.Min
+             ~fg:(Draw.opaque c.dc_accent) (Locale.tr "drawing.color"))
+      in
+      let make_swatch (hex : string) =
+        let rgb =
+          match parse_hex_color hex with
+          | Some rgb -> rgb
+          | None -> default_drawing_color
+        in
+        let selected = d.di_color = rgb in
+        let border_line =
+          Style.mk_line
+            ~color:(Draw.opaque
+                      (if selected then c.dc_accent else (110, 110, 110)))
+            ~width:(if selected then 2 else 1) ()
+        in
+        let style =
+          Style.create
+            ~background:(Style.Solid (Draw.opaque rgb))
+            ~border:(Style.mk_border border_line) ()
+        in
+        let box = Widget.box ~w:22 ~h:22 ~style () in
+        Widget.on_click ~click:(fun _ ->
+            update_drawing_color annotation_id rgb;
+            show_drawing_action_dialog { d with di_color = rgb }) box;
+        Layout.resident ~w:22 ~h:22 box
+      in
+      let color_row =
+        Layout.flat ~name:"drawing_color_row" ~sep:4 ~hmargin:4 ~vmargin:2
+          ~align:Draw.Center (List.map make_swatch highlight_palette)
+      in
+      let delete_btn =
+        make_dialog_button ~w:content_w ~h:32
+          ~text:(Locale.tr "drawing.delete") ~primary:false
+          ~action:(fun () ->
+            close_modal ();
+            delete_drawing_annotation annotation_id)
+      in
+      let close_btn =
+        make_dialog_button ~w:content_w ~h:32
+          ~text:(Locale.tr "drawing.close") ~primary:true
+          ~action:(fun () -> close_modal ())
+      in
+      let popup =
+        Layout.tower ~name:"drawing_action_popup" ~sep:6 ~hmargin:18 ~vmargin:14
+          ~align:Draw.Center ~background:(dialog_card_background c) [
+          title;
+          subtitle;
+          dialog_separator ~w:content_w ~color:c.dc_line;
+          color_label;
+          color_row;
+          dialog_separator ~w:content_w ~color:c.dc_line;
+          delete_btn;
+          close_btn;
+        ]
+      in
+      show_modal popup
+
+let show_stamp_picker_dialog ~(page_idx : int) ~(x : float) ~(y : float) : unit =
+  let open Bogue in
+  let c = dialog_colors () in
+  let content_w = 360 in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:16 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "stamp.title"))
+  in
+  let hint_lines =
+    wrapped_label_rooms ~w:content_w ~size:11 ~line_h:17
+      ~fg:c.dc_muted (Locale.tr "stamp.hint")
+  in
+  let hint =
+    Layout.tower ~name:"stamp_hint" ~sep:2 ~margins:0
+      ~align:Draw.Min hint_lines
+  in
+  let place (raw : string) =
+    let text = String.trim raw in
+    if text <> "" then begin
+      close_modal ();
+      let bound =
+        match String.length text with
+        | n when n > 24 -> String.sub text 0 24
+        | _ -> text
+      in
+      ignore
+        (create_drawing_annotation ~page_idx
+           ~kind:(Dk_stamp (x, y, bound, stamp_default_size))
+           ~color:default_drawing_color ~width:default_shape_width)
+    end
+  in
+  let presets = [ "★"; "重要"; "已阅"; "?"; "!"; "OK"; "▲"; "●" ] in
+  let btn_w = (content_w - 4) / 2 in
+  let make_preset_btn text =
+    make_dialog_button ~w:btn_w ~h:28 ~text ~primary:false
+      ~action:(fun () -> place text)
+  in
+  let rec pair_rows = function
+    | a :: b :: rest -> [ a; b ] :: pair_rows rest
+    | [ a ] -> [ [ a ] ]
+    | [] -> []
+  in
+  let preset_rows =
+    List.map (fun pair ->
+        Layout.flat ~name:"stamp_row" ~sep:4 ~margins:0
+          (List.map make_preset_btn pair)) (pair_rows presets)
+  in
+  let preset_grid =
+    Layout.tower ~name:"stamp_grid" ~sep:4 ~margins:0 ~align:Draw.Min
+      preset_rows
+  in
+  let input_ref : Input_field.t option ref = ref None in
+  let submit () =
+    match !input_ref with
+    | Some inp -> place (Input_field.get_text inp)
+    | None -> ()
+  in
+  let input =
+    Input_field.create ~font_size:13 ~width:(content_w - 92) ~height:30
+      ~prompt:(Locale.tr "stamp.custom_prompt") ~max_chars:16
+      ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text ~prompt_rgb:c.dc_muted
+      ~border_rgb:c.dc_input_border
+      ~on_submit:(fun _ -> submit ()) ""
+  in
+  input_ref := Some input;
+  let input_widget = Input_field.widget input in
+  Widget.add_connection input_widget
+    (Widget.connect_main input_widget input_widget
+       (fun _ _ ev ->
+         if Trigger.event_kind ev = `Key_down then begin
+           let key = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.keyboard_keycode in
+           if key = Tsdl.Sdl.K.return || key = Tsdl.Sdl.K.kp_enter then submit ()
+         end)
+       [Trigger.key_down]);
+  let input_room =
+    match Input_field.layout input with
+    | Some r -> r
+    | None -> Layout.empty ~w:(content_w - 92) ~h:30 ()
+  in
+  let place_btn =
+    make_dialog_button ~w:84 ~h:30 ~text:(Locale.tr "stamp.place")
+      ~primary:true ~action:(fun () -> submit ())
+  in
+  let custom_row =
+    Layout.flat ~name:"stamp_custom_row" ~sep:8 ~margins:0
+      [input_room; place_btn]
+  in
+  let cancel_btn =
+    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "stamp.cancel")
+      ~primary:false ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"stamp_footer" ~sep:0 ~margins:0 [
+      Layout.empty ~w:(content_w - 88) ~h:30 ();
+      cancel_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"stamp_picker_popup" ~sep:7 ~hmargin:18 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c) [
+      title;
+      hint;
+      dialog_separator ~w:content_w ~color:c.dc_line;
+      preset_grid;
+      custom_row;
+      footer;
+    ]
+  in
+  show_modal popup;
+  Sync.push (fun () -> (try Input_field.focus input with _ -> ()))
+
 (** 高亮颜色弹窗：复用通用色盘弹窗；点击色块立即应用，或输入 #RRGGBB
     自定义颜色。已有高亮只更新颜色并保留当前样式；未高亮则创建背景高亮。 *)
 let show_highlight_color_dialog (ch : int) (s : int) (e : int)
@@ -12695,6 +13329,104 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let select_created_selection = ref false in
   let select_start_mx = ref 0 in
   let select_start_my = ref 0 in
+  (* 图形标注拖拽状态 *)
+  let drawing_dragging = ref false in
+  let drawing_drag_page = ref (-1) in
+  let drawing_drag_mode_ref = ref Drawing_move in
+  let drawing_drag_start_mx = ref 0 in
+  let drawing_drag_start_my = ref 0 in
+  let drawing_drag_start_nx = ref 0.0 in
+  let drawing_drag_start_ny = ref 0.0 in
+  let drawing_drag_is_new = ref false in
+  let drawing_drag_new_kind : [ `Ink | `Arrow | `Rect ] option ref = ref None in
+  let drawing_drag_orig_kind : drawing_kind option ref = ref None in
+  let drawing_drag_orig_bounds = ref (0.0, 0.0, 0.0, 0.0) in
+  let drawing_drag_info : drawing_info option ref = ref None in
+  let stamp_pending_ref : (int * float * float) option ref = ref None in
+  let start_text_selection ev mx my =
+    select_mouse_down := true;
+    select_created_selection := false;
+    select_start_mx := mx;
+    select_start_my := my;
+    let now = Unix.gettimeofday () in
+    let is_double_click =
+      match !last_reader_click with
+      | Some (lx, ly, t) ->
+          now -. t < 0.5
+          && abs (mx - lx) <= 6 && abs (my - ly) <= 6
+      | None -> false
+    in
+    last_reader_click := Some (mx, my, now);
+    let start_selection () =
+      match pos_to_anchor ev with
+      | Some p ->
+          select_created_selection := true;
+          context_range_ref := None;
+          sel_anchor := Some p;
+          sel_cursor := Some p;
+          sel_dragging := true;
+          sel_last_render := 0.0;
+          render_marks_only ()
+      | None -> ()
+    in
+    (* 只有双击下划线才定位/跳转；单击下划线保持普通划词选择 *)
+    if is_double_click then
+      match underline_at_pos mx my with
+      | Some target ->
+          select_mouse_down := false;
+          handle_underline_click target ~force_double:true
+      | None -> start_selection ()
+    else start_selection ()
+  in
+  let start_existing_drawing_drag (d : drawing_info) mode idx nx ny mx my =
+    select_mouse_down := false;
+    sel_dragging := false;
+    region_dragging := false;
+    drawing_dragging := true;
+    drawing_drag_page := idx;
+    drawing_drag_start_mx := mx;
+    drawing_drag_start_my := my;
+    drawing_drag_start_nx := nx;
+    drawing_drag_start_ny := ny;
+    drawing_drag_mode_ref := mode;
+    drawing_drag_is_new := false;
+    drawing_drag_new_kind := None;
+    drawing_drag_info := Some d;
+    drawing_drag_orig_kind := Some d.di_kind;
+    drawing_drag_orig_bounds := drawing_bounds d.di_kind;
+    drawing_drag_id_ref := d.di_id;
+    selected_drawing_id_ref := d.di_id;
+    drawing_draft_ref := Some { d with di_page = idx };
+    render_cur ()
+  in
+  let start_new_drawing_drag kind idx nx ny mx my =
+    reset_selection ();
+    select_mouse_down := false;
+    sel_dragging := false;
+    region_dragging := false;
+    drawing_dragging := true;
+    drawing_drag_page := idx;
+    drawing_drag_start_mx := mx;
+    drawing_drag_start_my := my;
+    drawing_drag_start_nx := nx;
+    drawing_drag_start_ny := ny;
+    drawing_drag_is_new := true;
+    drawing_drag_new_kind := Some kind;
+    drawing_drag_info := None;
+    drawing_drag_orig_kind := None;
+    drawing_drag_id_ref := None;
+    selected_drawing_id_ref := None;
+    let (dk, w) =
+      match kind with
+      | `Ink -> (Dk_ink [ (nx, ny) ], default_ink_width)
+      | `Arrow -> (Dk_arrow (nx, ny, nx, ny), default_shape_width)
+      | `Rect -> (Dk_rect (nx, ny, nx, ny), default_shape_width)
+    in
+    drawing_draft_ref :=
+      Some { di_id = None; di_page = idx; di_kind = dk;
+             di_color = default_drawing_color; di_width = w };
+    render_cur ()
+  in
   let reader_widget = Engine.widget canvas in
   reader_widget_ref := Some reader_widget;
   update_reader_cursor ();
@@ -12710,6 +13442,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          in
          if (not mouse_down) || button = 1 then begin
            let mx, my = Mouse.pointer_pos ev in
+           stamp_pending_ref := None;
            if !fixed_mode_ref && !fixed_tool_ref = `Region then begin
              if mouse_down && button = 1 then begin
                select_mouse_down := false;
@@ -12748,6 +13481,35 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                    render_cur ()
                | None -> ()
              end
+           end else if !fixed_mode_ref
+                       && (fixed_drawing_tool () <> None
+                           || !fixed_tool_ref = `Select) then begin
+             if mouse_down && button = 1 then begin
+               let tool = fixed_drawing_tool () in
+               match fixed_page_point_at_window_pos mx my with
+               | Some (idx, nx, ny) ->
+                   (match drawing_hit_test idx nx ny with
+                    | Some (d, mode) ->
+                        start_existing_drawing_drag d mode idx nx ny mx my
+                    | None ->
+                        (match tool with
+                         | Some `Ink ->
+                             start_new_drawing_drag `Ink idx nx ny mx my
+                         | Some `Arrow ->
+                             start_new_drawing_drag `Arrow idx nx ny mx my
+                         | Some `Rect ->
+                             start_new_drawing_drag `Rect idx nx ny mx my
+                         | Some `Stamp ->
+                             reset_selection ();
+                             select_mouse_down := false;
+                             sel_dragging := false;
+                             stamp_pending_ref := Some (idx, nx, ny)
+                         | None -> start_text_selection ev mx my))
+               | None ->
+                   (match tool with
+                    | Some _ -> ()
+                    | None -> start_text_selection ev mx my)
+             end
            end else if !fixed_mode_ref && !fixed_tool_ref = `Hand then begin
              if mouse_down && button = 1 then begin
                reset_selection ();
@@ -12761,39 +13523,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                last_reader_click := None
              end
            end else begin
-             select_mouse_down := true;
-             select_created_selection := false;
-             select_start_mx := mx;
-             select_start_my := my;
-             let now = Unix.gettimeofday () in
-             let is_double_click =
-               match !last_reader_click with
-               | Some (lx, ly, t) ->
-                   now -. t < 0.5
-                   && abs (mx - lx) <= 6 && abs (my - ly) <= 6
-               | None -> false
-             in
-             last_reader_click := Some (mx, my, now);
-             let start_selection () =
-               match pos_to_anchor ev with
-               | Some p ->
-                   select_created_selection := true;
-                   context_range_ref := None;
-                   sel_anchor := Some p;
-                   sel_cursor := Some p;
-                   sel_dragging := true;
-                   sel_last_render := 0.0;
-                   render_marks_only ()
-               | None -> ()
-             in
-             (* 只有双击下划线才定位/跳转；单击下划线保持普通划词选择 *)
-             if is_double_click then
-               match underline_at_pos mx my with
-               | Some target ->
-                   select_mouse_down := false;
-                   handle_underline_click target ~force_double:true
-               | None -> start_selection ()
-             else start_selection ()
+             start_text_selection ev mx my
            end
          end)
        Trigger.buttons_down);
@@ -12801,7 +13531,90 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     (Widget.connect_main reader_widget reader_widget
        (fun _ _ ev ->
          let mx, my = Mouse.pointer_pos ev in
-         if !region_dragging then begin
+         if !drawing_dragging then begin
+           if mouse_left_pressed () then begin
+             match fixed_page_point_at_window_pos mx my with
+             | Some (idx, nx, ny) when idx = !drawing_drag_page ->
+                 if !drawing_drag_is_new then begin
+                   match !drawing_drag_new_kind, !drawing_draft_ref with
+                   | Some `Ink, Some d ->
+                       (match d.di_kind with
+                        | Dk_ink pts ->
+                            let add =
+                              match pts with
+                              | [] -> true
+                              | (lx, ly) :: _ ->
+                                  let dx = nx -. lx and dy = ny -. ly in
+                                  sqrt (dx *. dx +. dy *. dy) > 0.0025
+                            in
+                            if add && List.length pts < 5000 then begin
+                              drawing_draft_ref :=
+                                Some { d with di_kind = Dk_ink ((nx, ny) :: pts) };
+                              throttle_render ()
+                            end
+                        | _ -> ())
+                   | Some `Arrow, Some d ->
+                       drawing_draft_ref :=
+                         Some { d with di_kind =
+                                          Dk_arrow (!drawing_drag_start_nx,
+                                                    !drawing_drag_start_ny,
+                                                    clamp01 nx, clamp01 ny) };
+                       throttle_render ()
+                   | Some `Rect, Some d ->
+                       let x0 = min !drawing_drag_start_nx (clamp01 nx) in
+                       let y0 = min !drawing_drag_start_ny (clamp01 ny) in
+                       let x1 = max !drawing_drag_start_nx (clamp01 nx) in
+                       let y1 = max !drawing_drag_start_ny (clamp01 ny) in
+                       drawing_draft_ref :=
+                         Some { d with di_kind = Dk_rect (x0, y0, x1, y1) };
+                       throttle_render ()
+                   | _ -> ()
+                 end else begin
+                   let (ox0, oy0, ox1, oy1) = !drawing_drag_orig_bounds in
+                   let min_size = 0.02 in
+                   let (nx0, ny0, nx1, ny1) =
+                     match !drawing_drag_mode_ref with
+                     | Drawing_move ->
+                         let dx = nx -. !drawing_drag_start_nx in
+                         let dy = ny -. !drawing_drag_start_ny in
+                         let dx = max (-.ox0) (min (1.0 -. ox1) dx) in
+                         let dy = max (-.oy0) (min (1.0 -. oy1) dy) in
+                         (ox0 +. dx, oy0 +. dy, ox1 +. dx, oy1 +. dy)
+                     | Drawing_resize (hx, hy) ->
+                         let x0 =
+                           if hx < 0 then min (clamp01 nx) (ox1 -. min_size)
+                           else ox0 in
+                         let x1 =
+                           if hx > 0 then max (clamp01 nx) (ox0 +. min_size)
+                           else ox1 in
+                         let y0 =
+                           if hy < 0 then min (clamp01 ny) (oy1 -. min_size)
+                           else oy0 in
+                         let y1 =
+                           if hy > 0 then max (clamp01 ny) (oy0 +. min_size)
+                           else oy1 in
+                         (x0, y0, x1, y1)
+                   in
+                   match !drawing_drag_info, !drawing_drag_orig_kind with
+                   | Some info, Some orig_kind ->
+                       let new_kind =
+                         transform_drawing_kind orig_kind
+                           ~orig_rect:!drawing_drag_orig_bounds
+                           ~new_rect:(nx0, ny0, nx1, ny1)
+                       in
+                       drawing_draft_ref :=
+                         Some { info with di_page = idx; di_kind = new_kind };
+                       throttle_render ()
+                   | _ -> ()
+                 end
+             | _ -> ()
+           end else begin
+             drawing_dragging := false;
+             drawing_drag_id_ref := None;
+             drawing_draft_ref := None;
+             render_cur ()
+           end
+         end else if !region_dragging then begin
            if mouse_left_pressed () then begin
              match fixed_page_point_at_window_pos mx my with
              | Some (idx, nx, ny) when idx = !region_drag_page ->
@@ -12888,7 +13701,67 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            kind = `Mouse_button_up
            && Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button = 3
          in
-         if !region_dragging then begin
+         if !drawing_dragging then begin
+           drawing_dragging := false;
+           select_mouse_down := false;
+           let mx, my = Mouse.pointer_pos ev in
+           let draft = !drawing_draft_ref in
+           let was_new = !drawing_drag_is_new in
+           let new_kind = !drawing_drag_new_kind in
+           let drag_id = !drawing_drag_id_ref in
+           let moved =
+             abs (mx - !drawing_drag_start_mx) > 4
+             || abs (my - !drawing_drag_start_my) > 4
+           in
+           drawing_draft_ref := None;
+           drawing_drag_id_ref := None;
+           drawing_drag_new_kind := None;
+           drawing_drag_info := None;
+           drawing_drag_orig_kind := None;
+           if was_new then begin
+             (match draft with
+              | Some d ->
+                  (match new_kind, d.di_kind with
+                   | Some `Ink, Dk_ink pts when moved && List.length pts >= 2 ->
+                       ignore
+                         (create_drawing_annotation ~page_idx:d.di_page
+                            ~kind:(Dk_ink (List.rev pts))
+                            ~color:d.di_color ~width:d.di_width)
+                   | Some `Arrow, Dk_arrow (x0, y0, x1, y1) when moved ->
+                       let dx = x1 -. x0 and dy = y1 -. y0 in
+                       if sqrt (dx *. dx +. dy *. dy) >= 0.015 then
+                         ignore
+                           (create_drawing_annotation ~page_idx:d.di_page
+                              ~kind:(Dk_arrow (x0, y0, x1, y1))
+                              ~color:d.di_color ~width:d.di_width)
+                       else render_cur ()
+                   | Some `Rect, Dk_rect (x0, y0, x1, y1) when moved ->
+                       if x1 -. x0 >= 0.01 && y1 -. y0 >= 0.01 then
+                         ignore
+                           (create_drawing_annotation ~page_idx:d.di_page
+                              ~kind:(Dk_rect (x0, y0, x1, y1))
+                              ~color:d.di_color ~width:d.di_width)
+                       else render_cur ()
+                   | _ -> render_cur ())
+              | None -> render_cur ())
+           end else begin
+             (match drag_id, draft with
+              | Some id, Some d when moved ->
+                  commit_drawing_geometry id d.di_kind
+              | _ -> render_cur ())
+           end
+         end else if !stamp_pending_ref <> None
+                    && kind = `Mouse_button_up
+                    && Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button = 1
+         then begin
+           let pending = !stamp_pending_ref in
+           stamp_pending_ref := None;
+           (match pending with
+            | Some (idx, nx, ny)
+              when !fixed_mode_ref && !fixed_tool_ref = `Stamp ->
+                show_stamp_picker_dialog ~page_idx:idx ~x:nx ~y:ny
+            | _ -> ())
+         end else if !region_dragging then begin
            region_dragging := false;
            select_mouse_down := false;
            let mx, my = Mouse.pointer_pos ev in
@@ -12963,24 +13836,43 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            if not link_clicked then render_cur ()
          end else if right_up then begin
            select_mouse_down := false;
-           (* 右键松开时弹出菜单：选区优先；没有选区时支持右键下划线/双击后的高亮范围 *)
+           (* 右键松开时弹出菜单：图形标注优先；否则选区优先，支持右键下划线 *)
            let mx, my = Mouse.pointer_pos ev in
-           let range =
-             match selection_range () with
-             | Some r -> Some r
-             | None ->
-                 let from_pos =
-                   match underline_at_pos mx my with
-                   | Some target -> target_range target
-                   | None -> None
-                 in
-                 match from_pos with
-                 | Some _ as r -> r
-                 | None -> !context_range_ref
+           let handled_drawing =
+             if !fixed_mode_ref then
+               match !fixed_tool_ref with
+               | `Select | `Ink | `Arrow | `Rect | `Stamp ->
+                   (match fixed_page_point_at_window_pos mx my with
+                    | Some (idx, nx, ny) ->
+                        (match drawing_hit_test idx nx ny with
+                         | Some (d, _) ->
+                             selected_drawing_id_ref := d.di_id;
+                             render_cur ();
+                             show_drawing_action_dialog d;
+                             true
+                         | None -> false)
+                    | None -> false)
+               | _ -> false
+             else false
            in
-           match range with
-           | Some r -> show_selection_menu mx my r
-           | None -> ()
+           if not handled_drawing then begin
+             let range =
+               match selection_range () with
+               | Some r -> Some r
+               | None ->
+                   let from_pos =
+                     match underline_at_pos mx my with
+                     | Some target -> target_range target
+                     | None -> None
+                   in
+                   match from_pos with
+                   | Some _ as r -> r
+                   | None -> !context_range_ref
+             in
+             match range with
+             | Some r -> show_selection_menu mx my r
+             | None -> ()
+           end
          end else begin
            let was_sel = !sel_dragging in
            let down_here = !select_mouse_down in
@@ -14669,6 +15561,23 @@ let run_app ?(initial_file : string option = None) ?(new_window = false)
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.b (fun _ ->
       if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "toggle_region") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.p (fun _ ->
+      if not (text_editing_active ()) && !fixed_mode_ref then
+        pdf_view_action "toggle_ink") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.a (fun _ ->
+      if not (text_editing_active ()) && !fixed_mode_ref then
+        pdf_view_action "toggle_arrow") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.u (fun _ ->
+      if not (text_editing_active ()) && !fixed_mode_ref then
+        pdf_view_action "toggle_rect") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.s (fun _ ->
+      if not (text_editing_active ()) && !fixed_mode_ref then
+        pdf_view_action "toggle_stamp") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.delete (fun _ ->
+      if not (text_editing_active ()) && !fixed_mode_ref then
+        match !selected_drawing_id_ref with
+        | Some id -> delete_drawing_annotation id
+        | None -> ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.r (fun _ ->
       if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "rotate") in

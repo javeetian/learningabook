@@ -97,6 +97,17 @@ let init (db_path : string) : t =
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS annotations (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id     TEXT NOT NULL,
+      page_index  INTEGER NOT NULL,
+      kind        TEXT NOT NULL,
+      color       TEXT NOT NULL DEFAULT '#E53935',
+      width       REAL NOT NULL DEFAULT 0.004,
+      data        TEXT NOT NULL,
+      created_at  TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS translation_history (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       book_id     TEXT NOT NULL DEFAULT '',
@@ -116,6 +127,8 @@ let init (db_path : string) : t =
       ON bookmarks(book_id);
     CREATE INDEX IF NOT EXISTS idx_translation_history_id
       ON translation_history(id);
+    CREATE INDEX IF NOT EXISTS idx_annotations_book_page
+      ON annotations(book_id, page_index);
   |sql} in
 
   ignore (_exec db schema);
@@ -685,6 +698,103 @@ let delete_translation_history (db : t) (history_id : int) : unit =
 
 let clear_translation_history (db : t) : unit =
   ignore (_exec db "DELETE FROM translation_history")
+
+(** ── 固定版式图形标注（手写/箭头/矩形/图章）── *)
+
+type annotation = {
+  an_id : int;
+  an_book_id : string;
+  an_page_index : int;   (* 0-based 页索引 *)
+  an_kind : string;      (* "ink" | "arrow" | "rect" | "stamp" *)
+  an_color : string;
+  an_width : float;      (* 线宽，页面短边归一化比例 *)
+  an_data : string;      (* JSON 几何数据 *)
+  an_created_at : string;
+}
+
+let add_annotation (db : t) (book_id : string) (page_index : int)
+    (kind : string) (color : string) (width : float) (data : string) : int =
+  let sql = {sql|
+    INSERT INTO annotations (book_id, page_index, kind, color, width, data)
+    VALUES (?, ?, ?, ?, ?, ?)
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int page_index));
+  _bind stmt 3 (Sqlite3.Data.TEXT kind);
+  _bind stmt 4 (Sqlite3.Data.TEXT color);
+  _bind stmt 5 (Sqlite3.Data.FLOAT width);
+  _bind stmt 6 (Sqlite3.Data.TEXT data);
+  _step stmt;
+  _finalize stmt;
+  Int64.to_int (Sqlite3.last_insert_rowid db)
+
+let get_annotations_for_book (db : t) (book_id : string) : annotation list =
+  let sql =
+    "SELECT id, book_id, page_index, kind, color, width, data, created_at \
+     FROM annotations WHERE book_id = ? ORDER BY page_index, id"
+  in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        let get_int idx =
+          match Sqlite3.column stmt idx with
+          | Sqlite3.Data.INT n -> Int64.to_int n
+          | _ -> 0
+        in
+        let get_text idx =
+          match Sqlite3.column stmt idx with
+          | Sqlite3.Data.TEXT s -> s
+          | _ -> ""
+        in
+        let get_float idx =
+          match Sqlite3.column stmt idx with
+          | Sqlite3.Data.FLOAT f -> f
+          | Sqlite3.Data.INT n -> Int64.to_float n
+          | _ -> 0.0
+        in
+        results := {
+          an_id = get_int 0;
+          an_book_id = get_text 1;
+          an_page_index = get_int 2;
+          an_kind = get_text 3;
+          an_color = get_text 4;
+          an_width = get_float 5;
+          an_data = get_text 6;
+          an_created_at = get_text 7;
+        } :: !results;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  List.rev !results
+
+let update_annotation_data (db : t) (annotation_id : int) (data : string) : unit =
+  let sql = "UPDATE annotations SET data = ? WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT data);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int annotation_id));
+  _step stmt;
+  _finalize stmt
+
+let update_annotation_color (db : t) (annotation_id : int) (color : string) : unit =
+  let sql = "UPDATE annotations SET color = ? WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT color);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int annotation_id));
+  _step stmt;
+  _finalize stmt
+
+let delete_annotation (db : t) (annotation_id : int) : unit =
+  let sql = "DELETE FROM annotations WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int annotation_id));
+  _step stmt;
+  _finalize stmt
 
 (** ── 书籍 ID 迁移 ── *)
 
