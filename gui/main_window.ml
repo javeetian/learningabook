@@ -3,6 +3,7 @@ type layout_mode = Reading | NoteTaking | Classroom
 type window_state = {
   mutable mode : layout_mode;
   mutable menu_visible : bool;
+  mutable tabs_visible : bool;
   mutable left_visible : bool;
   mutable right_visible : bool;
   mutable toolbar_visible : bool;
@@ -66,8 +67,30 @@ let fixed_links_cache : (int, Book_format.fixed_link array) Hashtbl.t =
 let clear_fixed_links_cache () = Hashtbl.clear fixed_links_cache
 (* 本次会话内记住已验证的加密 PDF 密码（仅内存，不写入磁盘） *)
 let pdf_password_session : (string, string) Hashtbl.t = Hashtbl.create 4
+(* 本次会话内已确认无需密码即可打开的 PDF 路径；切换标签时无需重复探测 *)
+let pdf_verified_session : (string, unit) Hashtbl.t = Hashtbl.create 8
 (* build_layout 安装：供启动时加密 PDF 弹出密码框后复用正常打开流程 *)
 let open_book_from_path_ref : (string -> unit) option ref = ref None
+(* build_layout 安装：用户主动打开文件/最近文件/拖放文件时在新标签页中打开 *)
+let open_in_new_tab_ref : (string -> unit) option ref = ref None
+(* 新建独立窗口（新进程，共享同一 SQLite/WAL 数据） *)
+let new_window_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 当前进程是否为新开的次要窗口（启动时错开窗口位置、不恢复最大化/全屏） *)
+let secondary_window_ref : bool ref = ref false
+(* 命令行指定新窗口初始位置（逻辑屏幕坐标；用于拖出标签时新窗口跟随鼠标落点） *)
+let initial_window_pos_ref : (int * int) option ref = ref None
+(* 多标签页状态：同一窗口内切换标签时仅保留当前书籍在内存中，
+   切到其它标签会按路径重新打开并恢复该书上次阅读位置/PDF 视图状态 *)
+type reader_tab = {
+  tab_id : int;
+  mutable tab_path : string;
+  mutable tab_title : string;
+}
+let reader_tabs_ref : reader_tab list ref = ref []
+let active_tab_id_ref : int ref = ref (-1)
+let next_tab_id_ref : int ref = ref 1
+let refresh_tabs_bar_ref : (unit -> unit) ref = ref (fun () -> ())
+let new_tab_dialog_ref : (unit -> unit) ref = ref (fun () -> ())
 let fixed_continuous_ref : bool ref = ref false
 (* PDF 双页并排模式（与连续滚动互斥） *)
 let fixed_spread_ref : bool ref = ref false
@@ -380,6 +403,13 @@ let toggle_fullscreen_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ())
 let toggle_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
 let toggle_statusbar_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_tabs_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_zen_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 禅模式：临时隐藏标题栏以外的所有视图（标签栏/工具栏/状态栏/目录栏/笔记栏/菜单栏），
+   等效于把 F5–F10 的视图逐个隐藏；退出时恢复原视图开关与窗口位置尺寸 *)
+let zen_mode_ref : bool ref = ref false
+(* 禅模式是否同时隐藏标题栏（窗口收拢到只剩正文内容） *)
+let zen_titlebar_hidden_ref : bool ref = ref false
 (* 窗口/视图状态持久化：build_layout 安装实现，run_app 在窗口就绪后恢复 *)
 let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
@@ -1141,6 +1171,136 @@ let same_path a b =
   if Sys.win32 then String.lowercase_ascii a = String.lowercase_ascii b
   else a = b
 
+(** ── 多标签页记录辅助 ── *)
+let tab_by_id (id : int) : reader_tab option =
+  List.find_opt (fun (t : reader_tab) -> t.tab_id = id) !reader_tabs_ref
+
+let tab_by_path (path : string) : reader_tab option =
+  let path = normalize_path path in
+  List.find_opt (fun (t : reader_tab) -> same_path t.tab_path path)
+    !reader_tabs_ref
+
+let create_tab_record ?(activate = true) ?(title : string option)
+    (path : string) : reader_tab =
+  let path = normalize_path path in
+  let id = !next_tab_id_ref in
+  incr next_tab_id_ref;
+  let title =
+    match title with
+    | Some t when String.trim t <> "" -> t
+    | _ -> Filename.basename path
+  in
+  let tab : reader_tab = { tab_id = id; tab_path = path; tab_title = title } in
+  reader_tabs_ref := !reader_tabs_ref @ [tab];
+  if activate then active_tab_id_ref := id;
+  tab
+
+let remove_tab_record (id : int) : unit =
+  reader_tabs_ref :=
+    List.filter (fun (t : reader_tab) -> t.tab_id <> id) !reader_tabs_ref;
+  (match !active_tab_id_ref with
+   | aid when aid = id -> active_tab_id_ref := -1
+   | _ -> ())
+
+(** ── 多标签页持久化与跨窗口合并辅助 ── *)
+let open_tabs_setting_key = "open_tabs"
+
+let save_open_tabs_state () =
+  if not !secondary_window_ref then
+    match !db_ref with
+    | None -> ()
+    | Some db ->
+        let tabs = !reader_tabs_ref in
+        if tabs <> [] then begin
+          let active_idx =
+            let rec find i = function
+              | [] -> 0
+              | (t : reader_tab) :: rest ->
+                  if t.tab_id = !active_tab_id_ref then i
+                  else find (i + 1) rest
+            in
+            find 0 tabs
+          in
+          let json =
+            Yojson.Basic.to_string
+              (`Assoc [
+                  ("active", `Int active_idx);
+                  ("tabs",
+                   `List (List.map
+                            (fun (t : reader_tab) -> `String t.tab_path) tabs));
+                ])
+          in
+          (try Db.save_setting db open_tabs_setting_key json with _ -> ())
+        end
+
+let load_saved_open_tabs (db : Db.t) : (string list * int) option =
+  match Db.load_setting db open_tabs_setting_key with
+  | None -> None
+  | Some raw ->
+      (try
+         match Yojson.Basic.from_string raw with
+         | `Assoc fields ->
+             let active =
+               match List.assoc_opt "active" fields with
+               | Some (`Int n) -> max 0 n
+               | _ -> 0
+             in
+             let paths =
+               match List.assoc_opt "tabs" fields with
+               | Some (`List items) ->
+                   List.filter_map (function
+                     | `String p when String.trim p <> "" -> Some (normalize_path p)
+                     | _ -> None) items
+               | _ -> []
+             in
+             let indexed = List.mapi (fun i p -> (i, p)) paths in
+             let valid =
+               List.filter_map (fun (i, p) ->
+                 if Sys.file_exists p && not (Sys.is_directory p)
+                    && Book_format.looks_like_supported p
+                 then Some (i, p)
+                 else None) indexed
+             in
+             if valid = [] then None
+             else begin
+               let rec active_pos i = function
+                 | [] -> 0
+                 | (orig, _) :: rest ->
+                     if orig = active then i
+                     else if orig > active then i
+                     else active_pos (i + 1) rest
+               in
+               let active_idx =
+                 let i = active_pos 0 valid in
+                 max 0 (min i (List.length valid - 1))
+               in
+               Some (List.map snd valid, active_idx)
+             end
+         | _ -> None
+       with _ -> None)
+
+let window_presence_poll_ref : (unit -> unit) ref = ref (fun () -> ())
+
+let window_presence_file_for (pid : int) : string =
+  Filename.concat (Engine.get_data_dir ())
+    (Printf.sprintf "window_presence_%d.json" pid)
+
+let window_merge_request_file_for (pid : int) : string =
+  Filename.concat (Engine.get_data_dir ())
+    (Printf.sprintf "window_merge_%d.json" pid)
+
+let write_file_atomic (path : string) (content : string) =
+  let tmp = path ^ ".tmp." ^ string_of_int (Unix.getpid ()) in
+  (try
+     let oc = open_out_bin tmp in
+     output_string oc content;
+     close_out oc;
+     (try if Sys.file_exists path then Sys.remove path with _ -> ());
+     Sys.rename tmp path
+   with e ->
+     (try Sys.remove tmp with _ -> ());
+     raise e)
+
 let read_recent_files (db : Db.t) : string list =
   match Db.load_setting db "recent_files" with
   | None -> []
@@ -1228,6 +1388,59 @@ let corrected_pages : int array ref = ref [||]
 let ch_texts_cache : string array ref = ref [||]
 let ch_pages_cache : (Engine.page list) option array ref = ref [||]
 let ch_page_offset : int array ref = ref [||]  (* 每章在 engine_pages 中的起始 0-based 索引 *)
+
+(** ── 已排版流式书籍缓存（多标签切换时避免重复全书排版） ── *)
+type reflow_layout_entry = {
+  rle_signature : string;              (* 排版参数签名 + 封面状态 *)
+  rle_ch_texts : string array;
+  rle_ch_pages : Engine.page list option array;
+  rle_ch_page_offset : int array;
+  rle_corrected_pages : int array;
+  rle_engine_pages : Engine.page list;
+}
+
+let reflow_layout_cache : (string, reflow_layout_entry) Hashtbl.t =
+  Hashtbl.create 8
+let reflow_layout_cache_order : string list ref = ref []
+let reflow_layout_cache_max = 4
+
+let touch_reflow_layout_cache key =
+  reflow_layout_cache_order :=
+    key :: List.filter (fun k -> k <> key) !reflow_layout_cache_order;
+  let rec trim keys =
+    if List.length keys > reflow_layout_cache_max then
+      match List.rev keys with
+      | oldest :: rest_rev ->
+          Hashtbl.remove reflow_layout_cache oldest;
+          trim (List.rev rest_rev)
+      | [] -> []
+    else keys
+  in
+  reflow_layout_cache_order := trim !reflow_layout_cache_order
+
+let store_reflow_layout_cache key signature =
+  let entry = {
+    rle_signature = signature;
+    rle_ch_texts = !ch_texts_cache;
+    rle_ch_pages = !ch_pages_cache;
+    rle_ch_page_offset = !ch_page_offset;
+    rle_corrected_pages = !corrected_pages;
+    rle_engine_pages = !engine_pages;
+  } in
+  Hashtbl.replace reflow_layout_cache key entry;
+  touch_reflow_layout_cache key
+
+let restore_reflow_layout_cache key signature =
+  match Hashtbl.find_opt reflow_layout_cache key with
+  | Some e when e.rle_signature = signature ->
+      ch_texts_cache := e.rle_ch_texts;
+      ch_pages_cache := e.rle_ch_pages;
+      ch_page_offset := e.rle_ch_page_offset;
+      corrected_pages := e.rle_corrected_pages;
+      engine_pages := e.rle_engine_pages;
+      touch_reflow_layout_cache key;
+      true
+  | _ -> false
 
 (** 排版单章，更新全局状态 *)
 let layout_chapter ?(log = true) (i : int) : unit =
@@ -1731,7 +1944,7 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         in
         let is_pdf = fmt = "pdf" in
         pdf_mode_ref := is_pdf;
-        if was_pdf <> is_pdf || not was_fixed then !document_mode_changed_ref ();
+        let mode_changed = was_pdf <> is_pdf || not was_fixed in
         fixed_mode_ref := true;
         fixed_page_count_ref := total;
         if book_changed then begin
@@ -1805,7 +2018,7 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         end;
         fixed_reset_pan ();
         update_reader_cursor ();
-        if book_changed then !document_mode_changed_ref ();
+        if book_changed || mode_changed then !document_mode_changed_ref ();
         refresh_cover_info kernel;
         let fixed_texts =
           match Kernel.request kernel "Reader" "get_chapter_texts" with
@@ -1851,7 +2064,6 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         let was_pdf = !pdf_mode_ref in
         let was_fixed = !fixed_mode_ref in
         pdf_mode_ref := false;
-        if was_pdf || was_fixed then !document_mode_changed_ref ();
         fixed_mode_ref := false;
         fixed_page_count_ref := 0;
         fixed_tool_ref := `Select;
@@ -1869,7 +2081,46 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         fixed_view_rect_ref := None;
         fixed_reset_pan ();
         update_reader_cursor ();
+        if was_pdf || was_fixed then !document_mode_changed_ref ();
         refresh_cover_info kernel;
+        let reflow_book_id =
+          match (Kernel.get_ctx kernel).Plugin_intf.current_book with
+          | Some b -> b.Plugin_intf.id
+          | None -> ""
+        in
+        let reflow_sig =
+          current_layout_signature ()
+          ^ (if !cover_front_page_ref then "|cf" else "")
+          ^ (if !cover_image_path_ref <> None then "|cov" else "")
+          ^ (match !cover_chapter_index_ref with
+             | i when i >= 0 -> "|ci" ^ string_of_int i
+             | _ -> "")
+        in
+        let restore_layout_position () =
+          let total = List.length !engine_pages in
+          if total > 0 then begin
+            let target =
+              match restore_anchor with
+              | Some (ch, off) ->
+                  (match page_of_anchor ch off with
+                   | Some p -> p
+                   | None -> saved_page)
+              | None -> saved_page
+            in
+            engine_cur_page := min target (max 0 (total - 1));
+            refresh_page_highlights ();
+            refresh_page_notes ();
+            if save_anchor then save_current_anchor ()
+          end
+        in
+        if reflow_book_id <> ""
+           && restore_reflow_layout_cache reflow_book_id reflow_sig then begin
+          Printf.eprintf
+            "[Layout] do_full_layout cache hit: chapters:%d pages:%d total:%.3fs\n%!"
+            (Array.length !ch_texts_cache) (List.length !engine_pages)
+            (Unix.gettimeofday () -. t_total0);
+          restore_layout_position ()
+        end else
         (match Kernel.request kernel "Reader" "get_chapter_texts" with (* 向 Reader 插件请求所有章节的文本 *)
        | Some raw -> (* 成功获取到原始文本数据 *)
            (try (* 捕获排版过程中可能出现的任何异常 *)
@@ -1890,9 +2141,10 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
                   min (saved_page / (max 1 ch0_pages)) (n - 1) (* 用保存页码除以每章页数估算目标章节，并限制在有效范围内 *)
                 else 0 in (* 无法估算时目标章节为 0 *)
                 (* 同步排版所有章节，无后台延迟 *)
+                let skip_ch = if target_ch > 1 then target_ch else -1 in
                 let rec bg_layout j = (* 定义递归函数，从章节 j 开始依次排版剩余所有章节 *)
                   if j < n then begin (* 如果章节索引未超出范围 *)
-                    layout_chapter j; (* 排版第 j 章，结果追加到 engine_pages *)
+                    if j <> skip_ch then layout_chapter j; (* 跳过已优先排版过的目标章节 *)
                     bg_layout (j + 1) (* 递归排版下一章 *)
                   end
                 in
@@ -1905,20 +2157,9 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
               let total = List.length !engine_pages in (* 排版完成后的总页数 *)
               Printf.eprintf "[Layout] do_full_layout total:%.3fs chapters:%d pages:%d\n%!" (* 输出完整排版的总耗时日志 *)
                 (Unix.gettimeofday () -. t_total0) n total; (* 计算总耗时、章节数、总页数 *)
-              if total > 0 then begin (* 如果排版出至少一页 *)
-                let target =
-                  match restore_anchor with
-                  | Some (ch, off) ->
-                      (match page_of_anchor ch off with
-                       | Some p -> p
-                       | None -> saved_page)
-                  | None -> saved_page
-                in
-                engine_cur_page := min target (max 0 (total - 1)); (* 限制在 [0, total-1] 范围内 *)
-                refresh_page_highlights ();
-                refresh_page_notes ();
-                if save_anchor then save_current_anchor ()
-              end
+              if reflow_book_id <> "" then
+                store_reflow_layout_cache reflow_book_id reflow_sig;
+              restore_layout_position ()
            with e -> (* 捕获排版过程中的任何异常 *)
              Printf.eprintf "[Layout] do_full_layout ERROR: %s\n%!" (Printexc.to_string e)) (* 将异常信息输出到 stderr *)
        | None -> ()) (* Kernel.request 返回 None 表示获取章节文本失败，静默跳过 *)
@@ -3750,6 +3991,8 @@ let () =
 
 (** TOC 布局引用 *)
 let toc_layout_ref : Bogue.Layout.t option ref = ref None
+(* 目录栏隐藏时刷新只记脏标记，展开时再重建，避免切换标签时构建不可见控件 *)
+let toc_dirty_ref : bool ref = ref false
 let toc_clip_height : int ref = ref 530
 let menubar_ref : Bogue.Layout.t option ref = ref None
 let toolbar_room_ref : Bogue.Layout.t option ref = ref None
@@ -3804,38 +4047,40 @@ let build_toc_content ~(width : int) ~(height : int) () : Bogue.Layout.t =
                                  toc_depth = !depth; toc_has_children = false }
                       | _ -> None
                     ) chapters in
-                    (* 计算哪些条目有子节点（后面有深度更大的条目） *)
-                    let entries = List.mapi (fun i e ->
-                      let has_children = ref false in
-                      (try
-                         for j = i + 1 to List.length entries - 1 do
-                           let next = List.nth entries j in
-                           if next.toc_depth > e.toc_depth then has_children := true
-                           else if next.toc_depth <= e.toc_depth then raise Not_found
-                         done
-                       with Not_found -> ());
-                      { e with toc_has_children = !has_children }
-                    ) entries in
-                    (* 构建可见条目列表（跳过被折叠隐藏的条目） *)
-                    let rec visible acc i entries =
-                      if i >= List.length entries then List.rev acc
-                      else
-                        let e = List.nth entries i in
-                        let is_collapsed = match Hashtbl.find_opt toc_collapsed e.toc_index with
-                          | Some true -> true | _ -> false in
-                        if is_collapsed then begin
-                          (* 跳过所有更深层的子条目 *)
-                          let rec skip j =
-                            if j >= List.length entries then j
-                            else if (List.nth entries j).toc_depth > e.toc_depth then
-                              skip (j + 1)
-                            else j
-                          in
-                          visible (e :: acc) (skip (i + 1)) entries
-                        end else
-                          visible (e :: acc) (i + 1) entries
+                    (* 计算哪些条目有子节点：紧邻的下一条深度更大即表示有子节点 *)
+                    let entries_arr = Array.of_list entries in
+                    let n = Array.length entries_arr in
+                    let entries_arr =
+                      Array.mapi (fun i e ->
+                        let has_children =
+                          i + 1 < n
+                          && entries_arr.(i + 1).toc_depth > e.toc_depth
+                        in
+                        { e with toc_has_children = has_children }
+                      ) entries_arr
                     in
-                    let visible_entries = visible [] 0 entries in
+                    (* 构建可见条目列表（跳过被折叠隐藏的条目） *)
+                    let visible_acc = ref [] in
+                    let vi = ref 0 in
+                    while !vi < n do
+                      let e = entries_arr.(!vi) in
+                      visible_acc := e :: !visible_acc;
+                      let is_collapsed =
+                        match Hashtbl.find_opt toc_collapsed e.toc_index with
+                        | Some true -> true
+                        | _ -> false
+                      in
+                      if is_collapsed then begin
+                        (* 跳过所有更深层的子条目 *)
+                        let j = ref (!vi + 1) in
+                        while !j < n
+                              && entries_arr.(!j).toc_depth > e.toc_depth do
+                          incr j
+                        done;
+                        vi := !j
+                      end else incr vi
+                    done;
+                    let visible_entries = List.rev !visible_acc in
                     (* 构建控件 *)
                     List.map (fun e ->
                       let indent_str = String.make (e.toc_depth * 2) ' ' in
@@ -4259,7 +4504,8 @@ let build_left_tabs ~(width : int) ~(tabs : (left_panel_tab * string) list) () :
           if !left_tab_ref <> tab then begin
             left_tab_ref := tab;
             thumb_highlighted_page_ref := -1;
-            !do_refresh_toc ()
+            !do_refresh_toc ();
+            (try !do_refresh_menubar () with _ -> ())
           end)
         ""
     in
@@ -4950,11 +5196,14 @@ let build_left_panel () : Bogue.Layout.t =
 (** 刷新目录栏（打开新书后调用） *)
 let refresh_toc () =
   let open Bogue in
-  match !toc_layout_ref with
+  if not ((!is_left_sidebar_visible_ref) ()) then
+    toc_dirty_ref := true
+  else match !toc_layout_ref with
   | Some old_toc ->
       let new_toc = build_left_panel () in
       let _ = Layout.replace_room ~by:new_toc old_toc in
       toc_layout_ref := Some new_toc;
+      toc_dirty_ref := false;
       (* replace_room 不会复制旧房间的尺寸，新目录按 build_toc 的默认宽高创建；
          立即按当前窗口布局重新套用一次，避免目录停留在旧尺寸/旧位置。 *)
       !relayout_ref ();
@@ -5088,6 +5337,7 @@ let set_theme_now (theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custo
        | None -> ());
       !do_refresh_menubar ();
       !do_refresh_toolbar ();
+      (try !refresh_tabs_bar_ref () with _ -> ());
       !apply_chrome_theme_ref ();
       refresh_toc ();
       render_cur ();
@@ -9308,7 +9558,35 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         | _ -> (try Sys.getenv "HOME" with Not_found -> "/"))
     | None -> (try Sys.getenv "HOME" with Not_found -> "/")
   in
-  let open_book_with_password path password =
+  let refresh_tab_after_open
+      ?(tab_id : int option = None) (path : string) =
+    let path = normalize_path path in
+    let title =
+      match (Kernel.get_ctx kernel).Plugin_intf.current_book with
+      | Some b when String.trim b.Plugin_intf.title <> "" -> b.Plugin_intf.title
+      | _ -> Filename.basename path
+    in
+    (match tab_id with
+     | Some id ->
+         (match tab_by_id id with
+          | Some t ->
+              t.tab_path <- path;
+              t.tab_title <- title;
+              active_tab_id_ref := id
+          | None ->
+              ignore (create_tab_record ~activate:true ~title path))
+     | None ->
+         (match tab_by_id !active_tab_id_ref with
+          | Some t ->
+              t.tab_path <- path;
+              t.tab_title <- title
+          | None ->
+              ignore (create_tab_record ~activate:true ~title path)));
+    !refresh_tabs_bar_ref ();
+    save_open_tabs_state ()
+  in
+  let open_book_with_password ?(tab_id : int option = None) path password =
+    let path = normalize_path path in
     let book = make_book_handle path in
     reset_search_state ();
     left_tab_ref := Left_tab_toc;
@@ -9338,9 +9616,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          (try Db.upsert_book d b with _ -> ());
          (try remember_recent_file d path with _ -> ());
          Sync.push (fun () -> try !do_refresh_menubar () with _ -> ())
-     | _ -> ())
+     | _ -> ());
+    refresh_tab_after_open ~tab_id path
   in
-  let open_book_from_path path =
+  let open_path_checked
+      ~(on_open : string -> string -> unit) (path : string) =
     let path = normalize_path path in
     let is_pdf =
       String.lowercase_ascii (Filename.extension path) = ".pdf"
@@ -9356,22 +9636,112 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       show_pdf_password_dialog ~kernel ~path ~retry:false
         ~on_ok:(fun pw ->
           Hashtbl.replace pdf_password_session path pw;
-          open_book_with_password path pw)
+          Hashtbl.replace pdf_verified_session path ();
+          on_open path pw)
     in
-    if not is_pdf then open_book_with_password path ""
+    if not is_pdf then on_open path ""
+    else if Hashtbl.mem pdf_verified_session path then
+      let pw =
+        match Hashtbl.find_opt pdf_password_session path with
+        | Some pw -> pw
+        | None -> ""
+      in
+      on_open path pw
     else
       match Hashtbl.find_opt pdf_password_session path with
       | Some pw ->
-          if probe pw = "ok" then open_book_with_password path pw
-          else begin
+          if probe pw = "ok" then begin
+            Hashtbl.replace pdf_verified_session path ();
+            on_open path pw
+          end else begin
             Hashtbl.remove pdf_password_session path;
             prompt_password ()
           end
       | None ->
           if probe "" = "password" then prompt_password ()
-          else open_book_with_password path ""
+          else begin
+            Hashtbl.replace pdf_verified_session path ();
+            on_open path ""
+          end
   in
+  let open_book_from_path ?(tab_id : int option = None) path =
+    open_path_checked
+      ~on_open:(fun path pw -> open_book_with_password ~tab_id path pw)
+      path
+  in
+  let switch_tab_to (id : int) =
+    if id <> !active_tab_id_ref then
+      match tab_by_id id with
+      | None -> ()
+      | Some tab ->
+          (try save_current_anchor () with _ -> ());
+          (try save_pdf_view_state () with _ -> ());
+          open_book_from_path ~tab_id:(Some id) tab.tab_path
+  in
+  let open_new_tab_with_password path password =
+    let path = normalize_path path in
+    (try save_current_anchor () with _ -> ());
+    (try save_pdf_view_state () with _ -> ());
+    let tab = create_tab_record ~activate:true path in
+    open_book_with_password ~tab_id:(Some tab.tab_id) path password
+  in
+  let open_path_in_new_tab path =
+    let path = normalize_path path in
+    match tab_by_path path with
+    | Some existing -> switch_tab_to existing.tab_id
+    | None ->
+        open_path_checked
+          ~on_open:(fun path pw -> open_new_tab_with_password path pw)
+          path
+  in
+  let close_tab (id : int) =
+    let tabs = !reader_tabs_ref in
+    if List.length tabs > 1 then begin
+      let idx =
+        let rec find i = function
+          | [] -> -1
+          | (t : reader_tab) :: rest ->
+              if t.tab_id = id then i else find (i + 1) rest
+        in
+        find 0 tabs
+      in
+      if idx >= 0 then begin
+        let was_active = id = !active_tab_id_ref in
+        if was_active then begin
+          (try save_current_anchor () with _ -> ());
+          (try save_pdf_view_state () with _ -> ())
+        end;
+        reader_tabs_ref :=
+          List.filter (fun (t : reader_tab) -> t.tab_id <> id)
+            !reader_tabs_ref;
+        if was_active then begin
+          let remaining = !reader_tabs_ref in
+          if remaining <> [] then begin
+            let next_tab =
+              List.nth remaining (min idx (List.length remaining - 1))
+            in
+            active_tab_id_ref := next_tab.tab_id;
+            save_open_tabs_state ();
+            !refresh_tabs_bar_ref ();
+            open_book_from_path ~tab_id:(Some next_tab.tab_id)
+              next_tab.tab_path
+          end
+        end else begin
+          save_open_tabs_state ();
+          !refresh_tabs_bar_ref ()
+        end
+      end
+    end
+  in
+  let open_new_tab_dialog () =
+    File_dialog.open_book_dialog
+      ~theme:(current_theme_mode ())
+      ~initial_dir:(get_last_dir ())
+      ~on_open:open_path_in_new_tab ()
+  in
+  new_tab_dialog_ref := open_new_tab_dialog;
   open_book_from_path_ref := Some open_book_from_path;
+  open_in_new_tab_ref := Some open_path_in_new_tab;
   let save_fixed_page_bmp ?page k path =
     let page = match page with Some p -> p | None -> !engine_cur_page + 1 in
     match Kernel.request k "Reader"
@@ -9487,12 +9857,51 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     | _ -> show_info_dialog (Locale.tr "export.no_book")
   in
   print_pages_ref := print_pages;
+  (* 启动一个新的独立窗口进程；可传入要在新窗口中打开的书本路径，
+     以及新窗口的逻辑屏幕坐标（拖出标签时让新窗口跟随鼠标落点） *)
+  let spawn_new_window ?(path : string option) ?(window_pos : (int * int) option) () =
+    let exe = Sys.executable_name in
+    let base_args =
+      match path with
+      | Some p -> [normalize_path p]
+      | None -> ["--new-window"]
+    in
+    let pos_args =
+      match window_pos with
+      | Some (x, y) -> ["--window-x"; string_of_int x; "--window-y"; string_of_int y]
+      | None -> []
+    in
+    let args = Array.of_list (exe :: (base_args @ pos_args)) in
+    try
+      let devnull =
+        Unix.openfile (if Sys.win32 then "NUL" else "/dev/null")
+          [Unix.O_RDWR] 0
+      in
+      Fun.protect
+        ~finally:(fun () -> (try Unix.close devnull with _ -> ()))
+        (fun () ->
+           ignore (Unix.create_process_env exe args (Unix.environment ())
+                     devnull devnull devnull));
+      true
+    with e ->
+      Printf.eprintf "[Window] failed to open new window: %s\n%!"
+        (Printexc.to_string e);
+      false
+  in
+  new_window_ref := (fun () -> ignore (spawn_new_window ()));
   let menu_cbs : Menubar.menu_callbacks = {
     on_open_book_dialog = (fun () ->
       File_dialog.open_book_dialog
         ~theme:(current_theme_mode ())
         ~initial_dir:(get_last_dir ())
-        ~on_open:open_book_from_path ());
+        ~on_open:open_path_in_new_tab ());
+    on_open_book_new_tab = (fun () -> open_new_tab_dialog ());
+    on_open_book_new_window = (fun () ->
+      File_dialog.open_book_dialog
+        ~theme:(current_theme_mode ())
+        ~initial_dir:(get_last_dir ())
+        ~on_open:(fun path -> ignore (spawn_new_window ~path ())) ());
+    on_new_window = (fun () -> ignore (spawn_new_window ()));
     recent_files = (fun () ->
       match !db_ref with
       | Some db ->
@@ -9500,9 +9909,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           |> List.map (fun p -> (p, recent_file_label p))
       | None -> []);
     on_open_recent_file = (fun path ->
-      match !open_book_from_path_ref with
-      | Some open_path -> open_path path
-      | None -> ());
+      (try open_path_in_new_tab path with _ -> ()));
     on_import_notes = (fun () ->
       match !kernel_ref with
       | Some k ->
@@ -9539,6 +9946,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          | None -> ());
         !do_refresh_menubar ();
         !do_refresh_toolbar ();
+        (try !refresh_tabs_bar_ref () with _ -> ());
         refresh_statusbar ();
         refresh_toc ();
         !refresh_notes_ref ());
@@ -9562,6 +9970,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     on_toggle_notes = (fun () -> !toggle_sidebar_ref `Right);
     on_toggle_toolbar = (fun () -> !toggle_toolbar_ref ());
     on_toggle_statusbar = (fun () -> !toggle_statusbar_ref ());
+    on_toggle_tabs = (fun () -> !toggle_tabs_ref ());
+    is_tabs_visible = (fun () -> state.tabs_visible);
+    on_toggle_zen = (fun () -> !toggle_zen_ref ());
+    is_zen = (fun () -> !zen_mode_ref);
     on_show_search = (fun () -> open_search ());
     on_search_next = (fun () -> search_next ());
     on_search_prev = (fun () -> search_prev ());
@@ -9574,7 +9986,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         if !search_active_ref then reset_search_state ();
         left_tab_ref := Left_tab_bookmarks;
         !ensure_toc_visible_ref ();
-        refresh_toc ()
+        refresh_toc ();
+        (try !do_refresh_menubar () with _ -> ())
       end);
     is_bookmarked = (fun () -> is_current_page_bookmarked ());
     is_menubar_visible = (fun () -> state.menu_visible);
@@ -9632,6 +10045,757 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let menu_toolbar_line =
     Layout.resident ~name:"menu_toolbar_line" ~w:1200 ~h:1 menu_line_widget
   in
+
+  (* ── 标签拖动重排 / 拖出新窗口 ── *)
+  let tab_drag_state_ref : (int * int * int * bool) option ref = ref None in
+  let tab_drag_timer_ref : Timeout.t option ref = ref None in
+  let tab_drag_suppress_click_ref : bool ref = ref false in
+  let tab_dragging_id_ref : int option ref = ref None in
+  let tabs_bar_bounds_ref : (int * (int * int)) list ref = ref [] in
+  let tabs_bar_top_ref : int ref = ref 0 in
+  let tabs_bar_width_ref = ref 1200 in
+  let tabs_bar_h_ref = ref 0 in
+  let tab_drag_ghost_ref : (Layout.t * Layout.t) option ref =
+    ref None
+  in
+  let tab_drag_ghost_widget_ref : Widget.t option ref = ref None in
+  let tab_drag_ghost_geom_ref : (int * int * int * int) option ref = ref None in
+  let tab_drag_left_pressed () =
+    let m, _ = Tsdl.Sdl.get_mouse_state () in
+    Int32.logand m Tsdl.Sdl.Button.lmask = Tsdl.Sdl.Button.lmask
+  in
+  let reorder_tab_to_index (id : int) (target_idx : int) =
+    let tabs = !reader_tabs_ref in
+    let rec remove acc = function
+      | [] -> (List.rev acc, None)
+      | (t : reader_tab) :: rest ->
+          if t.tab_id = id then (List.rev_append acc rest, Some t)
+          else remove (t :: acc) rest
+    in
+    let rest, moved = remove [] tabs in
+    match moved with
+    | None -> ()
+    | Some t ->
+        let target_idx = max 0 (min target_idx (List.length rest)) in
+        let rec insert i acc = function
+          | xs when i <= 0 -> List.rev_append acc (t :: xs)
+          | [] -> List.rev (t :: acc)
+          | x :: xs -> insert (i - 1) (x :: acc) xs
+        in
+        reader_tabs_ref := insert target_idx [] rest;
+        save_open_tabs_state ()
+  in
+  (* 拖动标签越过相邻标签中线时移动一步；一次跨多格会在后续轮询中继续移动 *)
+  let apply_tab_drag_reorder (id : int) (x : int) : bool =
+    let arr = Array.of_list !tabs_bar_bounds_ref in
+    let n = Array.length arr in
+    let cur = ref (-1) in
+    Array.iteri (fun i (tid, _) -> if tid = id then cur := i) arr;
+    if !cur < 0 then false
+    else begin
+      let target = ref !cur in
+      if !cur < n - 1 then begin
+        let (_, (nx0, nx1)) = arr.(!cur + 1) in
+        if x >= (nx0 + nx1) / 2 then target := !cur + 1
+      end;
+      if !target = !cur && !cur > 0 then begin
+        let (_, (px0, px1)) = arr.(!cur - 1) in
+        if x <= (px0 + px1) / 2 then target := !cur - 1
+      end;
+      if !target <> !cur then begin
+        reorder_tab_to_index id !target;
+        true
+      end else false
+    end
+  in
+  (* 指针离开标签栏区域即视为拖出：松开后在新窗口中打开该标签书籍 *)
+  let tab_drag_pointer_outside (x : int) (y : int) : bool =
+    let m = 12 in
+    y < !tabs_bar_top_ref - m
+    || y > !tabs_bar_top_ref + !tabs_bar_h_ref + m
+    || x < -m
+    || x > !tabs_bar_width_ref + m
+  in
+  (* 当前窗口左上角的逻辑屏幕坐标（与保存的 window_x/window_y 同一坐标系） *)
+  let own_window_logical_pos () =
+    match !root_layout_ref with
+    | None -> (0, 0)
+    | Some root ->
+        (match Layout.window_opt root with
+         | Some win ->
+             if !custom_titlebar_active_ref then
+               (get_window_pos_x (), get_window_pos_y ())
+             else Tsdl.Sdl.get_window_position win
+         | None -> (0, 0))
+  in
+  let tab_drag_ghost_size_for (id : int) : int * int =
+    let w =
+      match List.find_opt (fun (tid, _) -> tid = id) !tabs_bar_bounds_ref with
+      | Some (_, (x0, x1)) -> max 64 (min 220 (x1 - x0))
+      | None -> 120
+    in
+    (w, 26)
+  in
+  let destroy_tab_drag_ghost () =
+    (match !tab_drag_ghost_ref with
+     | Some (popup, screen) ->
+         (try Layout.hide ~duration:0 popup with _ -> ());
+         (try Layout.hide ~duration:0 screen with _ -> ());
+         (match !root_layout_ref with
+          | Some root ->
+              (try
+                 let rooms = Layout.get_rooms root in
+                 let same_room a b =
+                   Bogue__B_layout.equal
+                     (Obj.magic a : Bogue__B_layout.room)
+                     (Obj.magic b : Bogue__B_layout.room)
+                 in
+                 let kept =
+                   List.filter (fun r ->
+                       not (same_room r popup) && not (same_room r screen))
+                     rooms
+                 in
+                 Layout.set_rooms root ~sync:false kept
+               with _ -> ())
+          | None -> ())
+     | None -> ());
+    tab_drag_ghost_ref := None;
+    tab_drag_ghost_widget_ref := None;
+    tab_drag_ghost_geom_ref := None
+  in
+  let ensure_tab_drag_ghost (id : int) =
+    if !tab_drag_ghost_ref = None then
+      match !root_layout_ref, tab_by_id id with
+      | Some root, Some tab ->
+          let theme_mode = current_theme_mode () in
+          let theme = Styles.get_theme theme_mode in
+          let bar_bg = chrome_bg_rgb () in
+          let drag_bg = rgb_mix theme.Styles.accent_color bar_bg 0.52 in
+          let text_rgb = theme.Styles.text_color in
+          let gw, gh = tab_drag_ghost_size_for id in
+          let font = Lazy.force search_result_font in
+          let title_text =
+            truncate_single_line font ~max_w:(max 8 (gw - 14)) tab.tab_title
+          in
+          let label =
+            Widget.label ~size:12 ~align:Draw.Min
+              ~fg:(Draw.opaque text_rgb) title_text
+          in
+          let label_room =
+            Layout.resident ~w:gw ~h:gh label
+          in
+          let bg_color = Draw.set_alpha 215 drag_bg in
+          let popup =
+            Layout.tower ~name:"tab_drag_ghost" ~sep:0 ~margins:0
+              ~align:Draw.Min ~background:(Layout.color_bg bg_color)
+              [label_room]
+          in
+          Layout.set_shadow popup
+            (Some (Style.mk_shadow ~offset:(2, 4) ~size:4 ~width:10
+                     ~radius:2 ()));
+          let screen = Popup.attach ~show:false root popup in
+          Layout.disable_resize popup;
+          Layout.disable_resize screen;
+          tab_drag_ghost_ref := Some (popup, screen);
+          tab_drag_ghost_widget_ref := Some label
+      | _ -> ()
+  in
+  let update_tab_drag_ghost (id : int) (x : int) (y : int) =
+    ensure_tab_drag_ghost id;
+    let gw, gh = tab_drag_ghost_size_for id in
+    let root_w, root_h =
+      match !root_layout_ref with
+      | Some r -> (Layout.width r, Layout.height r)
+      | None -> (1000, 800)
+    in
+    let gx = max 0 (min (max 0 (root_w - gw)) (x - gw / 2)) in
+    let gy = max 0 (min (max 0 (root_h - gh)) (y - 12)) in
+    let first = !tab_drag_ghost_geom_ref = None in
+    tab_drag_ghost_geom_ref := Some (gx, gy, gw, gh);
+    match !tab_drag_ghost_ref with
+    | Some (popup, screen) ->
+        (try Layout.setx popup gx with _ -> ());
+        (try Layout.sety popup gy with _ -> ());
+        if first then begin
+          (try Layout.show ~duration:0 screen with _ -> ());
+          (try Layout.show ~duration:0 popup with _ -> ())
+        end;
+        (match !tab_drag_ghost_widget_ref with
+         | Some w -> (try Widget.update w with _ -> ())
+         | None -> ())
+    | None -> ()
+  in
+  (* 拖出新窗口的落点：与虚拟影子同一位置换算为逻辑屏幕坐标并限制在屏幕内 *)
+  let tab_drag_new_window_pos (id : int) (x : int) (y : int)
+      : (int * int) option =
+    match !root_layout_ref with
+    | None -> None
+    | Some root ->
+        let win_opt = Layout.window_opt root in
+        let win_x, win_y = own_window_logical_pos () in
+        let root_w = max 1 (Layout.width root) in
+        let root_h = max 1 (Layout.height root) in
+        let scale_x, scale_y =
+          match win_opt with
+          | Some win ->
+              let sw, sh = Tsdl.Sdl.get_window_size win in
+              (max 0.01 (float (max 1 sw) /. float root_w),
+               max 0.01 (float (max 1 sh) /. float root_h))
+          | None -> (1.0, 1.0)
+        in
+        let gw, _ = tab_drag_ghost_size_for id in
+        let desired_x = win_x + x - gw / 2 in
+        let desired_y = win_y + y - 12 in
+        let bounds =
+          let n =
+            match Tsdl.Sdl.get_num_video_displays () with
+            | Ok n -> n
+            | Error _ -> 0
+          in
+          let rec collect i acc =
+            if i >= n then List.rev acc
+            else
+              match Tsdl.Sdl.get_display_bounds i with
+              | Ok r ->
+                  let rx = Tsdl.Sdl.Rect.x r and ry = Tsdl.Sdl.Rect.y r
+                  and rw = Tsdl.Sdl.Rect.w r and rh = Tsdl.Sdl.Rect.h r in
+                  let lx = int_of_float (Float.round (float rx /. scale_x)) in
+                  let ly = int_of_float (Float.round (float ry /. scale_y)) in
+                  let lw = int_of_float (Float.round (float rw /. scale_x)) in
+                  let lh = int_of_float (Float.round (float rh /. scale_y)) in
+                  collect (i + 1)
+                    ((lx, ly, max root_w lw, max root_h lh) :: acc)
+              | Error _ -> collect (i + 1) acc
+          in
+          collect 0 []
+        in
+        let contains (bx, by, bw, bh) =
+          desired_x >= bx && desired_x <= bx + bw
+          && desired_y >= by && desired_y <= by + bh
+        in
+        let bx, by, bw, bh =
+          match bounds with
+          | [] ->
+              (0, 0, max root_w (desired_x + root_w),
+               max root_h (desired_y + root_h))
+          | first :: _ ->
+              (match List.find_opt contains bounds with
+               | Some b -> b
+               | None -> first)
+        in
+        let nx = max bx (min (max bx (bx + bw - root_w)) desired_x) in
+        let ny = max by (min (max by (by + bh - root_h)) desired_y) in
+        Some (nx, ny)
+  in
+  (* 跨窗口标签合并：每个窗口在数据目录发布自己的标签栏屏幕区域，并轮询发给自己的合并请求 *)
+  let window_presence_last_write_ref = ref 0.0 in
+  let window_presence_last_geom_ref = ref (-1, -1, -1, -1) in
+  let update_window_presence () =
+    match !root_layout_ref with
+    | None -> ()
+    | Some root ->
+        let win_x, win_y = own_window_logical_pos () in
+        let root_w = max 1 (Layout.width root) in
+        let tab_h = max 1 !tabs_bar_h_ref in
+        let geom = (win_x, win_y + !tabs_bar_top_ref, root_w, tab_h) in
+        let now = Unix.gettimeofday () in
+        if geom <> !window_presence_last_geom_ref
+           || now -. !window_presence_last_write_ref >= 0.8 then begin
+          let tx, ty, tw, th = geom in
+          let json =
+            Yojson.Basic.to_string
+              (`Assoc [
+                  ("ts", `Float now);
+                  ("tab_x", `Int tx);
+                  ("tab_y", `Int ty);
+                  ("tab_w", `Int tw);
+                  ("tab_h", `Int th);
+                ])
+          in
+          (try write_file_atomic (window_presence_file_for (Unix.getpid ())) json
+           with _ -> ());
+          window_presence_last_geom_ref := geom;
+          window_presence_last_write_ref := now
+        end
+  in
+  let find_tab_drop_target (global_x : int) (global_y : int) : int option =
+    let data_dir = Engine.get_data_dir () in
+    let my_pid = Unix.getpid () in
+    let now = Unix.gettimeofday () in
+    let starts_with p s =
+      String.length s >= String.length p
+      && String.sub s 0 (String.length p) = p
+    in
+    let ends_with p s =
+      String.length s >= String.length p
+      && String.sub s (String.length s - String.length p) (String.length p) = p
+    in
+    let find_pid name =
+      let pre = "window_presence_" and suf = ".json" in
+      if starts_with pre name && ends_with suf name then
+        let mid =
+          String.sub name (String.length pre)
+            (String.length name - String.length pre - String.length suf)
+        in
+        int_of_string_opt mid
+      else None
+    in
+    let best = ref None in
+    (try
+       Array.iter (fun name ->
+         match find_pid name with
+         | Some pid when pid <> my_pid ->
+             let p = Filename.concat data_dir name in
+             (try
+                if Sys.file_exists p then begin
+                  let ic = open_in_bin p in
+                  let len = in_channel_length ic in
+                  let raw = really_input_string ic len in
+                  close_in ic;
+                  match Yojson.Basic.from_string raw with
+                  | `Assoc fields ->
+                      let fnum k =
+                        match List.assoc_opt k fields with
+                        | Some (`Float f) -> Some f
+                        | Some (`Int i) -> Some (float_of_int i)
+                        | _ -> None
+                      in
+                      let inum k =
+                        match List.assoc_opt k fields with
+                        | Some (`Int i) -> Some i
+                        | Some (`Float f) -> Some (int_of_float f)
+                        | _ -> None
+                      in
+                      (match fnum "ts", inum "tab_x", inum "tab_y",
+                             inum "tab_w", inum "tab_h" with
+                       | Some ts, Some tx, Some ty, Some tw, Some th
+                         when now -. ts < 3.0 ->
+                           let m = 6 in
+                           if global_x >= tx - m && global_x <= tx + tw + m
+                              && global_y >= ty - m && global_y <= ty + th + m
+                           then
+                             (match !best with
+                              | None -> best := Some (pid, ts)
+                              | Some (_, old_ts) when ts > old_ts ->
+                                  best := Some (pid, ts)
+                              | _ -> ())
+                       | _ -> ())
+                  | _ -> ()
+                end
+              with _ -> ())
+         | _ -> ()) (Sys.readdir data_dir)
+     with _ -> ());
+    match !best with Some (pid, _) -> Some pid | None -> None
+  in
+  let poll_tab_merge_request () =
+    let req = window_merge_request_file_for (Unix.getpid ()) in
+    if Sys.file_exists req then begin
+      let raw =
+        try
+          let ic = open_in_bin req in
+          let len = in_channel_length ic in
+          let s = really_input_string ic len in
+          close_in ic;
+          Some s
+        with _ -> None
+      in
+      (match raw with
+       | Some raw ->
+           let parsed =
+             try
+               match Yojson.Basic.from_string raw with
+               | `Assoc fields ->
+                   let path =
+                     match List.assoc_opt "path" fields with
+                     | Some (`String s) -> Some s
+                     | _ -> None
+                   in
+                   let ts =
+                     match List.assoc_opt "ts" fields with
+                     | Some (`Float f) -> f
+                     | Some (`Int i) -> float_of_int i
+                     | _ -> 0.0
+                   in
+                   (match path with Some p -> Some (p, ts) | None -> None)
+               | _ -> None
+             with _ -> None
+           in
+           (try Sys.remove req with _ -> ());
+           (match parsed with
+            | Some (path, ts) when Unix.gettimeofday () -. ts < 5.0 ->
+                let path = normalize_path path in
+                if Sys.file_exists path && not (Sys.is_directory path) then
+                  (try open_path_in_new_tab path with _ -> ())
+            | _ -> ())
+       | None -> ())
+    end
+  in
+  let write_merge_request (target_pid : int) (path : string)
+      (global_x : int) (global_y : int) : bool =
+    let req = window_merge_request_file_for target_pid in
+    let json =
+      Yojson.Basic.to_string
+        (`Assoc [
+            ("path", `String path);
+            ("x", `Int global_x);
+            ("y", `Int global_y);
+            ("ts", `Float (Unix.gettimeofday ()));
+            ("source_pid", `Int (Unix.getpid ()));
+          ])
+    in
+    try
+      write_file_atomic req json;
+      true
+    with _ -> false
+  in
+  let wait_merge_request_consumed (target_pid : int) : bool =
+    let req = window_merge_request_file_for target_pid in
+    let deadline = Unix.gettimeofday () +. 1.0 in
+    let rec loop () =
+      if not (Sys.file_exists req) then true
+      else if Unix.gettimeofday () >= deadline then false
+      else begin
+        (try Unix.sleepf 0.02 with _ -> ());
+        loop ()
+      end
+    in
+    loop ()
+  in
+  window_presence_poll_ref := (fun () ->
+    (try update_window_presence () with _ -> ());
+    (try poll_tab_merge_request () with _ -> ()));
+  let detach_tab_to_new_window (id : int) (drop_x : int) (drop_y : int) =
+    match tab_by_id id with
+    | None -> ()
+    | Some tab ->
+        let tabs = !reader_tabs_ref in
+        let count = List.length tabs in
+        let save_active_state () =
+          (try save_current_anchor () with _ -> ());
+          (try save_pdf_view_state () with _ -> ())
+        in
+        let pos_opt = tab_drag_new_window_pos id drop_x drop_y in
+        let spawn_for_tab () =
+          match pos_opt with
+          | Some (x, y) ->
+              spawn_new_window ~path:tab.tab_path ~window_pos:(x, y) ()
+          | None -> spawn_new_window ~path:tab.tab_path ()
+        in
+        if count <= 1 then begin
+          save_active_state ();
+          if spawn_for_tab () then begin
+            save_open_tabs_state ();
+            Trigger.push_quit ()
+          end else
+            !refresh_tabs_bar_ref ()
+        end else begin
+          let idx =
+            let rec find i = function
+              | [] -> -1
+              | (t : reader_tab) :: rest ->
+                  if t.tab_id = id then i else find (i + 1) rest
+            in
+            find 0 tabs
+          in
+          let was_active = id = !active_tab_id_ref in
+          if was_active then save_active_state ();
+          if spawn_for_tab () then begin
+            reader_tabs_ref :=
+              List.filter (fun (t : reader_tab) -> t.tab_id <> id)
+                !reader_tabs_ref;
+            if was_active then begin
+              let remaining = !reader_tabs_ref in
+              if remaining <> [] then begin
+                let next_tab =
+                  List.nth remaining (min idx (List.length remaining - 1))
+                in
+                active_tab_id_ref := next_tab.tab_id;
+                save_open_tabs_state ();
+                !refresh_tabs_bar_ref ();
+                open_book_from_path ~tab_id:(Some next_tab.tab_id)
+                  next_tab.tab_path
+              end
+            end else begin
+              save_open_tabs_state ();
+              !refresh_tabs_bar_ref ()
+            end
+          end else
+            !refresh_tabs_bar_ref ()
+        end
+  in
+  (* 把标签合并到另一个窗口的标签栏：写入请求并等待目标窗口接收后移除源标签/关闭单标签窗口 *)
+  let merge_tab_into_window (id : int) (target_pid : int)
+      (drop_x : int) (drop_y : int) =
+    match tab_by_id id with
+    | None -> ()
+    | Some tab ->
+        let was_active = id = !active_tab_id_ref in
+        let save_active_state () =
+          (try save_current_anchor () with _ -> ());
+          (try save_pdf_view_state () with _ -> ())
+        in
+        if was_active then save_active_state ();
+        let wx, wy = own_window_logical_pos () in
+        if write_merge_request target_pid tab.tab_path (wx + drop_x) (wy + drop_y)
+        then begin
+          let accepted = wait_merge_request_consumed target_pid in
+          if not accepted then
+            (try Sys.remove (window_merge_request_file_for target_pid)
+             with _ -> ());
+          if accepted then begin
+            let tabs = !reader_tabs_ref in
+            let count = List.length tabs in
+            if count <= 1 then begin
+              save_open_tabs_state ();
+              Trigger.push_quit ()
+            end else begin
+              let idx =
+                let rec find i = function
+                  | [] -> -1
+                  | (t : reader_tab) :: rest ->
+                      if t.tab_id = id then i else find (i + 1) rest
+                in
+                find 0 tabs
+              in
+              reader_tabs_ref :=
+                List.filter (fun (t : reader_tab) -> t.tab_id <> id)
+                  !reader_tabs_ref;
+              if was_active then begin
+                let remaining = !reader_tabs_ref in
+                if remaining <> [] then begin
+                  let next_tab =
+                    List.nth remaining (min idx (List.length remaining - 1))
+                  in
+                  active_tab_id_ref := next_tab.tab_id;
+                  save_open_tabs_state ();
+                  !refresh_tabs_bar_ref ();
+                  open_book_from_path ~tab_id:(Some next_tab.tab_id)
+                    next_tab.tab_path
+                end
+              end else begin
+                save_open_tabs_state ();
+                !refresh_tabs_bar_ref ()
+              end
+            end
+          end else
+            !refresh_tabs_bar_ref ()
+        end else
+          !refresh_tabs_bar_ref ()
+  in
+  let rec tab_drag_tick () =
+    tab_drag_timer_ref := None;
+    match !tab_drag_state_ref with
+    | None -> ()
+    | Some (id, start_x, start_y, moved) ->
+        let x, y = Mouse.pos () in
+        let pressed = tab_drag_left_pressed () in
+        let moved =
+          moved
+          || Float.abs (float_of_int (x - start_x)) > 6.0
+          || Float.abs (float_of_int (y - start_y)) > 6.0
+        in
+        if pressed then begin
+          if moved then begin
+            tab_drag_suppress_click_ref := true;
+            let highlight_changed = !tab_dragging_id_ref <> Some id in
+            if highlight_changed then tab_dragging_id_ref := Some id;
+            update_tab_drag_ghost id x y;
+            let reordered =
+              if tab_drag_pointer_outside x y then false
+              else apply_tab_drag_reorder id x
+            in
+            tab_drag_state_ref := Some (id, start_x, start_y, moved);
+            if highlight_changed || reordered then
+              !refresh_tabs_bar_ref ()
+          end;
+          tab_drag_timer_ref := Some (Timeout.add 16 tab_drag_tick)
+        end else begin
+          tab_drag_state_ref := None;
+          let had_highlight = !tab_dragging_id_ref <> None in
+          let outside = tab_drag_pointer_outside x y in
+          tab_dragging_id_ref := None;
+          destroy_tab_drag_ghost ();
+          if moved then begin
+            tab_drag_suppress_click_ref := true;
+            if outside then begin
+              let wx, wy = own_window_logical_pos () in
+              match find_tab_drop_target (wx + x) (wy + y) with
+              | Some target_pid -> merge_tab_into_window id target_pid x y
+              | None -> detach_tab_to_new_window id x y
+            end else begin
+              ignore (apply_tab_drag_reorder id x);
+              save_open_tabs_state ();
+              !refresh_tabs_bar_ref ()
+            end
+          end else if had_highlight then
+            !refresh_tabs_bar_ref ()
+        end
+  in
+  let start_tab_drag (id : int) (x : int) (y : int) =
+    tab_drag_suppress_click_ref := false;
+    destroy_tab_drag_ghost ();
+    (match !tab_drag_timer_ref with
+     | Some t -> Timeout.cancel t; tab_drag_timer_ref := None
+     | None -> ());
+    tab_drag_state_ref := Some (id, x, y, false);
+    tab_drag_timer_ref := Some (Timeout.add 16 tab_drag_tick)
+  in
+
+  (* ── 多标签页栏 ── *)
+  let build_tabs_bar ~(width : int) () : Layout.t =
+    let theme_mode = current_theme_mode () in
+    let theme = Styles.get_theme theme_mode in
+    let bar_bg = chrome_bg_rgb () in
+    let line_rgb = chrome_line_rgb () in
+    let active_bg = rgb_mix theme.Styles.accent_color bar_bg 0.28 in
+    let active_hover = rgb_mix theme.Styles.accent_color bar_bg 0.36 in
+    let active_press = rgb_mix theme.Styles.accent_color bar_bg 0.45 in
+    let inactive_bg = rgb_mix theme.Styles.sidebar_bg bar_bg 0.65 in
+    let hover_bg = rgb_mix theme.Styles.accent_color bar_bg 0.14 in
+    let drag_bg = rgb_mix theme.Styles.accent_color bar_bg 0.52 in
+    let drag_border = theme.Styles.accent_color in
+    let text_rgb = theme.Styles.text_color in
+    let muted_rgb = rgb_mix text_rgb bar_bg 0.45 in
+    let tabs = !reader_tabs_ref in
+    let n = List.length tabs in
+    let plus_w = 28 in
+    let gap = 3 in
+    let avail = max 120 (width - 12 - plus_w) in
+    let tab_w =
+      if n <= 0 then 0
+      else max 56 (min 170 ((avail - gap * max 0 (n - 1)) / n))
+    in
+    let close_w = if n > 1 then 20 else 0 in
+    let title_w = max 24 (tab_w - close_w - 4) in
+    let tab_room_w = title_w + close_w in
+    let bounds =
+      let x = ref 4 in
+      List.map (fun (tab : reader_tab) ->
+        let b = (tab.tab_id, (!x, !x + tab_room_w)) in
+        x := !x + tab_room_w + gap;
+        b) tabs
+    in
+    tabs_bar_bounds_ref := bounds;
+    let make_tab (tab : reader_tab) =
+      let active = tab.tab_id = !active_tab_id_ref in
+      let dragging = !tab_dragging_id_ref = Some tab.tab_id in
+      let bg =
+        if dragging then drag_bg
+        else if active then active_bg
+        else inactive_bg
+      in
+      let fg = if active || dragging then text_rgb else muted_rgb in
+      let title_text =
+        let font = Lazy.force search_result_font in
+        truncate_single_line font ~max_w:(max 8 (title_w - 10)) tab.tab_title
+      in
+      let title_lbl =
+        Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque fg) title_text
+      in
+      let title_btn =
+        Widget.button ~kind:Button.Trigger
+          ~label:(Widget.get_label title_lbl)
+          ~bg_on:(Style.opaque_bg
+                    (if dragging then drag_bg
+                     else if active then active_press else hover_bg))
+          ~bg_off:(Style.opaque_bg bg)
+          ~bg_over:(Some (Style.opaque_bg
+                            (if dragging then drag_bg
+                             else if active then active_hover else hover_bg)))
+          ~border_color:(Draw.opaque (if dragging then drag_border else line_rgb))
+          ~action:(fun _ ->
+            if not !tab_drag_suppress_click_ref then switch_tab_to tab.tab_id)
+          ""
+      in
+      Widget.add_connection title_btn
+        (Widget.connect_main title_btn title_btn
+           (fun _ _ ev ->
+             match Trigger.event_kind ev with
+             | `Mouse_button_down
+               when Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button = 1 ->
+                 let x, y = Mouse.pos () in
+                 start_tab_drag tab.tab_id x y
+             | `Finger_down ->
+                 let x, y = Mouse.pos () in
+                 start_tab_drag tab.tab_id x y
+             | _ -> ())
+           Trigger.buttons_down);
+      let title_room =
+        Layout.resident ~name:("tab_title_" ^ string_of_int tab.tab_id)
+          ~w:title_w ~h:24 title_btn
+      in
+      let close_rooms =
+        if n > 1 then
+          let x_lbl = Widget.label ~size:12 ~fg:(Draw.opaque fg) "×" in
+          let x_btn =
+            Widget.button ~kind:Button.Trigger
+              ~label:(Widget.get_label x_lbl)
+              ~bg_on:(Style.opaque_bg bg)
+              ~bg_off:(Style.opaque_bg bg)
+              ~bg_over:(Some (Style.opaque_bg (rgb_mix (200, 70, 70) bar_bg 0.35)))
+              ~border_color:(Draw.opaque line_rgb)
+              ~action:(fun _ -> close_tab tab.tab_id) ""
+          in
+          [Layout.resident ~w:20 ~h:24 x_btn]
+        else []
+      in
+      Layout.flat ~name:("tab_" ^ string_of_int tab.tab_id)
+        ~sep:0 ~margins:0 ~background:(Layout.opaque_bg bg)
+        (title_room :: close_rooms)
+    in
+    let plus_lbl = Widget.label ~size:15 ~fg:(Draw.opaque muted_rgb) "+" in
+    let plus_btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label plus_lbl)
+        ~bg_on:(Style.opaque_bg hover_bg)
+        ~bg_off:(Style.opaque_bg bar_bg)
+        ~bg_over:(Some (Style.opaque_bg hover_bg))
+        ~border_color:(Draw.opaque line_rgb)
+        ~action:(fun _ -> !new_tab_dialog_ref ()) "+"
+    in
+    let plus_room = Layout.resident ~w:plus_w ~h:24 plus_btn in
+    let row =
+      Layout.flat ~name:"tabs_row" ~sep:gap ~hmargin:4 ~vmargin:3
+        ~align:Draw.Min ~background:(Layout.opaque_bg bar_bg)
+        (List.map make_tab tabs @ [plus_room])
+    in
+    Layout.disable_resize row;
+    let line_w = max 1 width in
+    let line =
+      Layout.resident ~w:line_w ~h:1
+        (Widget.box ~w:line_w ~h:1
+           ~style:(Style.of_bg (Style.opaque_bg line_rgb)) ())
+    in
+    let bar =
+      Layout.tower ~name:"tabs_bar" ~sep:0 ~margins:0 ~align:Draw.Min
+        ~background:(Layout.opaque_bg bar_bg) [row; line]
+    in
+    Layout.disable_resize bar;
+    bar
+  in
+  let tabs_bar_ref = ref (build_tabs_bar ~width:1200 ()) in
+  tabs_bar_h_ref := Layout.height !tabs_bar_ref;
+  let rebuild_tabs_bar_for_width (w : int) =
+    let old = !tabs_bar_ref in
+    let new_bar = build_tabs_bar ~width:w () in
+    let ok = Layout.replace_room ~by:new_bar old in
+    if ok then begin
+      tabs_bar_ref := new_bar;
+      tabs_bar_width_ref := w;
+      tabs_bar_h_ref := Layout.height new_bar;
+      Layout.disable_resize new_bar
+    end
+  in
+  let refresh_tabs_bar () =
+    try
+      rebuild_tabs_bar_for_width !tabs_bar_width_ref;
+      !relayout_ref ();
+      (* 新标签栏替换后立即刷新命中几何，避免刚切完标签就按下拖动时鼠标仍命中旧房间 *)
+      (try Bogue__B_layout.update_current_geom (Obj.magic !tabs_bar_ref)
+       with _ -> ())
+    with _ -> ()
+  in
+  refresh_tabs_bar_ref := refresh_tabs_bar;
 
   (* ── 第三行：左栏目录 | 阅读区 | 右栏笔记 ──
      两侧栏始终创建并放入正文行，运行中可通过「视图」菜单显示/隐藏；
@@ -10421,6 +11585,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let layout = Layout.tower ~name:"Learning A Book" ~sep:0 ~margins:0
       ((match titlebar_room_opt with Some r -> [r] | None -> [])
        @ [menu;
+          !tabs_bar_ref;
           menu_toolbar_line;
           toolbar_bar;
           body_row;
@@ -10463,10 +11628,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let status_extra_h =
     if state.statusbar_visible then status_h_default else 0
   in
+  let tabs_h_default = if state.tabs_visible then !tabs_bar_h_ref else 0 in
   let default_h =
     let menu_default_h = if state.menu_visible then menu_h else 0 in
-    titlebar_h + default_reader_h + menu_default_h + toolbar_extra_h + status_extra_h
-    + 2 * margin
+    titlebar_h + default_reader_h + menu_default_h + tabs_h_default
+    + toolbar_extra_h + status_extra_h + 2 * margin
   in
   Layout.set_size ~keep_resize:true layout ~w:default_w ~h:default_h;
   let resize_timeout : Timeout.t option ref = ref None in
@@ -10506,6 +11672,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     in
     if want_single <> !Menubar.toolbar_single_row_ref then
       rebuild_toolbar_for_width toolbar_avail;
+    if root_w <> !tabs_bar_width_ref then
+      rebuild_tabs_bar_for_width root_w;
+    let tabs_bar_room = !tabs_bar_ref in
+    let tabs_visible = state.tabs_visible in
+    let tabs_h = if tabs_visible then !tabs_bar_h_ref else 0 in
     let size_changed = (root_w, root_h) <> !last_layout_size in
     if size_changed then last_layout_size := (root_w, root_h);
     (* 状态栏先按窗口宽度重新分行；行数决定状态栏高度，再决定正文行高度 *)
@@ -10515,17 +11686,21 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     let toolbar_visible = state.toolbar_visible in
     let statusbar_visible = state.statusbar_visible in
     let menu_visible = state.menu_visible && not state.fullscreen in
-    let titlebar_eff_h = if state.fullscreen then 0 else titlebar_h in
+    let titlebar_shown =
+      (not state.fullscreen) && (not !zen_titlebar_hidden_ref)
+    in
+    let titlebar_eff_h = if titlebar_shown then titlebar_h else 0 in
     let menu_eff_h = if menu_visible then menu_h else 0 in
     let chrome_line_h = if toolbar_visible then menu_toolbar_line_h else 0 in
     let toolbar_eff_h = if toolbar_visible then !toolbar_height_ref else 0 in
     let status_eff_h = if statusbar_visible then status_content_h else 0 in
     let body_h =
-      max 80 (root_h - titlebar_eff_h - menu_eff_h - chrome_line_h - toolbar_eff_h - status_eff_h)
+      max 80 (root_h - titlebar_eff_h - menu_eff_h - tabs_h
+              - chrome_line_h - toolbar_eff_h - status_eff_h)
     in
     (match !titlebar_room_ref with
      | Some tb_room ->
-         Layout.set_show tb_room (not state.fullscreen);
+         Layout.set_show tb_room titlebar_shown;
          Layout.set_size ~keep_resize:true ~check_window:false
            tb_room ~w:root_w ~h:titlebar_h;
          Layout.setx ~keep_resize:true tb_room 0;
@@ -10545,20 +11720,30 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       menu_room ~w:root_w ~h:menu_h;
     Layout.setx ~keep_resize:true menu_room 0;
     Layout.sety ~keep_resize:true menu_room titlebar_eff_h;
+    Layout.set_show tabs_bar_room tabs_visible;
+    if tabs_visible then begin
+      Layout.set_size ~keep_resize:true ~check_window:false
+        tabs_bar_room ~w:root_w ~h:tabs_h;
+      Layout.setx ~keep_resize:true tabs_bar_room 0;
+      Layout.sety ~keep_resize:true tabs_bar_room (titlebar_eff_h + menu_eff_h)
+    end;
+    tabs_bar_top_ref := titlebar_eff_h + menu_eff_h;
+    Layout.set_background tabs_bar_room (Some (Layout.opaque_bg (chrome_bg_rgb ())));
     Layout.set_show menu_toolbar_line toolbar_visible;
     Layout.set_show toolbar_bar toolbar_visible;
     if toolbar_visible then begin
       Layout.set_size ~keep_resize:true ~check_window:false
         menu_toolbar_line ~w:root_w ~h:menu_toolbar_line_h;
       Layout.setx ~keep_resize:true menu_toolbar_line 0;
-      Layout.sety ~keep_resize:true menu_toolbar_line (titlebar_eff_h + menu_eff_h);
+      Layout.sety ~keep_resize:true menu_toolbar_line
+        (titlebar_eff_h + menu_eff_h + tabs_h);
       Layout.set_size ~keep_resize:true ~check_window:false
         toolbar_bar ~w:root_w ~h:!toolbar_height_ref;
       (* Bogue 的布局背景纹理在窗口缩放后可能失效，重新设置以强制重绘 *)
       Layout.set_background toolbar_bar (Some (Layout.opaque_bg (chrome_bg_rgb ())));
       Layout.setx ~keep_resize:true toolbar_bar 0;
       Layout.sety ~keep_resize:true toolbar_bar
-        (titlebar_eff_h + menu_eff_h + menu_toolbar_line_h)
+        (titlebar_eff_h + menu_eff_h + tabs_h + menu_toolbar_line_h)
     end;
     (match !menubar_ref with
      | Some m -> Layout.unload_background m
@@ -10577,7 +11762,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       body_row ~w:root_w ~h:body_h;
     Layout.setx ~keep_resize:true body_row 0;
     Layout.sety ~keep_resize:true body_row
-      (titlebar_eff_h + menu_eff_h + chrome_line_h + toolbar_eff_h);
+      (titlebar_eff_h + menu_eff_h + tabs_h + chrome_line_h + toolbar_eff_h);
     (* 正文区横向布局：目录 | 分隔线 | 阅读区 | 分隔线 | 笔记 *)
     let content_h = max 20 (body_h - 2 * margin) in
     notes_width_ref := state.right_width;
@@ -10585,8 +11770,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     left_panel_width_ref := state.left_width + 10;
     toc_clip_height := content_h;
     let part_width = function
-      | "left"  -> if state.left_visible then state.left_width + 10 else 0
-      | "right" -> if state.right_visible then state.right_width else 0
+      | "left"  ->
+          if state.left_visible then state.left_width + 10 else 0
+      | "right" ->
+          if state.right_visible then state.right_width else 0
       | "handle" -> if state.left_visible then splitter_w else 0
       | "rhandle" -> if state.right_visible then splitter_w else 0
       | _       -> 0
@@ -10772,6 +11959,10 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       Tsdl.Sdl.set_window_position win ~x ~y
   in
   (* 持久化窗口大小/位置、最大化/全屏和视图菜单开关、侧栏宽度 *)
+  (* 禅模式原视图快照：进入禅模式时隐藏视图，退出/退出应用保存时恢复原视图开关与窗口位置尺寸 *)
+  let zen_saved_views_ref :
+      (bool * bool * bool * bool * bool * bool) option ref = ref None in
+  let zen_saved_geometry_ref : (int * int * int * int) option ref = ref None in
   let ui_signature () =
     match Layout.window_opt layout with
     | None -> None
@@ -10780,8 +11971,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         let flags = Tsdl.Sdl.get_window_flags win in
         let maximized = Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized in
         let x, y = get_window_pos_exact win in
-        Some (state.menu_visible, state.left_visible, state.right_visible,
-              state.toolbar_visible, state.statusbar_visible, state.fullscreen,
+        Some (state.menu_visible, state.tabs_visible, state.left_visible,
+              state.right_visible, state.toolbar_visible,
+              state.statusbar_visible, state.fullscreen,
               state.left_width, state.right_width, sdl_w, sdl_h, x, y, maximized)
   in
   let last_ui_sig = ref None in
@@ -10792,11 +11984,21 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       | Some db ->
           (try
              let b v = if v then "1" else "0" in
-             Db.save_setting db "view_menu_visible" (b state.menu_visible);
-             Db.save_setting db "view_toc_visible" (b state.left_visible);
-             Db.save_setting db "view_notes_visible" (b state.right_visible);
-             Db.save_setting db "view_toolbar_visible" (b state.toolbar_visible);
-             Db.save_setting db "view_statusbar_visible" (b state.statusbar_visible);
+             let (saved_tabs, saved_toolbar, saved_statusbar,
+                  saved_left, saved_right, saved_menu) =
+               match !zen_saved_views_ref with
+               | Some (t, tb, sb, l, r, m) -> (t, tb, sb, l, r, m)
+               | None ->
+                   (state.tabs_visible, state.toolbar_visible,
+                    state.statusbar_visible, state.left_visible,
+                    state.right_visible, state.menu_visible)
+             in
+             Db.save_setting db "view_menu_visible" (b saved_menu);
+             Db.save_setting db "view_tabs_visible" (b saved_tabs);
+             Db.save_setting db "view_toc_visible" (b saved_left);
+             Db.save_setting db "view_notes_visible" (b saved_right);
+             Db.save_setting db "view_toolbar_visible" (b saved_toolbar);
+             Db.save_setting db "view_statusbar_visible" (b saved_statusbar);
              Db.save_setting db "sidebar_left_width" (string_of_int state.left_width);
              Db.save_setting db "sidebar_right_width" (string_of_int state.right_width);
              Db.save_setting db "window_fullscreen" (b state.fullscreen);
@@ -10816,11 +12018,16 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                       let lw = max 320 (logical_width_of_sdl sdl_w) in
                       let lh = max 160 (logical_height_of_sdl sdl_h) in
                       let x, y = get_window_pos_exact win in
-                      if window_pos_on_screen ~x ~y ~w:lw ~h:lh then begin
-                        Db.save_setting db "window_w" (string_of_int lw);
-                        Db.save_setting db "window_h" (string_of_int lh);
-                        Db.save_setting db "window_x" (string_of_int x);
-                        Db.save_setting db "window_y" (string_of_int y)
+                      let (sx, sy, sw, sh) =
+                        match !zen_saved_geometry_ref with
+                        | Some g -> g
+                        | None -> (x, y, lw, lh)
+                      in
+                      if window_pos_on_screen ~x:sx ~y:sy ~w:sw ~h:sh then begin
+                        Db.save_setting db "window_w" (string_of_int sw);
+                        Db.save_setting db "window_h" (string_of_int sh);
+                        Db.save_setting db "window_x" (string_of_int sx);
+                        Db.save_setting db "window_y" (string_of_int sy)
                       end
                     end
                   end
@@ -10886,13 +12093,63 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
          apply_window_layout (Layout.width layout) (Layout.height layout));
     (* 重建菜单栏以刷新“视图”菜单里的勾选状态 *)
     !do_refresh_menubar ();
+    (match side with
+     | `Left when (not was_visible) && !toc_dirty_ref -> refresh_toc ()
+     | _ -> ());
     !relayout_ref ();
     (* 窗口尺寸变化后 Bogue 会重建渲染纹理；用现有分页重新绘制当前页即可
        恢复内容显示（不重新排版、不改变页码） *)
     render_cur ();
     save_ui_state ()
   in
-  toggle_sidebar_ref := (fun side -> if not state.fullscreen then toggle_sidebar side);
+  toggle_sidebar_ref :=
+    (fun side ->
+       if (not state.fullscreen) && not !zen_mode_ref then toggle_sidebar side);
+  (* F5：显示/隐藏标签栏（保持正文区域大小与屏幕位置不变，窗口从顶部收拢/展开） *)
+  let toggle_tabs () =
+    if not state.fullscreen then begin
+      let slot_h = !tabs_bar_h_ref in
+      let was_visible = state.tabs_visible in
+      state.tabs_visible <- not was_visible;
+      let delta = if was_visible then -slot_h else slot_h in
+      (match Layout.window_opt layout with
+       | Some win ->
+           let flags = Tsdl.Sdl.get_window_flags win in
+           if Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized then
+             Tsdl.Sdl.restore_window win;
+           let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
+           let old_logical_h = max 1 (logical_height_of_sdl old_sdl_h) in
+           let target_h = max 160 (old_logical_h + delta) in
+           let old_x, old_y = get_window_pos_exact win in
+           let new_sdl_h =
+             sdl_height_for_logical target_h old_sdl_h old_logical_h
+           in
+           let new_y = max 0 (old_y + old_sdl_h - new_sdl_h) in
+           if new_y <> old_y then
+             set_window_pos_exact_named win ~x:old_x ~y:new_y;
+           set_window_size_exact win ~w:old_sdl_w ~h:new_sdl_h;
+           Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+           let actual_w = Layout.width layout in
+           let actual_h = Layout.height layout in
+           if actual_h <> target_h then begin
+             Layout.set_size ~keep_resize:true ~check_window:false layout
+               ~w:actual_w ~h:target_h;
+             apply_window_layout actual_w target_h
+           end else
+             apply_window_layout actual_w actual_h;
+           (match !engine_canvas with
+            | Some c -> Widget.update (Engine.widget c)
+            | None -> ())
+       | None ->
+           apply_window_layout (Layout.width layout) (Layout.height layout));
+      !do_refresh_menubar ();
+      !relayout_ref ();
+      render_cur ();
+      save_ui_state ()
+    end
+  in
+  toggle_tabs_ref :=
+    (fun () -> if not !zen_mode_ref then toggle_tabs ());
   (* 视图菜单切换工具栏显示：书内容高度与排版保持不变，通过上下调整窗口
      高度（并同步移动窗口顶边）显示/隐藏工具栏，不触发重排 *)
   let toggle_toolbar () =
@@ -10936,7 +12193,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     render_cur ();
     save_ui_state ()
   in
-  toggle_toolbar_ref := (fun () -> if not state.fullscreen then toggle_toolbar ());
+  toggle_toolbar_ref :=
+    (fun () ->
+       if (not state.fullscreen) && not !zen_mode_ref then toggle_toolbar ());
   ensure_pdf_toolbar_ref := (fun () ->
     if !fixed_mode_ref && not state.toolbar_visible && not state.fullscreen then
       toggle_toolbar ());
@@ -10978,7 +12237,9 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     render_cur ();
     save_ui_state ()
   in
-  toggle_statusbar_ref := (fun () -> if not state.fullscreen then toggle_statusbar ());
+  toggle_statusbar_ref :=
+    (fun () ->
+       if (not state.fullscreen) && not !zen_mode_ref then toggle_statusbar ());
   (* F10：显示/隐藏菜单栏（内容区大小与屏幕位置保持不变，窗口从顶部收拢/展开） *)
   let toggle_menubar () =
     if not state.fullscreen then begin
@@ -11021,7 +12282,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
       save_ui_state ()
     end
   in
-  toggle_menubar_ref := toggle_menubar;
+  toggle_menubar_ref := (fun () -> if not !zen_mode_ref then toggle_menubar ());
   (* F11：全屏切换（隐藏标题栏与菜单栏，铺满整个屏幕；退出时恢复原窗口位置与大小） *)
   let toggle_fullscreen ?(reflow = true) () =
     match Layout.window_opt layout with
@@ -11057,6 +12318,139 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         end
   in
   toggle_fullscreen_ref := (fun () -> toggle_fullscreen ());
+  (* F12：禅模式，临时关闭标题栏以外的所有视图（菜单/标签栏/工具栏/状态栏/侧栏），只保留标题与正文内容 *)
+  let snapshot_zen_geometry () =
+    match Layout.window_opt layout with
+    | None -> None
+    | Some win ->
+        let sdl_w, sdl_h = Tsdl.Sdl.get_window_size win in
+        let lw = max 320 (logical_width_of_sdl sdl_w) in
+        let lh = max 160 (logical_height_of_sdl sdl_h) in
+        let x, y = get_window_pos_exact win in
+        Some (x, y, lw, lh)
+  in
+  let restore_window_geometry (sx, sy, sw, sh) =
+    match Layout.window_opt layout with
+    | None -> ()
+    | Some win ->
+        let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
+        let old_lw = max 1 (logical_width_of_sdl old_sdl_w) in
+        let old_lh = max 1 (logical_height_of_sdl old_sdl_h) in
+        let target_sdl_w = sdl_width_for_logical sw old_sdl_w old_lw in
+        let target_sdl_h = sdl_height_for_logical sh old_sdl_h old_lh in
+        set_window_pos_exact_named win ~x:sx ~y:sy;
+        set_window_size_exact win ~w:target_sdl_w ~h:target_sdl_h;
+        Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+        let actual_w = Layout.width layout in
+        let actual_h = Layout.height layout in
+        if actual_w <> sw || actual_h <> sh then begin
+          Layout.set_size ~keep_resize:true ~check_window:false layout
+            ~w:sw ~h:sh;
+          apply_window_layout sw sh
+        end else
+          apply_window_layout actual_w actual_h;
+        (match !engine_canvas with
+         | Some c -> Widget.update (Engine.widget c)
+         | None -> ());
+        !relayout_ref ();
+        render_cur ()
+  in
+  let reset_shortcut_pressed () =
+    try
+      match Bogue__B_main.get_running_board () with
+      | Some board -> board.Bogue__B_main.shortcut_pressed <- false
+      | None -> ()
+    with _ -> ()
+  in
+  let hide_zen_titlebar () =
+    zen_titlebar_hidden_ref := true;
+    let slot_h = if !custom_titlebar_active_ref then titlebar_h else 0 in
+    if slot_h <= 0 then begin
+      apply_window_layout (Layout.width layout) (Layout.height layout);
+      render_cur ()
+    end else
+      match Layout.window_opt layout with
+      | None -> ()
+      | Some win ->
+          let flags = Tsdl.Sdl.get_window_flags win in
+          if Tsdl.Sdl.Window.test flags Tsdl.Sdl.Window.maximized then
+            Tsdl.Sdl.restore_window win;
+          let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
+          let old_logical_h = max 1 (logical_height_of_sdl old_sdl_h) in
+          let target_h = max 160 (old_logical_h - slot_h) in
+          let old_x, old_y = get_window_pos_exact win in
+          let new_sdl_h =
+            sdl_height_for_logical target_h old_sdl_h old_logical_h
+          in
+          let new_y = max 0 (old_y + old_sdl_h - new_sdl_h) in
+          if new_y <> old_y then
+            set_window_pos_exact_named win ~x:old_x ~y:new_y;
+          set_window_size_exact win ~w:old_sdl_w ~h:new_sdl_h;
+          Bogue__B_layout.resize_from_window ~flip:false (Obj.magic layout);
+          let actual_w = Layout.width layout in
+          let actual_h = Layout.height layout in
+          if actual_h <> target_h then begin
+            Layout.set_size ~keep_resize:true ~check_window:false layout
+              ~w:actual_w ~h:target_h;
+            apply_window_layout actual_w target_h
+          end else
+            apply_window_layout actual_w actual_h;
+          (match !engine_canvas with
+           | Some c -> Widget.update (Engine.widget c)
+           | None -> ());
+          !relayout_ref ();
+          render_cur ()
+  in
+  let toggle_zen () =
+    match Layout.window_opt layout with
+    | None -> ()
+    | Some _ ->
+        close_selection_menu ();
+        if not !zen_mode_ref then begin
+          if state.fullscreen then toggle_fullscreen ~reflow:false ();
+          zen_saved_views_ref :=
+            Some (state.tabs_visible, state.toolbar_visible,
+                  state.statusbar_visible, state.left_visible,
+                  state.right_visible, state.menu_visible);
+          zen_saved_geometry_ref := snapshot_zen_geometry ();
+          zen_mode_ref := true;
+          (* 等效于把 F5–F10 各视图逐个隐藏：窗口收拢到只剩标题栏与正文 *)
+          if state.left_visible then toggle_sidebar `Left;
+          if state.right_visible then toggle_sidebar `Right;
+          if state.toolbar_visible then toggle_toolbar ();
+          if state.tabs_visible then toggle_tabs ();
+          if state.menu_visible then toggle_menubar ();
+          if state.statusbar_visible then toggle_statusbar ();
+          (* 再把标题栏也从窗口顶部收起，最终只保留正文内容 *)
+          hide_zen_titlebar ();
+          save_ui_state ()
+        end else begin
+          if state.fullscreen then toggle_fullscreen ~reflow:false ();
+          (match !zen_saved_views_ref with
+           | Some (saved_tabs, saved_toolbar, saved_statusbar,
+                   saved_left, saved_right, saved_menu) ->
+               if state.left_visible <> saved_left then toggle_sidebar `Left;
+               if state.right_visible <> saved_right then toggle_sidebar `Right;
+               if state.toolbar_visible <> saved_toolbar then toggle_toolbar ();
+               if state.tabs_visible <> saved_tabs then toggle_tabs ();
+               if state.menu_visible <> saved_menu then toggle_menubar ();
+               if state.statusbar_visible <> saved_statusbar then
+                 toggle_statusbar ()
+           | None -> ());
+          zen_titlebar_hidden_ref := false;
+          (match !zen_saved_geometry_ref with
+           | Some geom -> restore_window_geometry geom
+           | None -> ());
+          zen_mode_ref := false;
+          zen_saved_views_ref := None;
+          zen_saved_geometry_ref := None;
+          save_ui_state ()
+        end;
+        (* F12 切换涉及多次窗口缩放；若按键抬起事件在缩放期间未被事件循环收到，
+           这里主动清除 Bogue 的快捷键按住标志，避免之后快捷键失效 *)
+        reset_shortcut_pressed ()
+  in
+  toggle_zen_ref := toggle_zen;
   ensure_notes_visible_ref := (fun () ->
     if (not state.fullscreen) && not state.right_visible then toggle_sidebar `Right);
   ensure_toc_visible_ref := (fun () ->
@@ -11128,8 +12522,14 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     in
     match !db_ref, Layout.window_opt layout with
     | Some db, Some win ->
-        let saved_fs = load_bool_setting db "window_fullscreen" false in
-        let saved_max = load_bool_setting db "window_maximized" false in
+        let saved_fs =
+          (not !secondary_window_ref)
+          && load_bool_setting db "window_fullscreen" false
+        in
+        let saved_max =
+          (not !secondary_window_ref)
+          && load_bool_setting db "window_maximized" false
+        in
         let saved_w = load_int_setting db "window_w" 0 320 10000 in
         let saved_h = load_int_setting db "window_h" 0 160 10000 in
         let saved_x =
@@ -11141,6 +12541,25 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
           match Db.load_setting db "window_y" with
           | Some s -> int_of_string_opt s
           | None -> None
+        in
+        (* 新窗口不抢主窗口的位置：以保存位置为基准错开，避免完全重叠；
+           拖出标签创建的新窗口使用鼠标落点指定的位置 *)
+        let saved_x, saved_y =
+          match !initial_window_pos_ref with
+          | Some (x, y) -> (Some x, Some y)
+          | None ->
+              if !secondary_window_ref then
+                match saved_x, saved_y with
+                | Some x, Some y ->
+                    let off = 36 + (Unix.getpid () mod 5) * 24 in
+                    let w = if saved_w > 0 then saved_w else 580 in
+                    let h = if saved_h > 0 then saved_h else 873 in
+                    let nx = x + off and ny = y + off in
+                    if window_pos_on_screen ~x:nx ~y:ny ~w ~h then
+                      (Some nx, Some ny)
+                    else (saved_x, saved_y)
+                | _ -> (saved_x, saved_y)
+              else (saved_x, saved_y)
         in
         (if saved_w > 0 && saved_h > 0 then begin
            let old_sdl_w, old_sdl_h = Tsdl.Sdl.get_window_size win in
@@ -11494,13 +12913,21 @@ let load_layout_params (db : Db.t) =
        translate_target_ref := s
    | _ -> ())
 
-let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
+let run_app ?(initial_file : string option = None) ?(new_window = false)
+    ?(initial_window_pos : (int * int) option = None)
+    (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let open Bogue in
   (* 确保 Windows 中文输入法弹出候选词窗口 *)
   ignore (Tsdl.Sdl.set_hint "SDL_IME_SHOW_UI" "1");
   ignore (Tsdl.Sdl.set_hint "SDL_IME_INTERNAL_EDITING" "1");
   kernel_ref := Some kernel;
   db_ref := Some db;
+  initial_window_pos_ref := initial_window_pos;
+  reader_tabs_ref := [];
+  active_tab_id_ref := -1;
+  next_tab_id_ref := 1;
+  zen_mode_ref := false;
+  zen_titlebar_hidden_ref := false;
   (* 读取上次保存的工具栏排版参数（字号/边距/字间距），再设置回调 *)
   load_layout_params db;
   load_custom_theme_colors db;
@@ -11529,36 +12956,86 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
    with _ ->
      engine_font := Some (Engine.open_font ~size:!Menubar.font_size_ref Engine.default_font_path));
   (* 自动打开上次文件 —— 在 build_layout 之前，确保目录栏能获取到章节数据。
-     加密 PDF 延后到主界面就绪后弹出密码框（不破坏启动布局）。 *)
+     加密 PDF 延后到主界面就绪后弹出密码框（不破坏启动布局）。
+     新窗口（--new-window）不自动打开上次文件；命令行/“在新窗口中打开”
+     传入的路径作为该窗口的初始书籍。 *)
+  let secondary_window = new_window || initial_file <> None in
+  secondary_window_ref := secondary_window;
+  let startup_path =
+    match initial_file with
+    | Some raw ->
+        let path = normalize_path raw in
+        if Sys.file_exists path && not (Sys.is_directory path)
+           && Book_format.looks_like_supported path
+        then Some path
+        else None
+    | None ->
+        if new_window then None
+        else
+          (match Db.load_setting db "last_file" with
+           | Some raw_path ->
+               let path = normalize_path raw_path in
+               if Sys.file_exists path then Some path else None
+           | None -> None)
+  in
+  let startup_tabs =
+    if secondary_window then
+      match startup_path with Some p -> ([p], 0) | None -> ([], 0)
+    else
+      match load_saved_open_tabs db with
+      | Some (paths, active) -> (paths, active)
+      | None ->
+          (match startup_path with Some p -> ([p], 0) | None -> ([], 0))
+  in
   let startup_password_path = ref None in
-  let has_book = match Db.load_setting db "last_file" with
-    | Some raw_path ->
-        let path = normalize_path raw_path in
-        if not (Sys.file_exists path) then false
-        else begin
-          let is_pdf =
-            String.lowercase_ascii (Filename.extension path) = ".pdf"
+  let has_book =
+    match startup_tabs with
+    | [], _ -> false
+    | paths, startup_active ->
+        let active_idx =
+          max 0 (min startup_active (List.length paths - 1))
+        in
+        let active_path = normalize_path (List.nth paths active_idx) in
+        List.iteri (fun i path ->
+            let p = normalize_path path in
+            ignore (create_tab_record ~activate:(i = active_idx)
+                      ~title:(Filename.basename p) p)
+          ) paths;
+        let is_pdf =
+          String.lowercase_ascii (Filename.extension active_path) = ".pdf"
+        in
+        let needs_password =
+          is_pdf &&
+          match Kernel.request kernel "Reader"
+                  ("probe_open::" ^ hex_encode_string (normalize_path active_path)) with
+          | Some "password" -> true
+          | _ -> false
+        in
+        if needs_password then begin
+          startup_password_path := Some active_path;
+          false
+        end else begin
+          if is_pdf then Hashtbl.replace pdf_verified_session active_path ();
+          let book = make_book_handle active_path in
+          Kernel.open_book kernel book;
+          reset_selection ();
+          notes_scroll_ref := 0;
+          (try remember_recent_file db active_path with _ -> ());
+          (try
+             Db.save_setting db "last_file" active_path;
+             Db.save_setting db "last_dir" (Filename.dirname active_path)
+           with _ -> ());
+          let title =
+            match (Kernel.get_ctx kernel).Plugin_intf.current_book with
+            | Some b when String.trim b.Plugin_intf.title <> "" ->
+                b.Plugin_intf.title
+            | _ -> Filename.basename active_path
           in
-          let needs_password =
-            is_pdf &&
-            match Kernel.request kernel "Reader"
-                    ("probe_open::" ^ hex_encode_string path) with
-            | Some "password" -> true
-            | _ -> false
-          in
-          if needs_password then begin
-            startup_password_path := Some path;
-            false
-          end else begin
-            let book = make_book_handle path in
-            Kernel.open_book kernel book;
-            reset_selection ();
-            notes_scroll_ref := 0;
-            (try remember_recent_file db path with _ -> ());
-            true
-          end
+          (match tab_by_id !active_tab_id_ref with
+           | Some t -> t.tab_title <- title
+           | None -> ());
+          true
         end
-    | _ -> false
   in
   (* 提前创建 canvas 并排版，确保 build_toc 拿到正确的章节页码 *)
   let tmp_canvas = Engine.create_canvas ~width:800 ~height:560 () in
@@ -11568,6 +13045,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let state = {
     mode = Reading;
     menu_visible = load_bool_setting db "view_menu_visible" true;
+    tabs_visible = load_bool_setting db "view_tabs_visible" true;
     left_visible = load_bool_setting db "view_toc_visible" false;
     right_visible = load_bool_setting db "view_notes_visible" false;
     toolbar_visible =
@@ -11583,6 +13061,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   } in
   ui_state_ready_ref := false;
   let layout = build_layout kernel state in
+  (try save_open_tabs_state () with _ -> ());
   let text_editing_active () =
     !editing_note_id <> None || !new_note_editing_id <> None
     || Input_field.any_active () || Note_editor.any_active ()
@@ -11615,6 +13094,10 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       if not (text_editing_active ()) then open_search ()) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.p (fun _ ->
       if not (text_editing_active ()) then !print_pages_ref ()) in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.n (fun _ ->
+      if not (text_editing_active ()) then !new_window_ref ()) in
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.t (fun _ ->
+      if not (text_editing_active ()) then !new_tab_dialog_ref ()) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.d (fun _ ->
       if not (text_editing_active ()) then toggle_bookmark_current_page ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f3 (fun _ ->
@@ -11645,6 +13128,8 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.k0 (fun _ ->
       if not (text_editing_active ()) && !fixed_mode_ref then
         pdf_view_action "fit_page") in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f5 (fun _ ->
+      !toggle_tabs_ref ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f6 (fun _ ->
       !toggle_toolbar_ref ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f7 (fun _ ->
@@ -11657,11 +13142,13 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       !toggle_menubar_ref ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f11 (fun _ ->
       !toggle_fullscreen_ref ()) in
+  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f12 (fun _ ->
+      !toggle_zen_ref ()) in
   let snapshot_path () =
     match Sys.getenv_opt "EBOOK_SNAPSHOT_FILE" with
     | Some p -> p
     | None -> Filename.concat (Engine.get_data_dir ()) "snapshot.png" in
-  let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f12 (fun _ ->
+  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.f12 (fun _ ->
       save_window_snapshot layout (snapshot_path ())) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.escape (fun _ ->
       close_selection_menu ();
@@ -11735,7 +13222,7 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
           (try
              if Sys.file_exists path && not (Sys.is_directory path)
                 && Book_format.looks_like_supported path then
-               match !open_book_from_path_ref with
+               match !open_in_new_tab_ref with
                | Some open_path -> open_path path
                | None -> ()
            with _ -> ())
@@ -11743,6 +13230,14 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
         drop_loop ()))
     in
     drop_loop ());
+  (* 跨窗口标签合并：发布本窗口标签栏区域并轮询发往本窗口的合并请求 *)
+  Sync.push (fun () ->
+    let rec presence_loop () =
+      ignore (Timeout.add 150 (fun () ->
+        (try !window_presence_poll_ref () with _ -> ());
+        presence_loop ()))
+    in
+    presence_loop ());
   (* 加密 PDF 的启动密码框放在窗口恢复之后再弹出，保证弹窗居中且尺寸正确 *)
   (match !startup_password_path with
    | Some path ->
@@ -11756,6 +13251,9 @@ let run_app (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
       ensure_titlebar_init ();
       Note_editor.refresh_active_text_input_rect ();
       Input_field.refresh_active_text_input_rect ()) board;
+  (try save_open_tabs_state () with _ -> ());
+  (try Sys.remove (window_presence_file_for (Unix.getpid ())) with _ -> ());
+  (try Sys.remove (window_merge_request_file_for (Unix.getpid ())) with _ -> ());
   !save_ui_state_ref ();
   (try save_current_anchor () with _ -> ());
   Kernel.shutdown kernel

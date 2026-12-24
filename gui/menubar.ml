@@ -313,6 +313,9 @@ let build_top_toolbar ?(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
 
 type menu_callbacks = {
   on_open_book_dialog : unit -> unit;
+  on_open_book_new_tab : unit -> unit;
+  on_open_book_new_window : unit -> unit;
+  on_new_window : unit -> unit;
   recent_files : unit -> (string * string) list;
   on_open_recent_file : string -> unit;
   on_import_notes : unit -> unit;
@@ -343,6 +346,10 @@ type menu_callbacks = {
   on_toggle_notes : unit -> unit;
   on_toggle_toolbar : unit -> unit;
   on_toggle_statusbar : unit -> unit;
+  on_toggle_tabs : unit -> unit;
+  is_tabs_visible : unit -> bool;
+  on_toggle_zen : unit -> unit;
+  is_zen : unit -> bool;
   on_show_search : unit -> unit;
   on_search_next : unit -> unit;
   on_search_prev : unit -> unit;
@@ -381,6 +388,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
   let file_menu : Menu.entry list = [
     { Menu.label = Menu.Text (Locale.tr "menu.open");
       Menu.content = Menu.Action (fun () -> callbacks.on_open_book_dialog ()) };
+    { Menu.label = Menu.Text (Locale.tr "menu.open_new_window");
+      Menu.content = Menu.Action (fun () -> callbacks.on_open_book_new_window ()) };
+    { Menu.label = Menu.Text (Locale.tr "menu.new_window");
+      Menu.content = Menu.Action (fun () -> callbacks.on_new_window ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.recent_files");
       Menu.content = Menu.Tower recent_entries };
     { Menu.label = Menu.Text (Locale.tr "menu.import_notes");
@@ -459,6 +470,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     { Menu.label = Menu.Text (Locale.tr "menu.view");
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text
+              ((if callbacks.is_tabs_visible () then "● " else "○ ")
+               ^ Locale.tr "menu.view_tabs" ^ "  F5");
+          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_tabs ()) };
+        { Menu.label = Menu.Text
               ((if callbacks.is_toolbar_visible () then "● " else "○ ")
                ^ Locale.tr "menu.view_toolbar" ^ "  F6");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toolbar ()) };
@@ -482,6 +497,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
               ((if callbacks.is_fullscreen () then "● " else "○ ")
                ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
           Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) };
+        { Menu.label = Menu.Text
+              ((if callbacks.is_zen () then "● " else "○ ")
+               ^ Locale.tr "menu.view_zen" ^ "  F12");
+          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_zen ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.search_menu");
       Menu.content = Menu.Tower [

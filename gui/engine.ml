@@ -785,6 +785,78 @@ let glyph_cache : (int * string * int * int * int,
                    Tsdl.Sdl.texture * int * int) Hashtbl.t = Hashtbl.create 4096
 let glyph_cache_renderer : Tsdl.Sdl.renderer option ref = ref None
 
+(* 文本行纹理缓存：切换标签/回到已读页时避免重复 SDL_ttf 光栅化整页文字 *)
+let line_texture_cache :
+    (int * int * int * int * int * string,
+     Tsdl.Sdl.texture * int * int) Hashtbl.t = Hashtbl.create 256
+let line_texture_order :
+    (int * int * int * int * int * string) list ref = ref []
+let line_texture_renderer : Tsdl.Sdl.renderer option ref = ref None
+let line_texture_max = 768
+
+let ensure_line_texture_renderer (renderer : Tsdl.Sdl.renderer) : unit =
+  match !line_texture_renderer with
+  | Some r when r == renderer -> ()
+  | _ ->
+      Hashtbl.iter (fun _ (tex, _, _) ->
+          (try Tsdl.Sdl.destroy_texture tex with _ -> ())
+        ) line_texture_cache;
+      Hashtbl.clear line_texture_cache;
+      line_texture_order := [];
+      line_texture_renderer := Some renderer
+
+let get_line_texture (renderer : Tsdl.Sdl.renderer) (f : font)
+    (color : Tsdl.Sdl.color) (text : string)
+    : (Tsdl.Sdl.texture * int * int) option =
+  ensure_line_texture_renderer renderer;
+  let cr = Tsdl.Sdl.Color.r color and cg = Tsdl.Sdl.Color.g color
+  and cb = Tsdl.Sdl.Color.b color and ca = Tsdl.Sdl.Color.a color in
+  let key = (f.id, cr, cg, cb, ca, text) in
+  match Hashtbl.find_opt line_texture_cache key with
+  | Some entry ->
+      line_texture_order :=
+        key :: List.filter (fun k -> k <> key) !line_texture_order;
+      Some entry
+  | None ->
+      (match Tsdl_ttf.Ttf.render_utf8_blended f.ttf text color with
+       | Ok surface ->
+           (match Tsdl.Sdl.create_texture_from_surface renderer surface with
+            | Ok tex ->
+                Tsdl.Sdl.free_surface surface;
+                (match Tsdl.Sdl.query_texture tex with
+                 | Ok (_, _, (tw, th)) ->
+                     (try
+                        ignore (Tsdl.Sdl.set_texture_blend_mode tex
+                                  Tsdl.Sdl.Blend.mode_blend)
+                      with _ -> ());
+                     Hashtbl.replace line_texture_cache key (tex, tw, th);
+                     line_texture_order :=
+                       key :: List.filter (fun k -> k <> key) !line_texture_order;
+                     let rec trim order =
+                       if List.length order > line_texture_max then
+                         match List.rev order with
+                         | oldest :: rest_rev ->
+                             (match Hashtbl.find_opt line_texture_cache oldest with
+                              | Some (old_tex, _, _) ->
+                                  (try Tsdl.Sdl.destroy_texture old_tex with _ -> ())
+                              | None -> ());
+                             Hashtbl.remove line_texture_cache oldest;
+                             trim (List.rev rest_rev)
+                         | [] -> []
+                       else order
+                     in
+                     line_texture_order := trim !line_texture_order;
+                     Some (tex, tw, th)
+                 | Error _ ->
+                     Tsdl.Sdl.destroy_texture tex;
+                     None)
+            | Error _ ->
+                Tsdl.Sdl.free_surface surface;
+                None)
+       | Error (`Msg e) ->
+           eprintf "[Engine] render fail: %s\n%!" e;
+           None)
+
 let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     ?(marks : (int * int * (int * int * int)) list = [])
     ?(underlines : text_annotation list = [])
@@ -868,20 +940,11 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     end
   in
   let draw_text renderer x y text =
-    match Tsdl_ttf.Ttf.render_utf8_blended f.ttf text color with
-    | Ok surface ->
-        (match Tsdl.Sdl.create_texture_from_surface renderer surface with
-         | Ok tex ->
-             (match Tsdl.Sdl.query_texture tex with
-              | Ok (_, _, (tw, th)) ->
-                  let dst = Tsdl.Sdl.Rect.create ~x ~y ~w:tw ~h:th in
-                  ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
-              | Error _ -> ());
-             Tsdl.Sdl.destroy_texture tex
-         | Error _ -> ());
-        Tsdl.Sdl.free_surface surface
-    | Error (`Msg e) ->
-        eprintf "[Engine] render fail: %s\n%!" e
+    match get_line_texture renderer f color text with
+    | Some (tex, tw, th) ->
+        let dst = Tsdl.Sdl.Rect.create ~x ~y ~w:tw ~h:th in
+        ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+    | None -> ()
   in
   let draw_glyph renderer x y sub =
     (match !glyph_cache_renderer with
@@ -1181,124 +1244,6 @@ let draw_fixed_overlay (renderer : Tsdl.Sdl.renderer) ~x0 ~y0 ~x1 ~y1
       let th = min 2 h in
       fill cr cg cb ca x0 (y0 + (h - th) / 2) w th
 
-let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
-    ?(offset_y = 0) ?(rotation : int = 0)
-    ?(overlays : fixed_overlay list = [])
-    (c : canvas) (image_path : string) : fixed_render_rect option =
-  let (br, bg, bb) = c.bg_color in
-  let rot = ((rotation mod 360) + 360) mod 360 in
-  let rot = if rot = 90 || rot = 180 || rot = 270 then rot else 0 in
-  let transform =
-    if image_path = "" || not (Sys.file_exists image_path) then None
-    else
-      match load_image_size image_path with
-      | None -> None
-      | Some (sw, sh) ->
-          let cw = max 1 c.width and ch = max 1 c.height in
-          let swf = float (max 1 sw) and shf = float (max 1 sh) in
-          let rotated = rot = 90 || rot = 270 in
-          let rwf = if rotated then shf else swf in
-          let rhf = if rotated then swf else shf in
-          let base_scale = min (float cw /. rwf) (float ch /. rhf) in
-          let scale =
-            match fit with
-            | Fit_page -> base_scale
-            | Fit_width -> float cw /. rwf
-            | Fit_actual -> 1.0
-            | Fit_zoom z -> base_scale *. max 0.05 (min 16.0 z)
-          in
-          let dw = max 1 (int_of_float (rwf *. scale +. 0.5)) in
-          let dh = max 1 (int_of_float (rhf *. scale +. 0.5)) in
-          let dx, dy =
-            match fit with
-            | Fit_width -> (offset_x, offset_y)
-            | _ -> ((cw - dw) / 2 + offset_x, (ch - dh) / 2 + offset_y)
-          in
-          let r = {
-            fx_x = float dx; fx_y = float dy;
-            fx_w = float dw; fx_h = float dh;
-            fx_rotation = rot;
-            fx_scale = scale;
-            fx_base_scale = base_scale;
-          } in
-          Some (r, dx, dy, dw, dh)
-  in
-  Bogue.Sdl_area.clear c.area;
-  Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
-    ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
-    ignore (Tsdl.Sdl.render_clear renderer));
-  (match transform with
-   | None -> ()
-   | Some (r, dx, dy, dw, dh) ->
-       Bogue.Sdl_area.add c.area ~name:"fixed_page" (fun renderer ->
-         (try
-            ensure_image_init ();
-            match Tsdl_image.Image.load image_path with
-            | Ok surface ->
-                (match Tsdl.Sdl.create_texture_from_surface renderer surface with
-                 | Ok tex ->
-                     let rotated = rot = 90 || rot = 270 in
-                     if rot = 0 then begin
-                       let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
-                       ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
-                     end else begin
-                       (* 未旋转纹理的显示尺寸：旋转 90/270 时宽高互换；
-                          dst 为未旋转尺寸并居中于旋转后包围盒中心，绕中心旋转 *)
-                       let uw = if rotated then dh else dw in
-                       let uh = if rotated then dw else dh in
-                       let cx = dx + dw / 2 in
-                       let cy = dy + dh / 2 in
-                       let dst = Tsdl.Sdl.Rect.create
-                           ~x:(cx - uw / 2) ~y:(cy - uh / 2) ~w:uw ~h:uh in
-                       ignore (Tsdl.Sdl.render_copy_ex renderer tex
-                                 (float rot) None Tsdl.Sdl.Flip.none ~dst)
-                     end;
-                     Tsdl.Sdl.destroy_texture tex
-                 | Error _ -> ());
-                Tsdl.Sdl.free_surface surface
-            | Error (`Msg e) ->
-                eprintf "[Engine] fixed page image load failed (%s): %s
-%!"
-                  image_path e
-          with e ->
-            eprintf "[Engine] fixed page render error (%s): %s
-%!"
-              image_path (Printexc.to_string e)));
-       if overlays <> [] then
-         Bogue.Sdl_area.add c.area ~name:"fixed_overlays" (fun renderer ->
-           ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
-                     Tsdl.Sdl.Blend.mode_blend);
-           let r = r in
-           List.iter (fun (o : fixed_overlay) ->
-             let (rx0, ry0, rx1, ry1) =
-               rotate_normalized_rect r.fx_rotation
-                 (o.fo_x0, o.fo_y0, o.fo_x1, o.fo_y1)
-             in
-             let x0 = dx + int_of_float (rx0 *. float dw +. 0.5) in
-             let y0 = dy + int_of_float (ry0 *. float dh +. 0.5) in
-             let x1 = dx + int_of_float (rx1 *. float dw +. 0.5) in
-             let y1 = dy + int_of_float (ry1 *. float dh +. 0.5) in
-             draw_fixed_overlay renderer ~x0 ~y0 ~x1 ~y1 o
-           ) overlays;
-           ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
-                     Tsdl.Sdl.Blend.mode_none)));
-  Bogue.Sdl_area.update c.area;
-  Bogue.Widget.update c.widget;
-  match transform with
-  | Some (r, _, _, _, _) -> Some r
-  | None -> None
-
-type fixed_continuous_page = {
-  fcp_index : int;
-  fcp_image_path : string;
-  fcp_x : float;         (* 旋转后页面显示矩形（画布逻辑坐标） *)
-  fcp_y : float;
-  fcp_w : float;
-  fcp_h : float;
-  fcp_rotation : int;
-  fcp_overlays : fixed_overlay list;
-}
-
 (* 连续滚动页面纹理缓存：滚轮滚动时避免重复解码 PNG 与重建纹理；
    限制缓存数量以控制显存/内存占用，渲染器变化时自动失效 *)
 let fixed_texture_cache :
@@ -1366,6 +1311,115 @@ let get_fixed_texture (renderer : Tsdl.Sdl.renderer) (path : string)
          eprintf "[Engine] fixed continuous render error (%s): %s
 %!" path (Printexc.to_string e);
          None)
+
+let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
+    ?(offset_y = 0) ?(rotation : int = 0)
+    ?(overlays : fixed_overlay list = [])
+    (c : canvas) (image_path : string) : fixed_render_rect option =
+  let (br, bg, bb) = c.bg_color in
+  let rot = ((rotation mod 360) + 360) mod 360 in
+  let rot = if rot = 90 || rot = 180 || rot = 270 then rot else 0 in
+  let transform =
+    if image_path = "" || not (Sys.file_exists image_path) then None
+    else
+      match load_image_size image_path with
+      | None -> None
+      | Some (sw, sh) ->
+          let cw = max 1 c.width and ch = max 1 c.height in
+          let swf = float (max 1 sw) and shf = float (max 1 sh) in
+          let rotated = rot = 90 || rot = 270 in
+          let rwf = if rotated then shf else swf in
+          let rhf = if rotated then swf else shf in
+          let base_scale = min (float cw /. rwf) (float ch /. rhf) in
+          let scale =
+            match fit with
+            | Fit_page -> base_scale
+            | Fit_width -> float cw /. rwf
+            | Fit_actual -> 1.0
+            | Fit_zoom z -> base_scale *. max 0.05 (min 16.0 z)
+          in
+          let dw = max 1 (int_of_float (rwf *. scale +. 0.5)) in
+          let dh = max 1 (int_of_float (rhf *. scale +. 0.5)) in
+          let dx, dy =
+            match fit with
+            | Fit_width -> (offset_x, offset_y)
+            | _ -> ((cw - dw) / 2 + offset_x, (ch - dh) / 2 + offset_y)
+          in
+          let r = {
+            fx_x = float dx; fx_y = float dy;
+            fx_w = float dw; fx_h = float dh;
+            fx_rotation = rot;
+            fx_scale = scale;
+            fx_base_scale = base_scale;
+          } in
+          Some (r, dx, dy, dw, dh)
+  in
+  Bogue.Sdl_area.clear c.area;
+  Bogue.Sdl_area.add c.area ~name:"bg" (fun renderer ->
+    ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
+    ignore (Tsdl.Sdl.render_clear renderer));
+  (match transform with
+   | None -> ()
+   | Some (r, dx, dy, dw, dh) ->
+       Bogue.Sdl_area.add c.area ~name:"fixed_page" (fun renderer ->
+         (try
+            match get_fixed_texture renderer image_path with
+            | Some (tex, _sw, _sh) ->
+                let rotated = rot = 90 || rot = 270 in
+                if rot = 0 then begin
+                  let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
+                  ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+                end else begin
+                  (* 未旋转纹理的显示尺寸：旋转 90/270 时宽高互换；
+                     dst 为未旋转尺寸并居中于旋转后包围盒中心，绕中心旋转 *)
+                  let uw = if rotated then dh else dw in
+                  let uh = if rotated then dw else dh in
+                  let cx = dx + dw / 2 in
+                  let cy = dy + dh / 2 in
+                  let dst = Tsdl.Sdl.Rect.create
+                      ~x:(cx - uw / 2) ~y:(cy - uh / 2) ~w:uw ~h:uh in
+                  ignore (Tsdl.Sdl.render_copy_ex renderer tex
+                            (float rot) None Tsdl.Sdl.Flip.none ~dst)
+                end
+            | None -> ()
+          with e ->
+            eprintf "[Engine] fixed page render error (%s): %s
+%!"
+              image_path (Printexc.to_string e)));
+       if overlays <> [] then
+         Bogue.Sdl_area.add c.area ~name:"fixed_overlays" (fun renderer ->
+           ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                     Tsdl.Sdl.Blend.mode_blend);
+           let r = r in
+           List.iter (fun (o : fixed_overlay) ->
+             let (rx0, ry0, rx1, ry1) =
+               rotate_normalized_rect r.fx_rotation
+                 (o.fo_x0, o.fo_y0, o.fo_x1, o.fo_y1)
+             in
+             let x0 = dx + int_of_float (rx0 *. float dw +. 0.5) in
+             let y0 = dy + int_of_float (ry0 *. float dh +. 0.5) in
+             let x1 = dx + int_of_float (rx1 *. float dw +. 0.5) in
+             let y1 = dy + int_of_float (ry1 *. float dh +. 0.5) in
+             draw_fixed_overlay renderer ~x0 ~y0 ~x1 ~y1 o
+           ) overlays;
+           ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer
+                     Tsdl.Sdl.Blend.mode_none)));
+  Bogue.Sdl_area.update c.area;
+  Bogue.Widget.update c.widget;
+  match transform with
+  | Some (r, _, _, _, _) -> Some r
+  | None -> None
+
+type fixed_continuous_page = {
+  fcp_index : int;
+  fcp_image_path : string;
+  fcp_x : float;         (* 旋转后页面显示矩形（画布逻辑坐标） *)
+  fcp_y : float;
+  fcp_w : float;
+  fcp_h : float;
+  fcp_rotation : int;
+  fcp_overlays : fixed_overlay list;
+}
 
 (* 缩略图纹理缓存：尺寸很小，可缓存更多条目；仅供侧栏缩略图使用，
    与连续滚动的大页面纹理缓存分开，避免互相挤出 *)

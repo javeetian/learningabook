@@ -32,8 +32,12 @@ let ensure_column (db : t) (table : string) (column : string) (decl : string) : 
 let init (db_path : string) : t =
   let db = Sqlite3.db_open db_path in
 
-  (* 启用 WAL 模式提升并发读性能 *)
+  (* 多窗口（多进程）共用同一数据库时，等待写锁而不是立即报 SQLITE_BUSY *)
+  Sqlite3.busy_timeout db 5000;
+
+  (* 启用 WAL 模式提升并发读性能；NORMAL 同步级别在 WAL 下安全且避免每次提交 fsync *)
   ignore (_exec db "PRAGMA journal_mode=WAL;");
+  ignore (_exec db "PRAGMA synchronous=NORMAL;");
 
   (* 建表 *)
   let schema = {sql|

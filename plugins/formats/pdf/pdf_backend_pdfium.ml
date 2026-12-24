@@ -339,3 +339,11 @@ let render_page_theme (doc : doc) ~(page : int) ~(max_width : int)
 
 let close (doc : doc) : unit =
   try Pdfium_stub.close doc with _ -> ()
+
+(* 快速探测：只打开并立即关闭 PDF，不读取页面/文本，用于密码校验 *)
+let probe_document ?(password = "") (path : string) : (unit, string) result =
+  match open_document ~password path with
+  | Ok doc ->
+      close doc;
+      Ok ()
+  | Error msg -> Error msg

@@ -100,6 +100,7 @@ module type FIXED_PARSER = sig
   val extensions : string list
   val open_document :
     ?password:string -> string -> (fixed_document, string) result
+  val probe_open : ?password:string -> string -> (unit, string) result
 end
 
 type parsed_document =
@@ -220,4 +221,19 @@ let parse_file_any ?(password = "") (path : string) : (parsed_document, string) 
          match P.open_document ~password path with
          | Ok doc -> Ok (Fixed_document doc)
          | Error msg -> Error msg
+       with exn -> Error (Printexc.to_string exn))
+
+let probe_file_any ?(password = "") (path : string) : (unit, string) result =
+  match find_entry_for_path path with
+  | None -> Error (unsupported_error path)
+  | Some (Text_parser p) ->
+      let module P = (val p : PARSER) in
+      (try
+         match P.parse path with
+         | Ok _ -> Ok ()
+         | Error msg -> Error msg
+       with exn -> Error (Printexc.to_string exn))
+  | Some (Fixed_parser p) ->
+      let module P = (val p : FIXED_PARSER) in
+      (try P.probe_open ~password path
        with exn -> Error (Printexc.to_string exn))

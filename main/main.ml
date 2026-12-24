@@ -205,4 +205,37 @@ let () =
 
   (* 复制内置字体到数据目录，供字体选择器和阅读区使用 *)
   let _ = init_fonts data_dir in
-  Main_window.run_app kernel db None
+  let initial_file = ref None in
+  let new_window = ref false in
+  let window_x = ref None in
+  let window_y = ref None in
+  let argc = Array.length Sys.argv in
+  let i = ref 1 in
+  while !i < argc do
+    let arg = Sys.argv.(!i) in
+    (match arg with
+     | "--new-window" ->
+         new_window := true;
+         incr i
+     | "--window-x" when !i + 1 < argc ->
+         (match int_of_string_opt Sys.argv.(!i + 1) with
+          | Some v -> window_x := Some v
+          | None -> ());
+         i := !i + 2
+     | "--window-y" when !i + 1 < argc ->
+         (match int_of_string_opt Sys.argv.(!i + 1) with
+          | Some v -> window_y := Some v
+          | None -> ());
+         i := !i + 2
+     | s when String.length s > 0 && s.[0] <> '-' && !initial_file = None ->
+         initial_file := Some s;
+         incr i
+     | _ -> incr i)
+  done;
+  let initial_window_pos =
+    match !window_x, !window_y with
+    | Some x, Some y -> Some (x, y)
+    | _ -> None
+  in
+  Main_window.run_app ~new_window:!new_window ~initial_file:!initial_file
+    ~initial_window_pos kernel db None

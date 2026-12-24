@@ -22,6 +22,9 @@ type state = {
   mutable current_format : string;  (* 当前书籍扩展名（小写、无点），如 "pdf"/"cbz" *)
   mutable pending_password : string option;  (* 下一次打开加密文档时使用 *)
   mutable last_open_error : string;           (* 最近一次打开错误（供 GUI 判断） *)
+  (* 当前书籍完整元数据快照；ctx.current_book 会被 Kernel 在 on_book_open 前更新，
+     保存旧书缓存时必须使用这里的元数据 *) 
+  mutable current_book_meta : book_handle option;
 }
 
 let st = {
@@ -45,6 +48,7 @@ let st = {
   current_format = "";
   pending_password = None;
   last_open_error = "";
+  current_book_meta = None;
 }
 
 let hex_val c =
@@ -104,6 +108,131 @@ let close_fixed_document () =
   (match st.fixed_cache_dir with
    | Some dir -> remove_tree dir; st.fixed_cache_dir <- None
    | None -> ())
+
+(** ── 已打开书籍缓存（多标签切换时避免重复解析/重渲染） ── *)
+type cached_book_state = {
+  cb_book : book_handle option;
+  cb_doc : document option;
+  cb_fixed_doc : fixed_document option;
+  cb_pages : string list;
+  cb_chapter_pages : (string * int * int) list;
+  cb_cover_image_path : string option;
+  cb_cover_chapter_index : int option;
+  cb_cover_front_page : bool;
+  cb_fixed_cache_dir : string option;
+  cb_fixed_cache : (string, string) Hashtbl.t;
+  cb_fixed_cache_order : string list;
+  cb_fixed_layout_cache : (int * fixed_text_layout) option;
+}
+
+let book_cache : (string, cached_book_state) Hashtbl.t = Hashtbl.create 8
+let book_cache_order : string list ref = ref []
+let book_cache_max = 4
+
+let remove_file_opt = function
+  | Some p -> (try Sys.remove p with _ -> ())
+  | None -> ()
+
+let close_cached_state (cs : cached_book_state) =
+  (match cs.cb_fixed_doc with
+   | Some fd -> (try fd.fd_close () with _ -> ())
+   | None -> ());
+  (match cs.cb_fixed_cache_dir with
+   | Some dir -> remove_tree dir
+   | None -> ());
+  remove_file_opt cs.cb_cover_image_path
+
+let save_current_state_to_cache () =
+  if st.book_id <> "" && (st.doc <> None || st.fixed_doc <> None) then begin
+    let cs = {
+      cb_book = st.current_book_meta;
+      cb_doc = st.doc;
+      cb_fixed_doc = st.fixed_doc;
+      cb_pages = st.pages;
+      cb_chapter_pages = st.chapter_pages;
+      cb_cover_image_path = st.cover_image_path;
+      cb_cover_chapter_index = st.cover_chapter_index;
+      cb_cover_front_page = st.cover_front_page;
+      cb_fixed_cache_dir = st.fixed_cache_dir;
+      cb_fixed_cache = st.fixed_cache;
+      cb_fixed_cache_order = st.fixed_cache_order;
+      cb_fixed_layout_cache = st.fixed_layout_cache;
+    } in
+    let key = st.book_id in
+    Hashtbl.replace book_cache key cs;
+    let order =
+      key :: List.filter (fun k -> k <> key) !book_cache_order
+    in
+    book_cache_order := order
+  end
+
+let trim_book_cache () =
+  let rec trim keys =
+    if List.length keys > book_cache_max then
+      match List.rev keys with
+      | oldest :: rest_rev ->
+          (match Hashtbl.find_opt book_cache oldest with
+           | Some old -> close_cached_state old
+           | None -> ());
+          Hashtbl.remove book_cache oldest;
+          trim (List.rev rest_rev)
+      | [] -> []
+    else keys
+  in
+  book_cache_order := trim !book_cache_order
+
+let detach_current_state_for_open () =
+  save_current_state_to_cache ();
+  st.doc <- None;
+  st.fixed_doc <- None;
+  st.pages <- [];
+  st.chapter_pages <- [];
+  st.cover_image_path <- None;
+  st.cover_chapter_index <- None;
+  st.cover_front_page <- false;
+  st.fixed_cache_dir <- None;
+  st.fixed_cache <- Hashtbl.create 32;
+  st.fixed_cache_order <- [];
+  st.fixed_layout_cache <- None;
+  st.book_id <- "";
+  st.current_book_meta <- None
+
+let restore_cached_state (book : book_handle) (cs : cached_book_state) =
+  let key = book.id in
+  Hashtbl.remove book_cache key;
+  book_cache_order := List.filter (fun k -> k <> key) !book_cache_order;
+  st.doc <- cs.cb_doc;
+  st.fixed_doc <- cs.cb_fixed_doc;
+  st.pages <- cs.cb_pages;
+  st.chapter_pages <- cs.cb_chapter_pages;
+  st.cover_image_path <- cs.cb_cover_image_path;
+  st.cover_chapter_index <- cs.cb_cover_chapter_index;
+  st.cover_front_page <- cs.cb_cover_front_page;
+  st.fixed_cache_dir <- cs.cb_fixed_cache_dir;
+  st.fixed_cache <- cs.cb_fixed_cache;
+  st.fixed_cache_order <- cs.cb_fixed_cache_order;
+  st.fixed_layout_cache <- cs.cb_fixed_layout_cache;
+  let meta = match cs.cb_book with Some _ as b -> b | None -> Some book in
+  st.current_book_meta <- meta;
+  (match st.ctx with
+   | Some ctx -> ctx.Plugin_intf.current_book <- meta
+   | None -> ());
+  st.current_page <- 1;
+  let page_count =
+    match st.fixed_doc with
+    | Some fd -> Array.length fd.fd_pages
+    | None -> List.length st.pages
+  in
+  (match st.db with
+   | Some db ->
+       let last_page = Db.get_progress db st.book_id in
+       if last_page > 1 then
+         st.current_page <- min last_page (max 1 page_count)
+   | None -> ());
+  st.pending_password <- None;
+  st.last_open_error <- "";
+  Printf.eprintf "[Reader] cache hit: %s (pages=%d)\n%!"
+    book.file_path page_count
 
 (** 简单分页：每 ~8000 字符或 ~100 段切一页，同时记录章节起始页码 *)
 let repaginate () =
@@ -187,8 +316,14 @@ let remove_cover_temp_file () =
 let on_unload () =
   remove_cover_temp_file ();
   close_fixed_document ();
+  Hashtbl.iter (fun _ cs -> close_cached_state cs) book_cache;
+  Hashtbl.clear book_cache;
+  book_cache_order := [];
   st.doc <- None;
+  st.pages <- [];
+  st.chapter_pages <- [];
   st.highlights <- [];
+  st.book_id <- "";
   st.ctx <- None
 
 let write_cover_image (book_id : string) (cover : (string * string) option) =
@@ -198,7 +333,8 @@ let write_cover_image (book_id : string) (cover : (string * string) option) =
       (try
          let path =
            Filename.concat (Filename.get_temp_dir_name ())
-             ("learningabook_cover_" ^ book_id ^ ext)
+             (Printf.sprintf "learningabook_cover_%s_%d%s"
+                book_id (Unix.getpid ()) ext)
          in
          let oc = open_out_bin path in
          output_string oc data;
@@ -229,14 +365,23 @@ let open_reflow_document (book : book_handle) (doc : document) (t0 : float) =
   repaginate ();
   let t2 = Unix.gettimeofday () in
   Printf.eprintf "[Reader] repaginate: %.3fs (total %.3fs)\n%!" (t2 -. t1) (t2 -. t0);
+  let total_pages =
+    match st.ctx with
+    | Some ctx ->
+        (match ctx.Plugin_intf.current_book with
+         | Some b -> b.Plugin_intf.total_pages
+         | None -> 1)
+    | None -> 1
+  in
+  let meta = {
+    book with
+    Plugin_intf.title = doc.title;
+    Plugin_intf.author = doc.author;
+    Plugin_intf.total_pages = total_pages
+  } in
+  st.current_book_meta <- Some meta;
   (match st.ctx with
-   | Some ctx ->
-       ctx.Plugin_intf.current_book <- Some {
-         book with
-         Plugin_intf.title = doc.title;
-         Plugin_intf.author = doc.author;
-         Plugin_intf.total_pages = 1
-       }
+   | Some ctx -> ctx.Plugin_intf.current_book <- Some meta
    | None -> ());
   (match st.db with
    | Some db ->
@@ -260,7 +405,7 @@ let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) 
       else None
     ) fd.fd_outline;
   let dir = Filename.concat (Filename.get_temp_dir_name ())
-      ("learningabook_fixed_" ^ book.id) in
+      (Printf.sprintf "learningabook_fixed_%s_%d" book.id (Unix.getpid ())) in
   remove_tree dir;
   (try Unix.mkdir dir 0o755 with _ -> ());
   st.fixed_cache_dir <- Some dir;
@@ -268,14 +413,15 @@ let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) 
   st.fixed_cache_order <- [];
   st.fixed_layout_cache <- None;
   st.current_page <- 1;
+  let meta = {
+    book with
+    Plugin_intf.title = fd.fd_title;
+    Plugin_intf.author = fd.fd_author;
+    Plugin_intf.total_pages = n
+  } in
+  st.current_book_meta <- Some meta;
   (match st.ctx with
-   | Some ctx ->
-       ctx.Plugin_intf.current_book <- Some {
-         book with
-         Plugin_intf.title = fd.fd_title;
-         Plugin_intf.author = fd.fd_author;
-         Plugin_intf.total_pages = n
-       }
+   | Some ctx -> ctx.Plugin_intf.current_book <- Some meta
    | None -> ());
   (match st.db with
    | Some db ->
@@ -297,6 +443,13 @@ let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) 
     n !text_pages !text_chars (Unix.gettimeofday () -. t0)
 
 let on_book_open (book : book_handle) =
+  let password =
+    match st.pending_password with
+    | Some p -> st.pending_password <- None; p
+    | None -> ""
+  in
+  (* 先把当前书籍状态放入缓存，再切换；切回已缓存书籍时直接恢复，不重新解析/渲染 *)
+  detach_current_state_for_open ();
   st.book_id <- book.id;
   st.current_page <- 1;
   let ext = String.lowercase_ascii (Filename.extension book.file_path) in
@@ -304,32 +457,30 @@ let on_book_open (book : book_handle) =
     if String.length ext > 0 && ext.[0] = '.' then
       String.sub ext 1 (String.length ext - 1)
     else ext;
-  remove_cover_temp_file ();
-  close_fixed_document ();
-  st.doc <- None;
-  let password =
-    match st.pending_password with
-    | Some p -> st.pending_password <- None; p
-    | None -> ""
-  in
-  let t0 = Unix.gettimeofday () in
-  (match Book_format.parse_file_any ~password book.file_path with
-   | Ok (Reflow_document doc) ->
-       st.last_open_error <- "";
-       open_reflow_document book doc t0
-   | Ok (Fixed_document fd) ->
-       st.last_open_error <- "";
-       open_fixed_document book fd t0
-   | Error msg ->
-       st.last_open_error <- msg;
-       st.doc <- None;
-       st.fixed_doc <- None;
-       st.pages <- [];
-       st.chapter_pages <- [];
-       st.cover_image_path <- None;
-       st.cover_chapter_index <- None;
-       st.cover_front_page <- false;
-       Printf.eprintf "[Reader] failed to parse book: %s\n%!" msg)
+  match Hashtbl.find_opt book_cache book.id with
+  | Some cs ->
+      restore_cached_state book cs;
+      trim_book_cache ()
+  | None ->
+      trim_book_cache ();
+      let t0 = Unix.gettimeofday () in
+      (match Book_format.parse_file_any ~password book.file_path with
+       | Ok (Reflow_document doc) ->
+           st.last_open_error <- "";
+           open_reflow_document book doc t0
+       | Ok (Fixed_document fd) ->
+           st.last_open_error <- "";
+           open_fixed_document book fd t0
+       | Error msg ->
+           st.last_open_error <- msg;
+           st.doc <- None;
+           st.fixed_doc <- None;
+           st.pages <- [];
+           st.chapter_pages <- [];
+           st.cover_image_path <- None;
+           st.cover_chapter_index <- None;
+           st.cover_front_page <- false;
+           Printf.eprintf "[Reader] failed to parse book: %s\n%!" msg)
 
 let on_page_change (page : page_number) =
   st.current_page <- page;
@@ -414,7 +565,8 @@ let fixed_render_path ?theme (page : int) (max_w : int) (max_h : int) : string =
                    | Some d -> d
                    | None ->
                        let d = Filename.concat (Filename.get_temp_dir_name ())
-                           ("learningabook_fixed_" ^ st.book_id) in
+                           (Printf.sprintf "learningabook_fixed_%s_%d"
+                              st.book_id (Unix.getpid ())) in
                        (try Unix.mkdir d 0o755 with _ -> ());
                        st.fixed_cache_dir <- Some d;
                        d
@@ -766,11 +918,8 @@ let handle_request (req : string) : string option =
   | ["probe_open"; hex_pw; hex_path] ->
       let pw = hex_decode hex_pw in
       let path = hex_decode hex_path in
-      (match Book_format.parse_file_any ~password:pw path with
-       | Ok (Fixed_document fd) ->
-           (try fd.fd_close () with _ -> ());
-           Some "ok"
-       | Ok (Reflow_document _) -> Some "ok"
+      (match Book_format.probe_file_any ~password:pw path with
+       | Ok () -> Some "ok"
        | Error msg ->
            if contains_sub msg "PDF_PASSWORD_REQUIRED" then Some "password"
            else Some "ok")
