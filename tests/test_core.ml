@@ -1,0 +1,335 @@
+(** 自动化回归测试：数据库 CRUD（书签/高亮/笔记/区域批注/图形标注/翻译历史）、
+    笔记导入解析、翻译目标语言映射、PDF 文本层惰性读取。
+    运行：./tools/run-tests.sh *)
+
+let _ = Preload.touch ()
+let failures = ref 0
+let checks = ref 0
+
+let check (name : string) (cond : bool) =
+  incr checks;
+  if not cond then begin
+    incr failures;
+    Printf.eprintf "FAIL: %s\n%!" name
+  end
+
+let eq_int name a b =
+  check (Printf.sprintf "%s (got %d, expected %d)" name a b) (a = b)
+
+let eq_str name a b =
+  check (Printf.sprintf "%s (got %S, expected %S)" name a b) (a = b)
+
+let eq_bool name a b = check (Printf.sprintf "%s (got %b)" name a) (a = b)
+
+let contains_sub hay needle =
+  let hl = String.length hay and nl = String.length needle in
+  if nl = 0 then true
+  else if nl > hl then false
+  else
+    let rec loop i =
+      if i + nl > hl then false
+      else if String.sub hay i nl = needle then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let test_db () =
+  let path =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "learnabook_test_core_%d.db" (Unix.getpid ()))
+  in
+  (try Sys.remove path with _ -> ());
+  let db = Db.init path in
+  let book : Plugin_intf.book_handle = {
+    id = "book-test"; title = "Test Book"; author = "Tester";
+    file_path = "/tmp/test-book.txt"; total_pages = 10;
+  } in
+  Db.upsert_book db book;
+  Db.save_setting db "translate_target" "ja";
+  check "setting saved" (Db.load_setting db "translate_target" = Some "ja");
+
+  (* 高亮 CRUD 与颜色/样式修改 *)
+  let hid =
+    Db.add_highlight ~chapter_index:2 ~style:"underline"
+      db "book-test" 3 10 20 "hello world" "#FFE066"
+  in
+  let hs = Db.get_highlights_for_book db "book-test" in
+  eq_int "highlight count" (List.length hs) 1;
+  (match hs with
+   | [h] ->
+       eq_int "highlight id" h.Db.h_id hid;
+       eq_int "highlight chapter" h.Db.h_chapter_index 2;
+       eq_str "highlight style" h.Db.h_style "underline";
+       eq_str "highlight color" h.Db.h_color "#FFE066"
+   | _ -> ());
+  Db.update_highlight_color db hid "#A3D5FF";
+  Db.update_highlight_style db hid "strikethrough";
+  (match Db.get_highlights_for_book db "book-test" with
+   | [h] ->
+       eq_str "highlight color updated" h.Db.h_color "#A3D5FF";
+       eq_str "highlight style updated" h.Db.h_style "strikethrough"
+   | _ -> check "highlight updated single" false);
+  Db.remove_highlight db hid;
+  eq_int "highlight removed" (List.length (Db.get_highlights_for_book db "book-test")) 0;
+
+  (* 笔记与固定版式区域批注 CRUD *)
+  let nid = Db.add_note ~chapter_index:0 ~char_offset:4 ~char_end_offset:9
+      db "book-test" 1 None "plain note" in
+  let rid = Db.add_region_note db "book-test" 1 0 0.1 0.2 0.5 0.6 "#E53935" "" in
+  let notes = Db.get_notes_for_book db "book-test" in
+  eq_int "note count" (List.length notes) 2;
+  check "plain note present"
+    (List.exists (fun (n : Db.note) ->
+         n.Db.n_id = nid && n.Db.n_content = "plain note") notes);
+  check "region note present"
+    (List.exists (fun (n : Db.note) ->
+         n.Db.n_id = rid && n.Db.n_region_color = "#E53935"
+         && abs_float (n.Db.n_region_x0 -. 0.1) < 1e-6) notes);
+  Db.update_note_region db rid 0.2 0.3 0.7 0.8;
+  Db.update_note_region_color db rid "#D0B3FF";
+  (match List.find_opt (fun (n : Db.note) -> n.Db.n_id = rid)
+           (Db.get_notes_for_book db "book-test") with
+   | Some n ->
+       check "region moved"
+         (abs_float (n.Db.n_region_x0 -. 0.2) < 1e-6
+          && abs_float (n.Db.n_region_y1 -. 0.8) < 1e-6);
+       eq_str "region color updated" n.Db.n_region_color "#D0B3FF"
+   | None -> check "region note found after update" false);
+  Db.delete_note db rid;
+  Db.delete_note db nid;
+  eq_int "notes removed" (List.length (Db.get_notes_for_book db "book-test")) 0;
+
+  (* 书签 CRUD *)
+  Db.add_bookmark ~chapter_index:0 ~char_offset:42 db "book-test" 1 "start";
+  let bms = Db.get_bookmarks_for_book db "book-test" in
+  eq_int "bookmark count" (List.length bms) 1;
+  (match bms with
+   | [b] ->
+       eq_int "bookmark page" b.Db.bm_page 1;
+       eq_str "bookmark label" b.Db.bm_label "start";
+       eq_int "bookmark char offset" b.Db.bm_char_offset 42;
+       Db.delete_bookmark db b.Db.bm_id
+   | _ -> ());
+  eq_int "bookmark removed"
+    (List.length (Db.get_bookmarks_for_book db "book-test")) 0;
+
+  (* 图形标注 CRUD：手写/箭头/矩形/图章共用 annotations 表与 JSON 数据 *)
+  let ink_data = {|{"points":[[0.1,0.2],[0.3,0.4]]}|} in
+  let aid = Db.add_annotation db "book-test" 0 "ink" "#E53935" 0.004 ink_data in
+  let anns = Db.get_annotations_for_book db "book-test" in
+  eq_int "annotation count" (List.length anns) 1;
+  (match anns with
+   | [a] ->
+       eq_int "annotation id" a.Db.an_id aid;
+       eq_str "annotation kind" a.Db.an_kind "ink";
+       eq_str "annotation data" a.Db.an_data ink_data;
+       check "annotation width" (abs_float (a.Db.an_width -. 0.004) < 1e-9)
+   | _ -> ());
+  let moved = {|{"points":[[0.2,0.3],[0.4,0.5]]}|} in
+  Db.update_annotation_data db aid moved;
+  Db.update_annotation_color db aid "#A8E6A3";
+  (match Db.get_annotations_for_book db "book-test" with
+   | [a] ->
+       eq_str "annotation data updated" a.Db.an_data moved;
+       eq_str "annotation color updated" a.Db.an_color "#A8E6A3"
+   | _ -> check "annotation updated single" false);
+  let sid =
+    Db.add_annotation db "book-test" 1 "stamp" "#E53935" 0.0035
+      {|{"x":0.5,"y":0.5,"text":"重要","size":0.075}|}
+  in
+  check "annotation page filter"
+    (List.length (Db.get_annotations_for_book db "book-test") = 2);
+  Db.delete_annotation db aid;
+  Db.delete_annotation db sid;
+  eq_int "annotations removed"
+    (List.length (Db.get_annotations_for_book db "book-test")) 0;
+
+  (* 翻译历史 CRUD：新记录在前、删除与清空 *)
+  ignore (Db.add_translation_history db ~book_id:"book-test"
+            ~source_text:"hello" ~translated_text:"你好"
+            ~detected_lang:"en" ~target_lang:"zh-CN"
+            ~provider:"Google Translate" ());
+  ignore (Db.add_translation_history db ~book_id:"book-test"
+            ~source_text:"world" ~translated_text:"世界"
+            ~detected_lang:"en" ~target_lang:"zh-CN"
+            ~provider:"Google Translate" ());
+  let hist = Db.get_translation_history db ~limit:10 () in
+  eq_int "translation history count" (List.length hist) 2;
+  (match hist with
+   | first :: _ -> eq_str "translation history newest first"
+                     first.Db.th_source_text "world"
+   | [] -> check "translation history nonempty" false);
+  (match hist with
+   | _ :: second :: _ ->
+       Db.delete_translation_history db second.Db.th_id
+   | _ -> ());
+  eq_int "translation history deleted"
+    (List.length (Db.get_translation_history db ())) 1;
+  Db.clear_translation_history db;
+  eq_int "translation history cleared"
+    (List.length (Db.get_translation_history db ())) 0;
+
+  (try Sys.remove path with _ -> ());
+  (try Sys.remove (path ^ "-wal") with _ -> ());
+  (try Sys.remove (path ^ "-shm") with _ -> ())
+
+let test_translate () =
+  Locale.load_from_dir (Filename.concat (Sys.getcwd ()) "assets/i18n");
+  Locale.set_lang Locale.En;
+  eq_str "translate en label ko" (Translate.language_label "ko") "Korean";
+  Locale.set_lang Locale.Zh;
+  eq_str "translate zh label ko" (Translate.language_label "ko") "韩语";
+  Locale.set_lang Locale.En;
+
+  check "normalize zh" (Translate.normalize_target_code_input "zh" = Some "zh-CN");
+  check "normalize zh-TW alias"
+    (Translate.normalize_target_code_input "zh-Hant" = Some "zh-TW");
+  check "normalize pt-BR" (Translate.normalize_target_code_input "PT-BR" = Some "pt");
+  check "normalize auto" (Translate.normalize_target_code_input " auto " = Some "auto");
+  check "normalize custom code"
+    (Translate.normalize_target_code_input "tlh" = Some "tlh");
+  check "normalize invalid code"
+    (Translate.normalize_target_code_input "1bad!" = None);
+  check "supported th" (Translate.is_supported_target "th");
+  check "supported custom" (Translate.is_supported_target "xx-YY");
+  check "unsupported invalid" (not (Translate.is_supported_target "?"));
+
+  check "deepl zh-CN"
+    (Translate.deepl_target_lang "zh-CN" = Some "ZH-HANS");
+  check "deepl en" (Translate.deepl_target_lang "en" = Some "EN-US");
+  check "deepl unsupported vi" (Translate.deepl_target_lang "vi" = None);
+  check "deepl custom code"
+    (Translate.deepl_target_lang "xx" = Some "XX");
+  eq_str "openai ko" (Translate.openai_language_name "ko") "Korean";
+  eq_str "openai zh-TW" (Translate.openai_language_name "zh-TW")
+    "Traditional Chinese";
+  eq_str "openai custom" (Translate.openai_language_name "tlh") "tlh";
+
+  let cfg provider api_key base_url model : Translate.provider_config =
+    { Translate.provider; api_key; base_url; model }
+  in
+  check "google config ok"
+    (Translate.config_error (cfg "google" "" "" "") = None);
+  check "deepl key required"
+    (Translate.config_error (cfg "deepl" "" "" "") <> None);
+  check "deepl key ok"
+    (Translate.config_error (cfg "deepl" "abc:fx" "" "") = None);
+  check "openai base required"
+    (Translate.config_error (cfg "openai" "k" "ftp://x" "m") <> None);
+  check "openai key required"
+    (Translate.config_error (cfg "openai" "" "https://api.openai.com/v1" "m") <> None);
+  check "openai config ok"
+    (Translate.config_error (cfg "openai" "k" "https://api.openai.com/v1" "m") = None);
+
+  let (cut, trunc) = Translate.truncate_chars ~max_chars:3 "abcdef" in
+  eq_str "truncate text" cut "abc";
+  eq_bool "truncate flag" trunc true;
+  let (cut2, trunc2) = Translate.truncate_chars ~max_chars:3 "abc" in
+  eq_str "no truncate text" cut2 "abc";
+  eq_bool "no truncate flag" trunc2 false
+
+let test_notes_import () =
+  let md =
+    "## 高亮 - 第 1 页\n\
+     > hello world\n\
+     <!-- lab-anchor kind=highlight page=1 ch=0 s=0 e=11 color=#a3d5ff style=strikethrough -->\n\
+     ## 笔记 - 第 2 页\n\
+     > quoted\n\
+     <!-- lab-anchor kind=note page=2 ch=1 s=5 e=10 color=#FFE066 style=highlight -->\n\
+     note body\n\
+     ## 区域批注 - 第 3 页\n\
+     <!-- lab-anchor kind=note page=3 ch=2 s=0 e=0 color=#D0B3FF region=0.1,0.2,0.4,0.6 -->\n\
+     region body\n"
+  in
+  let entries = Notes_import.parse_markdown md in
+  eq_int "import entry count" (List.length entries) 3;
+  (match entries with
+   | e1 :: e2 :: e3 :: _ ->
+       check "highlight kind" (e1.Notes_import.e_kind = Notes_import.Highlight);
+       eq_str "highlight color normalized" e1.Notes_import.e_color "#A3D5FF";
+       eq_str "highlight style" e1.Notes_import.e_style "strikethrough";
+       eq_str "highlight quote" e1.Notes_import.e_quote "hello world";
+       check "highlight anchor offsets"
+         (match e1.Notes_import.e_anchor with
+          | Some a ->
+              a.Notes_import.a_ch = Some 0
+              && a.Notes_import.a_s = Some 0
+              && a.Notes_import.a_e = Some 11
+          | None -> false);
+       check "note kind" (e2.Notes_import.e_kind = Notes_import.Note);
+       eq_str "note content" e2.Notes_import.e_content "note body";
+       check "region anchor parsed"
+         (match e3.Notes_import.e_anchor with
+          | Some a ->
+              (match a.Notes_import.a_region with
+               | Some (x0, _y0, _x1, y1) ->
+                   abs_float (x0 -. 0.1) < 1e-6
+                   && abs_float (y1 -. 0.6) < 1e-6
+               | None -> false)
+          | None -> false);
+       eq_str "region color" e3.Notes_import.e_color "#D0B3FF"
+   | _ -> check "import entries shape" false)
+
+let test_pdf_lazy_text () =
+  let path =
+    Filename.concat (Filename.concat (Sys.getcwd ()) "tests/fixtures")
+      "test12.pdf"
+  in
+  match Pdf_format.open_document path with
+  | Error msg ->
+      check ("open fixture pdf: " ^ msg) false
+  | Ok fd ->
+      eq_int "pdf page count" (Array.length fd.Book_format.fd_pages) 12;
+      (* 打开时不应抽取文本层：PDF 页面文本保持为空，通过 fd_page_text 惰性读取 *)
+      eq_str "pdf page text lazy at open" fd.fd_pages.(0).fp_text "";
+      check "pdf has lazy page_text callback" (fd.fd_page_text <> None);
+      (match fd.fd_page_text with
+       | Some fn ->
+           (match fn ~page:0 with
+            | Ok text ->
+                check "lazy page text nonempty" (String.length text > 0);
+                check "lazy page text content" (contains_sub text "Test Page")
+            | Error msg -> check ("lazy page text error: " ^ msg) false)
+       | None -> ());
+      (match fd.fd_page_layout with
+       | Some fn ->
+           (match fn ~page:0 with
+            | Ok layout ->
+                check "page layout boxes nonempty"
+                  (Array.length layout.Book_format.ftl_boxes > 0)
+            | Error msg -> check ("page layout error: " ^ msg) false)
+       | None -> check "pdf layout callback present" false);
+      (try fd.fd_close () with _ -> ())
+
+let test_pdf_export () =
+  let font = Filename.concat (Sys.getcwd ()) "assets/fonts/LXGWWenKai-Regular.ttf" in
+  check "export font exists" (Sys.file_exists font);
+  let entries : Pdf_export.entry list = [
+    { Pdf_export.page_label = "Page 1"; kind_label = "Highlight";
+      quote = "Hello world"; note = ""; color = Some (255, 224, 102);
+      region = None; region_detail = "" };
+    { Pdf_export.page_label = "Page 1"; kind_label = "Note";
+      quote = "A quote"; note = "Some note body"; color = Some (163, 213, 255);
+      region = None; region_detail = "" };
+    { Pdf_export.page_label = "Page 2"; kind_label = "Region";
+      quote = ""; note = "Region note"; color = Some (208, 179, 255);
+      region = Some (0.1, 0.2, 0.4, 0.6, (208, 179, 255));
+      region_detail = "0.100, 0.200 - 0.400, 0.600 · #D0B3FF" };
+  ] in
+  (match Pdf_export.render_notes_pdf ~font_path:font
+           ~title:"Test Book" ~author:"Tester" ~exported:"2026-01-01"
+           ~empty_text:"empty" entries with
+   | Ok pdf ->
+       check "export pdf starts with header"
+         (String.length pdf > 100 && String.sub pdf 0 8 = "%PDF-1.4");
+       check "export pdf has page object" (contains_sub pdf "/Type /Page")
+   | Error msg -> check ("export pdf failed: " ^ msg) false)
+
+let () =
+  test_db ();
+  test_translate ();
+  test_notes_import ();
+  test_pdf_lazy_text ();
+  test_pdf_export ();
+  Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
+  if !failures > 0 then exit 1

@@ -67,6 +67,13 @@ let open_with ?(password = "") (module B : Pdf_backend.S) (path : string)
                  Error (Printf.sprintf "Page index out of range: %d" page)
                else
                  B.page_links doc page);
+           fd_page_text =
+             Some (fun ~page ->
+               if !closed then Error "PDF document is closed"
+               else if page < 0 || page >= n then
+                 Error (Printf.sprintf "Page index out of range: %d" page)
+               else
+                 B.page_text doc page);
          } in
          Ok fd
        with exn ->

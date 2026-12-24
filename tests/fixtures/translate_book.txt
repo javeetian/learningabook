@@ -1,0 +1,5 @@
+Hello world. This is a translation test.
+
+你好世界，这是翻译测试。
+
+Good morning, have a nice day.

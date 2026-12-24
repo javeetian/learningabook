@@ -29,7 +29,11 @@ module type S = sig
   (** 总页数（0 表示空文档）。 *)
 
   val page_info : doc -> int -> (Book_format.fixed_page_info, string) result
-  (** 第 [page] 页（0-based）的页面尺寸（pt）、标签与可选文本层。 *)
+  (** 第 [page] 页（0-based）的页面尺寸（pt）、标签；文本层可留空并按需用
+      {!page_text} 读取。 *)
+
+  val page_text : doc -> int -> (string, string) result
+  (** 惰性读取第 [page] 页（0-based）的文本层纯文本。 *)
 
   val outline : doc -> Book_format.fixed_outline_entry list
   (** 书签/目录；页码为 0-based，无法解析时返回 []。 *)

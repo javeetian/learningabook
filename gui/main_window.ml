@@ -24,6 +24,33 @@ let fixed_page_count_ref : int ref = ref 0
 let fixed_fit_ref : Engine.page_fit ref = ref Engine.Fit_page
 let fixed_render_path_ref : string ref = ref ""
 let fixed_view_rect_ref : Engine.fixed_render_rect option ref = ref None
+(* 相邻页预渲染：当前页渲染完成后延迟预取前后页到 Reader 磁盘缓存 *)
+let fixed_prefetch_timeout_ref : Bogue.Timeout.t option ref = ref None
+let fixed_prefetch_token_ref :
+    (int * int * int * string * int * string * string) option ref = ref None
+let cancel_fixed_prefetch () =
+  (match !fixed_prefetch_timeout_ref with
+   | Some t -> (try Bogue.Timeout.cancel t with _ -> ()); fixed_prefetch_timeout_ref := None
+   | None -> ());
+  fixed_prefetch_token_ref := None
+(* 缩放平滑预览：先用旧分辨率页面缩放显示，再延迟同步请求高清页 *)
+let fixed_highres_timeout_ref : Bogue.Timeout.t option ref = ref None
+let fixed_highres_token_ref :
+    (int * int * int * string * int * string * int * int) option ref = ref None
+let fixed_force_highres_ref = ref false
+let fixed_render_page_ref = ref (-1)
+(* 当前 fixed_render_path_ref 实际图片的分辨率与主题：小幅放大(<50%)可直接复用旧图缩放，避免首次放大卡顿 *)
+let fixed_last_actual_dims_ref : (int * int * int * string) option ref = ref None
+(* 连续滚动/双页模式：记录每页最近一次实际渲染的图片 (路径, 请求宽, 请求高, 主题标签)，
+   缩放时先用旧图缩放预览，再延迟渲染高清页，避免新页首次缩放卡顿 *)
+let fixed_page_last_render :
+    (int, string * int * int * string) Hashtbl.t = Hashtbl.create 32
+let fixed_render_cur_ref : (unit -> unit) ref = ref (fun () -> ())
+let cancel_fixed_highres () =
+  (match !fixed_highres_timeout_ref with
+   | Some t -> (try Bogue.Timeout.cancel t with _ -> ()); fixed_highres_timeout_ref := None
+   | None -> ());
+  fixed_highres_token_ref := None
 (* 区域框选拖拽草稿：(页索引, x0, y0, x1, y1, 颜色 RGB) 归一化未旋转页面坐标 *)
 let region_draft_ref :
     (int * float * float * float * float * (int * int * int)) option ref =
@@ -1784,18 +1811,55 @@ let current_page_source_range () : int * int =
   | None -> (0, 0)
 
 (** 刷新当前页高亮缓存：新数据按锚点筛，旧数据回退到 page 字段 *)
+(* 固定版式文本层按需惰性加载：只请求当前页，缓存到 ch_texts_cache *)
+let fixed_lazy_page_text (idx : int) : string =
+  if idx < 0 then ""
+  else if idx < Array.length !ch_texts_cache && !ch_texts_cache.(idx) <> "" then
+    !ch_texts_cache.(idx)
+  else begin
+    let text =
+      match !kernel_ref with
+      | Some kernel ->
+          (match Kernel.request kernel "Reader"
+                   (Printf.sprintf "get_fixed_page_text:%d" (idx + 1)) with
+           | Some s -> s
+           | None -> "")
+      | None -> ""
+    in
+    if idx >= Array.length !ch_texts_cache then begin
+      let old = !ch_texts_cache in
+      let n = max (idx + 1) (max 0 !fixed_page_count_ref) in
+      let arr = Array.make n "" in
+      Array.blit old 0 arr 0 (min (Array.length old) n);
+      ch_texts_cache := arr
+    end;
+    if idx < Array.length !ch_texts_cache then
+      !ch_texts_cache.(idx) <- text;
+    text
+  end
+
+(** 导入笔记时需要全文搜索：固定版式此时才按需加载全部页文本 *)
+let ensure_fixed_texts_loaded () : unit =
+  if !fixed_mode_ref then
+    match !kernel_ref with
+    | Some kernel ->
+        (match Kernel.request kernel "Reader" "get_chapter_texts" with
+         | Some raw ->
+             let arr =
+               if raw = "" then [||]
+               else Array.of_list (String.split_on_char '\x00' raw)
+             in
+             if Array.length arr > 0 then ch_texts_cache := arr
+         | None -> ())
+    | None -> ()
+
 let refresh_page_highlights () =
   match !db_ref with
   | Some db when current_book_id () <> "" ->
       (try
          let ch, pstart, pend =
            if !fixed_mode_ref then
-             let text =
-               if !engine_cur_page >= 0
-                  && !engine_cur_page < Array.length !ch_texts_cache
-               then !ch_texts_cache.(!engine_cur_page)
-               else ""
-             in
+             let text = fixed_lazy_page_text !engine_cur_page in
              (!engine_cur_page, 0, String.length text)
            else
              let ch = chapter_of_page !engine_cur_page in
@@ -1887,12 +1951,7 @@ let refresh_page_notes () =
          all_notes_ref := notes;
          let ch, pstart, pend =
            if !fixed_mode_ref then
-             let text =
-               if !engine_cur_page >= 0
-                  && !engine_cur_page < Array.length !ch_texts_cache
-               then !ch_texts_cache.(!engine_cur_page)
-               else ""
-             in
+             let text = fixed_lazy_page_text !engine_cur_page in
              (!engine_cur_page, 0, String.length text)
            else
              let ch = chapter_of_page !engine_cur_page in
@@ -2021,6 +2080,12 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         fixed_page_count_ref := total;
         if book_changed then begin
           clear_fixed_links_cache ();
+          cancel_fixed_prefetch ();
+          cancel_fixed_highres ();
+          fixed_render_path_ref := "";
+          fixed_render_page_ref := -1;
+          fixed_last_actual_dims_ref := None;
+          Hashtbl.clear fixed_page_last_render;
           region_draft_ref := None;
           drawing_draft_ref := None;
           drawing_drag_id_ref := None;
@@ -2100,21 +2165,8 @@ let do_full_layout ?(book_changed = false) ?(save_anchor = true) () = (* 执行�
         update_reader_cursor ();
         if book_changed || mode_changed then !document_mode_changed_ref ();
         refresh_cover_info kernel;
-        let fixed_texts =
-          match Kernel.request kernel "Reader" "get_chapter_texts" with
-          | Some raw when raw <> "" ->
-              Array.of_list (String.split_on_char '\x00' raw)
-          | _ -> [||]
-        in
-        let fixed_texts =
-          if total <= 0 then [||]
-          else if Array.length fixed_texts = total then fixed_texts
-          else if Array.length fixed_texts > total then Array.sub fixed_texts 0 total
-          else
-            Array.init total (fun i ->
-              if i < Array.length fixed_texts then fixed_texts.(i) else "")
-        in
-        ch_texts_cache := fixed_texts;
+        (* 固定版式文本层惰性加载：打开时不再一次性抽取全书文本 *)
+        ch_texts_cache := (if total <= 0 then [||] else Array.make total "");
         ch_pages_cache := [||];
         ch_page_offset := [||];
         corrected_pages := [||];
@@ -2775,6 +2827,50 @@ let get_fixed_page_links_cached (page : int) : Book_format.fixed_link array =
         Hashtbl.replace fixed_links_cache page links;
         links
 
+(** 按页面实际显示尺寸计算渲染像素包围盒：按 Bogue 渲染目标实际像素比
+    （dpi_xscale，未缩放时为 1，纹理与画布像素 1:1，避免 2 倍超采样带来的
+    额外编码/解码与软件缩放开销）；高倍缩放时显示尺寸增大，自动向 PDFium
+    请求更高分辨率位图。总像素上限 24MP，避免极限缩放下编解码阻塞过久 *)
+let fixed_render_dims ~(display_w : float) ~(display_h : float) : int * int =
+  let dpi_factor v = if v >= 1.0 && v <= 3.0 then v else 1.0 in
+  let fx = dpi_factor !Bogue__B_draw.dpi_xscale in
+  let fy = dpi_factor !Bogue__B_draw.dpi_yscale in
+  let mw = max 200 (int_of_float (display_w *. fx +. 0.5)) in
+  let mh = max 200 (int_of_float (display_h *. fy +. 0.5)) in
+  let mw = min 8192 mw and mh = min 8192 mh in
+  let pixels = mw * mh in
+  if pixels > 24_000_000 then begin
+    let f = sqrt (24_000_000.0 /. float pixels) in
+    (max 200 (int_of_float (float mw *. f +. 0.5)),
+     max 200 (int_of_float (float mh *. f +. 0.5)))
+  end else (mw, mh)
+
+(** 指定页在当前适配/缩放/旋转下的显示逻辑尺寸（与 render_fixed_page 一致） *)
+let fixed_display_dims_for_page (canvas : Engine.canvas) (page_idx : int)
+    : float * float =
+  let sizes = ensure_fixed_page_sizes () in
+  let w_pt, h_pt =
+    if page_idx >= 0 && page_idx < Array.length sizes then sizes.(page_idx)
+    else (595.0, 842.0)
+  in
+  let rot = ((!fixed_rotation_ref mod 360) + 360) mod 360 in
+  let rotated = rot = 90 || rot = 270 in
+  let rw, rh =
+    if rotated then (max 1.0 h_pt, max 1.0 w_pt)
+    else (max 1.0 w_pt, max 1.0 h_pt)
+  in
+  let cw = float (max 1 canvas.Engine.width) in
+  let ch = float (max 1 canvas.Engine.height) in
+  let base = min (cw /. rw) (ch /. rh) in
+  let scale =
+    match !fixed_fit_ref with
+    | Engine.Fit_page -> base
+    | Engine.Fit_width -> cw /. rw
+    | Engine.Fit_actual -> 1.0
+    | Engine.Fit_zoom z -> base *. max 0.05 (min 16.0 z)
+  in
+  (rw *. scale, rh *. scale)
+
 (** 构造固定页渲染请求：PDF 内容跟随主题时附带主题背景色/前景色；
     亮色主题或非 PDF 固定版式（CBZ/CBR）保持原始渲染请求 *)
 let fixed_page_render_request theme_mode theme page max_w max_h =
@@ -2788,6 +2884,123 @@ let fixed_page_render_request theme_mode theme page max_w max_h =
       page max_w max_h br bg bb fr fg fb
   end
 
+let fixed_page_render_peek_request theme_mode theme page max_w max_h =
+  if theme_mode = `Light || not !pdf_mode_ref then
+    Printf.sprintf "peek_fixed_page_render:%d:%d:%d" page max_w max_h
+  else begin
+    let (br, bg, bb) = theme.Styles.bg_color in
+    let (fr, fg, fb) = theme.Styles.text_color in
+    Printf.sprintf
+      "peek_fixed_page_render_theme:%d:%d:%d:%d:%d:%d:%d:%d:%d"
+      page max_w max_h br bg bb fr fg fb
+  end
+
+let fixed_theme_tag = function
+  | `Light -> "light" | `Dark -> "dark" | `Paper -> "paper"
+  | `Ocean -> "ocean" | `Forest -> "forest" | `Custom -> "custom"
+
+let fixed_fit_key () =
+  match !fixed_fit_ref with
+  | Engine.Fit_page -> "fit_page"
+  | Engine.Fit_width -> "fit_width"
+  | Engine.Fit_actual -> "actual"
+  | Engine.Fit_zoom z -> Printf.sprintf "zoom:%.4f" z
+
+(** 缩放后延迟触发高清渲染：让旧分辨率预览先显示一帧，避免点击放大时界面立即卡住。
+    [page_idx] 为 -1 表示连续滚动模式，-2 表示双页并排模式，否则是单页页索引。 *)
+let schedule_fixed_highres
+    (canvas : Engine.canvas) (page_idx : int)
+    (theme_mode : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    (max_w : int) (max_h : int) : unit =
+  let token =
+    (page_idx, canvas.Engine.width, canvas.Engine.height, fixed_fit_key (),
+     !fixed_rotation_ref, fixed_theme_tag theme_mode, max_w, max_h)
+  in
+  if !fixed_highres_token_ref <> Some token then begin
+    cancel_fixed_highres ();
+    fixed_highres_token_ref := Some token;
+    fixed_highres_timeout_ref :=
+      Some (Bogue.Timeout.add 250 (fun () ->
+        fixed_highres_timeout_ref := None;
+        let target_ok =
+          match page_idx with
+          | -1 -> !fixed_continuous_ref && not !fixed_spread_ref
+          | -2 -> !fixed_spread_ref && not !fixed_continuous_ref
+          | p ->
+              (not !fixed_continuous_ref) && (not !fixed_spread_ref)
+              && !engine_cur_page = p
+        in
+        if !fixed_highres_token_ref = Some token
+           && !fixed_mode_ref && !pdf_mode_ref && target_ok then begin
+          fixed_force_highres_ref := true;
+          (try !fixed_render_cur_ref ()
+           with e -> fixed_force_highres_ref := false; raise e);
+          fixed_force_highres_ref := false
+        end))
+  end
+
+(** 选择连续滚动/双页模式某页要显示的图片：优先命中精确尺寸缓存；
+    尚未强制高清且已有同主题旧图时先复用旧图缩放预览（请求尺寸超过旧图 1.5 倍
+    时标记需要延迟高清重渲染），否则同步渲染。返回 (路径, 是否预览, 是否待高清)。 *)
+let fixed_resolve_page_image ~(force : bool)
+    ~(theme_mode : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    ~(theme : Styles.theme) ~(theme_tag : string) ~(page_idx : int)
+    ~(max_w : int) ~(max_h : int) : string * bool * bool =
+  let cached_path =
+    if !fixed_page_count_ref <= 0 then None
+    else
+      match !kernel_ref with
+      | Some kernel ->
+          (match Kernel.request kernel "Reader"
+                   (fixed_page_render_peek_request theme_mode theme
+                      (page_idx + 1) max_w max_h) with
+           | Some p when p <> "" -> Some p
+           | _ -> None)
+      | None -> None
+  in
+  let request_page () =
+    match !kernel_ref with
+    | Some kernel ->
+        (match Kernel.request kernel "Reader"
+                 (fixed_page_render_request theme_mode theme
+                    (page_idx + 1) max_w max_h) with
+         | Some p -> p
+         | None -> "")
+    | None -> ""
+  in
+  match cached_path with
+  | Some p ->
+      Hashtbl.replace fixed_page_last_render page_idx
+        (p, max_w, max_h, theme_tag);
+      (p, false, false)
+  | None ->
+      let old_entry =
+        match Hashtbl.find_opt fixed_page_last_render page_idx with
+        | Some (p, aw, ah, at) when at = theme_tag && Sys.file_exists p ->
+            Some (p, aw, ah)
+        | _ -> None
+      in
+      if force then begin
+        let p = request_page () in
+        if p <> "" then
+          Hashtbl.replace fixed_page_last_render page_idx
+            (p, max_w, max_h, theme_tag);
+        (p, false, false)
+      end else
+        match old_entry with
+        | Some (p, aw, ah) ->
+            let reuse_only =
+              max_w <= int_of_float (float aw *. 1.5 +. 0.5)
+              && max_h <= int_of_float (float ah *. 1.5 +. 0.5)
+            in
+            (p, true, not reuse_only)
+        | None ->
+            let p = request_page () in
+            if p <> "" then
+              Hashtbl.replace fixed_page_last_render page_idx
+                (p, max_w, max_h, theme_tag);
+            (p, false, false)
+
 (** 渲染 PDF 连续垂直滚动模式：只渲染视口内的页面及其叠加层 *)
 let render_fixed_continuous_cur () =
   match !engine_canvas with
@@ -2800,6 +3013,9 @@ let render_fixed_continuous_cur () =
         | None -> `Light
       in
       let theme = Styles.get_theme theme_mode in
+      let theme_tag = fixed_theme_tag theme_mode in
+      let force = !fixed_force_highres_ref in
+      if not force then cancel_fixed_highres ();
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
       let cw_i = max 1 canvas.Engine.width in
@@ -2831,35 +3047,18 @@ let render_fixed_continuous_cur () =
       in
       continuous_scroll_ref := scroll;
       let pages = ref [] in
+      let needs_highres = ref false in
       Array.iteri (fun i (g : continuous_page_geom) ->
         let y = g.cg_top -. scroll in
         if y +. g.cg_h > 0.0 && y < chf then begin
-          let page1 = i + 1 in
-          let w_pt, h_pt =
-            if i >= 0 && i < Array.length !fixed_page_sizes_ref then
-              !fixed_page_sizes_ref.(i)
-            else (595.0, 842.0)
+          let max_w, max_h =
+            fixed_render_dims ~display_w:g.cg_w ~display_h:g.cg_h
           in
-          (* 以 2 倍显示尺寸请求位图，放大时仍保持清晰 *)
-          let res = 2.0 in
-          let max_w =
-            max 32 (min 4096
-              (int_of_float (w_pt *. g.cg_scale *. res +. 0.5)))
+          let path, _used_preview, need_hi =
+            fixed_resolve_page_image ~force ~theme_mode ~theme ~theme_tag
+              ~page_idx:i ~max_w ~max_h
           in
-          let max_h =
-            max 32 (min 6144
-              (int_of_float (h_pt *. g.cg_scale *. res +. 0.5)))
-          in
-          let path =
-            match !kernel_ref with
-            | Some kernel ->
-                (match Kernel.request kernel "Reader"
-                   (fixed_page_render_request theme_mode theme
-                      page1 max_w max_h) with
-                 | Some p -> p
-                 | None -> "")
-            | None -> ""
-          in
+          if need_hi then needs_highres := true;
           if path <> "" then begin
             let ovs = ref [] in
             let add_range ?(style = Engine.Fo_fill)
@@ -2917,6 +3116,8 @@ let render_fixed_continuous_cur () =
           end
         end
       ) geoms;
+      if !needs_highres && not force then
+        schedule_fixed_highres canvas (-1) theme_mode 0 0;
       Engine.render_fixed_continuous canvas (List.rev !pages)
 
 (** 渲染 PDF 双页并排模式：请求左右两页图片并按并排几何绘制，叠加两页的选区/高亮/笔记 *)
@@ -2931,40 +3132,25 @@ let render_fixed_spread_cur () =
         | None -> `Light
       in
       let theme = Styles.get_theme theme_mode in
+      let theme_tag = fixed_theme_tag theme_mode in
+      let force = !fixed_force_highres_ref in
+      if not force then cancel_fixed_highres ();
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
       fixed_view_rect_ref := None;
       let geoms = spread_geometry () in
       fixed_spread_geom_ref := geoms;
-      let zoom_for_res =
-        match !fixed_fit_ref with
-        | Engine.Fit_zoom z -> max 1.0 (min 2.0 z)
-        | _ -> 1.0
-      in
-      let res_factor = 2.0 *. zoom_for_res in
       let pages = ref [] in
+      let needs_highres = ref false in
       Array.iter (fun (g : spread_page_geom) ->
-        let page1 = g.spg_index + 1 in
-        let max_w =
-          max 200 (min 4096
-            (int_of_float (g.spg_w *. res_factor +. 0.5)))
+        let max_w, max_h =
+          fixed_render_dims ~display_w:g.spg_w ~display_h:g.spg_h
         in
-        let max_h =
-          max 200 (min 6144
-            (int_of_float (g.spg_h *. res_factor +. 0.5)))
+        let path, _used_preview, need_hi =
+          fixed_resolve_page_image ~force ~theme_mode ~theme ~theme_tag
+            ~page_idx:g.spg_index ~max_w ~max_h
         in
-        let path =
-          if !fixed_page_count_ref <= 0 then ""
-          else
-            match !kernel_ref with
-            | Some kernel ->
-                (match Kernel.request kernel "Reader"
-                   (fixed_page_render_request theme_mode theme
-                      page1 max_w max_h) with
-                 | Some p -> p
-                 | None -> "")
-            | None -> ""
-        in
+        if need_hi then needs_highres := true;
         if path <> "" then begin
           let ovs = ref [] in
           let add_range ?(style = Engine.Fo_fill)
@@ -3021,16 +3207,71 @@ let render_fixed_spread_cur () =
           } :: !pages
         end
       ) geoms;
+      if !needs_highres && not force then
+        schedule_fixed_highres canvas (-2) theme_mode 0 0;
       Engine.render_fixed_continuous canvas (List.rev !pages)
+
+let fixed_prefetch_token (canvas : Engine.canvas) (page_idx : int)
+    (theme_mode : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ]) =
+  (page_idx, canvas.Engine.width, canvas.Engine.height, fixed_fit_key (),
+   !fixed_rotation_ref, fixed_theme_tag theme_mode, !fixed_render_path_ref)
+
+(** 当前页显示完成后延迟预渲染前后相邻页（仅单页模式、PDF）：
+    写入 Reader 的页面图片 LRU 缓存，翻页时直接命中，避免等待 PDFium 渲染 *)
+let schedule_fixed_prefetch (canvas : Engine.canvas)
+    (theme_mode : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    (theme : Styles.theme) : unit =
+  let page_idx = !engine_cur_page in
+  let token = fixed_prefetch_token canvas page_idx theme_mode in
+  if !fixed_prefetch_token_ref <> Some token then begin
+    cancel_fixed_prefetch ();
+    fixed_prefetch_token_ref := Some token;
+    if !pdf_mode_ref && !fixed_mode_ref
+       && not !fixed_continuous_ref && not !fixed_spread_ref
+       && !fixed_page_count_ref > 1
+       && (match !fixed_fit_ref with
+           | Engine.Fit_zoom _ -> false  (* 放大模式不预取邻页，避免大 PDF 高清渲染卡顿 *)
+           | _ -> true) then begin
+      fixed_prefetch_timeout_ref :=
+        Some (Bogue.Timeout.add 120 (fun () ->
+          fixed_prefetch_timeout_ref := None;
+          if !fixed_prefetch_token_ref = Some token
+             && !fixed_mode_ref && !pdf_mode_ref
+             && not !fixed_continuous_ref && not !fixed_spread_ref
+             && !engine_cur_page = page_idx then begin
+            match !kernel_ref with
+            | Some kernel ->
+                let prefetch p =
+                  if p >= 0 && p < !fixed_page_count_ref then begin
+                    let disp_w, disp_h =
+                      fixed_display_dims_for_page canvas p
+                    in
+                    let mw, mh =
+                      fixed_render_dims ~display_w:disp_w ~display_h:disp_h
+                    in
+                    ignore
+                      (Kernel.request kernel "Reader"
+                         (fixed_page_render_request theme_mode theme
+                            (p + 1) mw mh))
+                  end
+                in
+                prefetch (page_idx - 1);
+                prefetch (page_idx + 1)
+            | None -> ()
+          end))
+    end
+  end
 
 (** 渲染固定版式当前页：向 Reader 请求页面图片后按适配模式绘制，
     并在页面上叠加选区、高亮与笔记范围的半透明色块 *)
 let render_fixed_cur () =
-  if !fixed_continuous_ref && !pdf_mode_ref then
+  if !fixed_continuous_ref && !pdf_mode_ref then begin
+    cancel_fixed_prefetch ();
     render_fixed_continuous_cur ()
-  else if !fixed_spread_ref && !pdf_mode_ref then
+  end else if !fixed_spread_ref && !pdf_mode_ref then begin
+    cancel_fixed_prefetch ();
     render_fixed_spread_cur ()
-  else
+  end else
   match !engine_canvas with
   | None ->
       fixed_view_rect_ref := None;
@@ -3043,36 +3284,78 @@ let render_fixed_cur () =
       let theme = Styles.get_theme theme_mode in
       let (br, bg, bb) = theme.Styles.bg_color in
       (try Engine.set_canvas_bg canvas br bg bb with _ -> ());
-      let page = !engine_cur_page + 1 in
-      let cw = max 1 canvas.Engine.width in
-      let ch = max 1 canvas.Engine.height in
-      (* 以 2 倍逻辑尺寸请求页面位图；放大时按缩放倍数提高渲染分辨率，
-         并限制在 Reader/PDFium 缓存的安全范围内 *)
-      let zoom_for_res =
-        match !fixed_fit_ref with
-        | Engine.Fit_zoom z -> max 1.0 (min 2.0 z)
-        | _ -> 1.0
-      in
-      let res_factor = 2.0 *. zoom_for_res in
-      let max_w =
-        max 200 (min 4096 (int_of_float (float cw *. res_factor +. 0.5)))
-      in
-      let max_h =
-        max 200 (min 6144 (int_of_float (float ch *. res_factor +. 0.5)))
-      in
-      let path =
-        if !fixed_page_count_ref <= 0 then ""
+      let page_idx = !engine_cur_page in
+      let page = page_idx + 1 in
+      (* 按实际显示尺寸请求高清位图：高倍缩放自动向 PDFium 请求更高分辨率 *)
+      let disp_w, disp_h = fixed_display_dims_for_page canvas page_idx in
+      let max_w, max_h = fixed_render_dims ~display_w:disp_w ~display_h:disp_h in
+      let cached_path =
+        if !fixed_page_count_ref <= 0 then None
         else
           match !kernel_ref with
           | Some kernel ->
               (match Kernel.request kernel "Reader"
-                 (fixed_page_render_request theme_mode theme
-                    page max_w max_h) with
-               | Some p -> p
-               | None -> "")
-          | None -> ""
+                       (fixed_page_render_peek_request theme_mode theme
+                          page max_w max_h) with
+               | Some p when p <> "" -> Some p
+               | _ -> None)
+          | None -> None
+      in
+      let theme_tag = fixed_theme_tag theme_mode in
+      let preview_possible =
+        cached_path = None
+        && (not !fixed_force_highres_ref)
+        && !fixed_render_page_ref = page_idx
+        && !fixed_render_path_ref <> ""
+        && Sys.file_exists !fixed_render_path_ref
+      in
+      (* 小幅放大（新请求尺寸不超过已渲染尺寸 1.5 倍）时直接缩放旧图，不触发重新渲染 *)
+      let preview_reuse_only =
+        preview_possible
+        && (match !fixed_last_actual_dims_ref with
+            | Some (pi, aw, ah, at) when pi = page_idx && at = theme_tag ->
+                max_w <= int_of_float (float aw *. 1.5 +. 0.5)
+                && max_h <= int_of_float (float ah *. 1.5 +. 0.5)
+            | _ -> false)
+      in
+      let used_preview = preview_possible && not preview_reuse_only in
+      let path =
+        match cached_path with
+        | Some p ->
+            cancel_fixed_highres ();
+            fixed_last_actual_dims_ref := Some (page_idx, max_w, max_h, theme_tag);
+            p
+        | None ->
+            if preview_possible then begin
+              if preview_reuse_only then begin
+                cancel_fixed_highres ();
+                !fixed_render_path_ref
+              end else begin
+                schedule_fixed_highres canvas page_idx theme_mode max_w max_h;
+                !fixed_render_path_ref
+              end
+            end else begin
+              cancel_fixed_highres ();
+              let p =
+                if !fixed_page_count_ref <= 0 then ""
+                else
+                  match !kernel_ref with
+                  | Some kernel ->
+                      (match Kernel.request kernel "Reader"
+                         (fixed_page_render_request theme_mode theme
+                            page max_w max_h) with
+                       | Some p -> p
+                       | None -> "")
+                  | None -> ""
+              in
+              if p <> "" then
+                fixed_last_actual_dims_ref :=
+                  Some (page_idx, max_w, max_h, theme_tag);
+              p
+            end
       in
       fixed_render_path_ref := path;
+      if path <> "" then fixed_render_page_ref := page_idx;
       let overlays = ref [] in
       let add_rects ?(style = Engine.Fo_fill)
           (color : int * int * int * int) ch s e =
@@ -3124,6 +3407,10 @@ let render_fixed_cur () =
           canvas path
       in
       fixed_view_rect_ref := rect;
+      if path <> "" then begin
+        if used_preview then cancel_fixed_prefetch ()
+        else schedule_fixed_prefetch canvas theme_mode theme
+      end;
       if path = "" then
         Printf.eprintf "[Render] fixed page %d render failed or empty
 %!" page
@@ -3171,6 +3458,8 @@ let render_cur () =
       if t1 -. t0 > 0.05 then
         Printf.eprintf "[Render] render_cur: %.3fs page:%d\n%!" (t1 -. t0) !engine_cur_page
   | _ -> ()
+
+let () = fixed_render_cur_ref := render_cur
 
 (** 只刷新选区/闪烁图层，不重绘整页文字（拖动划词时使用，避免闪烁） *)
 let render_marks_only () =
@@ -5067,6 +5356,7 @@ let bookmark_source_snippet (bm : Db.bookmark) : string =
       | Some (ch, o) -> (ch, o)
       | None -> (-1, -1)
   in
+  if !fixed_mode_ref && ch_idx >= 0 then ignore (fixed_lazy_page_text ch_idx);
   if ch_idx >= 0 && ch_idx < Array.length !ch_texts_cache then begin
     let text = !ch_texts_cache.(ch_idx) in
     let n = String.length text in
@@ -10399,6 +10689,7 @@ let import_notes_markdown (path : string) =
                 if entries = [] then
                   show_info_dialog (Locale.tr "import.empty")
                 else begin
+                  ensure_fixed_texts_loaded ();
                   let texts = !ch_texts_cache in
                   let fixed = !fixed_mode_ref in
                   let has_region_entry =

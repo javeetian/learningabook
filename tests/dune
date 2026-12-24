@@ -1,0 +1,4 @@
+(executable
+ (name test_core)
+ (modes exe)
+ (libraries preload storage kernel gui format_pdf unix yojson))

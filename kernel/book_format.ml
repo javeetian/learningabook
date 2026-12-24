@@ -83,6 +83,8 @@ type fixed_document = {
     (page:int -> (fixed_text_layout, string) result) option;
   fd_page_links :
     (page:int -> (fixed_link list, string) result) option;
+  fd_page_text :
+    (page:int -> (string, string) result) option;
 }
 
 module type PARSER = sig

@@ -215,4 +215,5 @@ let make_document ~(title : string) ~(author : string)
     fd_render_page_theme = None;
     fd_page_layout = None;
     fd_page_links = None;
+    fd_page_text = None;
   }

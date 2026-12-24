@@ -19,6 +19,8 @@ type state = {
   mutable fixed_cache : (string, string) Hashtbl.t;  (* key -> 临时图片路径 *)
   mutable fixed_cache_order : string list;  (* LRU 顺序，最多保留一定数量 *)
   mutable fixed_layout_cache : (int * fixed_text_layout) option;
+  mutable fixed_text_cache : (int, string) Hashtbl.t;  (* 按页惰性读取的文本层缓存 *)
+  mutable fixed_text_cache_order : int list;           (* 最近使用顺序，LRU 淘汰 *)
   mutable current_format : string;  (* 当前书籍扩展名（小写、无点），如 "pdf"/"cbz" *)
   mutable pending_password : string option;  (* 下一次打开加密文档时使用 *)
   mutable last_open_error : string;           (* 最近一次打开错误（供 GUI 判断） *)
@@ -45,6 +47,8 @@ let st = {
   fixed_cache = Hashtbl.create 32;
   fixed_cache_order = [];
   fixed_layout_cache = None;
+  fixed_text_cache = Hashtbl.create 32;
+  fixed_text_cache_order = [];
   current_format = "";
   pending_password = None;
   last_open_error = "";
@@ -82,6 +86,7 @@ let contains_sub (hay : string) (needle : string) : bool =
     loop 0
 
 let fixed_cache_max = 24
+let fixed_text_cache_max = 64
 
 let rec remove_tree path =
   try
@@ -105,6 +110,8 @@ let close_fixed_document () =
   Hashtbl.clear st.fixed_cache;
   st.fixed_cache_order <- [];
   st.fixed_layout_cache <- None;
+  Hashtbl.clear st.fixed_text_cache;
+  st.fixed_text_cache_order <- [];
   (match st.fixed_cache_dir with
    | Some dir -> remove_tree dir; st.fixed_cache_dir <- None
    | None -> ())
@@ -123,6 +130,8 @@ type cached_book_state = {
   cb_fixed_cache : (string, string) Hashtbl.t;
   cb_fixed_cache_order : string list;
   cb_fixed_layout_cache : (int * fixed_text_layout) option;
+  cb_fixed_text_cache : (int, string) Hashtbl.t;
+  cb_fixed_text_cache_order : int list;
 }
 
 let book_cache : (string, cached_book_state) Hashtbl.t = Hashtbl.create 8
@@ -157,6 +166,8 @@ let save_current_state_to_cache () =
       cb_fixed_cache = st.fixed_cache;
       cb_fixed_cache_order = st.fixed_cache_order;
       cb_fixed_layout_cache = st.fixed_layout_cache;
+      cb_fixed_text_cache = st.fixed_text_cache;
+      cb_fixed_text_cache_order = st.fixed_text_cache_order;
     } in
     let key = st.book_id in
     Hashtbl.replace book_cache key cs;
@@ -194,6 +205,8 @@ let detach_current_state_for_open () =
   st.fixed_cache <- Hashtbl.create 32;
   st.fixed_cache_order <- [];
   st.fixed_layout_cache <- None;
+  st.fixed_text_cache <- Hashtbl.create 32;
+  st.fixed_text_cache_order <- [];
   st.book_id <- "";
   st.current_book_meta <- None
 
@@ -212,6 +225,8 @@ let restore_cached_state (book : book_handle) (cs : cached_book_state) =
   st.fixed_cache <- cs.cb_fixed_cache;
   st.fixed_cache_order <- cs.cb_fixed_cache_order;
   st.fixed_layout_cache <- cs.cb_fixed_layout_cache;
+  st.fixed_text_cache <- cs.cb_fixed_text_cache;
+  st.fixed_text_cache_order <- cs.cb_fixed_text_cache_order;
   let meta = match cs.cb_book with Some _ as b -> b | None -> Some book in
   st.current_book_meta <- meta;
   (match st.ctx with
@@ -282,6 +297,59 @@ let page_count () =
   | Some fd -> Array.length fd.fd_pages
   | None -> List.length st.pages
 
+let touch_fixed_text_cache (idx : int) : unit =
+  st.fixed_text_cache_order <-
+    idx :: List.filter (fun k -> k <> idx) st.fixed_text_cache_order;
+  let rec trim keys =
+    if List.length keys > fixed_text_cache_max then
+      match List.rev keys with
+      | oldest :: rest_rev ->
+          Hashtbl.remove st.fixed_text_cache oldest;
+          trim (List.rev rest_rev)
+      | [] -> []
+    else keys
+  in
+  st.fixed_text_cache_order <- trim st.fixed_text_cache_order
+
+(** 惰性读取固定版式第 [idx] 页（0-based）文本层：
+    优先使用内联 fp_text（CBZ/CBR 或兼容实现），否则调用 fd_page_text 并按 LRU 缓存 *)
+let get_fixed_page_text_lazy (idx : int) : string =
+  match st.fixed_doc with
+  | None -> ""
+  | Some fd ->
+      let n = Array.length fd.fd_pages in
+      if n = 0 then ""
+      else begin
+        let idx = max 0 (min (n - 1) idx) in
+        let inline = fd.fd_pages.(idx).fp_text in
+        if inline <> "" then inline
+        else
+          match Hashtbl.find_opt st.fixed_text_cache idx with
+          | Some text ->
+              touch_fixed_text_cache idx;
+              text
+          | None ->
+              let t0 = Unix.gettimeofday () in
+              let text =
+                match fd.fd_page_text with
+                | Some fn ->
+                    (match fn ~page:idx with
+                     | Ok t -> t
+                     | Error msg ->
+                         Printf.eprintf "[Reader] fixed page text %d failed: %s\n%!"
+                           (idx + 1) msg;
+                         "")
+                | None -> ""
+              in
+              if fd.fd_page_text <> None then
+                Printf.eprintf
+                  "[Reader] fixed page text %d lazy: %.3fs (len=%d)\n%!"
+                  (idx + 1) (Unix.gettimeofday () -. t0) (String.length text);
+              Hashtbl.replace st.fixed_text_cache idx text;
+              touch_fixed_text_cache idx;
+              text
+      end
+
 let get_page_text page_num =
   match st.fixed_doc with
   | Some fd ->
@@ -289,7 +357,7 @@ let get_page_text page_num =
       if n = 0 then ""
       else
         let idx = max 0 (min (n - 1) (page_num - 1)) in
-        fd.fd_pages.(idx).fp_text
+        get_fixed_page_text_lazy idx
   | None ->
       (match List.nth_opt st.pages (page_num - 1) with
        | Some t -> t
@@ -412,6 +480,8 @@ let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) 
   Hashtbl.clear st.fixed_cache;
   st.fixed_cache_order <- [];
   st.fixed_layout_cache <- None;
+  Hashtbl.clear st.fixed_text_cache;
+  st.fixed_text_cache_order <- [];
   st.current_page <- 1;
   let meta = {
     book with
@@ -429,18 +499,23 @@ let open_fixed_document (book : book_handle) (fd : fixed_document) (t0 : float) 
        if last_page > 1 then
          st.current_page <- min last_page (max 1 n)
    | None -> ());
-  let text_pages = ref 0 and text_chars = ref 0 in
-  Array.iter (fun (p : fixed_page_info) ->
-    let len = String.length p.fp_text in
-    if len > 0 then begin
-      incr text_pages;
-      text_chars := !text_chars + len
-    end
-  ) fd.fd_pages;
-  Printf.eprintf
-    "[Reader] fixed document opened: pages=%d text_pages=%d text_chars=%d (total %.3fs)
-%!"
-    n !text_pages !text_chars (Unix.gettimeofday () -. t0)
+  if fd.fd_page_text <> None then
+    Printf.eprintf
+      "[Reader] fixed document opened: pages=%d lazy_text=1 (total %.3fs)\n%!"
+      n (Unix.gettimeofday () -. t0)
+  else begin
+    let text_pages = ref 0 and text_chars = ref 0 in
+    Array.iter (fun (p : fixed_page_info) ->
+      let len = String.length p.fp_text in
+      if len > 0 then begin
+        incr text_pages;
+        text_chars := !text_chars + len
+      end
+    ) fd.fd_pages;
+    Printf.eprintf
+      "[Reader] fixed document opened: pages=%d text_pages=%d text_chars=%d (total %.3fs)\n%!"
+      n !text_pages !text_chars (Unix.gettimeofday () -. t0)
+  end
 
 let on_book_open (book : book_handle) =
   let password =
@@ -526,6 +601,30 @@ let fixed_page_info_json (idx : int) : string =
           {|{"page":%d,"width":%.2f,"height":%.2f,"label":"%s"}|}
           p.fp_index p.fp_width p.fp_height (esc p.fp_label)
 
+let fixed_render_key ?theme (idx : int) (max_w : int) (max_h : int) : string =
+  match theme with
+  | None -> Printf.sprintf "%d_%d_%d" idx max_w max_h
+  | Some ((br, bg, bb), (fr, fg, fb)) ->
+      Printf.sprintf "%d_%d_%d_t%02x%02x%02x_%02x%02x%02x"
+        idx max_w max_h br bg bb fr fg fb
+
+(** 仅查询缓存中是否已有该页指定尺寸的渲染图片路径，不触发渲染 *)
+let fixed_render_peek ?theme (page : int) (max_w : int) (max_h : int) : string =
+  match st.fixed_doc with
+  | None -> ""
+  | Some fd ->
+      let n = Array.length fd.fd_pages in
+      if n = 0 then ""
+      else begin
+        let idx = max 0 (min (n - 1) (page - 1)) in
+        let max_w = max 32 (min 8192 max_w) in
+        let max_h = max 32 (min 8192 max_h) in
+        let key = fixed_render_key ?theme idx max_w max_h in
+        match Hashtbl.find_opt st.fixed_cache key with
+        | Some path when Sys.file_exists path -> path
+        | _ -> ""
+      end
+
 let fixed_render_path ?theme (page : int) (max_w : int) (max_h : int) : string =
   match st.fixed_doc with
   | None -> ""
@@ -534,18 +633,13 @@ let fixed_render_path ?theme (page : int) (max_w : int) (max_h : int) : string =
       if n = 0 then ""
       else begin
         let idx = max 0 (min (n - 1) (page - 1)) in
-        let max_w = max 32 (min 4096 max_w) in
-        let max_h = max 32 (min 6144 max_h) in
-        let key =
-          match theme with
-          | None -> Printf.sprintf "%d_%d_%d" idx max_w max_h
-          | Some ((br, bg, bb), (fr, fg, fb)) ->
-              Printf.sprintf "%d_%d_%d_t%02x%02x%02x_%02x%02x%02x"
-                idx max_w max_h br bg bb fr fg fb
-        in
+        let max_w = max 32 (min 8192 max_w) in
+        let max_h = max 32 (min 8192 max_h) in
+        let key = fixed_render_key ?theme idx max_w max_h in
         match Hashtbl.find_opt st.fixed_cache key with
         | Some path when Sys.file_exists path -> path
         | _ ->
+            let t_render0 = Unix.gettimeofday () in
             let rendered =
               match theme, fd.fd_render_page_theme with
               | Some (theme_bg, theme_fg), Some render_theme ->
@@ -554,6 +648,9 @@ let fixed_render_path ?theme (page : int) (max_w : int) (max_h : int) : string =
               | _ ->
                   fd.fd_render_page ~page:idx ~max_width:max_w ~max_height:max_h
             in
+            Printf.eprintf "[Reader] fixed render page %d %dx%d: %.3fs
+%!"
+              (idx + 1) max_w max_h (Unix.gettimeofday () -. t_render0);
             (match rendered with
              | Error msg ->
                  Printf.eprintf "[Reader] fixed render page %d failed: %s\n%!"
@@ -847,6 +944,26 @@ let handle_request (req : string) : string option =
          (byte fr_str, byte fg_str, byte fb_str))
       in
       Some (fixed_render_path ~theme page max_w max_h)
+  | ["peek_fixed_page_render"; page_str; max_w_str; max_h_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      let max_w = int_of_string_opt max_w_str |> Option.value ~default:800 in
+      let max_h = int_of_string_opt max_h_str |> Option.value ~default:1200 in
+      Some (fixed_render_peek page max_w max_h)
+  | ["peek_fixed_page_render_theme"; page_str; max_w_str; max_h_str;
+     br_str; bg_str; bb_str; fr_str; fg_str; fb_str] ->
+      let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
+      let max_w = int_of_string_opt max_w_str |> Option.value ~default:800 in
+      let max_h = int_of_string_opt max_h_str |> Option.value ~default:1200 in
+      let byte s =
+        match int_of_string_opt s with
+        | Some v -> max 0 (min 255 v)
+        | None -> 0
+      in
+      let theme =
+        ((byte br_str, byte bg_str, byte bb_str),
+         (byte fr_str, byte fg_str, byte fb_str))
+      in
+      Some (fixed_render_peek ~theme page max_w max_h)
   | ["get_fixed_char_offset"; page_str; nx_str; ny_str] ->
       let page = int_of_string_opt page_str |> Option.value ~default:st.current_page in
       let nx = float_of_string_opt nx_str |> Option.value ~default:0.0 in
@@ -870,7 +987,10 @@ let handle_request (req : string) : string option =
   | ["get_chapter_texts"] ->
       (match st.fixed_doc with
        | Some fd ->
-           let texts = Array.to_list fd.fd_pages |> List.map (fun p -> p.fp_text) in
+           let texts =
+             Array.to_list fd.fd_pages
+             |> List.map (fun p -> get_fixed_page_text_lazy p.fp_index)
+           in
            Some (String.concat "\x00" texts)
        | None ->
            (match st.doc with
@@ -888,7 +1008,10 @@ let handle_request (req : string) : string option =
   | ["get_all_text"] ->
       (match st.fixed_doc with
        | Some fd ->
-           let parts = Array.to_list fd.fd_pages |> List.map (fun p -> p.fp_text) in
+           let parts =
+             Array.to_list fd.fd_pages
+             |> List.map (fun p -> get_fixed_page_text_lazy p.fp_index)
+           in
            Some (String.concat "\n\n" parts)
        | None ->
            (match st.doc with

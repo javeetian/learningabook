@@ -371,22 +371,47 @@ let ensure_image_init () =
 
 let image_size_cache : (string, int * int) Hashtbl.t = Hashtbl.create 64
 
+(** 直接读取 PNG IHDR 获取尺寸，避免为了量尺寸而整张解码图片；
+    PDF 页面图片始终是 PNG，首次显示时还会再解码上传纹理，这里省掉一次解码 *)
+let png_header_size (path : string) : (int * int) option =
+  try
+    let ic = open_in_bin path in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      let b = really_input_string ic 24 in
+      if Char.code b.[0] = 137 && b.[1] = 'P' && b.[2] = 'N' && b.[3] = 'G'
+         && Char.code b.[4] = 13 && Char.code b.[5] = 10
+         && Char.code b.[6] = 26 && Char.code b.[7] = 10
+      then begin
+        let be32 off =
+          (Char.code b.[off] lsl 24) lor (Char.code b.[off + 1] lsl 16)
+          lor (Char.code b.[off + 2] lsl 8) lor Char.code b.[off + 3]
+        in
+        let w = be32 16 and h = be32 20 in
+        if w > 0 && h > 0 then Some (w, h) else None
+      end else None)
+  with _ -> None
+
 let load_image_size (path : string) : (int * int) option =
   match Hashtbl.find_opt image_size_cache path with
   | Some d -> Some d
   | None ->
-      ensure_image_init ();
-      (try
-         match Tsdl_image.Image.load path with
-         | Ok surface ->
-             let w, h = Tsdl.Sdl.get_surface_size surface in
-             Tsdl.Sdl.free_surface surface;
-             if w > 0 && h > 0 then begin
-               Hashtbl.replace image_size_cache path (w, h);
-               Some (w, h)
-             end else None
-         | Error _ -> None
-       with _ -> None)
+      (match png_header_size path with
+       | Some (w, h) as d ->
+           Hashtbl.replace image_size_cache path (w, h);
+           d
+       | None ->
+           ensure_image_init ();
+           (try
+              match Tsdl_image.Image.load path with
+              | Ok surface ->
+                  let w, h = Tsdl.Sdl.get_surface_size surface in
+                  Tsdl.Sdl.free_surface surface;
+                  if w > 0 && h > 0 then begin
+                    Hashtbl.replace image_size_cache path (w, h);
+                    Some (w, h)
+                  end else None
+              | Error _ -> None
+            with _ -> None))
 
 let layout_text ?(char_spacing = 0) ?(line_spacing = 0)
     ?(max_image_height = 100000)
@@ -1502,6 +1527,37 @@ let get_fixed_texture (renderer : Tsdl.Sdl.renderer) (path : string)
 %!" path (Printexc.to_string e);
          None)
 
+(** 将页面纹理按未旋转目标矩形绘制，只拷贝与画布可见区域的交集。
+    高倍放大时页面通常远大于窗口，SDL 软件渲染若拷贝整张超大纹理再裁剪会明显阻塞；
+    这里预先裁剪源/目标矩形，只处理真正可见的像素。 *)
+let draw_fixed_texture_rot0 renderer tex sw sh dx dy dw dh cw ch =
+  let x0 = max 0 dx in
+  let y0 = max 0 dy in
+  let x1 = min cw (dx + dw) in
+  let y1 = min ch (dy + dh) in
+  let w = x1 - x0 and h = y1 - y0 in
+  if w > 0 && h > 0 && sw > 0 && sh > 0 && dw > 0 && dh > 0 then begin
+    let dst = Tsdl.Sdl.Rect.create ~x:x0 ~y:y0 ~w ~h in
+    if sw = dw && sh = dh then begin
+      let sx = x0 - dx and sy = y0 - dy in
+      if sx = 0 && sy = 0 && w = dw && h = dh then
+        ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+      else begin
+        let src = Tsdl.Sdl.Rect.create ~x:sx ~y:sy ~w ~h in
+        ignore (Tsdl.Sdl.render_copy renderer tex ~src ~dst)
+      end
+    end else begin
+      let rx = float sw /. float dw in
+      let ry = float sh /. float dh in
+      let sx = max 0 (min (sw - 1) (int_of_float (Float.floor (float (x0 - dx) *. rx)))) in
+      let sy = max 0 (min (sh - 1) (int_of_float (Float.floor (float (y0 - dy) *. ry)))) in
+      let sw' = max 1 (min (sw - sx) (int_of_float (Float.ceil (float w *. rx)))) in
+      let sh' = max 1 (min (sh - sy) (int_of_float (Float.ceil (float h *. ry)))) in
+      let src = Tsdl.Sdl.Rect.create ~x:sx ~y:sy ~w:sw' ~h:sh' in
+      ignore (Tsdl.Sdl.render_copy renderer tex ~src ~dst)
+    end
+  end
+
 let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
     ?(offset_y = 0) ?(rotation : int = 0)
     ?(overlays : fixed_overlay list = [])
@@ -1555,11 +1611,11 @@ let render_fixed_page ?(fit : page_fit = Fit_page) ?(offset_x = 0)
        Bogue.Sdl_area.add c.area ~name:"fixed_page" (fun renderer ->
          (try
             match get_fixed_texture renderer image_path with
-            | Some (tex, _sw, _sh) ->
+            | Some (tex, sw, sh) ->
                 let rotated = rot = 90 || rot = 270 in
                 if rot = 0 then begin
-                  let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
-                  ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+                  draw_fixed_texture_rot0 renderer tex sw sh dx dy dw dh
+                    c.width c.height
                 end else begin
                   (* 未旋转纹理的显示尺寸：旋转 90/270 时宽高互换；
                      dst 为未旋转尺寸并居中于旋转后包围盒中心，绕中心旋转 *)
@@ -1710,15 +1766,15 @@ let render_fixed_continuous (c : canvas) (pages : fixed_continuous_page list)
       if p.fcp_image_path <> "" then begin
         (try
            match get_fixed_texture renderer p.fcp_image_path with
-           | Some (tex, _sw, _sh) ->
+           | Some (tex, sw, sh) ->
                let dx = int_of_float (Float.round p.fcp_x) in
                let dy = int_of_float (Float.round p.fcp_y) in
                let dw = max 1 (int_of_float (Float.round p.fcp_w)) in
                let dh = max 1 (int_of_float (Float.round p.fcp_h)) in
                let rotated = rot = 90 || rot = 270 in
                if rot = 0 then begin
-                 let dst = Tsdl.Sdl.Rect.create ~x:dx ~y:dy ~w:dw ~h:dh in
-                 ignore (Tsdl.Sdl.render_copy renderer tex ~dst)
+                 draw_fixed_texture_rot0 renderer tex sw sh dx dy dw dh
+                   c.width c.height
                end else begin
                  let uw = if rotated then dh else dw in
                  let uh = if rotated then dw else dh in

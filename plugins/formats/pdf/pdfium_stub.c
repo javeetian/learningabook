@@ -15,8 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "stb_image_write.h"
+#include <zlib.h>
 
 typedef struct FS_SIZEF_ {
   float width;
@@ -540,6 +539,76 @@ static uint8_t theme_clamp_u8(double v) {
   return (uint8_t)(v * 255.0 + 0.5);
 }
 
+static void png_put_be32(unsigned char *p, uint32_t v) {
+  p[0] = (unsigned char)(v >> 24);
+  p[1] = (unsigned char)(v >> 16);
+  p[2] = (unsigned char)(v >> 8);
+  p[3] = (unsigned char)(v & 0xFF);
+}
+
+static unsigned char *png_chunk(unsigned char *p, const char *type,
+                                const unsigned char *data, uint32_t len) {
+  png_put_be32(p, len);
+  memcpy(p + 4, type, 4);
+  if (len > 0) memcpy(p + 8, data, len);
+  uLong c = crc32(0L, Z_NULL, 0);
+  c = crc32(c, (const Bytef *)(p + 4), 4 + len);
+  png_put_be32(p + 8 + len, (uint32_t)c);
+  return p + 12 + len;
+}
+
+/* Encode RGBA pixels as PNG using zlib level 1 with the Up row filter.
+   PDF page images are mostly white with text, so a fixed filter plus fast
+   native deflate is dramatically faster than stb_image_write's built-in
+   compressor while remaining lossless. */
+static unsigned char *encode_png_rgba(const unsigned char *buf, int w, int h,
+                                      int *out_len) {
+  size_t row_bytes = (size_t)w * 4;
+  size_t raw_len = (row_bytes + 1) * (size_t)h;
+  unsigned char *raw = (unsigned char *)malloc(raw_len);
+  if (!raw) return NULL;
+  for (int y = 0; y < h; y++) {
+    const unsigned char *cur = buf + (size_t)y * row_bytes;
+    const unsigned char *prev = y > 0 ? cur - row_bytes : NULL;
+    unsigned char *dst = raw + (size_t)y * (row_bytes + 1);
+    dst[0] = 2; /* Up filter */
+    if (prev) {
+      for (size_t i = 0; i < row_bytes; i++)
+        dst[1 + i] = (unsigned char)(cur[i] - prev[i]);
+    } else {
+      memcpy(dst + 1, cur, row_bytes);
+    }
+  }
+  uLongf zcap = compressBound((uLong)raw_len);
+  unsigned char *z = (unsigned char *)malloc((size_t)zcap);
+  if (!z) { free(raw); return NULL; }
+  if (compress2(z, &zcap, raw, (uLong)raw_len, 1) != Z_OK) {
+    free(z); free(raw); return NULL;
+  }
+  free(raw);
+  size_t zlen = (size_t)zcap;
+  size_t total = 8 + (12 + 13) + (12 + zlen) + 12;
+  unsigned char *out = (unsigned char *)malloc(total);
+  if (!out) { free(z); return NULL; }
+  static const unsigned char sig[8] = {137,80,78,71,13,10,26,10};
+  memcpy(out, sig, 8);
+  unsigned char *p = out + 8;
+  unsigned char ihdr[13];
+  png_put_be32(ihdr, (uint32_t)w);
+  png_put_be32(ihdr + 4, (uint32_t)h);
+  ihdr[8] = 8;  /* bit depth */
+  ihdr[9] = 6;  /* RGBA */
+  ihdr[10] = 0; /* compression */
+  ihdr[11] = 0; /* filter */
+  ihdr[12] = 0; /* interlace */
+  p = png_chunk(p, "IHDR", ihdr, 13);
+  p = png_chunk(p, "IDAT", z, (uint32_t)zlen);
+  p = png_chunk(p, "IEND", NULL, 0);
+  free(z);
+  *out_len = (int)(p - out);
+  return out;
+}
+
 /* Render one page into a PNG buffer. When theme_pixels is non-NULL it must
    point to 6 bytes: background R,G,B followed by foreground R,G,B. The pixel
    transform maps white to the theme background and black to the theme
@@ -715,8 +784,7 @@ static void render_page_png(void *doc, int page_index, int max_w, int max_h,
   }
 
   int png_len = 0;
-  unsigned char *png = stbi_write_png_to_mem(buf, (ptrdiff_t)out_w * 4,
-                                             out_w, out_h, 4, &png_len);
+  unsigned char *png = encode_png_rgba(buf, out_w, out_h, &png_len);
   free(buf);
   if (!png || png_len <= 0) {
     if (png) free(png);

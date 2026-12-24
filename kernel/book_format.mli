@@ -117,6 +117,10 @@ type fixed_document = {
     (page:int -> (fixed_link list, string) result) option;
   (** 可选的按页链接回调（用于固定页链接跳转：内部跳页或外部 URI）；
       [None] 表示该格式不支持链接。 *)
+  fd_page_text :
+    (page:int -> (string, string) result) option;
+  (** 可选的按页文本层惰性读取回调（用于大 PDF 打开时不一次性抽取全部文本）；
+      [None] 表示文本已内联在 [fd_pages.(page).fp_text] 或该格式无文本层。 *)
 }
 
 (** {2 解析器接口} *)

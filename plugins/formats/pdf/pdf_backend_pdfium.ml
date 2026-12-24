@@ -190,19 +190,26 @@ let page_info (doc : doc) (i : int) : (fixed_page_info, string) result =
       let l = try Pdfium_stub.page_label doc i with _ -> "" in
       if l <> "" then l else string_of_int (i + 1)
     in
-    let text =
-      try
-        let units = Pdfium_stub.page_units doc i in
-        fst (extract_text_and_boxes ~page_w:w ~page_h:h ~boxes:None units)
-      with _ -> ""
-    in
+    (* 文本层不在打开时抽取：大 PDF 由 Reader 按需调用 page_text 惰性读取 *)
     Ok {
       fp_index = i;
       fp_width = w;
       fp_height = h;
       fp_label = label;
-      fp_text = text;
+      fp_text = "";
     }
+  with
+  | Failure msg -> Error msg
+  | e -> Error (Printexc.to_string e)
+
+let page_text (doc : doc) (i : int) : (string, string) result =
+  try
+    let w, h = Pdfium_stub.page_size doc i in
+    let units = Pdfium_stub.page_units doc i in
+    let text, _ =
+      extract_text_and_boxes ~page_w:w ~page_h:h ~boxes:None units
+    in
+    Ok text
   with
   | Failure msg -> Error msg
   | e -> Error (Printexc.to_string e)
