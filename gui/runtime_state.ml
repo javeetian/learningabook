@@ -174,3 +174,27 @@ let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 界面刷新回调 *)
 let document_mode_changed_ref : (unit -> unit) ref = ref (fun () -> ())
 let bg_update_ref : (unit -> unit) ref = ref (fun () -> ())
+
+(* 窗口/视图状态与设置读取共享引用 *)
+let initial_window_pos_ref : (int * int) option ref = ref None
+let zen_titlebar_hidden_ref : bool ref = ref false
+let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
+let ui_state_ready_ref : bool ref = ref false
+let titlebar_obj_ref : Title_bar.t option ref = ref None
+let titlebar_room_ref : Bogue.Layout.t option ref = ref None
+let apply_chrome_theme_ref : (unit -> unit) ref = ref (fun () -> ())
+
+let load_bool_setting (db : Db.t) (key : string) (default : bool) : bool =
+  match Db.load_setting db key with
+  | Some "1" -> true
+  | Some "0" -> false
+  | _ -> default
+
+let load_int_setting (db : Db.t) (key : string) (default : int)
+    (lo : int) (hi : int) : int =
+  match Db.load_setting db key with
+  | Some s ->
+      (match int_of_string_opt s with
+       | Some v when v >= lo && v <= hi -> v
+       | _ -> default)
+  | None -> default
