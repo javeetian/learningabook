@@ -137,3 +137,36 @@ let sel_dragging = ref false
 let last_wheel_turn = ref 0.0
 let cleanup_new_note_ref : (unit -> unit) ref = ref (fun () -> ())
 let cover_front_page_ref : bool ref = ref false
+
+(* 窗口布局模式与状态类型 *)
+type layout_mode = Reading | NoteTaking | Classroom
+
+type window_state = {
+  mutable mode : layout_mode;
+  mutable menu_visible : bool;
+  mutable tabs_visible : bool;
+  mutable left_visible : bool;
+  mutable right_visible : bool;
+  mutable toolbar_visible : bool;
+  mutable statusbar_visible : bool;
+  mutable fullscreen : bool;
+  mutable left_width : int;
+  mutable right_width : int;
+}
+
+(* 窗口命令/视图开关共享回调 *)
+let ensure_pdf_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
+let open_book_from_path_ref : (string -> unit) option ref = ref None
+let open_in_new_tab_ref : (string -> unit) option ref = ref None
+let pdf_password_session : (string, string) Hashtbl.t = Hashtbl.create 4
+let pdf_verified_session : (string, unit) Hashtbl.t = Hashtbl.create 8
+let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_fullscreen_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ())
+let toggle_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_statusbar_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_tabs_ref : (unit -> unit) ref = ref (fun () -> ())
+let toggle_zen_ref : (unit -> unit) ref = ref (fun () -> ())
+let zen_mode_ref : bool ref = ref false
+let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
+let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())

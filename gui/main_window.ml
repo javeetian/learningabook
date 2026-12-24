@@ -1,17 +1,4 @@
-type layout_mode = Reading | NoteTaking | Classroom
-
-type window_state = {
-  mutable mode : layout_mode;
-  mutable menu_visible : bool;
-  mutable tabs_visible : bool;
-  mutable left_visible : bool;
-  mutable right_visible : bool;
-  mutable toolbar_visible : bool;
-  mutable statusbar_visible : bool;
-  mutable fullscreen : bool;
-  mutable left_width : int;
-  mutable right_width : int;
-}
+include Window_commands
 
 include Runtime_state
 include Path_utils
@@ -26,15 +13,10 @@ let pdf_region_cursor = lazy (
   | Ok c -> Some c
   | Error _ -> None)
 let document_mode_changed_ref : (unit -> unit) ref = ref (fun () -> ())
-let ensure_pdf_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 本次会话内记住已验证的加密 PDF 密码（仅内存，不写入磁盘） *)
-let pdf_password_session : (string, string) Hashtbl.t = Hashtbl.create 4
 (* 本次会话内已确认无需密码即可打开的 PDF 路径；切换标签时无需重复探测 *)
-let pdf_verified_session : (string, unit) Hashtbl.t = Hashtbl.create 8
 (* build_layout 安装：供启动时加密 PDF 弹出密码框后复用正常打开流程 *)
-let open_book_from_path_ref : (string -> unit) option ref = ref None
 (* build_layout 安装：用户主动打开文件/最近文件/拖放文件时在新标签页中打开 *)
-let open_in_new_tab_ref : (string -> unit) option ref = ref None
 (* 新建独立窗口（新进程，共享同一 SQLite/WAL 数据） *)
 (* 当前进程是否为新开的次要窗口（启动时错开窗口位置、不恢复最大化/全屏） *)
 (* 命令行指定新窗口初始位置（逻辑屏幕坐标；用于拖出标签时新窗口跟随鼠标落点） *)
@@ -68,22 +50,12 @@ let toc_room : Bogue.Layout.t option ref = ref None
 (* 前向声明：搜索时展开左侧栏（若之前被收起） *)
 (* 前向声明：跳转到指定页（笔记条目点击跳转用） *)
 (* 前向声明：当前页变化后更新左栏缩略图高亮并保持当前页可见 *)
-let toggle_menubar_ref : (unit -> unit) ref = ref (fun () -> ())
-let toggle_fullscreen_ref : (unit -> unit) ref = ref (fun () -> ())
-let toggle_sidebar_ref : ([ `Left | `Right ] -> unit) ref = ref (fun _ -> ())
-let toggle_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
-let toggle_statusbar_ref : (unit -> unit) ref = ref (fun () -> ())
-let toggle_tabs_ref : (unit -> unit) ref = ref (fun () -> ())
-let toggle_zen_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 禅模式：临时隐藏标题栏以外的所有视图（标签栏/工具栏/状态栏/目录栏/笔记栏/菜单栏），
    等效于把 F5–F10 的视图逐个隐藏；退出时恢复原视图开关与窗口位置尺寸 *)
-let zen_mode_ref : bool ref = ref false
 (* 禅模式是否同时隐藏标题栏（窗口收拢到只剩正文内容） *)
 let zen_titlebar_hidden_ref : bool ref = ref false
 (* 窗口/视图状态持久化：build_layout 安装实现，run_app 在窗口就绪后恢复 *)
-let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
-let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())
 include Translate_ui
 let ui_state_ready_ref = ref false
 
@@ -1276,535 +1248,17 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   in
   (* 视图菜单切换目录栏/笔记栏显示：具体实现在 apply_window_layout 之后绑定 *)
   (* ── 菜单回调 ── *)
-  let get_last_dir () =
-    match !db_ref with
-    | Some db -> (match Db.load_setting db "last_dir" with
-        | Some d ->
-            let d = normalize_path d in
-            if Sys.file_exists d && Sys.is_directory d then d
-            else (try Sys.getenv "HOME" with Not_found -> "/")
-        | _ -> (try Sys.getenv "HOME" with Not_found -> "/"))
-    | None -> (try Sys.getenv "HOME" with Not_found -> "/")
+  let commands =
+    Window_commands.make ~kernel ~state
+      ~h_current_book_id:current_book_id
+      ~h_do_full_layout:(fun () -> do_full_layout ~book_changed:true ())
+      ~h_make_book_handle:make_book_handle
+      ~h_refresh_page_highlights:refresh_page_highlights
+      ~h_refresh_page_notes:refresh_page_notes
+      ~h_save_surface_bmp:save_surface_bmp
+      ~h_set_theme_now:set_theme_now
   in
-  let refresh_tab_after_open
-      ?(tab_id : int option = None) (path : string) =
-    let path = normalize_path path in
-    let title =
-      match (Kernel.get_ctx kernel).Plugin_intf.current_book with
-      | Some b when String.trim b.Plugin_intf.title <> "" -> b.Plugin_intf.title
-      | _ -> Filename.basename path
-    in
-    (match tab_id with
-     | Some id ->
-         (match tab_by_id id with
-          | Some t ->
-              t.tab_path <- path;
-              t.tab_title <- title;
-              active_tab_id_ref := id
-          | None ->
-              ignore (create_tab_record ~activate:true ~title path))
-     | None ->
-         (match tab_by_id !active_tab_id_ref with
-          | Some t ->
-              t.tab_path <- path;
-              t.tab_title <- title
-          | None ->
-              ignore (create_tab_record ~activate:true ~title path)));
-    !refresh_tabs_bar_ref ();
-    save_open_tabs_state ()
-  in
-  let open_book_with_password ?(tab_id : int option = None) path password =
-    let path = normalize_path path in
-    let book = make_book_handle path in
-    (match (Kernel.get_ctx kernel).Plugin_intf.current_book with
-     | Some _ -> Gui_plugin_registry.dispatch_book_close Gui_plugin_registry.default
-     | None -> ());
-    reset_search_state ();
-    left_tab_ref := Left_tab_toc;
-    clear_thumbnail_state ();
-    clear_fixed_links_cache ();
-    if password <> "" then
-      ignore (Kernel.request kernel "Reader"
-                ("set_open_password:" ^ hex_encode_string password))
-    else
-      ignore (Kernel.request kernel "Reader" "clear_open_password");
-    Kernel.open_book kernel book;
-    reset_selection ();
-    notes_scroll_ref := 0;
-    (match !db_ref with
-     | Some d ->
-         Db.save_setting d "last_file" path;
-         Db.save_setting d "last_dir" (Filename.dirname path)
-     | None -> ());
-    do_full_layout ~book_changed:true ();
-    !ensure_pdf_toolbar_ref ();
-    render_cur ();
-    refresh_statusbar ();
-    refresh_toc ();
-    !refresh_notes_ref ();
-    (match !db_ref, (Kernel.get_ctx kernel).Plugin_intf.current_book with
-     | Some d, Some b ->
-         (try Db.upsert_book d b with _ -> ());
-         (try remember_recent_file d path with _ -> ());
-         Sync.push (fun () -> try !do_refresh_menubar () with _ -> ())
-     | _ -> ());
-    refresh_tab_after_open ~tab_id path;
-    let opened_book =
-      match (Kernel.get_ctx kernel).Plugin_intf.current_book with
-      | Some b -> b
-      | None -> book
-    in
-    Gui_plugin_registry.dispatch_book_open Gui_plugin_registry.default opened_book;
-    Gui_plugin_registry.dispatch_page_change Gui_plugin_registry.default
-      (!engine_cur_page + 1)
-  in
-  let open_path_checked
-      ~(on_open : string -> string -> unit) (path : string) =
-    let path = normalize_path path in
-    let is_pdf =
-      String.lowercase_ascii (Filename.extension path) = ".pdf"
-    in
-    let probe pw =
-      match Kernel.request kernel "Reader"
-              ("probe_open:" ^ hex_encode_string pw ^ ":"
-               ^ hex_encode_string path) with
-      | Some s -> s
-      | None -> "ok"
-    in
-    let prompt_password () =
-      show_pdf_password_dialog ~kernel ~path ~retry:false
-        ~on_ok:(fun pw ->
-          Hashtbl.replace pdf_password_session path pw;
-          Hashtbl.replace pdf_verified_session path ();
-          on_open path pw)
-    in
-    if not is_pdf then on_open path ""
-    else if Hashtbl.mem pdf_verified_session path then
-      let pw =
-        match Hashtbl.find_opt pdf_password_session path with
-        | Some pw -> pw
-        | None -> ""
-      in
-      on_open path pw
-    else
-      match Hashtbl.find_opt pdf_password_session path with
-      | Some pw ->
-          if probe pw = "ok" then begin
-            Hashtbl.replace pdf_verified_session path ();
-            on_open path pw
-          end else begin
-            Hashtbl.remove pdf_password_session path;
-            prompt_password ()
-          end
-      | None ->
-          if probe "" = "password" then prompt_password ()
-          else begin
-            Hashtbl.replace pdf_verified_session path ();
-            on_open path ""
-          end
-  in
-  let open_book_from_path ?(tab_id : int option = None) path =
-    open_path_checked
-      ~on_open:(fun path pw -> open_book_with_password ~tab_id path pw)
-      path
-  in
-  let switch_tab_to (id : int) =
-    if id <> !active_tab_id_ref then
-      match tab_by_id id with
-      | None -> ()
-      | Some tab ->
-          (try save_current_anchor () with _ -> ());
-          (try save_pdf_view_state () with _ -> ());
-          open_book_from_path ~tab_id:(Some id) tab.tab_path
-  in
-  let open_new_tab_with_password path password =
-    let path = normalize_path path in
-    (try save_current_anchor () with _ -> ());
-    (try save_pdf_view_state () with _ -> ());
-    let tab = create_tab_record ~activate:true path in
-    open_book_with_password ~tab_id:(Some tab.tab_id) path password
-  in
-  let open_path_in_new_tab path =
-    let path = normalize_path path in
-    match tab_by_path path with
-    | Some existing -> switch_tab_to existing.tab_id
-    | None ->
-        open_path_checked
-          ~on_open:(fun path pw -> open_new_tab_with_password path pw)
-          path
-  in
-  let close_tab (id : int) =
-    let tabs = !reader_tabs_ref in
-    if List.length tabs > 1 then begin
-      let idx =
-        let rec find i = function
-          | [] -> -1
-          | (t : reader_tab) :: rest ->
-              if t.tab_id = id then i else find (i + 1) rest
-        in
-        find 0 tabs
-      in
-      if idx >= 0 then begin
-        let was_active = id = !active_tab_id_ref in
-        if was_active then begin
-          (try save_current_anchor () with _ -> ());
-          (try save_pdf_view_state () with _ -> ())
-        end;
-        reader_tabs_ref :=
-          List.filter (fun (t : reader_tab) -> t.tab_id <> id)
-            !reader_tabs_ref;
-        if was_active then begin
-          let remaining = !reader_tabs_ref in
-          if remaining <> [] then begin
-            let next_tab =
-              List.nth remaining (min idx (List.length remaining - 1))
-            in
-            active_tab_id_ref := next_tab.tab_id;
-            save_open_tabs_state ();
-            !refresh_tabs_bar_ref ();
-            open_book_from_path ~tab_id:(Some next_tab.tab_id)
-              next_tab.tab_path
-          end
-        end else begin
-          save_open_tabs_state ();
-          !refresh_tabs_bar_ref ()
-        end
-      end
-    end
-  in
-  let open_new_tab_dialog () =
-    File_dialog.open_book_dialog
-      ~theme:(current_theme_mode ())
-      ~initial_dir:(get_last_dir ())
-      ~on_open:open_path_in_new_tab ()
-  in
-  new_tab_dialog_ref := open_new_tab_dialog;
-  open_book_from_path_ref := Some open_book_from_path;
-  open_in_new_tab_ref := Some open_path_in_new_tab;
-  let save_fixed_page_bmp ?page k path =
-    let page = match page with Some p -> p | None -> !engine_cur_page + 1 in
-    match Kernel.request k "Reader"
-            (Printf.sprintf "get_fixed_page_render:%d:2000:2800" page) with
-    | Some src when src <> "" && Sys.file_exists src ->
-        (try Engine.ensure_image_init () with _ -> ());
-        (match Tsdl_image.Image.load src with
-         | Ok surf ->
-             let ok = save_surface_bmp surf path in
-             Tsdl.Sdl.free_surface surf;
-             ok
-         | Error _ -> false)
-    | _ -> false
-  in
-  let save_reader_bmp path =
-    match !reader_room with
-    | None -> false
-    | Some room_layout ->
-        let room : Bogue__B_layout.room = Obj.magic room_layout in
-        (* 画布元素（正文 + 高亮叠加层）分多个绘制步骤执行；Bogue Sdl_area
-           默认 50ms 可能在一帧内只画完正文就把叠加层推迟到下一次重绘。
-           离屏快照不会等待下一次重绘，因此先触发一次让剩余步骤继续执行，
-           再取第二次快照，确保高亮/下划线等叠加层也在画面中。 *)
-        (match Bogue__B_snapshot.surface room with
-         | Some s -> Tsdl.Sdl.free_surface s
-         | None -> ());
-        (match Bogue__B_snapshot.surface room with
-         | Some surf ->
-             let ok = save_surface_bmp surf path in
-             Tsdl.Sdl.free_surface surf;
-             ok
-         | None -> false)
-  in
-  (* 打印多页正文：原生打印对话框支持全部、当前页或页码范围，逐页渲染为临时 BMP；
-     文本页按当前排版/主题/高亮笔记渲染，固定版式输出高清页 *)
-  let print_pages () =
-    match !kernel_ref, !db_ref with
-    | Some k, Some _ ->
-        (match (Kernel.get_ctx k).Plugin_intf.current_book with
-         | None -> show_info_dialog (Locale.tr "export.no_book")
-         | Some book ->
-             let total =
-               if !fixed_mode_ref then !fixed_page_count_ref
-               else List.length !engine_pages
-             in
-             if total <= 0 then
-               show_info_dialog (Locale.tr "print.no_pages")
-             else begin
-               let title =
-                 if String.trim book.Plugin_intf.title = "" then
-                   Locale.tr "print.pages_title"
-                 else book.Plugin_intf.title
-               in
-               let temp_files = ref [] in
-               let fresh_temp () =
-                 let p =
-                   Filename.temp_file "learningabook_print_page_" ".bmp"
-                 in
-                 temp_files := p :: !temp_files;
-                 p
-               in
-               let render_page (page : int) : string =
-                 try
-                   let tmp = fresh_temp () in
-                   let ok =
-                     if !fixed_mode_ref then
-                       save_fixed_page_bmp ~page k tmp
-                     else begin
-                       let idx = page - 1 in
-                       if idx < 0 || idx >= List.length !engine_pages then
-                         false
-                       else begin
-                         engine_cur_page := idx;
-                         refresh_page_highlights ();
-                         refresh_page_notes ();
-                         render_cur ();
-                         save_reader_bmp tmp
-                       end
-                     end
-                   in
-                   if ok then tmp else ""
-                 with _ -> ""
-               in
-               let orig_page = !engine_cur_page in
-               let orig_anchor = !sel_anchor in
-               let orig_cursor = !sel_cursor in
-               let orig_flash = !flash_range in
-               let orig_context = !context_range_ref in
-               sel_anchor := None;
-               sel_cursor := None;
-               flash_range := None;
-               context_range_ref := None;
-               let current_page = !engine_cur_page + 1 in
-               let code =
-                 try print_bitmap_pages total current_page render_page title
-                 with _ -> 0
-               in
-               if not !fixed_mode_ref then begin
-                 (try
-                    engine_cur_page := orig_page;
-                    refresh_page_highlights ();
-                    refresh_page_notes ();
-                    sel_anchor := orig_anchor;
-                    sel_cursor := orig_cursor;
-                    flash_range := orig_flash;
-                    context_range_ref := orig_context;
-                    render_cur ()
-                  with _ -> ())
-               end;
-               List.iter (fun p -> (try Sys.remove p with _ -> ())) !temp_files;
-               if code = 0 then show_info_dialog (Locale.tr "print.failed")
-             end)
-    | _ -> show_info_dialog (Locale.tr "export.no_book")
-  in
-  print_pages_ref := print_pages;
-  (* 启动一个新的独立窗口进程；可传入要在新窗口中打开的书本路径，
-     以及新窗口的逻辑屏幕坐标（拖出标签时让新窗口跟随鼠标落点） *)
-  let spawn_new_window ?(path : string option) ?(window_pos : (int * int) option) () =
-    let exe = Sys.executable_name in
-    let base_args =
-      match path with
-      | Some p -> [normalize_path p]
-      | None -> ["--new-window"]
-    in
-    let pos_args =
-      match window_pos with
-      | Some (x, y) -> ["--window-x"; string_of_int x; "--window-y"; string_of_int y]
-      | None -> []
-    in
-    let args = Array.of_list (exe :: (base_args @ pos_args)) in
-    try
-      let devnull =
-        Unix.openfile (if Sys.win32 then "NUL" else "/dev/null")
-          [Unix.O_RDWR] 0
-      in
-      Fun.protect
-        ~finally:(fun () -> (try Unix.close devnull with _ -> ()))
-        (fun () ->
-           ignore (Unix.create_process_env exe args (Unix.environment ())
-                     devnull devnull devnull));
-      true
-    with e ->
-      Printf.eprintf "[Window] failed to open new window: %s\n%!"
-        (Printexc.to_string e);
-      false
-  in
-  (* ── GUI 功能插件上下文：初始化插件并构建菜单/工具栏贡献入口 ── *)
-  let gui_plugin_ctx : Gui_plugin_intf.gui_context = {
-    kernel;
-    db = !db_ref;
-    current_book = (fun () -> (Kernel.get_ctx kernel).Plugin_intf.current_book);
-    current_page = (fun () -> !engine_cur_page + 1);
-    total_pages = (fun () ->
-      if !fixed_mode_ref then !fixed_page_count_ref
-      else List.length !engine_pages);
-    is_fixed_layout = (fun () -> !fixed_mode_ref);
-    is_pdf = (fun () -> !pdf_mode_ref);
-    theme = (fun () -> current_theme_mode ());
-    language = (fun () -> Locale.get_lang ());
-    current_selection = (fun () ->
-      match selection_range () with
-      | Some (ch, s, e) -> (selected_text ch s e, Some (s, e))
-      | None -> ("", None));
-    show_info = (fun msg -> show_info_dialog msg);
-    show_modal = (fun ?on_close popup -> show_modal ?on_close popup);
-    close_modal = (fun () -> close_modal ());
-    request_reader = (fun req ->
-      match Kernel.request kernel "Reader" req with
-      | Some s -> s
-      | None -> "");
-    go_to_page = (fun page -> go_page_abs page);
-    refresh_ui = (fun () ->
-      (try !do_refresh_menubar () with _ -> ());
-      (try !do_refresh_toolbar () with _ -> ());
-      (try refresh_toc () with _ -> ());
-      (try refresh_statusbar () with _ -> ());
-      (try !refresh_notes_ref () with _ -> ()));
-    open_book_in_new_tab = open_path_in_new_tab;
-    load_setting = (fun key ->
-      match !db_ref with Some d -> Db.load_setting d key | None -> None);
-    save_setting = (fun key value ->
-      match !db_ref with
-      | Some d -> (try Db.save_setting d key value with _ -> ())
-      | None -> ());
-  } in
-  Gui_plugin_registry.init Gui_plugin_registry.default gui_plugin_ctx;
-  (match gui_plugin_ctx.current_book () with
-   | Some book ->
-       Gui_plugin_registry.dispatch_book_open Gui_plugin_registry.default book;
-       Gui_plugin_registry.dispatch_page_change Gui_plugin_registry.default
-         (gui_plugin_ctx.current_page ())
-   | None -> ());
-  let plugin_menu_items section =
-    Gui_plugin_registry.resolved_menu_items Gui_plugin_registry.default
-    |> List.filter (fun r -> r.Gui_plugin_registry.rmi_section = section)
-    |> List.map (fun r ->
-         (r.Gui_plugin_registry.rmi_label, r.Gui_plugin_registry.rmi_action))
-  in
-  let plugin_toolbar_items () =
-    Gui_plugin_registry.resolved_toolbar_items Gui_plugin_registry.default
-    |> List.map (fun r ->
-         (r.Gui_plugin_registry.rti_label, r.Gui_plugin_registry.rti_active,
-          r.Gui_plugin_registry.rti_action))
-  in
-  let menu_cbs : Menubar.menu_callbacks = {
-    on_open_book_dialog = (fun () ->
-      File_dialog.open_book_dialog
-        ~theme:(current_theme_mode ())
-        ~initial_dir:(get_last_dir ())
-        ~on_open:open_path_in_new_tab ());
-    on_open_book_new_tab = (fun () -> open_new_tab_dialog ());
-    on_open_book_new_window = (fun () ->
-      File_dialog.open_book_dialog
-        ~theme:(current_theme_mode ())
-        ~initial_dir:(get_last_dir ())
-        ~on_open:(fun path -> ignore (spawn_new_window ~path ())) ());
-    recent_files = (fun () ->
-      match !db_ref with
-      | Some db ->
-          recent_files_for_display db
-          |> List.map (fun p -> (p, recent_file_label p))
-      | None -> []);
-    on_open_recent_file = (fun path ->
-      (try open_path_in_new_tab path with _ -> ()));
-    on_import_notes = (fun () ->
-      match !kernel_ref with
-      | Some k ->
-          (match (Kernel.get_ctx k).Plugin_intf.current_book with
-           | Some book ->
-               let dir = Filename.dirname book.Plugin_intf.file_path in
-               let initial_dir =
-                 if dir <> "" && Sys.file_exists dir && Sys.is_directory dir
-                 then dir
-                 else get_last_dir ()
-               in
-               File_dialog.open_notes_dialog
-                 ~theme:(current_theme_mode ())
-                 ~initial_dir
-                 ~on_open:import_notes_markdown ()
-           | None -> show_info_dialog (Locale.tr "export.no_book"))
-      | None -> show_info_dialog (Locale.tr "export.no_book"));
-    on_export_notes = (fun () -> export_notes_markdown ());
-    on_export_notes_pdf = (fun () -> export_notes_pdf ());
-    on_export_page_image = (fun () -> export_current_page_image ());
-    on_export_page_text = (fun () -> export_current_page_text ());
-    on_print_pages = (fun () -> print_pages ());
-    on_print_notes = (fun () -> print_notes_highlights ());
-    on_show_doc_properties = (fun () -> show_document_properties ());
-    on_close = (fun () ->
-        !save_ui_state_ref ();
-        (try save_current_anchor () with _ -> ());
-        Gui_plugin_registry.shutdown Gui_plugin_registry.default;
-        Kernel.shutdown kernel; exit 0);
-    on_switch_lang = (fun lang ->
-        Locale.set_lang lang;
-        reset_selection_menu ();
-        (match !db_ref with Some d ->
-           Db.save_setting d "language" (Locale.lang_to_string lang)
-         | None -> ());
-        !do_refresh_menubar ();
-        !do_refresh_toolbar ();
-        (try !refresh_tabs_bar_ref () with _ -> ());
-        refresh_statusbar ();
-        refresh_toc ();
-        !refresh_notes_ref ();
-        Gui_plugin_registry.dispatch_language_change
-          Gui_plugin_registry.default lang);
-    on_set_theme = (fun theme -> set_theme_now theme);
-    current_theme = (fun () -> current_theme_mode ());
-    on_edit_custom_theme = (fun () -> show_custom_theme_dialog ());
-    on_select_custom_theme = (fun id -> select_custom_theme id);
-    on_manage_custom_themes = (fun () -> show_manage_custom_themes_dialog ());
-    custom_theme_list = (fun () ->
-      List.map (fun (e : Styles.custom_theme_entry) ->
-        (e.Styles.ct_id, e.Styles.ct_name)) (Styles.get_custom_themes ()));
-    active_custom_theme_id = (fun () -> Styles.get_active_custom_id ());
-    on_show_font_chooser = (fun () -> show_font_chooser ());
-    on_show_translate_settings = (fun () -> show_translate_settings_dialog ());
-    on_show_translate_history = (fun () -> show_translate_history_dialog ());
-    on_show_help = (fun () -> show_help_dialog ());
-    on_show_about = (fun () -> show_about_dialog ());
-    on_show_classroom_pending = (fun () -> show_classroom_pending_dialog ());
-    on_toggle_menubar = (fun () -> !toggle_menubar_ref ());
-    on_toggle_fullscreen = (fun () -> !toggle_fullscreen_ref ());
-    on_toggle_toc = (fun () -> !toggle_sidebar_ref `Left);
-    on_toggle_notes = (fun () -> !toggle_sidebar_ref `Right);
-    on_toggle_toolbar = (fun () -> !toggle_toolbar_ref ());
-    on_toggle_statusbar = (fun () -> !toggle_statusbar_ref ());
-    on_toggle_tabs = (fun () -> !toggle_tabs_ref ());
-    is_tabs_visible = (fun () -> state.tabs_visible);
-    on_toggle_zen = (fun () -> !toggle_zen_ref ());
-    is_zen = (fun () -> !zen_mode_ref);
-    on_show_search = (fun () -> open_search ());
-    on_search_next = (fun () -> search_next ());
-    on_search_prev = (fun () -> search_prev ());
-    on_close_search = (fun () -> close_search ());
-    on_toggle_bookmark = (fun () -> toggle_bookmark_current_page ());
-    on_show_bookmarks = (fun () ->
-      if current_book_id () = "" then
-        show_info_dialog (Locale.tr "export.no_book")
-      else begin
-        if !search_active_ref then reset_search_state ();
-        left_tab_ref := Left_tab_bookmarks;
-        !ensure_toc_visible_ref ();
-        refresh_toc ();
-        (try !do_refresh_menubar () with _ -> ())
-      end);
-    is_bookmarked = (fun () -> is_current_page_bookmarked ());
-    is_menubar_visible = (fun () -> state.menu_visible);
-    is_fullscreen = (fun () -> state.fullscreen);
-    is_toc_visible = (fun () -> state.left_visible);
-    is_notes_visible = (fun () -> state.right_visible);
-    is_toolbar_visible = (fun () -> state.toolbar_visible);
-    is_statusbar_visible = (fun () -> state.statusbar_visible);
-    load_setting = (fun key -> match !db_ref with Some d -> Db.load_setting d key | None -> None);
-    plugin_menu_items;
-    plugin_toolbar_items;
-    get_last_dir;
-    get_home = (fun () -> try Sys.getenv "HOME" with Not_found -> "/");
-  } in
-  menu_cbs_ref := Some menu_cbs;
-
-  (* ── 第一行：菜单 ── *)
-  let menu = Menubar.build_menubar menu_cbs in
+  let menu = Menubar.build_menubar commands.menu_cbs in
   menubar_ref := Some menu;
   topbar_ref := Some menu;
 
@@ -1812,7 +1266,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let toolbar =
     Menubar.build_top_toolbar ~theme:(current_theme_mode ())
       ~available_width:!toolbar_width_ref
-      ~plugin_buttons:(plugin_toolbar_items ()) () in
+      ~plugin_buttons:(commands.plugin_toolbar_items ()) () in
   toolbar_room_ref := Some toolbar;
   let toolbar_bar = Layout.flat ~name:"toolbar_row" ~margins:2 ~align:Draw.Min
       ~background:(Layout.opaque_bg (chrome_bg_rgb ()))
@@ -1831,7 +1285,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     | Some old_toolbar ->
         let new_toolbar =
           Menubar.build_top_toolbar ~theme:(current_theme_mode ())
-            ~available_width ~plugin_buttons:(plugin_toolbar_items ()) ()
+            ~available_width ~plugin_buttons:(commands.plugin_toolbar_items ()) ()
         in
         let _ = Layout.replace_room ~by:new_toolbar old_toolbar in
         toolbar_room_ref := Some new_toolbar;
@@ -1850,11 +1304,11 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
 
   (* ── 标签拖动重排 / 拖出新窗口（标签栏控制器初始化） ── *)
   Tabs_controller.set_host {
-    h_close_tab = close_tab;
-    h_open_book_from_path = (fun ~tab_id path -> open_book_from_path ~tab_id path);
-    h_open_path_in_new_tab = open_path_in_new_tab;
-    h_spawn_new_window = (fun ~path ~window_pos () -> spawn_new_window ?path ?window_pos ());
-    h_switch_tab_to = switch_tab_to;
+    h_close_tab = commands.close_tab;
+    h_open_book_from_path = (fun ~tab_id path -> commands.open_book_from_path ~tab_id path);
+    h_open_path_in_new_tab = commands.open_path_in_new_tab;
+    h_spawn_new_window = (fun ~path ~window_pos () -> commands.spawn_new_window ~path ~window_pos ());
+    h_switch_tab_to = commands.switch_tab_to;
     h_save_current_anchor = save_current_anchor;
     h_save_pdf_view_state = save_pdf_view_state;
   };
