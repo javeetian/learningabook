@@ -1,0 +1,74 @@
+(** 全局运行时核心状态（引擎画布/页面与内核/数据库引用）。
+    单独成模块后，各 GUI 子模块可共享同一组 ref，无需反向依赖 Main_window。 *)
+
+let engine_font : Engine.font option ref = ref None
+let engine_canvas : Engine.canvas option ref = ref None
+let engine_pages : Engine.page list ref = ref []
+let engine_cur_page : int ref = ref 0
+let kernel_ref : Kernel.t option ref = ref None
+let db_ref : Db.t option ref = ref None
+
+(* 根布局，用于挂载右键菜单/提示弹窗 *)
+let root_layout_ref : Bogue.Layout.t option ref = ref None
+
+(* 笔记/高亮交互共享状态与刷新回调 *)
+let collapsed_note_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
+let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
+let ensure_notes_visible_ref : (unit -> unit) ref = ref (fun () -> ())
+let focused_note_id : int option ref = ref None
+let focused_highlight_id : int option ref = ref None
+let scroll_to_focused_ref : bool ref = ref false
+
+let status_font_ref : Engine.font option ref = ref None
+
+(** 阅读区字体路径：优先用户在设置里选择的字体，否则用系统默认中文字体。
+    状态栏也用同一字体（内置 UI 字体资源可能缺字/损坏，不能保证渲染出字形）。 *)
+let reader_font_path () =
+  match !db_ref with
+  | Some db ->
+      (match Db.load_setting db "font_path" with
+       | Some p when Sys.file_exists p -> p
+       | _ -> Engine.default_font_path)
+  | None -> Engine.default_font_path
+
+let ch_texts_cache : string array ref = ref [||]
+
+(* 笔记/区域批注共享 UI 状态 *)
+(* 区域框选拖拽草稿：(页索引, x0, y0, x1, y1, 颜色 RGB) 归一化未旋转页面坐标 *)
+let region_draft_ref :
+    (int * float * float * float * float * (int * int * int)) option ref =
+  ref None
+(* 区域拖拽模式：新建选区 / 移动已有区域 / 拖拽边角（hx,hy：-1 左/上，1 右/下，0 不调整） *)
+type region_drag_mode =
+  | Region_drag_new
+  | Region_drag_move
+  | Region_drag_resize of int * int
+(* 正在拖动的已有区域笔记 id：绘制叠加层时暂时隐藏原位置，仅显示草稿 *)
+let region_drag_note_id_ref : int option ref = ref None
+(* ── 右侧笔记栏状态 ── *)
+let notes_room : Bogue.Layout.t option ref = ref None
+let notes_panel_height : int ref = ref 480
+let notes_width_ref : int ref = ref Styles.default_rightbar_width
+(* 笔记列表滚动偏移（Bogue clip 的 voffset，<=0）；重建笔记栏时恢复滚动位置 *)
+let notes_scroll_ref : int ref = ref 0
+(* 被折叠的笔记/高亮卡片 id；只显示标题行，折叠状态在本次运行内保留 *)
+let collapsed_highlight_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
+(* 笔记栏筛选：全部 / 高亮 / 普通笔记 / 区域批注 *)
+type notes_filter = Notes_filter_all | Notes_filter_highlights
+                   | Notes_filter_notes | Notes_filter_regions
+let notes_filter_ref : notes_filter ref = ref Notes_filter_all
+(* 当前页的高亮/笔记缓存（渲染下划线与选区/右键查找用） *)
+let page_highlights : Db.highlight list ref = ref []
+let page_notes : Db.note list ref = ref []
+(* 整本书的高亮/笔记（右侧笔记栏展示用；不随分页变化而增减） *)
+let all_highlights_ref : Db.highlight list ref = ref []
+let all_notes_ref : Db.note list ref = ref []
+let editing_note_id : int option ref = ref None
+let new_note_editing_id : int option ref = ref None
+let note_edit_draft : (int * string * int * int) option ref = ref None
+let last_note_click : (int * float) option ref = ref None
+
+(* 高亮色盘弹窗在文件后部定义（依赖通用弹窗辅助函数），这里先留回调引用 *)
+let show_highlight_palette_ref :
+  (int -> int -> int -> Db.highlight option -> unit) ref =
+  ref (fun _ _ _ _ -> ())
