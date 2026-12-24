@@ -15,6 +15,7 @@ type anchor = {
   a_e : int option;
   a_color : string option;
   a_style : string option;
+  a_region : (float * float * float * float) option;
 }
 
 type entry = {
@@ -124,8 +125,9 @@ let ltrim_ws (s : string) : string =
   while !i < n && (s.[!i] = ' ' || s.[!i] = '\t') do incr i done;
   String.sub s !i (n - !i)
 
-(** 生成导出文件中的隐藏锚点注释行 *)
-let format_anchor ~(kind : string) ~(page : int) ?ch ?s ?e ?color ?style () : string =
+(** 生成导出文件中的隐藏锚点注释行；区域批注额外记录归一化矩形 region=x0,y0,x1,y1 *)
+let format_anchor ~(kind : string) ~(page : int) ?ch ?s ?e ?color ?style
+    ?(region : (float * float * float * float) option) () : string =
   let parts = ref ["lab-anchor"; "kind=" ^ kind; "page=" ^ string_of_int page] in
   let add k v = parts := !parts @ [k ^ "=" ^ string_of_int v] in
   (match ch with Some v -> add "ch" v | None -> ());
@@ -133,6 +135,11 @@ let format_anchor ~(kind : string) ~(page : int) ?ch ?s ?e ?color ?style () : st
   (match e with Some v -> add "e" v | None -> ());
   (match color with Some v -> parts := !parts @ ["color=" ^ v] | None -> ());
   (match style with Some v -> parts := !parts @ ["style=" ^ v] | None -> ());
+  (match region with
+   | Some (x0, y0, x1, y1) ->
+       parts := !parts @
+         [Printf.sprintf "region=%.6f,%.6f,%.6f,%.6f" x0 y0 x1 y1]
+   | None -> ());
   "<!-- " ^ String.concat " " !parts ^ " -->"
 
 (** 解析一行锚点注释；不是 lab-anchor 注释时返回 None *)
@@ -146,7 +153,25 @@ let parse_anchor_line (line : string) : anchor option =
     match split_ws inner with
     | "lab-anchor" :: fields ->
         let page = ref None and ch = ref None and s = ref None and e = ref None in
-        let color = ref None and style = ref None in
+        let color = ref None and style = ref None and region = ref None in
+        let parse_region v =
+          match String.split_on_char ',' v with
+          | [a; b; c; d] ->
+              (match float_of_string_opt a, float_of_string_opt b,
+                     float_of_string_opt c, float_of_string_opt d with
+               | Some x0, Some y0, Some x1, Some y1
+                 when Float.is_finite x0 && Float.is_finite y0
+                      && Float.is_finite x1 && Float.is_finite y1 ->
+                   let cl p = max 0.0 (min 1.0 p) in
+                   let x0 = cl x0 and y0 = cl y0 and x1 = cl x1 and y1 = cl y1 in
+                   let x0, x1 = min x0 x1, max x0 x1 in
+                   let y0, y1 = min y0 y1, max y0 y1 in
+                   if x1 -. x0 >= 0.005 && y1 -. y0 >= 0.005 then
+                     Some (x0, y0, x1, y1)
+                   else None
+               | _ -> None)
+          | _ -> None
+        in
         List.iter (fun tok ->
           match String.index_opt tok '=' with
           | None -> ()
@@ -161,10 +186,11 @@ let parse_anchor_line (line : string) : anchor option =
                | "e" -> e := int_of v
                | "color" -> color := Some v
                | "style" -> style := Some v
+               | "region" -> region := parse_region v
                | _ -> ())
         ) fields;
         Some { a_page = !page; a_ch = !ch; a_s = !s; a_e = !e;
-               a_color = !color; a_style = !style }
+               a_color = !color; a_style = !style; a_region = !region }
     | _ -> None
   end else None
 
@@ -187,7 +213,9 @@ let parse_section_heading (line : string) : (kind * int option) option =
     let kind =
       if contains_sub rest "高亮" || contains_sub lower "highlight" then
         Some Highlight
-      else if contains_sub rest "笔记" || contains_sub lower "note" then
+      else if contains_sub rest "笔记" || contains_sub lower "note"
+              || contains_sub rest "区域" || contains_sub lower "region"
+              || contains_sub rest "批注" then
         Some Note
       else None
     in

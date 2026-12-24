@@ -11,6 +11,9 @@ type entry = {
   quote : string;
   note : string;
   color : (int * int * int) option;
+  (* 区域批注：归一化矩形 (x0,y0,x1,y1) 与颜色；普通笔记为 None *)
+  region : (float * float * float * float * (int * int * int)) option;
+  region_detail : string;
 }
 
 let page_w = 1190
@@ -329,9 +332,72 @@ let render_notes_pages ~(font_path : string)
     else
       List.iter (fun (e : entry) ->
         let heading_h = heading_font.Engine.line_skip + 30 in
-        ensure (heading_h + 3 * body_font.Engine.line_skip);
+        let region_h = if e.region <> None then 96 else 0 in
+        ensure (heading_h + 3 * body_font.Engine.line_skip + region_h);
         draw_wrapped ~line_gap:8 heading_font (50, 100, 150)
           (e.page_label ^ "  ·  " ^ e.kind_label);
+        (match e.region with
+         | Some (rx0, ry0, rx1, ry1, (rr, rg, rb)) ->
+             let diag_w = 54 and diag_h = 76 in
+             let detail_w = max 80 (content_w - diag_w - 24) in
+             let lines =
+               wrap_lines small_font ~max_w:detail_w e.region_detail in
+             let line_skip = max 1 small_font.Engine.line_skip in
+             let block_h = max diag_h (List.length lines * line_skip) + 12 in
+             ensure block_h;
+             let surf, _, _ = get_page () in
+             let bx = margin_x and by = !page_y in
+             let border = (160, 160, 160) in
+             (* 小页面示意图：白底 + 细边框 + 按归一化坐标与颜色绘制区域 *)
+             fill_color surf
+               (Some (Sdl.Rect.create ~x:bx ~y:by ~w:diag_w ~h:diag_h))
+               (255, 255, 255);
+             fill_color surf
+               (Some (Sdl.Rect.create ~x:bx ~y:by ~w:diag_w ~h:1)) border;
+             fill_color surf
+               (Some (Sdl.Rect.create ~x:bx ~y:(by + diag_h - 1)
+                        ~w:diag_w ~h:1)) border;
+             fill_color surf
+               (Some (Sdl.Rect.create ~x:bx ~y:by ~w:1 ~h:diag_h)) border;
+             fill_color surf
+               (Some (Sdl.Rect.create ~x:(bx + diag_w - 1) ~y:by
+                        ~w:1 ~h:diag_h)) border;
+             let px0 =
+               bx + max 0 (min (diag_w - 2)
+                              (int_of_float (rx0 *. float diag_w))) in
+             let px1 =
+               bx + max 1 (min (diag_w - 1)
+                              (int_of_float (rx1 *. float diag_w +. 0.5))) in
+             let py0 =
+               by + max 0 (min (diag_h - 2)
+                              (int_of_float (ry0 *. float diag_h))) in
+             let py1 =
+               by + max 1 (min (diag_h - 1)
+                              (int_of_float (ry1 *. float diag_h +. 0.5))) in
+             let rw = max 2 (px1 - px0) and rh = max 2 (py1 - py0) in
+             fill_color surf
+               (Some (Sdl.Rect.create ~x:px0 ~y:py0 ~w:rw ~h:rh))
+               (rr, rg, rb);
+             (* 区域边框用略深的同色系线条突出位置 *)
+             let dr = rr * 2 / 3 and dg = rg * 2 / 3 and db = rb * 2 / 3 in
+             if rw >= 4 && rh >= 4 then begin
+               fill_color surf
+                 (Some (Sdl.Rect.create ~x:px0 ~y:py0 ~w:rw ~h:1)) (dr, dg, db);
+               fill_color surf
+                 (Some (Sdl.Rect.create ~x:px0 ~y:(py0 + rh - 1)
+                          ~w:rw ~h:1)) (dr, dg, db);
+               fill_color surf
+                 (Some (Sdl.Rect.create ~x:px0 ~y:py0 ~w:1 ~h:rh)) (dr, dg, db);
+               fill_color surf
+                 (Some (Sdl.Rect.create ~x:(px0 + rw - 1) ~y:py0
+                          ~w:1 ~h:rh)) (dr, dg, db)
+             end;
+             List.iteri (fun i line ->
+               draw_text surf small_font (bx + diag_w + 18)
+                 (by + 4 + i * line_skip) line (70, 70, 70)
+             ) lines;
+             page_y := !page_y + block_h + 4
+         | None -> ());
         if String.trim e.quote <> "" then begin
           let bg_rgb =
             match e.color with Some c -> c | None -> (242, 244, 247)

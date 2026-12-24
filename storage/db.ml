@@ -430,6 +430,31 @@ let update_note (db : t) (note_id : int) (content : string) : unit =
   _step stmt;
   _finalize stmt
 
+(** 更新区域批注的归一化矩形坐标（移动/缩放） *)
+let update_note_region (db : t) (note_id : int)
+    (x0 : float) (y0 : float) (x1 : float) (y1 : float) : unit =
+  let sql =
+    "UPDATE notes SET region_x0 = ?, region_y0 = ?, region_x1 = ?, \
+     region_y1 = ?, updated_at = datetime('now') WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.FLOAT x0);
+  _bind stmt 2 (Sqlite3.Data.FLOAT y0);
+  _bind stmt 3 (Sqlite3.Data.FLOAT x1);
+  _bind stmt 4 (Sqlite3.Data.FLOAT y1);
+  _bind stmt 5 (Sqlite3.Data.INT (Int64.of_int note_id));
+  _step stmt;
+  _finalize stmt
+
+(** 更新区域批注颜色（#RRGGBB） *)
+let update_note_region_color (db : t) (note_id : int) (color : string) : unit =
+  let sql =
+    "UPDATE notes SET region_color = ?, updated_at = datetime('now') WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT color);
+  _bind stmt 2 (Sqlite3.Data.INT (Int64.of_int note_id));
+  _step stmt;
+  _finalize stmt
+
 let delete_note (db : t) (note_id : int) : unit =
   let sql = "DELETE FROM notes WHERE id = ?" in
   let stmt = Sqlite3.prepare db sql in

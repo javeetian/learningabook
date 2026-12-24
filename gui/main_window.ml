@@ -27,6 +27,13 @@ let fixed_view_rect_ref : Engine.fixed_render_rect option ref = ref None
 let region_draft_ref :
     (int * float * float * float * float * (int * int * int)) option ref =
   ref None
+(* 区域拖拽模式：新建选区 / 移动已有区域 / 拖拽边角（hx,hy：-1 左/上，1 右/下，0 不调整） *)
+type region_drag_mode =
+  | Region_drag_new
+  | Region_drag_move
+  | Region_drag_resize of int * int
+(* 正在拖动的已有区域笔记 id：绘制叠加层时暂时隐藏原位置，仅显示草稿 *)
+let region_drag_note_id_ref : int option ref = ref None
 (* PDF 阅读工具栏与视图状态（仅 PDF 显示工具栏按钮） *)
 let pdf_mode_ref : bool ref = ref false
 let fixed_tool_ref : [ `Select | `Hand | `Region ] ref = ref `Select
@@ -351,6 +358,10 @@ let notes_scroll_ref : int ref = ref 0
 (* 被折叠的笔记/高亮卡片 id；只显示标题行，折叠状态在本次运行内保留 *)
 let collapsed_note_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
 let collapsed_highlight_ids : (int, unit) Hashtbl.t = Hashtbl.create 32
+(* 笔记栏筛选：全部 / 高亮 / 普通笔记 / 区域批注 *)
+type notes_filter = Notes_filter_all | Notes_filter_highlights
+                   | Notes_filter_notes | Notes_filter_regions
+let notes_filter_ref : notes_filter ref = ref Notes_filter_all
 (* 前向声明：页码变化/笔记增删后重建右侧笔记栏 *)
 let refresh_notes_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 前向声明：高亮/笔记操作时展开右侧笔记栏（若之前被收起） *)
@@ -1977,15 +1988,55 @@ let region_draft_overlay_for_page (page_idx : int) : Engine.fixed_overlay option
              fo_color = (r, g, b, 235); fo_style = Engine.Fo_region }
   | _ -> None
 
-let region_note_at_point (page_idx : int) (nx : float) (ny : float)
-    : Db.note option =
-  let tol = 0.004 in
-  List.find_opt (fun (n : Db.note) ->
-    note_is_region n
-    && n.Db.n_chapter_index = page_idx
-    && nx >= n.Db.n_region_x0 -. tol && nx <= n.Db.n_region_x1 +. tol
-    && ny >= n.Db.n_region_y0 -. tol && ny <= n.Db.n_region_y1 +. tol
-  ) !all_notes_ref
+(** 框选工具激活时在已有区域四角绘制小方块，提示可拖动/缩放 *)
+let region_handles_for_note (n : Db.note) : Engine.fixed_overlay list =
+  if note_is_region n && !fixed_tool_ref = `Region
+     && !region_drag_note_id_ref <> Some n.Db.n_id then
+    let (r, g, b) = note_region_rgb n in
+    let hs = 0.009 in
+    let x0 = n.Db.n_region_x0 and y0 = n.Db.n_region_y0 in
+    let x1 = n.Db.n_region_x1 and y1 = n.Db.n_region_y1 in
+    List.map (fun (cx, cy) ->
+        { Engine.fo_x0 = cx -. hs; fo_y0 = cy -. hs;
+          fo_x1 = cx +. hs; fo_y1 = cy +. hs;
+          fo_color = (r, g, b, 235); fo_style = Engine.Fo_fill })
+      [ (x0, y0); (x1, y0); (x0, y1); (x1, y1) ]
+  else []
+
+(** 区域的叠加层：拖拽已有区域时隐藏原位置，避免与草稿重叠；
+    框选工具下额外返回四角缩放手柄 *)
+let region_overlays_for_note (n : Db.note) : Engine.fixed_overlay list =
+  if !region_drag_note_id_ref = Some n.Db.n_id then []
+  else
+    match region_overlay_for_note n with
+    | Some o -> o :: region_handles_for_note n
+    | None -> []
+
+(** 命中测试已有区域：靠近边/角返回缩放模式（-1 左/上，1 右/下），
+    内部返回移动模式；用于框选工具拖动已有矩形移动或缩放 *)
+let region_hit_test (page_idx : int) (nx : float) (ny : float)
+    : (Db.note * region_drag_mode) option =
+  List.find_map (fun (n : Db.note) ->
+      if not (note_is_region n) || n.Db.n_chapter_index <> page_idx then None
+      else
+        let x0 = n.Db.n_region_x0 and y0 = n.Db.n_region_y0 in
+        let x1 = n.Db.n_region_x1 and y1 = n.Db.n_region_y1 in
+        let tx = min 0.014 (max 0.004 ((x1 -. x0) *. 0.25)) in
+        let ty = min 0.014 (max 0.004 ((y1 -. y0) *. 0.25)) in
+        if nx < x0 -. tx || nx > x1 +. tx
+           || ny < y0 -. ty || ny > y1 +. ty then None
+        else begin
+          let dl = Float.abs (nx -. x0) and dr = Float.abs (nx -. x1) in
+          let dt = Float.abs (ny -. y0) and db = Float.abs (ny -. y1) in
+          let hx = if min dl dr <= tx then (if dl <= dr then -1 else 1) else 0 in
+          let hy = if min dt db <= ty then (if dt <= db then -1 else 1) else 0 in
+          if hx <> 0 || hy <> 0 then
+            Some (n, Region_drag_resize (hx, hy))
+          else if nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1 then
+            Some (n, Region_drag_move)
+          else None
+        end
+    ) !all_notes_ref
 
 (** 当前页需要绘制的高亮/笔记标注 *)
 let current_underlines () : Engine.text_annotation list =
@@ -2220,9 +2271,8 @@ let render_fixed_continuous_cur () =
             ) !all_notes_ref;
             List.iter (fun (n : Db.note) ->
               if n.Db.n_chapter_index = i then
-                match region_overlay_for_note n with
-                | Some o -> ovs := o :: !ovs
-                | None -> ()
+                List.iter (fun o -> ovs := o :: !ovs)
+                  (region_overlays_for_note n)
             ) !all_notes_ref;
             (match region_draft_overlay_for_page i with
              | Some o -> ovs := o :: !ovs
@@ -2323,9 +2373,8 @@ let render_fixed_spread_cur () =
           ) !all_notes_ref;
           List.iter (fun (n : Db.note) ->
             if n.Db.n_chapter_index = g.spg_index then
-              match region_overlay_for_note n with
-              | Some o -> ovs := o :: !ovs
-              | None -> ()
+              List.iter (fun o -> ovs := o :: !ovs)
+                (region_overlays_for_note n)
           ) !all_notes_ref;
           (match region_draft_overlay_for_page g.spg_index with
            | Some o -> ovs := o :: !ovs
@@ -2427,9 +2476,8 @@ let render_fixed_cur () =
       ) !page_notes;
       List.iter (fun (n : Db.note) ->
         if n.Db.n_chapter_index = !engine_cur_page then
-          match region_overlay_for_note n with
-          | Some o -> overlays := o :: !overlays
-          | None -> ()
+          List.iter (fun o -> overlays := o :: !overlays)
+            (region_overlays_for_note n)
       ) !page_notes;
       (match region_draft_overlay_for_page !engine_cur_page with
        | Some o -> overlays := o :: !overlays
@@ -5593,8 +5641,23 @@ let build_notes_panel () : Bogue.Layout.t =
   let w = max 120 !notes_width_ref in
   let h = max 240 !notes_panel_height in
   let book_id = current_book_id () in
-  let notes = !all_notes_ref in
-  let highlights = !all_highlights_ref in
+  let all_notes = !all_notes_ref in
+  let all_highlights = !all_highlights_ref in
+  let filter = !notes_filter_ref in
+  let notes =
+    List.filter (fun (n : Db.note) ->
+      match filter with
+      | Notes_filter_all -> true
+      | Notes_filter_highlights -> false
+      | Notes_filter_notes -> not (note_is_region n)
+      | Notes_filter_regions -> note_is_region n
+    ) all_notes
+  in
+  let highlights =
+    match filter with
+    | Notes_filter_all | Notes_filter_highlights -> all_highlights
+    | Notes_filter_notes | Notes_filter_regions -> []
+  in
   let sel = selection_range () in
   let title =
     Widget.label ~size:16 ~align:Draw.Min ~fg:(Draw.opaque text_rgb)
@@ -5607,17 +5670,17 @@ let build_notes_panel () : Bogue.Layout.t =
       let count =
         try Printf.sprintf
               (Scanf.format_from_string (Locale.tr "notes.count") "%d")
-              (List.length notes)
-        with _ -> string_of_int (List.length notes)
+              (List.length all_notes)
+        with _ -> string_of_int (List.length all_notes)
       in
       let highlight_count =
-        if highlights = [] then ""
+        if all_highlights = [] then ""
         else
           try
             " · " ^ Printf.sprintf
               (Scanf.format_from_string (Locale.tr "highlight.count") "%d")
-              (List.length highlights)
-          with _ -> " · " ^ string_of_int (List.length highlights)
+              (List.length all_highlights)
+          with _ -> " · " ^ string_of_int (List.length all_highlights)
       in
       Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque accent_rgb)
         (count ^ highlight_count)
@@ -5630,6 +5693,40 @@ let build_notes_panel () : Bogue.Layout.t =
     Layout.resident ~w ~h:1
       (Widget.box ~w ~h:1
          ~style:(Style.of_bg (Style.opaque_bg line_rgb)) ())
+  in
+  (* 筛选按钮：全部 / 高亮 / 普通笔记 / 区域批注 *)
+  let panel_bg = (sr, sg, sb) in
+  let active_bg = rgb_mix accent_rgb panel_bg 0.22 in
+  let hover_bg = rgb_mix accent_rgb panel_bg 0.10 in
+  let press_bg = rgb_mix accent_rgb panel_bg 0.30 in
+  let make_filter_btn (f : notes_filter) (key : string) =
+    let active = filter = f in
+    let fg = if active then accent_rgb else muted_rgb in
+    let bg = if active then active_bg else panel_bg in
+    let lbl = Widget.label ~size:11 ~fg:(Draw.opaque fg) (Locale.tr key) in
+    let btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label lbl)
+        ~bg_on:(Style.opaque_bg press_bg)
+        ~bg_off:(Style.opaque_bg bg)
+        ~bg_over:(Some (Style.opaque_bg hover_bg))
+        ~border_color:(Draw.opaque line_rgb)
+        ~action:(fun _ ->
+          if !notes_filter_ref <> f then begin
+            notes_filter_ref := f;
+            !refresh_notes_ref ()
+          end)
+        ""
+    in
+    Layout.resident ~name:("notes_filter_" ^ key) ~h:24 btn
+  in
+  let filter_row =
+    Layout.flat ~name:"notes_filter_row" ~sep:4 ~hmargin:6 ~vmargin:2
+      ~align:Draw.Min ~background:(Layout.opaque_bg panel_bg)
+      [ make_filter_btn Notes_filter_all "notes.filter_all";
+        make_filter_btn Notes_filter_highlights "notes.filter_highlights";
+        make_filter_btn Notes_filter_notes "notes.filter_notes";
+        make_filter_btn Notes_filter_regions "notes.filter_regions" ]
   in
   let card_w = max 90 (w - 12) in
   (* 笔记/高亮卡片背景使用对应高亮颜色，文字颜色按背景亮度自动取黑/白；
@@ -5717,7 +5814,9 @@ let build_notes_panel () : Bogue.Layout.t =
     else if cards = [] then
       Layout.resident
         (Widget.label ~size:12 ~fg:(Draw.opaque muted_rgb)
-           (Locale.tr "notes.empty"))
+           (Locale.tr
+              (if filter = Notes_filter_all then "notes.empty"
+               else "notes.filter_empty")))
     else
       Layout.tower ~sep:6 ~margins:6 cards
   in
@@ -5734,7 +5833,10 @@ let build_notes_panel () : Bogue.Layout.t =
     | None -> Layout.empty ~name:"selection_empty" ~w ~h:0 ()
   in
   let list_h =
-    let used = match sel with Some _ -> 80 | None -> 58 in
+    let used =
+      Layout.height header + Layout.height separator
+      + Layout.height filter_row + Layout.height selection_row + 2
+    in
     max 60 (h - used)
   in
   let clip =
@@ -5776,6 +5878,7 @@ let build_notes_panel () : Bogue.Layout.t =
     ~background:(Layout.opaque_bg (sr, sg, sb)) [
       header;
       separator;
+      filter_row;
       selection_row;
       clip;
     ]
@@ -7147,100 +7250,41 @@ let save_region_translation_note ~page_idx ~x0 ~y0 ~x1 ~y1 ~color
       !ok
   | _ -> false
 
-(** 区域框选操作弹窗：新建区域笔记 / 编辑已有区域笔记 / 翻译区域文本 / 删除 *)
-let show_region_action_dialog ~(page_idx : int) ~x0 ~y0 ~x1 ~y1
-    ~(color : string) ~(existing : Db.note option) : unit =
-  let open Bogue in
-  let c = dialog_colors () in
+(** 更新已有区域批注的矩形坐标（拖动移动/缩放边角），刷新页面叠加层与笔记栏 *)
+let commit_region_geometry (note_id : int) (x0 : float) (y0 : float)
+    (x1 : float) (y1 : float) : unit =
   let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
-  let content_w = 260 in
-  let title =
-    Layout.resident ~w:content_w ~h:26
-      (Widget.label ~size:16 ~align:Draw.Min
-         ~fg:(Draw.opaque c.dc_text) (Locale.tr "region.title"))
-  in
-  let subtitle =
-    Layout.resident ~w:content_w ~h:18
-      (Widget.label ~size:11 ~align:Draw.Min
-         ~fg:(Draw.opaque c.dc_muted) (note_page_label (page_idx + 1)))
-  in
-  let translate_action () =
-    close_modal ();
-    let text = fixed_region_text_request page_idx x0 y0 x1 y1 in
-    if String.trim text = "" then
-      show_info_dialog (Locale.tr "region.no_text")
-    else
-      let existing_id =
-        Option.map (fun (n : Db.note) -> n.Db.n_id) existing
-      in
-      start_translation_text ~text
-        ~on_save:(fun translated ->
-          save_region_translation_note ~page_idx ~x0 ~y0 ~x1 ~y1 ~color
-            ~existing_id translated)
-  in
-  let main_btn =
-    match existing with
-    | Some n ->
-        make_dialog_button ~w:content_w ~h:32
-          ~text:(Locale.tr "region.edit_note") ~primary:true
-          ~action:(fun () ->
-            close_modal ();
-            let nid = n.Db.n_id in
-            Hashtbl.remove collapsed_note_ids nid;
-            editing_note_id := Some nid;
-            new_note_editing_id := None;
-            note_edit_draft := None;
-            focused_note_id := Some nid;
-            focused_highlight_id := None;
-            scroll_to_focused_ref := true;
-            !ensure_notes_visible_ref ();
-            !refresh_notes_ref ())
-    | None ->
-        make_dialog_button ~w:content_w ~h:32
-          ~text:(Locale.tr "region.add_note") ~primary:true
-          ~action:(fun () ->
-            close_modal ();
-            if not (create_blank_region_note ~page_idx ~x0 ~y0 ~x1 ~y1
-                      ~color) then
-              show_info_dialog (Locale.tr "region.add_failed"))
-  in
-  let translate_btn =
-    make_dialog_button ~w:content_w ~h:32
-      ~text:(Locale.tr "region.translate") ~primary:false
-      ~action:translate_action
-  in
-  let delete_btns =
-    match existing with
-    | Some n ->
-        [ make_dialog_button ~w:content_w ~h:32
-            ~text:(Locale.tr "region.delete") ~primary:false
-            ~action:(fun () ->
-              close_modal ();
-              delete_note_by_id n.Db.n_id) ]
-    | None -> []
-  in
-  let cancel_btn =
-    make_dialog_button ~w:content_w ~h:32
-      ~text:(Locale.tr "region.cancel") ~primary:false
-      ~action:(fun () -> close_modal ())
-  in
-  let popup =
-    Layout.tower ~name:"region_action_popup" ~sep:6 ~hmargin:18 ~vmargin:14
-      ~align:Draw.Center ~background:(dialog_card_background c)
-      ([ title; subtitle;
-         dialog_separator ~w:content_w ~color:c.dc_line;
-         main_btn; translate_btn ]
-       @ delete_btns @ [ cancel_btn ])
-  in
-  show_modal popup
+  match !db_ref with
+  | Some db ->
+      (try
+         Db.update_note_region db note_id x0 y0 x1 y1;
+         refresh_page_notes ();
+         render_cur ();
+         !refresh_notes_ref ()
+       with e ->
+         Printf.eprintf "[Region] move/resize failed: %s\n%!"
+           (Printexc.to_string e))
+  | None -> ()
 
-(** 高亮颜色弹窗：点击色盘色块立即应用，或输入 #RRGGBB 自定义颜色。
-    已有高亮只更新颜色并保留当前样式；未高亮则创建背景高亮。 *)
-let show_highlight_color_dialog (ch : int) (s : int) (e : int)
-    (existing : Db.highlight option) : unit =
+(** 通用色盘弹窗：10×6 配色网格单击选色，或输入 #RRGGBB 自定义颜色。
+    grid_click_applies=true 时点击色块立即应用并关闭（文字高亮）；
+    为 false 时点击色块只选中并预览，需点「应用」后才关闭回调（区域批注）。
+    高亮颜色与区域批注颜色共用；确认后关闭弹窗并回调 on_pick，
+    取消、Esc 或点击弹窗外关闭时回调 on_cancel。 *)
+let show_color_palette_dialog
+    ~(grid_click_applies : bool)
+    ~(initial_hex : string)
+    ~(title : string)
+    ~(hint : string)
+    ~(on_cancel : unit -> unit)
+    ~(on_pick : custom:bool -> string -> unit) : unit =
   let open Bogue in
   let c = dialog_colors () in
-  let initial_rgb = custom_highlight_rgb () in
+  let initial_rgb =
+    match parse_hex_color initial_hex with
+    | Some rgb -> rgb
+    | None -> (255, 224, 102)
+  in
   let palette_cols = 10 in
   let cell = 26 in
   let gap = 4 in
@@ -7249,13 +7293,19 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
   let palette_h = palette_rows * cell + (palette_rows - 1) * gap in
   let content_w = palette_w in
   let input_w = content_w - 70 - 10 - 30 - 10 in
-  let finish (color : string) =
+  let resolved = ref false in
+  let selected_idx = ref None in
+  let (ir, ig, ib) = initial_rgb in
+  Array.iteri (fun i (r, g, b) ->
+      if r = ir && g = ig && b = ib then selected_idx := Some i
+    ) color_palette;
+  let selected_custom = ref true in
+  let update_grid_selection : (unit -> unit) ref = ref (fun () -> ()) in
+  let finish ~(custom : bool) (color : string) =
+    resolved := true;
     Input_field.clear_active ();
     close_modal ();
-    apply_highlight_color ch s e existing color
-  in
-  let finish_custom (color : string) =
-    finish (remember_custom_highlight_color color)
+    on_pick ~custom color
   in
   let error_label =
     Widget.label ~size:12 ~align:Draw.Min
@@ -7283,7 +7333,7 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
         (match parse_hex_color (Input_field.get_text inp) with
          | Some rgb ->
              clear_error ();
-             finish_custom (hex_of_rgb rgb)
+             finish ~custom:!selected_custom (hex_of_rgb rgb)
          | None ->
              Widget.set_text error_label (Locale.tr "highlight.palette_error");
              Widget.update error_label)
@@ -7295,9 +7345,18 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
       ~border_rgb:c.dc_input_border
       ~on_change:(fun i ->
         match parse_hex_color (Input_field.get_text i) with
-        | Some rgb -> set_preview rgb; clear_error ()
+        | Some ((rr, gg, bb) as rgb) ->
+            set_preview rgb;
+            clear_error ();
+            selected_custom := true;
+            let found = ref None in
+            Array.iteri (fun idx (r, g, b) ->
+                if r = rr && g = gg && b = bb then found := Some idx
+              ) color_palette;
+            selected_idx := !found;
+            !update_grid_selection ()
         | None -> ())
-      (hex_of_rgb initial_rgb)
+      initial_hex
   in
   input_ref := Some input;
   let input_widget = Input_field.widget input in
@@ -7319,8 +7378,10 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
       ~style:(Style.of_bg (Style.opaque_bg c.dc_card)) ()
   in
   let grid_area = Widget.get_sdl_area grid_widget in
+  update_grid_selection := (fun () -> Sdl_area.update grid_area);
   let grid_room = Layout.resident ~w:palette_w ~h:palette_h grid_widget in
   let (lr, lg, lb) = c.dc_line in
+  let (ar, ag, ab) = c.dc_accent in
   Sdl_area.clear grid_area;
   Sdl_area.add grid_area ~name:"highlight_palette" (fun renderer ->
       Array.iteri (fun i (r, g, b) ->
@@ -7332,7 +7393,17 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
           ignore (Tsdl.Sdl.set_render_draw_color renderer r g b 255);
           ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
           ignore (Tsdl.Sdl.set_render_draw_color renderer lr lg lb 255);
-          ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect))
+          ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect));
+          (match !selected_idx with
+           | Some sel when sel = i ->
+               ignore (Tsdl.Sdl.set_render_draw_color renderer ar ag ab 255);
+               ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect));
+               let inner =
+                 Tsdl.Sdl.Rect.create ~x:(x + 1) ~y:(y + 1)
+                   ~w:(cell - 2) ~h:(cell - 2)
+               in
+               ignore (Tsdl.Sdl.render_draw_rect renderer (Some inner))
+           | _ -> ())
         ) color_palette);
   Sdl_area.update grid_area;
   Widget.add_connection grid_widget
@@ -7356,20 +7427,33 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
               && row >= 0 && row < palette_rows
               && rx < cell && ry < cell then begin
              let idx = row * palette_cols + col in
-             if idx < Array.length color_palette then
-               finish (hex_of_rgb color_palette.(idx))
+             if idx < Array.length color_palette then begin
+               let hex = hex_of_rgb color_palette.(idx) in
+               if grid_click_applies then
+                 finish ~custom:false hex
+               else begin
+                 selected_idx := Some idx;
+                 set_preview color_palette.(idx);
+                 clear_error ();
+                 (match !input_ref with
+                  | Some inp when Input_field.get_text inp <> hex ->
+                      Input_field.set_text inp hex
+                  | _ -> ());
+                 selected_custom := false;
+                 Sdl_area.update grid_area
+               end
+             end
            end
          end)
        Trigger.buttons_down);
-  let title =
+  let title_room =
     Layout.resident ~w:content_w ~h:26
       (Widget.label ~size:17 ~align:Draw.Min
-         ~fg:(Draw.opaque c.dc_text)
-         (Locale.tr "highlight.palette_title"))
+         ~fg:(Draw.opaque c.dc_text) title)
   in
   let hint_rooms =
     wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
-      ~fg:c.dc_muted (Locale.tr "highlight.palette_hint")
+      ~fg:c.dc_muted hint
   in
   let hex_label =
     Layout.resident ~w:70 ~h:30
@@ -7402,15 +7486,253 @@ let show_highlight_color_dialog (ch : int) (s : int) (e : int)
   let popup =
     Layout.tower ~name:"highlight_palette_popup" ~sep:8 ~hmargin:16 ~vmargin:12
       ~align:Draw.Min ~background:(dialog_card_background c)
-      (title :: hint_rooms
+      (title_room :: hint_rooms
        @ [dialog_separator ~w:content_w ~color:c.dc_line;
           grid_room;
           hex_row;
           Layout.resident ~w:content_w ~h:18 error_label;
           footer])
   in
-  show_modal popup;
+  show_modal
+    ~on_close:(fun () -> if not !resolved then on_cancel ())
+    popup;
   Sync.push (fun () -> (try Input_field.focus input with _ -> ()))
+
+(** 区域框选操作弹窗：新建区域笔记 / 编辑已有区域笔记 / 翻译区域文本 /
+    重新选择颜色（与文字高亮一致的 6 个预设色块 + 末尾「...」自定义色按钮）/ 删除 *)
+let rec show_region_action_dialog ~(page_idx : int) ~x0 ~y0 ~x1 ~y1
+    ~(color : string) ~(existing : Db.note option) : unit =
+  let open Bogue in
+  let c = dialog_colors () in
+  let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
+  let content_w = 260 in
+  let normalize_color s =
+    match normalize_highlight_color s with
+    | Some v -> v
+    | None -> current_highlight_color ()
+  in
+  let initial_color = normalize_color color in
+  let color_ref = ref initial_color in
+  let persisted_color_ref = ref initial_color in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:16 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "region.title"))
+  in
+  let subtitle =
+    Layout.resident ~w:content_w ~h:18
+      (Widget.label ~size:11 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_muted) (note_page_label (page_idx + 1)))
+  in
+  let update_existing_color (norm : string) =
+    match existing with
+    | Some n when !persisted_color_ref <> norm ->
+        persisted_color_ref := norm;
+        (match !db_ref with
+         | Some db when current_book_id () <> "" ->
+             (try
+                Db.update_note_region_color db n.Db.n_id norm;
+                refresh_page_notes ();
+                render_cur ();
+                !refresh_notes_ref ()
+              with e ->
+                Printf.eprintf "[Region] color update failed: %s\n%!"
+                  (Printexc.to_string e))
+         | _ -> ())
+    | _ -> ()
+  in
+  let select_region_color (raw : string) =
+    let norm = normalize_color raw in
+    update_existing_color norm;
+    let refreshed =
+      match existing with
+      | Some n ->
+          List.find_opt (fun (x : Db.note) -> x.Db.n_id = n.Db.n_id)
+            !all_notes_ref
+      | None -> None
+    in
+    show_region_action_dialog ~page_idx ~x0 ~y0 ~x1 ~y1
+      ~color:norm ~existing:refreshed
+  in
+  let custom_click_pending = ref false in
+  let custom_click_last = ref 0.0 in
+  let custom_click_gen = ref 0 in
+  let custom_click_timeout : Timeout.t option ref = ref None in
+  let cancel_custom_click () =
+    incr custom_click_gen;
+    (match !custom_click_timeout with
+     | Some t -> Timeout.cancel t
+     | None -> ());
+    custom_click_timeout := None;
+    custom_click_pending := false
+  in
+  let open_region_palette () =
+    let current = !color_ref in
+    close_modal ();
+    show_color_palette_dialog ~grid_click_applies:false
+      ~initial_hex:(hex_of_rgb (custom_highlight_rgb ()))
+      ~title:(Locale.tr "region.palette_title")
+      ~hint:(Locale.tr "highlight.palette_hint")
+      ~on_cancel:(fun () ->
+        show_region_action_dialog ~page_idx ~x0 ~y0 ~x1 ~y1
+          ~color:current ~existing)
+      ~on_pick:(fun ~custom hex ->
+        ignore custom;
+        (* 从区域颜色色盘选定颜色后，同步更新自定义色块背景与保存的自定义颜色 *)
+        let chosen = remember_custom_highlight_color hex in
+        select_region_color chosen)
+  in
+  let on_custom_click () =
+    let now = Unix.gettimeofday () in
+    if !custom_click_pending && now -. !custom_click_last <= 0.35 then begin
+      cancel_custom_click ();
+      open_region_palette ()
+    end else begin
+      cancel_custom_click ();
+      custom_click_last := now;
+      custom_click_pending := true;
+      let gen = !custom_click_gen in
+      custom_click_timeout :=
+        Some (Timeout.add 360 (fun () ->
+          if gen = !custom_click_gen && !custom_click_pending then begin
+            custom_click_pending := false;
+            custom_click_timeout := None;
+            select_region_color (custom_highlight_color ())
+          end))
+    end
+  in
+  let make_swatch (hex : string) =
+    let rgb =
+      match parse_hex_color hex with
+      | Some rgb -> rgb
+      | None -> (255, 224, 102)
+    in
+    let selected = normalize_color hex = !color_ref in
+    let border_line =
+      Style.mk_line
+        ~color:(Draw.opaque
+                  (if selected then c.dc_accent else (110, 110, 110)))
+        ~width:(if selected then 2 else 1) ()
+    in
+    let style =
+      Style.create
+        ~background:(Style.Solid (Draw.opaque rgb))
+        ~border:(Style.mk_border border_line) ()
+    in
+    let box = Widget.box ~w:22 ~h:22 ~style () in
+    Widget.on_click ~click:(fun _ -> select_region_color hex) box;
+    Layout.resident ~w:22 ~h:22 box
+  in
+  let custom_btn =
+    let custom_rgb = custom_highlight_rgb () in
+    let (hover, press, border, fg) = palette_button_palette custom_rgb in
+    let label =
+      Label.create ~size:12 ~align:Draw.Center ~fg:(Draw.opaque fg) "..."
+    in
+    let btn =
+      Widget.button ~kind:Button.Trigger ~label
+        ~bg_off:(Style.opaque_bg custom_rgb)
+        ~bg_on:(Style.opaque_bg press)
+        ~bg_over:(Some (Style.opaque_bg hover))
+        ~border_color:(Draw.opaque border)
+        ~action:(fun _ -> on_custom_click ())
+        "..."
+    in
+    Layout.resident ~w:22 ~h:22 btn
+  in
+  let color_row =
+    Layout.flat ~name:"region_color_row" ~sep:4 ~hmargin:4 ~vmargin:2
+      ~align:Draw.Center
+      (List.map make_swatch highlight_palette @ [custom_btn])
+  in
+  let translate_action () =
+    let chosen_color = !color_ref in
+    close_modal ();
+    let text = fixed_region_text_request page_idx x0 y0 x1 y1 in
+    if String.trim text = "" then
+      show_info_dialog (Locale.tr "region.no_text")
+    else
+      let existing_id =
+        Option.map (fun (n : Db.note) -> n.Db.n_id) existing
+      in
+      start_translation_text ~text
+        ~on_save:(fun translated ->
+          save_region_translation_note ~page_idx ~x0 ~y0 ~x1 ~y1
+            ~color:chosen_color ~existing_id translated)
+  in
+  let main_btn =
+    match existing with
+    | Some n ->
+        make_dialog_button ~w:content_w ~h:32
+          ~text:(Locale.tr "region.edit_note") ~primary:true
+          ~action:(fun () ->
+            close_modal ();
+            let nid = n.Db.n_id in
+            Hashtbl.remove collapsed_note_ids nid;
+            editing_note_id := Some nid;
+            new_note_editing_id := None;
+            note_edit_draft := None;
+            focused_note_id := Some nid;
+            focused_highlight_id := None;
+            scroll_to_focused_ref := true;
+            !ensure_notes_visible_ref ();
+            !refresh_notes_ref ())
+    | None ->
+        make_dialog_button ~w:content_w ~h:32
+          ~text:(Locale.tr "region.add_note") ~primary:true
+          ~action:(fun () ->
+            let chosen_color = !color_ref in
+            close_modal ();
+            if not (create_blank_region_note ~page_idx ~x0 ~y0 ~x1 ~y1
+                      ~color:chosen_color) then
+              show_info_dialog (Locale.tr "region.add_failed"))
+  in
+  let translate_btn =
+    make_dialog_button ~w:content_w ~h:32
+      ~text:(Locale.tr "region.translate") ~primary:false
+      ~action:translate_action
+  in
+  let delete_btns =
+    match existing with
+    | Some n ->
+        [ make_dialog_button ~w:content_w ~h:32
+            ~text:(Locale.tr "region.delete") ~primary:false
+            ~action:(fun () ->
+              close_modal ();
+              delete_note_by_id n.Db.n_id) ]
+    | None -> []
+  in
+  let cancel_btn =
+    make_dialog_button ~w:content_w ~h:32
+      ~text:(Locale.tr "region.cancel") ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let popup =
+    Layout.tower ~name:"region_action_popup" ~sep:6 ~hmargin:18 ~vmargin:14
+      ~align:Draw.Center ~background:(dialog_card_background c)
+      ([ title; subtitle;
+         dialog_separator ~w:content_w ~color:c.dc_line;
+         color_row;
+         dialog_separator ~w:content_w ~color:c.dc_line;
+         main_btn; translate_btn ]
+       @ delete_btns @ [ cancel_btn ])
+  in
+  show_modal ~on_close:(fun () -> cancel_custom_click ()) popup
+
+(** 高亮颜色弹窗：复用通用色盘弹窗；点击色块立即应用，或输入 #RRGGBB
+    自定义颜色。已有高亮只更新颜色并保留当前样式；未高亮则创建背景高亮。 *)
+let show_highlight_color_dialog (ch : int) (s : int) (e : int)
+    (existing : Db.highlight option) : unit =
+  let initial_hex = hex_of_rgb (custom_highlight_rgb ()) in
+  show_color_palette_dialog ~grid_click_applies:false ~initial_hex
+    ~title:(Locale.tr "highlight.palette_title")
+    ~hint:(Locale.tr "highlight.palette_hint")
+    ~on_cancel:(fun () -> ())
+    ~on_pick:(fun ~custom color ->
+      let chosen =
+        if custom then remember_custom_highlight_color color else color
+      in
+      apply_highlight_color ch s e existing chosen)
 
 let () = show_highlight_palette_ref := show_highlight_color_dialog
 
@@ -7499,52 +7821,75 @@ let export_notes_markdown () =
                | `Note n ->
                    let n_page = note_display_page n in
                    add_line "";
-                   add_line ("## " ^ note_page_label n_page
-                             ^ " · " ^ Locale.tr "export.note_label");
-                   add_line "";
-                   let n_ch, n_s, n_e =
-                     if n.Db.n_chapter_index >= 0
-                        && n.Db.n_char_end_offset > n.Db.n_char_offset then
-                       (Some n.Db.n_chapter_index, Some n.Db.n_char_offset,
-                        Some n.Db.n_char_end_offset)
-                     else if n.Db.n_chapter_index >= 0
-                             && n.Db.n_char_offset >= 0 then
-                       (Some n.Db.n_chapter_index, Some n.Db.n_char_offset, None)
-                     else
-                       match n.Db.n_highlight_id with
-                       | Some hid ->
-                           (match List.find_opt (fun (h : Db.highlight) ->
-                                    h.Db.h_id = hid) highlights with
-                            | Some h when h.Db.h_chapter_index >= 0
-                                          && h.Db.h_end_offset > h.Db.h_start_offset ->
-                                (Some h.Db.h_chapter_index,
-                                 Some h.Db.h_start_offset,
-                                 Some h.Db.h_end_offset)
-                            | _ -> (None, None, None))
-                       | None -> (None, None, None)
-                   in
-                   add_line (Notes_import.format_anchor ~kind:"note"
-                     ~page:n_page ?ch:n_ch ?s:n_s ?e:n_e ());
-                   add_line "";
-                   let raw_quote =
-                     let q = note_quote_source_text n in
-                     if q <> "" then q
-                     else
-                       match n.Db.n_highlight_id with
-                       | Some hid ->
-                           (match List.find_opt
-                                    (fun (h : Db.highlight) -> h.Db.h_id = hid)
-                                    highlights with
-                            | Some h -> h.Db.h_text
-                            | None -> "")
-                       | None -> ""
-                   in
-                   if raw_quote <> "" then begin
-                     quote_text raw_quote;
+                   if note_is_region n then begin
+                     let region_color =
+                       match normalize_highlight_color n.Db.n_region_color with
+                       | Some c -> c
+                       | None -> hex_of_rgb (note_region_rgb n)
+                     in
+                     let n_ch =
+                       if n.Db.n_chapter_index >= 0
+                       then Some n.Db.n_chapter_index else None
+                     in
+                     add_line ("## " ^ note_page_label n_page
+                               ^ " · " ^ Locale.tr "export.region_label");
+                     add_line "";
+                     add_line (Notes_import.format_anchor ~kind:"note"
+                       ~page:n_page ?ch:n_ch
+                       ~region:(n.Db.n_region_x0, n.Db.n_region_y0,
+                                n.Db.n_region_x1, n.Db.n_region_y1)
+                       ~color:region_color ());
+                     add_line "";
+                     add_line n.Db.n_content;
                      add_line ""
-                   end;
-                   add_line n.Db.n_content;
-                   add_line ""
+                   end else begin
+                     add_line ("## " ^ note_page_label n_page
+                               ^ " · " ^ Locale.tr "export.note_label");
+                     add_line "";
+                     let n_ch, n_s, n_e =
+                       if n.Db.n_chapter_index >= 0
+                          && n.Db.n_char_end_offset > n.Db.n_char_offset then
+                         (Some n.Db.n_chapter_index, Some n.Db.n_char_offset,
+                          Some n.Db.n_char_end_offset)
+                       else if n.Db.n_chapter_index >= 0
+                               && n.Db.n_char_offset >= 0 then
+                         (Some n.Db.n_chapter_index, Some n.Db.n_char_offset, None)
+                       else
+                         match n.Db.n_highlight_id with
+                         | Some hid ->
+                             (match List.find_opt (fun (h : Db.highlight) ->
+                                      h.Db.h_id = hid) highlights with
+                              | Some h when h.Db.h_chapter_index >= 0
+                                            && h.Db.h_end_offset > h.Db.h_start_offset ->
+                                  (Some h.Db.h_chapter_index,
+                                   Some h.Db.h_start_offset,
+                                   Some h.Db.h_end_offset)
+                              | _ -> (None, None, None))
+                         | None -> (None, None, None)
+                     in
+                     add_line (Notes_import.format_anchor ~kind:"note"
+                       ~page:n_page ?ch:n_ch ?s:n_s ?e:n_e ());
+                     add_line "";
+                     let raw_quote =
+                       let q = note_quote_source_text n in
+                       if q <> "" then q
+                       else
+                         match n.Db.n_highlight_id with
+                         | Some hid ->
+                             (match List.find_opt
+                                      (fun (h : Db.highlight) -> h.Db.h_id = hid)
+                                      highlights with
+                              | Some h -> h.Db.h_text
+                              | None -> "")
+                         | None -> ""
+                     in
+                     if raw_quote <> "" then begin
+                       quote_text raw_quote;
+                       add_line ""
+                     end;
+                     add_line n.Db.n_content;
+                     add_line ""
+                   end
              ) items;
            let content = Buffer.contents buf in
            let base_of name =
@@ -7611,11 +7956,19 @@ let import_notes_markdown (path : string) =
                   show_info_dialog (Locale.tr "import.empty")
                 else begin
                   let texts = !ch_texts_cache in
-                  if Array.length texts = 0 then
+                  let fixed = !fixed_mode_ref in
+                  let has_region_entry =
+                    List.exists (fun (e : Notes_import.entry) ->
+                      e.Notes_import.e_kind = Notes_import.Note
+                      && (match e.Notes_import.e_anchor with
+                          | Some a -> a.Notes_import.a_region <> None
+                          | None -> false)) entries
+                  in
+                  if Array.length texts = 0
+                     && not (fixed && has_region_entry) then
                     show_info_dialog (Locale.tr "import.no_text")
                   else begin
                     let book_id = book.Plugin_intf.id in
-                    let fixed = !fixed_mode_ref in
                     let all_h =
                       ref (try Db.get_highlights_for_book db book_id with _ -> [])
                     in
@@ -7698,56 +8051,129 @@ let import_notes_markdown (path : string) =
                       | Notes_import.Note ->
                           if e.Notes_import.e_content = "" then incr unresolved
                           else
-                            let span =
-                              if e.Notes_import.e_quote <> "" then
-                                Notes_import.resolve_quote ~texts ~fixed
-                                  ~chapter_of_page ~page_of_anchor
-                                  ~hint_page ~anchor:e.Notes_import.e_anchor
-                                  ~quote:e.Notes_import.e_quote
-                              else
-                                Notes_import.resolve_page_note ~texts ~fixed
-                                  ~chapter_of_page ~anchor_of_page
-                                  ~hint_page ~anchor:e.Notes_import.e_anchor
+                            let region_anchor =
+                              match e.Notes_import.e_anchor with
+                              | Some a -> a.Notes_import.a_region
+                              | None -> None
                             in
-                            (match span with
-                             | None -> incr unresolved
-                             | Some r ->
-                                 let end_off =
-                                   if r.Notes_import.r_range then r.Notes_import.r_end
-                                   else -1
-                                 in
-                                 let is_dup =
-                                   List.exists (fun (n : Db.note) ->
-                                     n.Db.n_chapter_index = r.Notes_import.r_ch
-                                     && n.Db.n_char_offset = r.Notes_import.r_start
-                                     && n.Db.n_char_end_offset = end_off
-                                     && n.Db.n_content = e.Notes_import.e_content
-                                   ) !all_n
-                                 in
-                                 if is_dup then incr duplicate
-                                 else begin
-                                   let linked =
-                                     if r.Notes_import.r_range then
-                                       List.find_opt (fun (h : Db.highlight) ->
-                                         h.Db.h_chapter_index = r.Notes_import.r_ch
-                                         && h.Db.h_start_offset = r.Notes_import.r_start
-                                         && h.Db.h_end_offset = r.Notes_import.r_end
-                                       ) !all_h
-                                       |> Option.map (fun (h : Db.highlight) -> h.Db.h_id)
-                                     else None
-                                   in
-                                   let page = page_for r.Notes_import.r_ch r.Notes_import.r_start in
-                                   (try
-                                      ignore (Db.add_note
-                                                ~chapter_index:r.Notes_import.r_ch
-                                                ~char_offset:r.Notes_import.r_start
-                                                ~char_end_offset:end_off
-                                                db book_id page linked
-                                                e.Notes_import.e_content);
-                                      all_n := Db.get_notes_for_book db book_id;
-                                      incr added_n
-                                    with _ -> incr unresolved)
-                                 end)
+                            match region_anchor with
+                            | Some (rx0, ry0, rx1, ry1) ->
+                                if not fixed then incr unresolved
+                                else
+                                  let page_limit =
+                                    if !fixed_page_count_ref > 0 then
+                                      !fixed_page_count_ref
+                                    else Array.length texts
+                                  in
+                                  let page_idx =
+                                    match e.Notes_import.e_anchor with
+                                    | Some a ->
+                                        (match a.Notes_import.a_ch with
+                                         | Some ch -> ch
+                                         | None ->
+                                             (match hint_page with
+                                              | Some p -> p - 1
+                                              | None -> -1))
+                                    | None ->
+                                        (match hint_page with
+                                         | Some p -> p - 1
+                                         | None -> -1)
+                                  in
+                                  if page_idx < 0
+                                     || (page_limit > 0
+                                         && page_idx >= page_limit) then
+                                    incr unresolved
+                                  else
+                                    let cl v = max 0.0 (min 1.0 v) in
+                                    let rx0, ry0, rx1, ry1 =
+                                      let x0 = cl rx0 and y0 = cl ry0 in
+                                      let x1 = cl rx1 and y1 = cl ry1 in
+                                      (min x0 x1, min y0 y1,
+                                       max x0 x1, max y0 y1)
+                                    in
+                                    if rx1 -. rx0 < 0.005
+                                       || ry1 -. ry0 < 0.005 then
+                                      incr unresolved
+                                    else
+                                      let color =
+                                        match Notes_import.normalize_color
+                                                e.Notes_import.e_color with
+                                        | Some c -> c
+                                        | None -> Notes_import.default_color
+                                      in
+                                      let is_dup =
+                                        List.exists (fun (n : Db.note) ->
+                                          note_is_region n
+                                          && n.Db.n_chapter_index = page_idx
+                                          && Float.abs (n.Db.n_region_x0 -. rx0) < 0.001
+                                          && Float.abs (n.Db.n_region_y0 -. ry0) < 0.001
+                                          && Float.abs (n.Db.n_region_x1 -. rx1) < 0.001
+                                          && Float.abs (n.Db.n_region_y1 -. ry1) < 0.001
+                                          && n.Db.n_content = e.Notes_import.e_content
+                                        ) !all_n
+                                      in
+                                      if is_dup then incr duplicate
+                                      else begin
+                                        (try
+                                           ignore (Db.add_region_note db book_id
+                                                     (page_idx + 1) page_idx
+                                                     rx0 ry0 rx1 ry1 color
+                                                     e.Notes_import.e_content);
+                                           all_n := Db.get_notes_for_book db book_id;
+                                           incr added_n
+                                         with _ -> incr unresolved)
+                                      end
+                            | None ->
+                                let span =
+                                  if e.Notes_import.e_quote <> "" then
+                                    Notes_import.resolve_quote ~texts ~fixed
+                                      ~chapter_of_page ~page_of_anchor
+                                      ~hint_page ~anchor:e.Notes_import.e_anchor
+                                      ~quote:e.Notes_import.e_quote
+                                  else
+                                    Notes_import.resolve_page_note ~texts ~fixed
+                                      ~chapter_of_page ~anchor_of_page
+                                      ~hint_page ~anchor:e.Notes_import.e_anchor
+                                in
+                                (match span with
+                                 | None -> incr unresolved
+                                 | Some r ->
+                                     let end_off =
+                                       if r.Notes_import.r_range then r.Notes_import.r_end
+                                       else -1
+                                     in
+                                     let is_dup =
+                                       List.exists (fun (n : Db.note) ->
+                                         n.Db.n_chapter_index = r.Notes_import.r_ch
+                                         && n.Db.n_char_offset = r.Notes_import.r_start
+                                         && n.Db.n_char_end_offset = end_off
+                                         && n.Db.n_content = e.Notes_import.e_content
+                                       ) !all_n
+                                     in
+                                     if is_dup then incr duplicate
+                                     else begin
+                                       let linked =
+                                         if r.Notes_import.r_range then
+                                           List.find_opt (fun (h : Db.highlight) ->
+                                             h.Db.h_chapter_index = r.Notes_import.r_ch
+                                             && h.Db.h_start_offset = r.Notes_import.r_start
+                                             && h.Db.h_end_offset = r.Notes_import.r_end
+                                           ) !all_h
+                                           |> Option.map (fun (h : Db.highlight) -> h.Db.h_id)
+                                         else None
+                                       in
+                                       let page = page_for r.Notes_import.r_ch r.Notes_import.r_start in
+                                       (try
+                                          ignore (Db.add_note
+                                                    ~chapter_index:r.Notes_import.r_ch
+                                                    ~char_offset:r.Notes_import.r_start
+                                                    ~char_end_offset:end_off
+                                                    db book_id page linked
+                                                    e.Notes_import.e_content);
+                                          all_n := Db.get_notes_for_book db book_id;
+                                          incr added_n
+                                        with _ -> incr unresolved)
+                                     end)
                     ) entries;
                     refresh_page_highlights ();
                     refresh_page_notes ();
@@ -8001,6 +8427,18 @@ let notes_export_entries (db : Db.t) (book_id : string) : Pdf_export.entry list 
     List.sort (fun (k1, _) (k2, _) -> compare k1 k2)
       (highlight_items @ note_items)
   in
+  let region_color_hex (n : Db.note) =
+    match normalize_highlight_color n.Db.n_region_color with
+    | Some c -> c
+    | None -> hex_of_rgb (note_region_rgb n)
+  in
+  let region_detail (n : Db.note) =
+    Printf.sprintf "%s%.1f%%, %.1f%% - %.1f%%, %.1f%%  ·  %s"
+      (Locale.tr "export.region_coords")
+      (n.Db.n_region_x0 *. 100.0) (n.Db.n_region_y0 *. 100.0)
+      (n.Db.n_region_x1 *. 100.0) (n.Db.n_region_y1 *. 100.0)
+      (region_color_hex n)
+  in
   List.map (fun (_, item) ->
     match item with
     | `Highlight h ->
@@ -8009,13 +8447,28 @@ let notes_export_entries (db : Db.t) (book_id : string) : Pdf_export.entry list 
           kind_label = Locale.tr "export.highlight_label";
           quote = h.Db.h_text;
           note = "";
-          color = Some (highlight_rgb h) }
+          color = Some (highlight_rgb h);
+          region = None;
+          region_detail = "" }
     | `Note n ->
-        { Pdf_export.page_label = note_page_label (note_display_page n);
-          kind_label = Locale.tr "export.note_label";
-          quote = note_raw_quote n;
-          note = n.Db.n_content;
-          color = note_color n }
+        if note_is_region n then
+          let rgb = note_region_rgb n in
+          { Pdf_export.page_label = note_page_label (note_display_page n);
+            kind_label = Locale.tr "export.region_label";
+            quote = "";
+            note = n.Db.n_content;
+            color = Some rgb;
+            region = Some (n.Db.n_region_x0, n.Db.n_region_y0,
+                           n.Db.n_region_x1, n.Db.n_region_y1, rgb);
+            region_detail = region_detail n }
+        else
+          { Pdf_export.page_label = note_page_label (note_display_page n);
+            kind_label = Locale.tr "export.note_label";
+            quote = note_raw_quote n;
+            note = n.Db.n_content;
+            color = note_color n;
+            region = None;
+            region_detail = "" }
   ) items
 
 (** 把 RGB 原始像素页保存为 24 位 BMP（供系统打印多页使用） *)
@@ -9513,6 +9966,8 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let region_drag_start_nx = ref 0.0 in
   let region_drag_start_ny = ref 0.0 in
   let region_drag_existing : Db.note option ref = ref None in
+  let region_drag_mode_ref = ref Region_drag_new in
+  let region_drag_orig_rect = ref (0.0, 0.0, 0.0, 0.0) in
   let select_mouse_down = ref false in
   let select_created_selection = ref false in
   let select_start_mx = ref 0 in
@@ -9537,6 +9992,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                select_mouse_down := false;
                sel_dragging := false;
                region_dragging := false;
+               region_drag_note_id_ref := None;
                match fixed_page_point_at_window_pos mx my with
                | Some (idx, nx, ny) ->
                    reset_selection ();
@@ -9546,9 +10002,26 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
                    region_drag_start_my := my;
                    region_drag_start_nx := nx;
                    region_drag_start_ny := ny;
-                   region_drag_existing := region_note_at_point idx nx ny;
-                   let (cr, cg, cb) = current_highlight_rgb () in
-                   region_draft_ref := Some (idx, nx, ny, nx, ny, (cr, cg, cb));
+                   (match region_hit_test idx nx ny with
+                    | Some (n, mode) ->
+                        let x0, y0, x1, y1 =
+                          normalize_region (n.Db.n_region_x0, n.Db.n_region_y0,
+                                            n.Db.n_region_x1, n.Db.n_region_y1)
+                        in
+                        let (cr, cg, cb) = note_region_rgb n in
+                        region_drag_existing := Some n;
+                        region_drag_mode_ref := mode;
+                        region_drag_orig_rect := (x0, y0, x1, y1);
+                        region_drag_note_id_ref := Some n.Db.n_id;
+                        region_draft_ref :=
+                          Some (idx, x0, y0, x1, y1, (cr, cg, cb))
+                    | None ->
+                        region_drag_existing := None;
+                        region_drag_mode_ref := Region_drag_new;
+                        region_drag_orig_rect := (nx, ny, nx, ny);
+                        let (cr, cg, cb) = current_highlight_rgb () in
+                        region_draft_ref :=
+                          Some (idx, nx, ny, nx, ny, (cr, cg, cb)));
                    render_cur ()
                | None -> ()
              end
@@ -9609,14 +10082,48 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            if mouse_left_pressed () then begin
              match fixed_page_point_at_window_pos mx my with
              | Some (idx, nx, ny) when idx = !region_drag_page ->
-                 let (cr, cg, cb) = current_highlight_rgb () in
-                 region_draft_ref :=
-                   Some (idx, !region_drag_start_nx, !region_drag_start_ny,
-                         nx, ny, (cr, cg, cb));
+                 let (ox0, oy0, ox1, oy1) = !region_drag_orig_rect in
+                 let min_size = 0.01 in
+                 let clamp v = max 0.0 (min 1.0 v) in
+                 let (x0, y0, x1, y1) =
+                   match !region_drag_mode_ref with
+                   | Region_drag_new ->
+                       (!region_drag_start_nx, !region_drag_start_ny, nx, ny)
+                   | Region_drag_move ->
+                       let dx = nx -. !region_drag_start_nx in
+                       let dy = ny -. !region_drag_start_ny in
+                       let dx = max (-.ox0) (min (1.0 -. ox1) dx) in
+                       let dy = max (-.oy0) (min (1.0 -. oy1) dy) in
+                       (ox0 +. dx, oy0 +. dy, ox1 +. dx, oy1 +. dy)
+                   | Region_drag_resize (hx, hy) ->
+                       let x0 =
+                         if hx < 0 then min (clamp nx) (ox1 -. min_size)
+                         else ox0 in
+                       let x1 =
+                         if hx > 0 then max (clamp nx) (ox0 +. min_size)
+                         else ox1 in
+                       let y0 =
+                         if hy < 0 then min (clamp ny) (oy1 -. min_size)
+                         else oy0 in
+                       let y1 =
+                         if hy > 0 then max (clamp ny) (oy0 +. min_size)
+                         else oy1 in
+                       (x0, y0, x1, y1)
+                 in
+                 let (cr, cg, cb) =
+                   match !region_drag_existing with
+                   | Some n -> note_region_rgb n
+                   | None -> current_highlight_rgb ()
+                 in
+                 region_draft_ref := Some (idx, x0, y0, x1, y1, (cr, cg, cb));
                  throttle_render ()
              | _ -> ()
-           end else
-             region_dragging := false
+           end else begin
+             region_dragging := false;
+             region_drag_note_id_ref := None;
+             region_draft_ref := None;
+             render_cur ()
+           end
          end else if !fixed_hand_dragging then begin
            if mouse_left_pressed () then begin
              let dx = float (mx - !fixed_hand_start_mx) in
@@ -9663,41 +10170,48 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
            select_mouse_down := false;
            let mx, my = Mouse.pointer_pos ev in
            let draft = !region_draft_ref in
-           region_draft_ref := None;
-           render_cur ();
+           let existing = !region_drag_existing in
+           let mode = !region_drag_mode_ref in
            let moved =
              abs (mx - !region_drag_start_mx) > 4
              || abs (my - !region_drag_start_my) > 4
            in
-           if moved then begin
-             match draft with
-             | Some (idx, x0, y0, x1, y1, _) ->
-                 let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
-                 if x1 -. x0 >= 0.01 && y1 -. y0 >= 0.01 then
-                   show_region_action_dialog ~page_idx:idx ~x0 ~y0 ~x1 ~y1
-                     ~color:(current_highlight_color ()) ~existing:None
-             | None -> ()
-           end else begin
-             match !region_drag_existing with
-             | Some n ->
-                 let color =
-                   if String.trim n.Db.n_region_color <> "" then
-                     n.Db.n_region_color
-                   else current_highlight_color ()
-                 in
-                 show_region_action_dialog ~page_idx:n.Db.n_chapter_index
-                   ~x0:n.Db.n_region_x0 ~y0:n.Db.n_region_y0
-                   ~x1:n.Db.n_region_x1 ~y1:n.Db.n_region_y1
-                   ~color ~existing:(Some n)
-             | None -> ()
-           end
+           region_draft_ref := None;
+           region_drag_note_id_ref := None;
+           match existing, mode, draft with
+           | Some n, (Region_drag_move | Region_drag_resize _),
+             Some (_, x0, y0, x1, y1, _) when moved ->
+               let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
+               if x1 -. x0 >= 0.008 && y1 -. y0 >= 0.008 then
+                 commit_region_geometry n.Db.n_id x0 y0 x1 y1
+               else
+                 render_cur ()
+           | Some n, _, _ ->
+               render_cur ();
+               let color =
+                 if String.trim n.Db.n_region_color <> "" then
+                   n.Db.n_region_color
+                 else current_highlight_color ()
+               in
+               show_region_action_dialog ~page_idx:n.Db.n_chapter_index
+                 ~x0:n.Db.n_region_x0 ~y0:n.Db.n_region_y0
+                 ~x1:n.Db.n_region_x1 ~y1:n.Db.n_region_y1
+                 ~color ~existing:(Some n)
+           | None, _, Some (idx, x0, y0, x1, y1, (cr, cg, cb)) when moved ->
+               render_cur ();
+               let x0, y0, x1, y1 = normalize_region (x0, y0, x1, y1) in
+               if x1 -. x0 >= 0.01 && y1 -. y0 >= 0.01 then
+                 show_region_action_dialog ~page_idx:idx ~x0 ~y0 ~x1 ~y1
+                   ~color:(hex_of_rgb (cr, cg, cb)) ~existing:None
+           | None, _, _ ->
+               render_cur ()
          end else if right_up && !fixed_mode_ref && !fixed_tool_ref = `Region then begin
            select_mouse_down := false;
            let mx, my = Mouse.pointer_pos ev in
            (match fixed_page_point_at_window_pos mx my with
             | Some (idx, nx, ny) ->
-                (match region_note_at_point idx nx ny with
-                 | Some n ->
+                (match region_hit_test idx nx ny with
+                 | Some (n, _) ->
                      let color =
                        if String.trim n.Db.n_region_color <> "" then
                          n.Db.n_region_color
