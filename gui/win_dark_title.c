@@ -4,6 +4,8 @@
    - DWM dark-mode attribute for the remaining window frame/border. */
 
 #include <caml/mlvalues.h>
+#include <caml/alloc.h>
+#include <caml/memory.h>
 
 #ifdef _WIN32
 
@@ -334,7 +336,30 @@ CAMLprim value caml_open_url(value vurl) {
   return Val_bool(ok);
 }
 
+CAMLprim value caml_system_language(value v_unit) {
+  (void)v_unit;
+  wchar_t buf[LOCALE_NAME_MAX_LENGTH];
+  int n = GetUserDefaultLocaleName(buf, LOCALE_NAME_MAX_LENGTH);
+  char utf8[128];
+  utf8[0] = '\0';
+  int units = 0;
+  if (n > 1) {
+    units = WideCharToMultiByte(CP_UTF8, 0, buf, n - 1, utf8,
+                                (int)sizeof(utf8), NULL, NULL);
+    if (units < 0) units = 0;
+  }
+  CAMLparam0();
+  CAMLlocal1(v);
+  v = caml_alloc_initialized_string((mlsize_t)units, utf8);
+  CAMLreturn(v);
+}
+
 #else
+
+CAMLprim value caml_system_language(value v_unit) {
+  (void)v_unit;
+  return caml_alloc_initialized_string(0, "");
+}
 
 CAMLprim value caml_titlebar_window_ready(value v_unit) {
   (void)v_unit;

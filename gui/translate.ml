@@ -8,6 +8,7 @@
 
 external http_post : string -> string -> string -> string -> int -> int * string
   = "caml_http_post"
+external system_locale_name : unit -> string = "caml_system_language"
 
 type provider_config = {
   provider : string;  (* "google" | "deepl" | "openai" *)
@@ -162,7 +163,13 @@ let find_language (raw : string) : language_option option =
   | "pt-br" | "pt-pt" -> find_code_ci "pt"
   | "iw" -> find_code_ci "he"
   | "nb" | "nn" -> find_code_ci "no"
-  | _ -> find_code_ci low
+  | _ ->
+      (match find_code_ci low with
+       | Some _ as found -> found
+       | None ->
+           (match String.index_opt low '-' with
+            | Some i -> find_code_ci (String.sub low 0 i)
+            | None -> None))
 
 let is_valid_custom_target_code (code : string) : bool =
   let s = String.trim code in
@@ -248,10 +255,46 @@ let primary_lang (code : string) : string =
        | Some i -> String.sub lower 0 i
        | None -> lower)
 
+(** 自动目标语言：优先跟随系统区域语言（Windows 用户默认区域设置 / LANG），
+    系统语言不在支持列表时回退到应用界面语言 *)
+let system_target_lang () : string option =
+  let raw = try String.trim (system_locale_name ()) with _ -> "" in
+  let raw =
+    if raw <> "" then raw
+    else
+      let env =
+        match Sys.getenv_opt "LC_ALL" with
+        | Some v when String.trim v <> "" -> v
+        | _ ->
+            (match Sys.getenv_opt "LANG" with
+             | Some v -> v
+             | None -> "")
+      in
+      String.trim env
+  in
+  let raw =
+    match String.index_opt raw '.' with
+    | Some i -> String.sub raw 0 i
+    | None -> raw
+  in
+  match find_language raw with
+  | Some l -> Some l.lo_code
+  | None -> None
+
 let ui_target_lang () : string =
-  match Locale.get_lang () with
-  | Locale.Zh -> "zh-CN"
-  | Locale.En -> "en"
+  match system_target_lang () with
+  | Some code -> code
+  | None ->
+      (match Locale.get_lang () with
+       | Locale.Zh -> "zh-CN"
+       | Locale.En -> "en")
+
+(** auto 模式下检测到的源语言与目标语言相同时改译的另一语言 *)
+let alternate_target_lang (target : string) : string =
+  let tgt = primary_lang target in
+  if tgt = "zh" then "en"
+  else if tgt = "en" then "zh-CN"
+  else "en"
 
 let shorter (s : string) (max_len : int) : string =
   let s = String.trim s in
@@ -485,13 +528,20 @@ let openai_content_to_string = function
   | _ -> None
 
 let openai_system_prompt ~(target : string) ~(auto : bool) : string =
-  if auto then
+  if auto then begin
     let ui = ui_target_lang () in
-    if primary_lang ui = "zh" then
-      "You are a translation engine. If the user's text is mainly Chinese, translate it into English; otherwise translate it into Simplified Chinese. Preserve line breaks and output only the translation, without explanations, quotes or markdown."
-    else
-      "You are a translation engine. If the user's text is mainly English, translate it into Simplified Chinese; otherwise translate it into English. Preserve line breaks and output only the translation, without explanations, quotes or markdown."
-  else
+    let ui_primary = primary_lang ui in
+    let target_name = openai_language_name ui in
+    let alt_name = openai_language_name (alternate_target_lang ui) in
+    let same_name =
+      if ui_primary = "zh" then "Chinese"
+      else if ui_primary = "en" then "English"
+      else target_name
+    in
+    Printf.sprintf
+      "You are a translation engine. If the user's text is mainly %s, translate it into %s; otherwise translate it into %s. Preserve line breaks and output only the translation, without explanations, quotes or markdown."
+      same_name alt_name target_name
+  end else
     Printf.sprintf
       "You are a translation engine. Translate the user's text into %s. Preserve line breaks and output only the translation, without explanations, quotes or markdown."
       (openai_language_name target)
@@ -592,8 +642,7 @@ let translate ~(config : provider_config) ~(target_pref : string)
                   if g = "" then "auto"
                   else
                     let ui = ui_target_lang () in
-                    if g = primary_lang ui then
-                      (if primary_lang ui = "zh" then "en" else "zh-CN")
+                    if g = primary_lang ui then alternate_target_lang ui
                     else ui
               in
               make translated detected resolved_target
@@ -609,15 +658,21 @@ let translate ~(config : provider_config) ~(target_pref : string)
         in
         if target_pref = "auto" then begin
           let ui_target = ui_target_lang () in
+          let ui_target =
+            match deepl_target_lang ui_target with
+            | Some _ -> ui_target
+            | None ->
+                (match Locale.get_lang () with
+                 | Locale.Zh -> "zh-CN"
+                 | Locale.En -> "en")
+          in
           match do_req ui_target with
           | Error _ as err -> err
           | Ok r ->
               let src = primary_lang r.detected_lang in
               let tgt = primary_lang ui_target in
               let same = src <> "" && src = tgt in
-              if same then
-                let alt = if tgt = "zh" then "en" else "zh-CN" in
-                do_req alt
+              if same then do_req (alternate_target_lang ui_target)
               else Ok r
         end else do_req target_pref
     | _ ->
@@ -634,9 +689,7 @@ let translate ~(config : provider_config) ~(target_pref : string)
               let src = primary_lang r.detected_lang in
               let tgt = primary_lang ui_target in
               let same = src <> "" && src = tgt in
-              if same then
-                let alt = if tgt = "zh" then "en" else "zh-CN" in
-                do_req alt
+              if same then do_req (alternate_target_lang ui_target)
               else Ok r
         end else do_req target_pref
   end

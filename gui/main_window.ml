@@ -417,6 +417,12 @@ let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())
 let translate_target_ref : string ref = ref "auto"
 (* 自定义/更多语言按钮记住的语言；单击选中它，双击打开语言选择面板 *)
 let translate_custom_target_ref : string ref = ref "auto"
+(* 翻译结果弹窗的在位重新翻译状态：active 表示结果弹窗当前可见；切换弹窗/打开语言面板时
+   switching 为 true，避免关闭旧弹窗时误取消进行中的请求；结果在弹窗被临时遮盖时暂存 *)
+let translate_result_active_ref = ref false
+let translate_result_switching_ref = ref false
+let translate_result_stash_ref :
+    (int * string * Translate.translation) option ref = ref None
 let translate_provider_ref : string ref = ref "google"
 let translate_deepl_key_ref : string ref = ref ""
 let translate_openai_key_ref : string ref = ref ""
@@ -8204,14 +8210,54 @@ let save_translation_note ~(range : int * int * int)
       !ok
   | _ -> false
 
-(** 翻译结果弹窗：显示原文/译文与翻译服务，可直接点击目标语言按钮重新翻译 *)
+(** 记录一次成功的翻译到翻译历史（仅保留最近 200 条） *)
+let record_translation_history (r : Translate.translation) : unit =
+  match !db_ref with
+  | Some db ->
+      let book_id = try current_book_id () with _ -> "" in
+      (try
+         ignore
+           (Db.add_translation_history db ~book_id
+              ~source_text:r.Translate.source_text
+              ~translated_text:r.Translate.translated_text
+              ~detected_lang:r.Translate.detected_lang
+              ~target_lang:r.Translate.target_lang
+              ~provider:r.Translate.provider ())
+       with _ -> ())
+  | None -> ()
+
+type translate_result_view =
+  | Translate_done of Translate.translation
+  | Translate_pending of {
+      pv_source : string;
+      pv_detected : string;
+      pv_provider : string;
+      pv_truncated : bool;
+      pv_keep_h : int;
+      pv_request_gen : int;
+    }
+
+(** 翻译结果弹窗：显示原文/译文与翻译服务，可直接点击目标语言按钮重新翻译；
+    重新翻译时留在当前弹窗内，把译文清为 "..." 进度并在结果返回后原位更新 *)
 let rec show_translation_result_dialog ~(on_save : string -> bool)
-    ~(on_retranslate : string -> unit) ~(target_pref : string)
-    (r : Translate.translation) =
+    ~(target_pref : string) (view : translate_result_view) =
   let open Bogue in
   let c = dialog_colors () in
   let w = 520 in
   let content_w = w - 40 in
+  let (source_text, detected_lang, provider_name, truncated_flag) =
+    match view with
+    | Translate_done r ->
+        (r.Translate.source_text, r.Translate.detected_lang,
+         r.Translate.provider, r.Translate.truncated)
+    | Translate_pending p ->
+        (p.pv_source, p.pv_detected, p.pv_provider, p.pv_truncated)
+  in
+  let target_lang_code =
+    match view with
+    | Translate_done r -> r.Translate.target_lang
+    | Translate_pending _ -> target_pref
+  in
   let title =
     Layout.resident ~w:content_w ~h:26
       (Widget.label ~size:18 ~align:Draw.Min
@@ -8220,9 +8266,9 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
   let subtitle_text =
     let s =
       Printf.sprintf "%s → %s  ·  %s"
-        (translate_language_label r.Translate.detected_lang)
-        (translate_language_label r.Translate.target_lang)
-        r.Translate.provider
+        (translate_language_label detected_lang)
+        (translate_language_label target_lang_code)
+        provider_name
     in
     if String.length s > 120 then String.sub s 0 120 else s
   in
@@ -8238,14 +8284,28 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
   in
   let source_lines =
     wrapped_fallback_label_rooms ~w:content_w ~size:12 ~line_h:19
-      ~fg:c.dc_muted ~bg:c.dc_card r.Translate.source_text
+      ~fg:c.dc_muted ~bg:c.dc_card source_text
+  in
+  let pending_dots_label =
+    match view with
+    | Translate_done _ -> None
+    | Translate_pending _ ->
+        Some
+          (Widget.label ~size:14 ~align:Draw.Min
+             ~fg:(Draw.opaque c.dc_text) ".")
   in
   let result_lines =
-    wrapped_fallback_label_rooms ~w:content_w ~size:14 ~line_h:22
-      ~fg:c.dc_text ~bg:c.dc_card r.Translate.translated_text
+    match view with
+    | Translate_done r ->
+        wrapped_fallback_label_rooms ~w:content_w ~size:14 ~line_h:22
+          ~fg:c.dc_text ~bg:c.dc_card r.Translate.translated_text
+    | Translate_pending _ ->
+        (match pending_dots_label with
+         | Some lbl -> [Layout.resident ~w:content_w ~h:22 lbl]
+         | None -> [])
   in
   let trunc_note =
-    if r.Translate.truncated then
+    if truncated_flag then
       let fmt =
         try Scanf.format_from_string (Locale.tr "translate.truncated") "%d"
         with _ -> "Only the first %d characters were translated."
@@ -8264,7 +8324,11 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
   let total_h =
     List.fold_left (fun acc l -> acc + Layout.height l + 4) 0 items
   in
-  let clip_h = max 60 (min 280 total_h) in
+  let clip_h =
+    match view with
+    | Translate_done _ -> max 60 (min 280 total_h)
+    | Translate_pending p -> max 60 (min 280 p.pv_keep_h)
+  in
   let content =
     Layout.tower ~name:"translate_result_content" ~sep:4 ~margins:2
       ~align:Draw.Min items
@@ -8278,6 +8342,61 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
     Layout.resident ~w:content_w ~h:18
       (Widget.label ~size:11 ~align:Draw.Min
          ~fg:(Draw.opaque c.dc_muted) (Locale.tr "translate.retranslate_label"))
+  in
+  let retranslate_to ?(update_custom = false) (new_target : string) =
+    translate_target_ref := new_target;
+    if update_custom then translate_custom_target_ref := new_target;
+    let cfg = current_translate_config () in
+    match translate_config_error_localized cfg with
+    | Some msg -> show_info_dialog msg
+    | None ->
+        (match !db_ref with
+         | Some db ->
+             (try
+                Db.save_setting db "translate_target" new_target;
+                if update_custom then
+                  Db.save_setting db "translate_custom_target" new_target
+              with _ -> ())
+         | None -> ());
+        incr translate_request_gen;
+        let gen = !translate_request_gen in
+        translate_result_stash_ref := None;
+        let pending_view =
+          Translate_pending {
+            pv_source = source_text;
+            pv_detected = detected_lang;
+            pv_provider = provider_name;
+            pv_truncated = truncated_flag;
+            pv_keep_h = clip_h;
+            pv_request_gen = gen;
+          }
+        in
+        show_translation_result_dialog ~on_save ~target_pref:new_target
+          pending_view;
+        ignore (Thread.create (fun () ->
+          let result =
+            try
+              Translate.translate ~config:cfg ~target_pref:new_target
+                ~text:source_text
+            with exn -> Error (Printexc.to_string exn)
+          in
+          (try
+             Sync.push (fun () ->
+               if gen = !translate_request_gen then
+                 match result with
+                 | Ok r ->
+                     let r =
+                       { r with Translate.truncated = truncated_flag }
+                     in
+                     record_translation_history r;
+                     if !translate_result_active_ref then
+                       show_translation_result_dialog ~on_save
+                         ~target_pref:new_target (Translate_done r)
+                     else
+                       translate_result_stash_ref :=
+                         Some (gen, new_target, r)
+                 | Error msg -> show_translation_error_dialog msg)
+           with _ -> ())) ())
   in
   let options = translate_target_options () in
   let preset_codes = List.map fst options in
@@ -8301,15 +8420,7 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
                            else c.dc_btn_hover)))
         ~border_color:(Draw.opaque (if selected then c.dc_accent else c.dc_line))
         ~action:(fun _ ->
-          if code <> target_pref then begin
-            translate_target_ref := code;
-            (match !db_ref with
-             | Some db ->
-                 (try Db.save_setting db "translate_target" code with _ -> ())
-             | None -> ());
-            close_modal ();
-            on_retranslate code
-          end)
+          if code <> target_pref then retranslate_to code)
         text
     in
     Layout.resident ~w:target_btn_w ~h:26 btn
@@ -8329,39 +8440,47 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
      | None -> ());
     custom_click_pending := false
   in
-  let reopen_result () =
-    show_translation_result_dialog ~on_save ~on_retranslate ~target_pref r
+  let restore_result_view () =
+    match view with
+    | Translate_done _ ->
+        show_translation_result_dialog ~on_save ~target_pref view
+    | Translate_pending p ->
+        (match !translate_result_stash_ref with
+         | Some (g, tp, r) when g = p.pv_request_gen ->
+             translate_result_stash_ref := None;
+             show_translation_result_dialog ~on_save ~target_pref:tp
+               (Translate_done r)
+         | _ ->
+             show_translation_result_dialog ~on_save ~target_pref view)
   in
   let select_custom_target () =
     let code = !translate_custom_target_ref in
-    if code <> target_pref then begin
-      translate_target_ref := code;
-      (match !db_ref with
-       | Some db ->
-           (try Db.save_setting db "translate_target" code with _ -> ())
-       | None -> ());
-      close_modal ();
-      on_retranslate code
-    end
+    if code <> target_pref then retranslate_to code
   in
   let open_custom_palette () =
+    translate_result_switching_ref := true;
+    translate_result_active_ref := false;
     close_modal ();
+    translate_result_switching_ref := false;
     show_translate_language_palette ~current:!translate_custom_target_ref
       ~title:(Locale.tr "translate.palette_title")
       ~hint:(Locale.tr "translate.palette_hint")
-      ~on_cancel:reopen_result
+      ~on_cancel:restore_result_view
       ~on_pick:(fun code ->
-        translate_target_ref := code;
         translate_custom_target_ref := code;
-        (match !db_ref with
-         | Some db ->
-             (try
-                Db.save_setting db "translate_target" code;
-                Db.save_setting db "translate_custom_target" code
-              with _ -> ())
-         | None -> ());
-        if code <> target_pref then on_retranslate code
-        else reopen_result ())
+        if code <> target_pref then
+          retranslate_to ~update_custom:true code
+        else begin
+          translate_target_ref := code;
+          (match !db_ref with
+           | Some db ->
+               (try
+                  Db.save_setting db "translate_target" code;
+                  Db.save_setting db "translate_custom_target" code
+                with _ -> ())
+           | None -> ());
+          restore_result_view ()
+        end)
   in
   let on_custom_click () =
     let now = Unix.gettimeofday () in
@@ -8409,22 +8528,32 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
     in
     Layout.resident ~w:content_w ~h:26 btn
   in
+  let translated_text_opt =
+    match view with
+    | Translate_done r -> Some r.Translate.translated_text
+    | Translate_pending _ -> None
+  in
   let copy_btn =
     make_dialog_button ~w:92 ~h:30 ~text:(Locale.tr "translate.copy")
       ~primary:false
       ~action:(fun () ->
-        (try ignore (Tsdl.Sdl.set_clipboard_text r.Translate.translated_text)
-         with _ -> ());
-        close_modal ())
+        match translated_text_opt with
+        | Some text ->
+            (try ignore (Tsdl.Sdl.set_clipboard_text text) with _ -> ());
+            close_modal ()
+        | None -> ())
   in
   let save_btn =
     make_dialog_button ~w:104 ~h:30 ~text:(Locale.tr "translate.save_note")
-      ~primary:true
+      ~primary:(translated_text_opt <> None)
       ~action:(fun () ->
-        close_modal ();
-        let saved = on_save r.Translate.translated_text in
-        if not saved then
-          show_info_dialog (Locale.tr "translate.save_failed"))
+        match translated_text_opt with
+        | Some text ->
+            close_modal ();
+            let saved = on_save text in
+            if not saved then
+              show_info_dialog (Locale.tr "translate.save_failed")
+        | None -> ())
   in
   let close_btn =
     make_dialog_button ~w:84 ~h:30 ~text:(Locale.tr "translate.close")
@@ -8452,23 +8581,48 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
       footer;
     ]
   in
-  show_modal ~on_close:(fun () -> cancel_custom_click ()) popup
-
-(** 记录一次成功的翻译到翻译历史（仅保留最近 200 条） *)
-let record_translation_history (r : Translate.translation) : unit =
-  match !db_ref with
-  | Some db ->
-      let book_id = try current_book_id () with _ -> "" in
-      (try
-         ignore
-           (Db.add_translation_history db ~book_id
-              ~source_text:r.Translate.source_text
-              ~translated_text:r.Translate.translated_text
-              ~detected_lang:r.Translate.detected_lang
-              ~target_lang:r.Translate.target_lang
-              ~provider:r.Translate.provider ())
-       with _ -> ())
-  | None -> ()
+  let dots_timeout : Timeout.t option ref = ref None in
+  let dots_gen = ref 0 in
+  let stop_dots () =
+    incr dots_gen;
+    (match !dots_timeout with
+     | Some t -> Timeout.cancel t; dots_timeout := None
+     | None -> ())
+  in
+  let start_dots () =
+    match pending_dots_label with
+    | None -> ()
+    | Some lbl ->
+        stop_dots ();
+        let gen = !dots_gen in
+        let count = ref 1 in
+        let rec tick () =
+          if gen = !dots_gen then begin
+            Widget.set_text lbl (String.make !count '.');
+            Widget.update lbl;
+            count := if !count >= 3 then 1 else !count + 1;
+            dots_timeout :=
+              Some (Timeout.add 420 (fun () ->
+                dots_timeout := None;
+                tick ()))
+          end
+        in
+        tick ()
+  in
+  let handle_close () =
+    cancel_custom_click ();
+    stop_dots ();
+    if not !translate_result_switching_ref then begin
+      translate_result_active_ref := false;
+      incr translate_request_gen;
+      translate_result_stash_ref := None
+    end
+  in
+  translate_result_switching_ref := true;
+  show_modal ~on_close:handle_close popup;
+  translate_result_switching_ref := false;
+  translate_result_active_ref := true;
+  start_dots ()
 
 let translate_single_line (s : string) : string =
   let b = Buffer.create (String.length s) in
@@ -8746,7 +8900,7 @@ and show_translation_history_detail (h : Db.translation_history) =
 
 (** 通用在线翻译入口：显示加载弹窗，后台线程请求，完成后显示结果；
     on_save 决定「保存为笔记」如何落库（文本选区笔记或固定页区域笔记） *)
-let rec start_translation_text_impl ~(target_override : string option)
+let start_translation_text_impl ~(target_override : string option)
     ~(text : string) ~(on_save : string -> bool) =
   if String.trim text = "" then
     show_info_dialog (Locale.tr "translate.empty")
@@ -8772,10 +8926,6 @@ let rec start_translation_text_impl ~(target_override : string option)
           ~on_close:(fun () ->
             if gen = !translate_request_gen then incr translate_request_gen)
           ();
-        let on_retranslate new_target =
-          start_translation_text_impl ~target_override:(Some new_target)
-            ~text ~on_save
-        in
         ignore (Thread.create (fun () ->
           let result =
             try Translate.translate ~config:cfg ~target_pref ~text
@@ -8787,8 +8937,8 @@ let rec start_translation_text_impl ~(target_override : string option)
                  match result with
                  | Ok r ->
                      record_translation_history r;
-                     show_translation_result_dialog ~on_save ~on_retranslate
-                       ~target_pref r
+                     show_translation_result_dialog ~on_save ~target_pref
+                       (Translate_done r)
                  | Error msg -> show_translation_error_dialog msg)
            with _ -> ())) ())
   end
