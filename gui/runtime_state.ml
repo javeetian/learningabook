@@ -170,3 +170,7 @@ let toggle_zen_ref : (unit -> unit) ref = ref (fun () -> ())
 let zen_mode_ref : bool ref = ref false
 let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())
+
+(* 界面刷新回调 *)
+let document_mode_changed_ref : (unit -> unit) ref = ref (fun () -> ())
+let bg_update_ref : (unit -> unit) ref = ref (fun () -> ())

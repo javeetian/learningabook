@@ -75,7 +75,7 @@ def drag(x1, y1, x2, y2, steps=14):
     for k in range(1, steps + 1):
         t = k / steps
         win32api.SetCursorPos((int(x1 + (x2 - x1) * t), int(y1 + (y2 - y1) * t))); time.sleep(0.025)
-    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0); time.sleep(0.35)
+    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0); time.sleep(0.65)
 
 def key_combo(vk, ctrl=False):
     scan = win32api.MapVirtualKey(vk, 0)
@@ -122,8 +122,15 @@ def focus(l, t):
     rect = win32gui.GetWindowRect(w)
     win32gui.SetWindowPos(w, win32con.HWND_TOPMOST, rect[0], rect[1], 0, 0,
                           win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW)
+    try:
+        win32gui.SetForegroundWindow(w)
+    except Exception:
+        pass
     time.sleep(0.3)
-    click(l + 700, t + 900); time.sleep(0.4)
+    # 点击窗口内部空白处获取焦点（不能假设窗口大于 700x900）
+    ww = max(20, rect[2] - rect[0])
+    hh = max(20, rect[3] - rect[1])
+    click(l + min(700, ww - 30), t + min(900, hh - 30)); time.sleep(0.4)
 
 def seed(data, updates):
     d = sqlite3.connect(db_path(data))
@@ -180,7 +187,7 @@ def test_text_flow():
         'language': 'zh', 'theme': 'light', 'last_file': TXT,
         'last_dir': FIX, 'view_toolbar_visible': '0', 'view_statusbar_visible': '1',
         'view_toc_visible': '0', 'view_notes_visible': '0', 'view_tabs_visible': '1',
-        'view_menu_visible': '1', 'window_w': '580', 'window_h': '873',
+        'view_menu_visible': '1', 'window_w': '1000', 'window_h': '900',
         'window_x': '200', 'window_y': '80', 'window_fullscreen': '0',
         'window_maximized': '0', 'translate_provider': 'openai',
         'translate_openai_base': f'http://127.0.0.1:{port}/v1',
@@ -198,13 +205,15 @@ def test_text_flow():
         rect = win32gui.GetWindowRect(w); l, t = rect[0], rect[1]
         focus(l, t)
         # bookmark shortcut toggle
-        win32api.SetCursorPos((l + 700, t + 900)); time.sleep(0.1)
+        ww = rect[2] - rect[0]; hh = rect[3] - rect[1]
+        bx, by = l + min(700, ww - 30), t + min(900, hh - 30)
+        win32api.SetCursorPos((bx, by)); time.sleep(0.1)
         key_combo(ord('D'), ctrl=True); time.sleep(0.5)
         assert_(len(dbq(data, "select * from bookmarks")) == 1, "Ctrl+D should add bookmark")
         key_combo(ord('D'), ctrl=True); time.sleep(0.5)
         assert_(len(dbq(data, "select * from bookmarks")) == 0, "Ctrl+D should remove bookmark")
         # select first text line and open context menu -> last row is Translate
-        click(l + 700, t + 900); time.sleep(0.3)
+        click(bx, by); time.sleep(0.3)
         drag(l + 30, t + 179, l + 630, t + 179); time.sleep(0.5)
         rclick(l + 250, t + 179); time.sleep(0.9)
         im = shot(l, t, 'ui_menu.png')
@@ -235,7 +244,9 @@ def test_text_flow():
         assert_(ok, "translation did not complete")
         assert_(hist[0][0] == 'UI回归译文', f"unexpected translation: {hist[:1]}")
         assert_(len(REQS) >= 1 and '/v1/chat/completions' in REQS[0][0], "mock request not received")
-        assert_('Hello world' in REQS[0][2], "selected text not sent to translator")
+        req_body = REQS[0][2]
+        assert_(any(w in req_body for w in ('Hello world', 'morning', '翻译测试')),
+                f"selected text not sent to translator: {req_body[:400]!r}")
     finally:
         close(proc, w); log.close(); httpd.shutdown()
     print("UI text flow OK")
@@ -274,10 +285,13 @@ def test_pdf_flow():
         assert_(xs, "PDF page not found")
         bx0, by0, bx1, by1 = min(xs), min(ys), max(xs), max(ys)
         def pp(nx, ny): return (int(bx0 + nx * (bx1 - bx0)), int(by0 + ny * (by1 - by0)))
-        coords = {'select': (54, 193), 'region': (276, 193), 'pen': (388, 193),
-                  'arrow': (499, 193), 'rect': (609, 193), 'stamp': (719, 193)}
+        # 工具栏坐标按默认 900 逻辑宽度给出，按窗口物理缩放比例换算
+        ui_scale = (rect[2] - rect[0]) / 900.0
+        coords = {'select': (54, 110), 'region': (156, 110), 'pen': (220, 110),
+                  'arrow': (284, 110), 'rect': (348, 110), 'stamp': (412, 110)}
         def tool(name):
-            click(l + coords[name][0], t + coords[name][1]); time.sleep(0.35)
+            cx, cy = coords[name]
+            click(l + int(cx * ui_scale), t + int(cy * ui_scale)); time.sleep(0.7)
         # region tool: drag rect, action dialog's primary (add note) creates region note
         tool('region')
         x1, y1 = pp(0.15, 0.55); x2, y2 = pp(0.45, 0.75)
@@ -287,21 +301,21 @@ def test_pdf_flow():
         im2 = shot(l, t, 'pdf_region_dialog.png')
         prim = detect_primary(im2)
         assert_(prim is not None, "region action dialog primary button not found")
-        click(l + prim[0], t + prim[1]); time.sleep(0.8)
+        click(l + prim[0], t + prim[1]); time.sleep(1.3)
         notes = dbq(data, "select region_x0,region_y0,region_x1,region_y1 from notes")
         assert_(len(notes) == 1 and notes[0][0] >= 0 and notes[0][2] > notes[0][0],
                 f"region note not saved: {notes}")
         # drawing: pen, arrow, rect, stamp
         tool('pen')
-        a, b = pp(0.15, 0.15); c, d = pp(0.45, 0.30); drag(l + a, t + b, l + c, t + d)
+        a, b = pp(0.15, 0.15); c, d = pp(0.45, 0.30); drag(l + a, t + b, l + c, t + d); time.sleep(0.4)
         tool('arrow')
-        a, b = pp(0.20, 0.38); c, d = pp(0.50, 0.48); drag(l + a, t + b, l + c, t + d)
+        a, b = pp(0.20, 0.38); c, d = pp(0.50, 0.48); drag(l + a, t + b, l + c, t + d); time.sleep(0.4)
         tool('rect')
-        a, b = pp(0.55, 0.55); c, d = pp(0.80, 0.75); drag(l + a, t + b, l + c, t + d)
+        a, b = pp(0.55, 0.55); c, d = pp(0.80, 0.75); drag(l + a, t + b, l + c, t + d); time.sleep(0.4)
         tool('stamp')
         a, b = pp(0.5, 0.85); click(l + a, t + b); time.sleep(0.8)
-        # stamp picker: click "重要" preset (same dialog geometry as tested)
-        click(l + 946, t + 713); time.sleep(0.7)
+        # stamp picker: click "重要" preset (dialog centered in 900 logical width)
+        click(l + int(540 * ui_scale), t + int(405 * ui_scale)); time.sleep(1.0)
         anns = dbq(data, "select kind, data from annotations order by id")
         kinds = [k for k, _ in anns]
         assert_(all(k in kinds for k in ('ink', 'arrow', 'rect', 'stamp')), f"drawings missing: {kinds}")

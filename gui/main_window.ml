@@ -12,7 +12,6 @@ let pdf_region_cursor = lazy (
   match Tsdl.Sdl.create_system_cursor Tsdl.Sdl.System_cursor.crosshair with
   | Ok c -> Some c
   | Error _ -> None)
-let document_mode_changed_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 本次会话内记住已验证的加密 PDF 密码（仅内存，不写入磁盘） *)
 (* 本次会话内已确认无需密码即可打开的 PDF 路径；切换标签时无需重复探测 *)
 (* build_layout 安装：供启动时加密 PDF 弹出密码框后复用正常打开流程 *)
@@ -63,10 +62,6 @@ let ui_state_ready_ref = ref false
 external set_dark_titlebar : bool -> bool = "caml_set_dark_titlebar"
 external enable_custom_titlebar : int -> int -> bool = "caml_enable_custom_titlebar"
 external titlebar_window_ready : unit -> bool = "caml_titlebar_window_ready"
-external set_window_exact_size : int -> int -> bool = "caml_set_window_exact_size"
-external get_window_pos_x : unit -> int = "caml_get_window_pos_x"
-external get_window_pos_y : unit -> int = "caml_get_window_pos_y"
-external set_window_pos_exact : int -> int -> bool = "caml_set_window_pos_exact"
 (* 全屏进入/退出：返回打包的客户端逻辑尺寸 (w lsl 16 lor h)，失败返回 -1 *)
 external enter_fullscreen : unit -> int = "caml_enter_fullscreen"
 external exit_fullscreen : unit -> int = "caml_exit_fullscreen"
@@ -417,7 +412,6 @@ let layout_chapter ?(log = true) (i : int) : unit =
   end
 
 (* 后台 UI 刷新函数引用 *)
-let bg_update_ref : (unit -> unit) ref = ref (fun () -> ())
 
 include Page_anchor
 (* 全书排版：加载文本缓存，排版第一章，启动后台排版 *)
@@ -1239,6 +1233,8 @@ let () = Reader_events.set_host {
   h_update_reader_cursor = update_reader_cursor;
 }
 
+include Window_geometry
+
 let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   let open Bogue in
   (* 默认书本内容区按 A4 纸高宽比（297:210）设置：560×792 精确满足 297/210 *)
@@ -1703,115 +1699,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     | None -> ()
   in
   (* 按 Bogue 的 DPI/缩放换算规则，把 SDL 窗口像素宽度换算回逻辑宽度 *)
-  let logical_width_of_sdl s =
-    let dpi = !Bogue__B_draw.dpi_xscale in
-    let scale = !Bogue__B_theme.scale in
-    let phys = int_of_float (Float.round (float s *. dpi)) in
-    int_of_float (Float.round (float phys /. scale))
-  in
-  (* 把窗口调整为指定逻辑宽度时对应的 SDL 像素宽度；
-     挑选使窗口尺寸换算回的逻辑宽度精确等于目标值的像素宽度，避免取整
-     差 1px 导致阅读区宽度变化而重排。 *)
-  let sdl_width_for_logical target_w old_sdl_w old_logical_w =
-    let guess =
-      int_of_float
-        (Float.round
-           (float target_w *. float old_sdl_w /. float (max 1 old_logical_w)))
-    in
-    let found = ref None in
-    let rec try_offset k =
-      if k <= 8 then begin
-        let s1 = guess - k and s2 = guess + k in
-        if s1 >= 1 && logical_width_of_sdl s1 = target_w then found := Some s1
-        else if s2 >= 1 && logical_width_of_sdl s2 = target_w then found := Some s2
-        else try_offset (k + 1)
-      end
-    in
-    try_offset 0;
-    match !found with
-    | Some s -> s
-    | None ->
-        (* 理论上有精确值；若没有则选最接近的 *)
-        let best = ref guess and best_diff = ref max_int in
-        for s = max 1 (guess - 8) to guess + 8 do
-          let d = abs (logical_width_of_sdl s - target_w) in
-          if d < !best_diff then begin best := s; best_diff := d end
-        done;
-        !best
-  in
-  let logical_height_of_sdl s =
-    let dpi = !Bogue__B_draw.dpi_yscale in
-    let scale = !Bogue__B_theme.scale in
-    let phys = int_of_float (Float.round (float s *. dpi)) in
-    int_of_float (Float.round (float phys /. scale))
-  in
-  let sdl_height_for_logical target_h old_sdl_h old_logical_h =
-    let guess =
-      int_of_float
-        (Float.round
-           (float target_h *. float old_sdl_h /. float (max 1 old_logical_h)))
-    in
-    let found = ref None in
-    let rec try_offset k =
-      if k <= 8 then begin
-        let s1 = guess - k and s2 = guess + k in
-        if s1 >= 1 && logical_height_of_sdl s1 = target_h then found := Some s1
-        else if s2 >= 1 && logical_height_of_sdl s2 = target_h then found := Some s2
-        else try_offset (k + 1)
-      end
-    in
-    try_offset 0;
-    match !found with
-    | Some s -> s
-    | None ->
-        let best = ref guess and best_diff = ref max_int in
-        for s = max 1 (guess - 8) to guess + 8 do
-          let d = abs (logical_height_of_sdl s - target_h) in
-          if d < !best_diff then begin best := s; best_diff := d end
-        done;
-        !best
-  in
-  (* 检查保存的窗口坐标是否至少有一部分落在某个显示器范围内；
-     避免窗口最小化时 GetWindowRect 返回的 -32000 等离屏坐标被恢复 *)
-  let window_pos_on_screen ~(x : int) ~(y : int) ~(w : int) ~(h : int) : bool =
-    match Tsdl.Sdl.get_num_video_displays () with
-    | Ok n when n > 0 ->
-        let rec loop i =
-          if i >= n then false
-          else
-            match Tsdl.Sdl.get_display_bounds i with
-            | Ok r ->
-                let rx = Tsdl.Sdl.Rect.x r
-                and ry = Tsdl.Sdl.Rect.y r
-                and rw = Tsdl.Sdl.Rect.w r
-                and rh = Tsdl.Sdl.Rect.h r in
-                if x + w > rx + 60 && x < rx + rw - 60
-                   && y + h > ry + 30 && y < ry + rh - 30
-                then true
-                else loop (i + 1)
-            | Error _ -> loop (i + 1)
-        in
-        loop 0
-    | _ -> true
-  in
-  let set_window_size_exact win ~w ~h =
-    if !custom_titlebar_active_ref then
-      ignore (set_window_exact_size w h)
-    else
-      Tsdl.Sdl.set_window_size win ~w ~h
-  in
-  let get_window_pos_exact win =
-    if !custom_titlebar_active_ref then
-      (get_window_pos_x (), get_window_pos_y ())
-    else
-      Tsdl.Sdl.get_window_position win
-  in
-  let set_window_pos_exact_named win ~x ~y =
-    if !custom_titlebar_active_ref then
-      ignore (set_window_pos_exact x y)
-    else
-      Tsdl.Sdl.set_window_position win ~x ~y
-  in
   (* 持久化窗口大小/位置、最大化/全屏和视图菜单开关、侧栏宽度 *)
   (* 禅模式原视图快照：进入禅模式时隐藏视图，退出/退出应用保存时恢复原视图开关与窗口位置尺寸 *)
   let zen_saved_views_ref :
@@ -2624,175 +2511,15 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
   layout
 
 (** 语言切换后刷新菜单栏 *)
-let refresh_menubar () =
-  let open Bogue in
-  match !kernel_ref, !menubar_ref, !menu_cbs_ref with
-  | Some _kernel, Some old_menu, Some cbs ->
-      let new_menu = Menubar.build_menubar cbs in
-      let _ = Layout.replace_room ~by:new_menu old_menu in
-      menubar_ref := Some new_menu;
-      (* 新菜单的弹出层由 Bogue Menu 延迟到 Sync 初始化；在其后统一下拉项左对齐 *)
-      Sync.push (fun () -> left_align_menu_labels ());
-      !relayout_ref ()
-  | _ -> ()
-
-(** 语言/主题/阅读模式或窗口宽度变化后重建工具栏 *)
-let refresh_toolbar () =
-  match !toolbar_room_ref with
-  | Some _ ->
-      !toolbar_refresh_for_width_ref !toolbar_width_ref;
-      !relayout_ref ()
-  | None -> ()
-
-let () = do_refresh_menubar := refresh_menubar
-let () = do_refresh_toolbar := refresh_toolbar
-let () = document_mode_changed_ref := refresh_toolbar
-let () = bg_update_ref := (fun () -> render_cur (); refresh_statusbar (); refresh_toc ())
-
-(** 从应用自己的 SDL renderer 把整个布局渲染到离屏纹理并保存 PNG。
-    不依赖桌面截图/后缓冲区，锁屏或窗口被遮挡时也能拿到完整画面。 *)
-let save_window_snapshot (layout : Bogue.Layout.t) (path : string) : unit =
-  (* Bogue.Layout.t 在实现层就是 B_layout.room；公开接口把它抽象掉了。
-     这里为了离屏截图做一次同表示转换，不改变运行时对象。 *)
-  let room : Bogue__B_layout.room = Obj.magic layout in
-  match Bogue__B_snapshot.surface room with
-  | None ->
-      Printf.eprintf "[Snapshot] cannot render layout\n%!"
-  | Some surface ->
-      let rc = Tsdl_image.Image.save_png surface path in
-      if rc <> 0 then
-        Printf.eprintf "[Snapshot] save_png failed (%d): %s\n%!" rc path;
-      Tsdl.Sdl.free_surface surface
-
-(** 设置窗口/任务栏图标：从 exe 目录（MSIX/安装版）或仓库根（开发版）
-    查找 assets/icons/app.png。 *)
-let set_window_icon (layout : Bogue.Layout.t) : unit =
-  match Bogue.Layout.window_opt layout with
-  | None -> ()
-  | Some win ->
-      (match find_app_icon_path () with
-       | Some p ->
-           (match Tsdl_image.Image.load p with
-            | Ok surface ->
-                Tsdl.Sdl.set_window_icon win surface;
-                Tsdl.Sdl.free_surface surface
-            | Error (`Msg e) ->
-                Printf.eprintf "[Icon] cannot load %s: %s\n%!" p e)
-       | None -> ())
-
-(** 应用工具栏的排版参数：字体大小重新加载字体，边距/字间距直接重排全书 *)
-let apply_layout_params () =
-  let target_size = !Menubar.font_size_ref in
-  (match !engine_font with
-   | Some f when f.Engine.size = target_size -> ()
-   | _ ->
-       let path = reader_font_path () in
-       (try engine_font := Some (Engine.open_font ~size:target_size path)
-        with _ ->
-          (try
-             engine_font := Some (Engine.open_font ~size:target_size Engine.default_font_path)
-           with _ -> ())));
-  (match !db_ref with
-   | Some db ->
-       Db.save_setting db "font_size" (string_of_int !Menubar.font_size_ref);
-       Db.save_setting db "margin_top" (string_of_int !Menubar.margin_top_ref);
-       Db.save_setting db "margin_bottom" (string_of_int !Menubar.margin_bottom_ref);
-       Db.save_setting db "margin_left" (string_of_int !Menubar.margin_left_ref);
-       Db.save_setting db "margin_right" (string_of_int !Menubar.margin_right_ref);
-       Db.save_setting db "char_spacing" (string_of_int !Menubar.char_spacing_ref);
-       Db.save_setting db "line_spacing" (string_of_int !Menubar.line_spacing_ref)
-   | None -> ());
-  do_full_layout ();
-  render_cur ();
-  refresh_statusbar ();
-  refresh_toc ();
-  !refresh_notes_ref ()
-
-let params_timeout : Bogue.Timeout.t option ref = ref None
-let params_pending = ref false
-let flush_params_apply () =
-  (match !params_timeout with
-   | Some t -> Bogue.Timeout.cancel t; params_timeout := None
-   | None -> ());
-  if !params_pending then begin
-    params_pending := false;
-    apply_layout_params ()
-  end
-let schedule_params_apply () =
-  params_pending := true;
-  (match !params_timeout with
-   | Some t -> Bogue.Timeout.cancel t
-   | None -> ());
-  (* 排版是同步的整书重排，耗时可达数百毫秒；等用户停止输入约 1 秒后再执行，
-     避免输入多位数字途中突然重排导致下一个数字卡住；回车或失焦立即应用 *)
-  params_timeout := Some (Bogue.Timeout.add 1000 (fun () ->
-    params_timeout := None;
-    if !params_pending then begin
-      params_pending := false;
-      apply_layout_params ()
-    end))
-
-(** 启动时从数据库读取上次的工具栏排版参数 *)
-let load_layout_params (db : Db.t) =
-  let load_int key lo hi r =
-    match Db.load_setting db key with
-    | Some s ->
-        (match int_of_string_opt s with
-         | Some v when v >= lo && v <= hi -> r := v
-         | _ -> ())
-    | None -> ()
-  in
-  load_int "font_size" 8 72 Menubar.font_size_ref;
-  load_int "margin_top" 0 100 Menubar.margin_top_ref;
-  load_int "margin_bottom" 0 100 Menubar.margin_bottom_ref;
-  load_int "margin_left" 0 100 Menubar.margin_left_ref;
-  load_int "margin_right" 0 100 Menubar.margin_right_ref;
-  load_int "char_spacing" 0 20 Menubar.char_spacing_ref;
-  load_int "line_spacing" 0 60 Menubar.line_spacing_ref;
-  load_int "brightness" 0 100 Menubar.brightness_ref;
-  (match Db.load_setting db "highlight_color" with
-   | Some s ->
-       (match normalize_highlight_color s with
-        | Some c -> current_highlight_color_ref := c
-        | None -> ())
-   | None -> ());
-  (match Db.load_setting db "custom_highlight_color" with
-   | Some s ->
-       (match normalize_highlight_color s with
-        | Some c -> custom_highlight_color_ref := Some c
-        | None -> ())
-   | None -> ());
-  (match Db.load_setting db "translate_target" with
-   | Some s ->
-       (match Translate.normalize_target_code_input s with
-        | Some code -> translate_target_ref := code
-        | None -> ())
-   | None -> ());
-  (match Db.load_setting db "translate_custom_target" with
-   | Some s ->
-       (match Translate.normalize_target_code_input s with
-        | Some code -> translate_custom_target_ref := code
-        | None -> translate_custom_target_ref := !translate_target_ref)
-   | None -> translate_custom_target_ref := !translate_target_ref);
-  (match Db.load_setting db "translate_provider" with
-   | Some s when Translate.is_supported_provider s ->
-       translate_provider_ref := Translate.normalize_provider s
-   | _ -> ());
-  (match Db.load_setting db "translate_deepl_key" with
-   | Some s -> translate_deepl_key_ref := String.trim s
-   | None -> ());
-  (match Db.load_setting db "translate_openai_key" with
-   | Some s -> translate_openai_key_ref := String.trim s
-   | None -> ());
-  (match Db.load_setting db "translate_openai_base" with
-   | Some s when String.trim s <> "" ->
-       translate_openai_base_ref := String.trim s
-   | _ -> ());
-  (match Db.load_setting db "translate_openai_model" with
-   | Some s when String.trim s <> "" ->
-       translate_openai_model_ref := String.trim s
-   | _ -> ())
-
+include App_layout_runtime
+let () = set_host {
+  h_left_align_menu_labels = left_align_menu_labels;
+  h_find_app_icon_path = find_app_icon_path;
+  h_do_full_layout = (fun () -> do_full_layout ());
+  h_render_cur = render_cur;
+  h_refresh_statusbar = refresh_statusbar;
+  h_refresh_toc = refresh_toc;
+}
 let run_app ?(initial_file : string option = None) ?(new_window = false)
     ?(initial_window_pos : (int * int) option = None)
     (kernel : Kernel.t) (db : Db.t) (_ui_font : string option) : unit =
