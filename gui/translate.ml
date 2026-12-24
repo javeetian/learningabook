@@ -78,11 +78,139 @@ let provider_display_name (c : provider_config) : string =
 
 let max_chars = 3000
 
-(** 目标语言可选值；auto 表示根据界面语言自动在中/英之间互译 *)
-let supported_targets =
-  ["auto"; "zh-CN"; "zh-TW"; "en"; "ja"; "ko"; "fr"; "de"; "es"; "ru"]
+(** 目标语言注册表：代码、中英文显示名、OpenAI 提示语言名、DeepL 目标语言代码。
+    auto 表示根据界面语言自动在中/英之间互译；也允许用户输入自定义语言代码。 *)
+type language_option = {
+  lo_code : string;
+  lo_zh : string;
+  lo_en : string;
+  lo_openai : string;
+  lo_deepl : string option;
+}
 
-let is_supported_target code = List.mem code supported_targets
+let make_language code zh en openai deepl =
+  { lo_code = code; lo_zh = zh; lo_en = en; lo_openai = openai;
+    lo_deepl = deepl }
+
+let language_registry : language_option list = [
+  make_language "zh-CN" "简体中文" "Chinese (Simplified)" "Simplified Chinese" (Some "ZH-HANS");
+  make_language "zh-TW" "繁體中文" "Chinese (Traditional)" "Traditional Chinese" (Some "ZH-HANT");
+  make_language "en" "英语" "English" "English" (Some "EN-US");
+  make_language "ja" "日语" "Japanese" "Japanese" (Some "JA");
+  make_language "ko" "韩语" "Korean" "Korean" (Some "KO");
+  make_language "fr" "法语" "French" "French" (Some "FR");
+  make_language "de" "德语" "German" "German" (Some "DE");
+  make_language "es" "西班牙语" "Spanish" "Spanish" (Some "ES");
+  make_language "ru" "俄语" "Russian" "Russian" (Some "RU");
+  make_language "ar" "阿拉伯语" "Arabic" "Arabic" (Some "AR");
+  make_language "pt" "葡萄牙语" "Portuguese" "Portuguese" (Some "PT-BR");
+  make_language "it" "意大利语" "Italian" "Italian" (Some "IT");
+  make_language "nl" "荷兰语" "Dutch" "Dutch" (Some "NL");
+  make_language "pl" "波兰语" "Polish" "Polish" (Some "PL");
+  make_language "tr" "土耳其语" "Turkish" "Turkish" (Some "TR");
+  make_language "uk" "乌克兰语" "Ukrainian" "Ukrainian" (Some "UK");
+  make_language "vi" "越南语" "Vietnamese" "Vietnamese" None;
+  make_language "th" "泰语" "Thai" "Thai" None;
+  make_language "id" "印度尼西亚语" "Indonesian" "Indonesian" (Some "ID");
+  make_language "ms" "马来语" "Malay" "Malay" None;
+  make_language "hi" "印地语" "Hindi" "Hindi" None;
+  make_language "bn" "孟加拉语" "Bengali" "Bengali" None;
+  make_language "fa" "波斯语" "Persian" "Persian" None;
+  make_language "he" "希伯来语" "Hebrew" "Hebrew" None;
+  make_language "el" "希腊语" "Greek" "Greek" (Some "EL");
+  make_language "sv" "瑞典语" "Swedish" "Swedish" (Some "SV");
+  make_language "no" "挪威语" "Norwegian" "Norwegian" (Some "NB");
+  make_language "da" "丹麦语" "Danish" "Danish" (Some "DA");
+  make_language "fi" "芬兰语" "Finnish" "Finnish" (Some "FI");
+  make_language "cs" "捷克语" "Czech" "Czech" (Some "CS");
+  make_language "hu" "匈牙利语" "Hungarian" "Hungarian" (Some "HU");
+  make_language "ro" "罗马尼亚语" "Romanian" "Romanian" (Some "RO");
+  make_language "bg" "保加利亚语" "Bulgarian" "Bulgarian" (Some "BG");
+  make_language "sk" "斯洛伐克语" "Slovak" "Slovak" (Some "SK");
+  make_language "sl" "斯洛文尼亚语" "Slovenian" "Slovenian" (Some "SL");
+  make_language "hr" "克罗地亚语" "Croatian" "Croatian" None;
+  make_language "sr" "塞尔维亚语" "Serbian" "Serbian" None;
+  make_language "lt" "立陶宛语" "Lithuanian" "Lithuanian" (Some "LT");
+  make_language "lv" "拉脱维亚语" "Latvian" "Latvian" (Some "LV");
+  make_language "et" "爱沙尼亚语" "Estonian" "Estonian" (Some "ET");
+  make_language "ca" "加泰罗尼亚语" "Catalan" "Catalan" None;
+  make_language "sw" "斯瓦希里语" "Swahili" "Swahili" None;
+  make_language "af" "南非荷兰语" "Afrikaans" "Afrikaans" None;
+  make_language "sq" "阿尔巴尼亚语" "Albanian" "Albanian" None;
+  make_language "mk" "马其顿语" "Macedonian" "Macedonian" None;
+  make_language "is" "冰岛语" "Icelandic" "Icelandic" None;
+  make_language "ga" "爱尔兰语" "Irish" "Irish" None;
+  make_language "cy" "威尔士语" "Welsh" "Welsh" None;
+]
+
+let find_code_ci (code : string) : language_option option =
+  let low = String.lowercase_ascii (String.trim code) in
+  List.find_opt (fun l -> String.lowercase_ascii l.lo_code = low)
+    language_registry
+
+(** 查找已知语言；兼容检测/接口返回的别名（zh、zh-hans、iw、en-US 等） *)
+let find_language (raw : string) : language_option option =
+  let low = String.lowercase_ascii (String.trim raw) in
+  let low =
+    String.map (fun c -> if c = '_' then '-' else c) low
+  in
+  match low with
+  | "" -> None
+  | "zh" | "zh-cn" | "zh-hans" | "zh-sg" -> find_code_ci "zh-CN"
+  | "zh-tw" | "zh-hant" | "zh-hk" | "zh-mo" -> find_code_ci "zh-TW"
+  | "en-us" | "en-gb" | "en-au" | "en-ca" | "en-in" -> find_code_ci "en"
+  | "pt-br" | "pt-pt" -> find_code_ci "pt"
+  | "iw" -> find_code_ci "he"
+  | "nb" | "nn" -> find_code_ci "no"
+  | _ -> find_code_ci low
+
+let is_valid_custom_target_code (code : string) : bool =
+  let s = String.trim code in
+  let n = String.length s in
+  if n < 2 || n > 16 then false
+  else begin
+    let ok = ref true in
+    String.iteri (fun i c ->
+      let is_alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') in
+      let is_digit = c >= '0' && c <= '9' in
+      if i = 0 then begin
+        if not is_alpha then ok := false
+      end else if not (is_alpha || is_digit || c = '-' || c = '_') then
+        ok := false
+    ) s;
+    !ok
+  end
+
+(** 规范化目标语言输入：auto / 已知语言别名 / 合法的自定义语言代码 *)
+let normalize_target_code_input (raw : string) : string option =
+  let s = String.trim raw in
+  if String.lowercase_ascii s = "auto" then Some "auto"
+  else
+    match find_language s with
+    | Some l -> Some l.lo_code
+    | None -> if is_valid_custom_target_code s then Some s else None
+
+let supported_targets =
+  "auto" :: List.map (fun l -> l.lo_code) language_registry
+
+let is_supported_target code =
+  let s = String.trim code in
+  String.lowercase_ascii s = "auto"
+  || find_language s <> None
+  || is_valid_custom_target_code s
+
+let language_label (raw : string) : string =
+  let s = String.trim raw in
+  if s = "" then Locale.tr "translate.lang_auto"
+  else if String.lowercase_ascii s = "auto" then
+    Locale.tr "translate.target_auto"
+  else
+    match find_language s with
+    | Some l ->
+        (match Locale.get_lang () with
+         | Locale.Zh -> l.lo_zh
+         | Locale.En -> l.lo_en)
+    | None -> String.uppercase_ascii s
 
 let truncate_chars ~max_chars (s : string) : string * bool =
   let n = String.length s in
@@ -214,18 +342,13 @@ let google_request ~(text : string) ~(target : string) :
 
 (* ── DeepL ── *)
 
-let deepl_target_lang (code : string) : string =
-  match String.trim code with
-  | "zh-CN" -> "ZH-HANS"
-  | "zh-TW" -> "ZH-HANT"
-  | "en" -> "EN-US"
-  | "ja" -> "JA"
-  | "ko" -> "KO"
-  | "fr" -> "FR"
-  | "de" -> "DE"
-  | "es" -> "ES"
-  | "ru" -> "RU"
-  | other -> String.uppercase_ascii other
+let deepl_target_lang (code : string) : string option =
+  match find_language code with
+  | Some l -> l.lo_deepl
+  | None ->
+      let s = String.trim code in
+      if s = "" || String.lowercase_ascii s = "auto" then None
+      else Some (String.uppercase_ascii s)
 
 let deepl_endpoint_for_key (key : string) : string =
   let n = String.length key in
@@ -240,13 +363,16 @@ let deepl_request ~(config : provider_config) ~(text : string)
   let cfg = normalize_config config in
   if cfg.api_key = "" then Error "DeepL API key is not configured"
   else begin
+    match deepl_target_lang target with
+    | None -> Error "DeepL does not support the selected target language"
+    | Some target_code ->
     let endpoint = deepl_endpoint_for_key cfg.api_key in
     let headers = "Authorization: DeepL-Auth-Key " ^ cfg.api_key in
     let body =
       Yojson.Basic.to_string
         (`Assoc [
            ("text", `List [ `String text ]);
-           ("target_lang", `String (deepl_target_lang target));
+           ("target_lang", `String target_code);
            ("preserve_formatting", `Bool true);
          ])
     in
@@ -287,17 +413,11 @@ let deepl_request ~(config : provider_config) ~(text : string)
 (* ── OpenAI-compatible Chat Completions ── *)
 
 let openai_language_name (code : string) : string =
-  match code with
-  | "zh-CN" -> "Simplified Chinese"
-  | "zh-TW" -> "Traditional Chinese"
-  | "en" -> "English"
-  | "ja" -> "Japanese"
-  | "ko" -> "Korean"
-  | "fr" -> "French"
-  | "de" -> "German"
-  | "es" -> "Spanish"
-  | "ru" -> "Russian"
-  | other -> other
+  match find_language code with
+  | Some l -> l.lo_openai
+  | None ->
+      let s = String.trim code in
+      if String.lowercase_ascii s = "auto" then "" else s
 
 let openai_endpoint (base_url : string) : string =
   let base = String.trim base_url in

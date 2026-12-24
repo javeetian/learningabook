@@ -5631,7 +5631,8 @@ let make_fallback_label ?(align = Bogue.Draw.Center) ~size ~fg (text : string) =
   | None -> Bogue.Widget.label ~size ~align ~fg text
 
 (** 在 Sdl_area 中按字符集混合后备字体绘制一行文字，用于翻译结果/历史正文 *)
-let draw_fallback_text_line ?(y_off = 0) (renderer : Tsdl.Sdl.renderer)
+let draw_fallback_text_line ?(x_off = 0) ?(y_off = 0)
+    (renderer : Tsdl.Sdl.renderer)
     ~(size : int) ~(line_h : int) ~(fg : int * int * int) (text : string) : unit =
   match fallback_display_fonts size with
   | None, _ -> ()
@@ -5674,7 +5675,7 @@ let draw_fallback_text_line ?(y_off = 0) (renderer : Tsdl.Sdl.renderer)
       let baseline = y_off + (line_h - font_height primary) / 2 + ascent primary in
       let (r, g, b) = fg in
       let color = Tsdl.Sdl.Color.create ~r ~g ~b ~a:255 in
-      let x = ref 0 in
+      let x = ref x_off in
       List.iter (fun (f, s) ->
         match Tsdl_ttf.Ttf.render_utf8_blended f.Engine.ttf s color with
         | Ok surface ->
@@ -7388,32 +7389,14 @@ let show_info_dialog (message : string) =
 (** ── 在线翻译：设置、加载与结果弹窗 ── *)
 
 let translate_language_label (code : string) : string =
-  let code = String.lowercase_ascii (String.trim code) in
-  match code with
-  | "" -> Locale.tr "translate.lang_auto"
-  | "auto" -> Locale.tr "translate.target_auto"
-  | "zh" | "zh-cn" | "zh-hans" -> Locale.tr "translate.lang_zh_cn"
-  | "zh-tw" | "zh-hant" -> Locale.tr "translate.lang_zh_tw"
-  | "en" -> Locale.tr "translate.lang_en"
-  | "ja" -> Locale.tr "translate.lang_ja"
-  | "ko" -> Locale.tr "translate.lang_ko"
-  | "fr" -> Locale.tr "translate.lang_fr"
-  | "de" -> Locale.tr "translate.lang_de"
-  | "es" -> Locale.tr "translate.lang_es"
-  | "ru" -> Locale.tr "translate.lang_ru"
-  | other -> String.uppercase_ascii other
+  Translate.language_label code
+
+let translate_preset_targets =
+  ["auto"; "zh-CN"; "zh-TW"; "en"; "ja"; "ko"; "fr"; "de"; "es"; "ru"]
 
 let translate_target_options () : (string * string) list =
-  [ ("auto", Locale.tr "translate.target_auto");
-    ("zh-CN", Locale.tr "translate.lang_zh_cn");
-    ("zh-TW", Locale.tr "translate.lang_zh_tw");
-    ("en", Locale.tr "translate.lang_en");
-    ("ja", Locale.tr "translate.lang_ja");
-    ("ko", Locale.tr "translate.lang_ko");
-    ("fr", Locale.tr "translate.lang_fr");
-    ("de", Locale.tr "translate.lang_de");
-    ("es", Locale.tr "translate.lang_es");
-    ("ru", Locale.tr "translate.lang_ru") ]
+  List.map (fun code -> (code, translate_language_label code))
+    translate_preset_targets
 
 (** 结果弹窗单行目标语言按钮的短标签 *)
 let translate_target_short_label (code : string) : string =
@@ -7456,6 +7439,265 @@ type translate_dialog_draft = {
   td_openai_base : string;
   td_openai_model : string;
 }
+
+(** 目标语言选择面板（类似高亮色盘逻辑）：网格选择常用/内置语言，或输入自定义语言代码，
+    点击「应用」生效；取消、Esc 或点击弹窗外不生效。 *)
+let show_translate_language_palette ~(current : string) ~(title : string)
+    ~(hint : string) ~(on_cancel : unit -> unit)
+    ~(on_pick : string -> unit) : unit =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 560 in
+  let content_w = w - 40 in
+  let palette_codes =
+    "auto" :: List.map (fun (l : Translate.language_option) -> l.Translate.lo_code)
+      Translate.language_registry
+  in
+  let cols = 4 in
+  let gap = 3 in
+  let cell_h = 24 in
+  let cell_w = (content_w - (cols - 1) * gap) / cols in
+  let code_array = Array.of_list palette_codes in
+  let total = Array.length code_array in
+  let rows = (total + cols - 1) / cols in
+  let grid_h = rows * cell_h + max 0 (rows - 1) * gap in
+  let resolved = ref false in
+  let selected_idx = ref None in
+  let find_idx code =
+    let norm =
+      match Translate.normalize_target_code_input code with
+      | Some x -> x
+      | None -> code
+    in
+    let rec loop i =
+      if i >= total then None
+      else if code_array.(i) = norm then Some i
+      else loop (i + 1)
+    in
+    loop 0
+  in
+  selected_idx := find_idx current;
+  let update_grid_selection : (unit -> unit) ref = ref (fun () -> ()) in
+  let finish code =
+    resolved := true;
+    Input_field.clear_active ();
+    close_modal ();
+    on_pick code
+  in
+  let error_label =
+    Widget.label ~size:12 ~align:Draw.Min
+      ~fg:(Draw.opaque (if rgb_is_dark c.dc_card then (255, 140, 130)
+                         else (190, 60, 50))) ""
+  in
+  let clear_error () =
+    Widget.set_text error_label "";
+    Widget.update error_label
+  in
+  let preview_label =
+    Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
+  in
+  let set_preview code =
+    let text =
+      match Translate.normalize_target_code_input code with
+      | Some norm ->
+          Locale.tr "translate.palette_current"
+          ^ translate_language_label norm ^ " (" ^ norm ^ ")"
+      | None -> Locale.tr "translate.palette_current" ^ code
+    in
+    Widget.set_text preview_label text;
+    Widget.update preview_label
+  in
+  let input_ref : Input_field.t option ref = ref None in
+  let submit () =
+    match !input_ref with
+    | None -> ()
+    | Some inp ->
+        (match Translate.normalize_target_code_input
+                 (Input_field.get_text inp) with
+         | Some code ->
+             clear_error ();
+             finish code
+         | None ->
+             Widget.set_text error_label
+               (Locale.tr "translate.palette_error");
+             Widget.update error_label)
+  in
+  let initial_input =
+    match !selected_idx with
+    | Some i -> code_array.(i)
+    | None -> current
+  in
+  set_preview initial_input;
+  let input_label_w = 100 in
+  let input_w = content_w - input_label_w - 8 in
+  let input =
+    Input_field.create ~font_size:13 ~width:input_w ~height:30
+      ~prompt:(Locale.tr "translate.palette_prompt") ~max_chars:24
+      ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text ~prompt_rgb:c.dc_muted
+      ~border_rgb:c.dc_input_border
+      ~on_change:(fun i ->
+        match Translate.normalize_target_code_input
+                (Input_field.get_text i) with
+        | Some code ->
+            clear_error ();
+            set_preview code;
+            selected_idx := find_idx code;
+            !update_grid_selection ()
+        | None -> ())
+      initial_input
+  in
+  input_ref := Some input;
+  let input_widget = Input_field.widget input in
+  Widget.add_connection input_widget
+    (Widget.connect_main input_widget input_widget
+       (fun _ _ ev ->
+         if Trigger.event_kind ev = `Key_down then begin
+           let key = Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.keyboard_keycode in
+           if key = Tsdl.Sdl.K.return || key = Tsdl.Sdl.K.kp_enter then submit ()
+         end)
+       [Trigger.key_down]);
+  let input_room =
+    match Input_field.layout input with
+    | Some r -> r
+    | None -> Layout.empty ~w:input_w ~h:30 ()
+  in
+  let input_label =
+    Layout.resident ~w:input_label_w ~h:30
+      (Widget.label ~size:12 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "translate.palette_custom"))
+  in
+  let custom_row =
+    Layout.flat ~name:"translate_palette_custom_row" ~sep:8 ~margins:0 [
+      input_label; input_room;
+    ]
+  in
+  let grid_widget =
+    Widget.sdl_area ~w:content_w ~h:grid_h
+      ~style:(Style.of_bg (Style.opaque_bg c.dc_card)) ()
+  in
+  let grid_area = Widget.get_sdl_area grid_widget in
+  update_grid_selection := (fun () -> Sdl_area.update grid_area);
+  let grid_room = Layout.resident ~w:content_w ~h:grid_h grid_widget in
+  Sdl_area.clear grid_area;
+  Sdl_area.add grid_area ~name:"translate_language_palette" (fun renderer ->
+      Array.iteri (fun i code ->
+          let col = i mod cols and row = i / cols in
+          let x = col * (cell_w + gap) and y = row * (cell_h + gap) in
+          let selected = !selected_idx = Some i in
+          let (fr, fg, fb) =
+            if selected then c.dc_selected else c.dc_card
+          in
+          let rect =
+            Tsdl.Sdl.Rect.create ~x ~y ~w:cell_w ~h:cell_h
+          in
+          ignore (Tsdl.Sdl.set_render_draw_color renderer fr fg fb 255);
+          ignore (Tsdl.Sdl.render_fill_rect renderer (Some rect));
+          let (br, bg, bb) =
+            if selected then c.dc_accent else c.dc_line
+          in
+          ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
+          ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect));
+          let label =
+            if code = "auto" then
+              Locale.tr "translate.target_short_auto"
+            else translate_language_label code
+          in
+          let label =
+            let max_chars = 22 in
+            let n = String.length label in
+            let pos = ref 0 and count = ref 0 in
+            while !pos < n && !count < max_chars do
+              pos := Engine.utf8_next_pos label !pos;
+              incr count
+            done;
+            if !pos >= n then label else String.sub label 0 !pos ^ "…"
+          in
+          let (tr, tg, tb) =
+            if selected then c.dc_accent else c.dc_text
+          in
+          draw_fallback_text_line ~x_off:(x + 6) ~y_off:y renderer
+            ~size:11 ~line_h:cell_h ~fg:(tr, tg, tb) label
+        ) code_array);
+  Sdl_area.update grid_area;
+  Widget.add_connection grid_widget
+    (Widget.connect_main grid_widget grid_widget
+       (fun _ _ ev ->
+         let kind = Trigger.event_kind ev in
+         let button =
+           if kind = `Mouse_button_down
+           then Tsdl.Sdl.Event.get ev Tsdl.Sdl.Event.mouse_button_button
+           else 0
+         in
+         if kind = `Finger_down || button = 1 then begin
+           let mx, my = Mouse.pointer_pos ev in
+           let x = mx - Layout.xpos grid_room in
+           let y = my - Layout.ypos grid_room in
+           let col = x / (cell_w + gap) in
+           let row = y / (cell_h + gap) in
+           let rx = x - col * (cell_w + gap) in
+           let ry = y - row * (cell_h + gap) in
+           if col >= 0 && col < cols && row >= 0 && row < rows
+              && rx >= 0 && rx < cell_w && ry >= 0 && ry < cell_h
+           then begin
+             let idx = row * cols + col in
+             if idx < total then begin
+               let code = code_array.(idx) in
+               selected_idx := Some idx;
+               clear_error ();
+               set_preview code;
+               (match !input_ref with
+                | Some inp when Input_field.get_text inp <> code ->
+                    Input_field.set_text inp code
+                | _ -> ());
+               Sdl_area.update grid_area
+             end
+           end
+         end)
+       Trigger.buttons_down);
+  let title_room =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) title)
+  in
+  let hint_rooms =
+    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
+      ~fg:c.dc_muted hint
+  in
+  let preview_room =
+    Layout.resident ~w:content_w ~h:20 preview_label
+  in
+  let error_room =
+    Layout.resident ~w:content_w ~h:18 error_label
+  in
+  let cancel_btn =
+    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "translate.cancel")
+      ~primary:false ~action:(fun () -> close_modal ())
+  in
+  let apply_btn =
+    make_dialog_button ~w:88 ~h:30
+      ~text:(Locale.tr "translate.palette_apply") ~primary:true
+      ~action:(fun () -> submit ())
+  in
+  let footer =
+    Layout.flat ~name:"translate_palette_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(content_w - 88 - 8 - 88) ~h:30 ();
+      cancel_btn;
+      apply_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"translate_palette_popup" ~sep:8 ~hmargin:20
+      ~vmargin:14 ~align:Draw.Min ~background:(dialog_card_background c)
+      (title_room :: hint_rooms
+       @ [dialog_separator ~w:content_w ~color:c.dc_line;
+          grid_room;
+          custom_row;
+          preview_room;
+          error_room;
+          footer])
+  in
+  show_modal ~on_close:(fun () -> if not !resolved then on_cancel ()) popup;
+  Sync.push (fun () -> (try Input_field.focus input with _ -> ()))
 
 (** 翻译设置弹窗：选择翻译服务（Google / DeepL / OpenAI 兼容），配置 API Key /
     Base URL / 模型，以及选择目标语言（auto 表示中↔英自动互译） *)
@@ -7675,6 +7917,58 @@ let rec show_translate_settings_dialog ?(draft = None)
     Layout.tower ~name:"translate_target_grid" ~sep:4 ~margins:0
       ~align:Draw.Min target_rows
   in
+  let custom_target_selected = not (List.mem_assoc !translate_target_ref options) in
+  let custom_target_label =
+    let base = Locale.tr "translate.custom_target" in
+    if custom_target_selected then
+      "● " ^ base ^ "：" ^ translate_language_label !translate_target_ref
+    else "○ " ^ base
+  in
+  let custom_target_btn =
+    let fg =
+      if custom_target_selected then c.dc_accent else c.dc_text
+    in
+    let bg =
+      if custom_target_selected then c.dc_selected else c.dc_card
+    in
+    let lbl =
+      Widget.label ~size:12 ~align:Draw.Center ~fg:(Draw.opaque fg)
+        custom_target_label
+    in
+    let btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label lbl)
+        ~bg_on:(Style.opaque_bg c.dc_btn_press)
+        ~bg_off:(Style.opaque_bg bg)
+        ~bg_over:(Some (Style.opaque_bg
+                          (if custom_target_selected
+                           then c.dc_selected_hover else c.dc_hover)))
+        ~border_color:(Draw.opaque
+                         (if custom_target_selected then c.dc_accent
+                          else c.dc_line))
+        ~action:(fun _ ->
+          read_inputs ();
+          let d = make_draft !provider_ref in
+          close_modal ();
+          let reopen () =
+            show_translate_settings_dialog ~draft:(Some d) ()
+          in
+          show_translate_language_palette ~current:!translate_target_ref
+            ~title:(Locale.tr "translate.palette_title")
+            ~hint:(Locale.tr "translate.palette_hint")
+            ~on_cancel:reopen
+            ~on_pick:(fun code ->
+              translate_target_ref := code;
+              (match !db_ref with
+               | Some db ->
+                   (try Db.save_setting db "translate_target" code
+                    with _ -> ())
+               | None -> ());
+              reopen ()))
+        custom_target_label
+    in
+    Layout.resident ~w:content_w ~h:28 btn
+  in
   let error_label =
     Widget.label ~size:12 ~align:Draw.Min
       ~fg:(Draw.opaque
@@ -7763,6 +8057,7 @@ let rec show_translate_settings_dialog ?(draft = None)
        @ (if field_rows = [] then [] else [fields])
        @ [target_label;
           target_grid;
+          custom_target_btn;
           error_room;
           footer])
   in
@@ -7797,6 +8092,11 @@ let show_translation_loading_dialog ~(on_close : unit -> unit) () =
   show_modal ~on_close popup
 
 let show_translation_error_dialog (msg : string) =
+  let msg =
+    if msg = "DeepL does not support the selected target language" then
+      Locale.tr "translate.error_deepl_lang"
+    else msg
+  in
   show_info_dialog (Locale.tr "translate.failed" ^ "\n" ^ msg)
 
 (** 把译文保存为与选区锚定的笔记；已有同范围笔记时追加译文 *)
@@ -7853,7 +8153,7 @@ let save_translation_note ~(range : int * int * int)
   | _ -> false
 
 (** 翻译结果弹窗：显示原文/译文与翻译服务，可直接点击目标语言按钮重新翻译 *)
-let show_translation_result_dialog ~(on_save : string -> bool)
+let rec show_translation_result_dialog ~(on_save : string -> bool)
     ~(on_retranslate : string -> unit) ~(target_pref : string)
     (r : Translate.translation) =
   let open Bogue in
@@ -7928,7 +8228,9 @@ let show_translation_result_dialog ~(on_save : string -> bool)
          ~fg:(Draw.opaque c.dc_muted) (Locale.tr "translate.retranslate_label"))
   in
   let options = translate_target_options () in
-  let count = List.length options in
+  let preset_codes = List.map fst options in
+  let custom_target_selected = not (List.mem target_pref preset_codes) in
+  let count = List.length options + 1 in
   let sep = 4 in
   let target_btn_w = (content_w - (count - 1) * sep) / count in
   let make_target_button (code, _label) =
@@ -7960,9 +8262,47 @@ let show_translation_result_dialog ~(on_save : string -> bool)
     in
     Layout.resident ~w:target_btn_w ~h:26 btn
   in
+  let make_custom_target_button () =
+    let selected = custom_target_selected in
+    let text = "..." in
+    let fg = if selected then c.dc_accent else c.dc_text in
+    let bg = if selected then c.dc_selected else c.dc_btn in
+    let lbl = Widget.label ~size:11 ~align:Draw.Center ~fg:(Draw.opaque fg) text in
+    let btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label lbl)
+        ~bg_on:(Style.opaque_bg c.dc_btn_press)
+        ~bg_off:(Style.opaque_bg bg)
+        ~bg_over:(Some (Style.opaque_bg
+                          (if selected then c.dc_selected_hover
+                           else c.dc_btn_hover)))
+        ~border_color:(Draw.opaque (if selected then c.dc_accent else c.dc_line))
+        ~action:(fun _ ->
+          close_modal ();
+          let reopen () =
+            show_translation_result_dialog ~on_save ~on_retranslate
+              ~target_pref r
+          in
+          show_translate_language_palette ~current:target_pref
+            ~title:(Locale.tr "translate.palette_title")
+            ~hint:(Locale.tr "translate.palette_hint")
+            ~on_cancel:reopen
+            ~on_pick:(fun code ->
+              translate_target_ref := code;
+              (match !db_ref with
+               | Some db ->
+                   (try Db.save_setting db "translate_target" code
+                    with _ -> ())
+               | None -> ());
+              if code <> target_pref then on_retranslate code
+              else reopen ()))
+        text
+    in
+    Layout.resident ~w:target_btn_w ~h:26 btn
+  in
   let target_row =
-    Layout.flat ~name:"translate_target_selector" ~sep ~margins:0
-      (List.map make_target_button options)
+    Layout.flat ~name:"translate_target_selector" ~sep ~hmargin:0 ~vmargin:0
+      (List.map make_target_button options @ [make_custom_target_button ()])
   in
   let copy_btn =
     make_dialog_button ~w:92 ~h:30 ~text:(Locale.tr "translate.copy")
@@ -13872,9 +14212,11 @@ let load_layout_params (db : Db.t) =
         | None -> ())
    | None -> ());
   (match Db.load_setting db "translate_target" with
-   | Some s when Translate.is_supported_target s ->
-       translate_target_ref := s
-   | _ -> ());
+   | Some s ->
+       (match Translate.normalize_target_code_input s with
+        | Some code -> translate_target_ref := code
+        | None -> ())
+   | None -> ());
   (match Db.load_setting db "translate_provider" with
    | Some s when Translate.is_supported_provider s ->
        translate_provider_ref := Translate.normalize_provider s
