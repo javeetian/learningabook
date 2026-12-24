@@ -97,12 +97,25 @@ let init (db_path : string) : t =
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS translation_history (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id     TEXT NOT NULL DEFAULT '',
+      source_text TEXT NOT NULL,
+      translated_text TEXT NOT NULL,
+      detected_lang TEXT NOT NULL DEFAULT '',
+      target_lang TEXT NOT NULL DEFAULT '',
+      provider    TEXT NOT NULL DEFAULT '',
+      created_at  TEXT DEFAULT (datetime('now','localtime'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_highlights_book_page
       ON highlights(book_id, page);
     CREATE INDEX IF NOT EXISTS idx_notes_book_page
       ON notes(book_id, page);
     CREATE INDEX IF NOT EXISTS idx_bookmarks_book
       ON bookmarks(book_id);
+    CREATE INDEX IF NOT EXISTS idx_translation_history_id
+      ON translation_history(id);
   |sql} in
 
   ignore (_exec db schema);
@@ -587,6 +600,91 @@ let load_setting (db : t) (key : string) : string option =
    | _ -> ());
   _finalize stmt;
   !result
+
+(** ── 翻译历史操作 ── *)
+
+type translation_history = {
+  th_id : int;
+  th_book_id : string;
+  th_source_text : string;
+  th_translated_text : string;
+  th_detected_lang : string;
+  th_target_lang : string;
+  th_provider : string;
+  th_created_at : string;
+}
+
+(** 记录一条成功的翻译；仅保留最近 200 条 *)
+let add_translation_history (db : t) ?(book_id = "") ~(source_text : string)
+    ~(translated_text : string) ~(detected_lang : string)
+    ~(target_lang : string) ~(provider : string) () : int =
+  let sql = {sql|
+    INSERT INTO translation_history
+      (book_id, source_text, translated_text, detected_lang, target_lang,
+       provider, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+  |sql} in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.TEXT book_id);
+  _bind stmt 2 (Sqlite3.Data.TEXT source_text);
+  _bind stmt 3 (Sqlite3.Data.TEXT translated_text);
+  _bind stmt 4 (Sqlite3.Data.TEXT detected_lang);
+  _bind stmt 5 (Sqlite3.Data.TEXT target_lang);
+  _bind stmt 6 (Sqlite3.Data.TEXT provider);
+  _step stmt;
+  _finalize stmt;
+  let new_id = Int64.to_int (Sqlite3.last_insert_rowid db) in
+  ignore (_exec db
+            "DELETE FROM translation_history WHERE id NOT IN              (SELECT id FROM translation_history ORDER BY id DESC LIMIT 200)");
+  new_id
+
+let get_translation_history (db : t) ?(limit = 100) () : translation_history list =
+  let limit = max 1 (min 500 limit) in
+  let sql =
+    "SELECT id, source_text, translated_text, detected_lang, target_lang,      provider, book_id, created_at FROM translation_history      ORDER BY id DESC LIMIT ?"
+  in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int limit));
+  let results = ref [] in
+  let rec loop () =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+        let get_int idx =
+          match Sqlite3.column stmt idx with
+          | Sqlite3.Data.INT n -> Int64.to_int n
+          | _ -> 0
+        in
+        let get_text idx =
+          match Sqlite3.column stmt idx with
+          | Sqlite3.Data.TEXT s -> s
+          | _ -> ""
+        in
+        results := {
+          th_id = get_int 0;
+          th_source_text = get_text 1;
+          th_translated_text = get_text 2;
+          th_detected_lang = get_text 3;
+          th_target_lang = get_text 4;
+          th_provider = get_text 5;
+          th_book_id = get_text 6;
+          th_created_at = get_text 7;
+        } :: !results;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  _finalize stmt;
+  List.rev !results
+
+let delete_translation_history (db : t) (history_id : int) : unit =
+  let sql = "DELETE FROM translation_history WHERE id = ?" in
+  let stmt = Sqlite3.prepare db sql in
+  _bind stmt 1 (Sqlite3.Data.INT (Int64.of_int history_id));
+  _step stmt;
+  _finalize stmt
+
+let clear_translation_history (db : t) : unit =
+  ignore (_exec db "DELETE FROM translation_history")
 
 (** ── 书籍 ID 迁移 ── *)
 

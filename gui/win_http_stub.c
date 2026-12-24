@@ -1,6 +1,7 @@
 /* Minimal HTTP POST client backed by WinHTTP (Windows).
-   Used by the online translation service. Returns (status_code, body).
-   status_code = 0 means transport/network error and body contains a message. */
+   Used by online translation services (Google / DeepL / OpenAI-compatible).
+   Returns (status_code, body). status_code = 0 means transport/network error
+   and body contains a message. */
 
 #include <caml/mlvalues.h>
 #include <caml/alloc.h>
@@ -49,6 +50,7 @@ static void http_set_error(char **resp_out, size_t *resp_len_out,
 /* Returns 1 if an HTTP response was received (status_out is nonzero),
    0 on transport error (status_out=0, error text in resp_out). */
 static int http_post_impl(const char *url_u8, const char *ctype_u8,
+                          const char *extra_headers_u8,
                           const char *body, int body_len, int timeout_ms,
                           int *status_out, char **resp_out,
                           size_t *resp_len_out) {
@@ -139,13 +141,36 @@ static int http_post_impl(const char *url_u8, const char *ctype_u8,
     goto cleanup;
   }
 
-  char headers_a[768];
-  snprintf(headers_a, sizeof(headers_a),
-           "Content-Type: %s\r\n"
-           "Accept: application/json, text/plain, */*\r\n"
-           "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.1.2\r\n",
-           ctype_u8);
+  /* Extra headers (e.g. Authorization) are passed as "Name: value" lines
+     separated by CRLF; keep the buffer dynamically sized. */
+  size_t extra_len = extra_headers_u8 ? strlen(extra_headers_u8) : 0;
+  size_t headers_cap = strlen(ctype_u8) + extra_len + 512;
+  char *headers_a = (char *)malloc(headers_cap);
+  if (!headers_a) {
+    http_set_error(resp_out, resp_len_out, "Out of memory", 0);
+    goto cleanup;
+  }
+  if (extra_len > 0) {
+    size_t elen = extra_len;
+    while (elen > 0 && (extra_headers_u8[elen - 1] == '\r' ||
+                        extra_headers_u8[elen - 1] == '\n')) {
+      elen--;
+    }
+    snprintf(headers_a, headers_cap,
+             "Content-Type: %s\r\n"
+             "Accept: application/json, text/plain, */*\r\n"
+             "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.1.2\r\n"
+             "%.*s\r\n",
+             ctype_u8, (int)elen, extra_headers_u8);
+  } else {
+    snprintf(headers_a, headers_cap,
+             "Content-Type: %s\r\n"
+             "Accept: application/json, text/plain, */*\r\n"
+             "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.1.2\r\n",
+             ctype_u8);
+  }
   headers_w = http_utf8_to_wide(headers_a);
+  free(headers_a);
   if (!headers_w) {
     http_set_error(resp_out, resp_len_out, "Header encoding", 0);
     goto cleanup;
@@ -228,35 +253,39 @@ cleanup:
   return ok;
 }
 
-CAMLprim value caml_http_post(value v_url, value v_ctype, value v_body,
-                              value v_timeout) {
-  CAMLparam4(v_url, v_ctype, v_body, v_timeout);
+CAMLprim value caml_http_post(value v_url, value v_ctype, value v_headers,
+                              value v_body, value v_timeout) {
+  CAMLparam5(v_url, v_ctype, v_headers, v_body, v_timeout);
   CAMLlocal3(v_pair, v_status, v_response);
   int status = 0;
   char *response = NULL;
   size_t response_len = 0;
   size_t url_len = strlen(String_val(v_url));
   size_t ctype_len = strlen(String_val(v_ctype));
+  size_t headers_len = strlen(String_val(v_headers));
   size_t body_len = (size_t)caml_string_length(v_body);
   char *url_copy = (char *)malloc(url_len + 1);
   char *ctype_copy = (char *)malloc(ctype_len + 1);
+  char *headers_copy = (char *)malloc(headers_len + 1);
   char *body_copy = (char *)malloc(body_len + 1);
   int ok = 0;
-  if (url_copy && ctype_copy && body_copy) {
+  if (url_copy && ctype_copy && headers_copy && body_copy) {
     memcpy(url_copy, String_val(v_url), url_len + 1);
     memcpy(ctype_copy, String_val(v_ctype), ctype_len + 1);
+    memcpy(headers_copy, String_val(v_headers), headers_len + 1);
     memcpy(body_copy, String_val(v_body), body_len);
     body_copy[body_len] = '\0';
     /* Release the OCaml runtime lock while WinHTTP blocks in network I/O so
        the GUI thread stays responsive and can repaint/process events. */
     caml_release_runtime_system();
-    ok = http_post_impl(url_copy, ctype_copy, body_copy, (int)body_len,
-                        Int_val(v_timeout), &status, &response,
+    ok = http_post_impl(url_copy, ctype_copy, headers_copy, body_copy,
+                        (int)body_len, Int_val(v_timeout), &status, &response,
                         &response_len);
     caml_acquire_runtime_system();
   }
   free(url_copy);
   free(ctype_copy);
+  free(headers_copy);
   free(body_copy);
   if (!ok) {
     status = 0;
@@ -281,12 +310,13 @@ CAMLprim value caml_http_post(value v_url, value v_ctype, value v_body,
 
 #else
 
-CAMLprim value caml_http_post(value v_url, value v_ctype, value v_body,
-                              value v_timeout) {
-  CAMLparam4(v_url, v_ctype, v_body, v_timeout);
+CAMLprim value caml_http_post(value v_url, value v_ctype, value v_headers,
+                              value v_body, value v_timeout) {
+  CAMLparam5(v_url, v_ctype, v_headers, v_body, v_timeout);
   CAMLlocal2(v_pair, v_response);
   (void)v_url;
   (void)v_ctype;
+  (void)v_headers;
   (void)v_body;
   (void)v_timeout;
   const char *msg = "HTTP is not supported on this platform";

@@ -74,7 +74,6 @@ let open_book_from_path_ref : (string -> unit) option ref = ref None
 (* build_layout 安装：用户主动打开文件/最近文件/拖放文件时在新标签页中打开 *)
 let open_in_new_tab_ref : (string -> unit) option ref = ref None
 (* 新建独立窗口（新进程，共享同一 SQLite/WAL 数据） *)
-let new_window_ref : (unit -> unit) ref = ref (fun () -> ())
 (* 当前进程是否为新开的次要窗口（启动时错开窗口位置、不恢复最大化/全屏） *)
 let secondary_window_ref : bool ref = ref false
 (* 命令行指定新窗口初始位置（逻辑屏幕坐标；用于拖出标签时新窗口跟随鼠标落点） *)
@@ -414,8 +413,27 @@ let zen_titlebar_hidden_ref : bool ref = ref false
 let save_ui_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let restore_window_state_ref : (unit -> unit) ref = ref (fun () -> ())
 let print_pages_ref : (unit -> unit) ref = ref (fun () -> ())
-(* 在线翻译：目标语言设置（auto/zh-CN/en/...）与右键菜单触发回调 *)
+(* 在线翻译：目标语言设置（auto/zh-CN/en/...）、服务配置与右键菜单触发回调 *)
 let translate_target_ref : string ref = ref "auto"
+let translate_provider_ref : string ref = ref "google"
+let translate_deepl_key_ref : string ref = ref ""
+let translate_openai_key_ref : string ref = ref ""
+let translate_openai_base_ref : string ref =
+  ref Translate.default_config.base_url
+let translate_openai_model_ref : string ref =
+  ref Translate.default_config.model
+let current_translate_config () : Translate.provider_config =
+  let provider = Translate.normalize_provider !translate_provider_ref in
+  let api_key =
+    match provider with
+    | "deepl" -> !translate_deepl_key_ref
+    | "openai" -> !translate_openai_key_ref
+    | _ -> ""
+  in
+  { Translate.provider = provider;
+    api_key = api_key;
+    base_url = !translate_openai_base_ref;
+    model = !translate_openai_model_ref }
 let start_translation_ref : (int * int * int -> unit) ref = ref (fun _ -> ())
 let translate_request_gen = ref 0
 let ui_state_ready_ref = ref false
@@ -7065,6 +7083,7 @@ let translate_language_label (code : string) : string =
   let code = String.lowercase_ascii (String.trim code) in
   match code with
   | "" -> Locale.tr "translate.lang_auto"
+  | "auto" -> Locale.tr "translate.target_auto"
   | "zh" | "zh-cn" | "zh-hans" -> Locale.tr "translate.lang_zh_cn"
   | "zh-tw" | "zh-hant" -> Locale.tr "translate.lang_zh_tw"
   | "en" -> Locale.tr "translate.lang_en"
@@ -7088,41 +7107,235 @@ let translate_target_options () : (string * string) list =
     ("es", Locale.tr "translate.lang_es");
     ("ru", Locale.tr "translate.lang_ru") ]
 
-(** 翻译设置弹窗：选择目标语言并保存到设置（auto 表示中↔英自动） *)
-let show_translate_settings_dialog () =
+(** 结果弹窗单行目标语言按钮的短标签 *)
+let translate_target_short_label (code : string) : string =
+  match code with
+  | "auto" -> Locale.tr "translate.target_short_auto"
+  | "zh-CN" -> Locale.tr "translate.target_short_zh_cn"
+  | "zh-TW" -> Locale.tr "translate.target_short_zh_tw"
+  | "en" -> "EN"
+  | "ja" -> "JA"
+  | "ko" -> "KO"
+  | "fr" -> "FR"
+  | "de" -> "DE"
+  | "es" -> "ES"
+  | "ru" -> "RU"
+  | other -> other
+
+let translate_trim (s : string) : string = String.trim s
+
+let translate_config_error_localized (cfg : Translate.provider_config) : string option =
+  match Translate.config_error cfg with
+  | None -> None
+  | Some err ->
+      Some
+        (match err with
+         | "DeepL API key is not configured" ->
+             Locale.tr "translate.error_deepl_key"
+         | "OpenAI API key is not configured" ->
+             Locale.tr "translate.error_openai_key"
+         | "OpenAI-compatible base URL is not configured"
+         | "OpenAI-compatible base URL must start with http:// or https://" ->
+             Locale.tr "translate.error_openai_base"
+         | "OpenAI-compatible model is not configured" ->
+             Locale.tr "translate.error_openai_model"
+         | other -> other)
+
+type translate_dialog_draft = {
+  td_provider : string;
+  td_deepl_key : string;
+  td_openai_key : string;
+  td_openai_base : string;
+  td_openai_model : string;
+}
+
+(** 翻译设置弹窗：选择翻译服务（Google / DeepL / OpenAI 兼容），配置 API Key /
+    Base URL / 模型，以及选择目标语言（auto 表示中↔英自动互译） *)
+let rec show_translate_settings_dialog ?(draft = None)
+    () =
   let open Bogue in
   let c = dialog_colors () in
-  let content_w = 360 in
+  let w = 520 in
+  let content_w = w - 40 in
+  let initial =
+    match draft with
+    | Some d -> d
+    | None ->
+        { td_provider = !translate_provider_ref;
+          td_deepl_key = !translate_deepl_key_ref;
+          td_openai_key = !translate_openai_key_ref;
+          td_openai_base = !translate_openai_base_ref;
+          td_openai_model = !translate_openai_model_ref }
+  in
+  let provider_ref = ref (Translate.normalize_provider initial.td_provider) in
+  let deepl_key_ref = ref initial.td_deepl_key in
+  let openai_key_ref = ref initial.td_openai_key in
+  let openai_base_ref = ref initial.td_openai_base in
+  let openai_model_ref = ref initial.td_openai_model in
+  let deepl_input_ref : Input_field.t option ref = ref None in
+  let openai_key_input_ref : Input_field.t option ref = ref None in
+  let openai_base_input_ref : Input_field.t option ref = ref None in
+  let openai_model_input_ref : Input_field.t option ref = ref None in
+  let read_inputs () =
+    (match !deepl_input_ref with
+     | Some inp -> deepl_key_ref := Input_field.get_text inp
+     | None -> ());
+    (match !openai_key_input_ref with
+     | Some inp -> openai_key_ref := Input_field.get_text inp
+     | None -> ());
+    (match !openai_base_input_ref with
+     | Some inp -> openai_base_ref := Input_field.get_text inp
+     | None -> ());
+    (match !openai_model_input_ref with
+     | Some inp -> openai_model_ref := Input_field.get_text inp
+     | None -> ())
+  in
+  let make_draft provider =
+    { td_provider = provider;
+      td_deepl_key = !deepl_key_ref;
+      td_openai_key = !openai_key_ref;
+      td_openai_base = !openai_base_ref;
+      td_openai_model = !openai_model_ref }
+  in
   let title =
     Layout.resident ~w:content_w ~h:26
       (Widget.label ~size:16 ~align:Draw.Min
          ~fg:(Draw.opaque c.dc_text) (Locale.tr "translate.settings_title"))
   in
+  let provider_hint =
+    match !provider_ref with
+    | "deepl" -> Locale.tr "translate.deepl_hint"
+    | "openai" -> Locale.tr "translate.openai_hint"
+    | _ -> ""
+  in
+  let hint_text =
+    if provider_hint = "" then Locale.tr "translate.settings_hint"
+    else Locale.tr "translate.settings_hint" ^ "\n" ^ provider_hint
+  in
   let hint_lines =
-    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
-      ~fg:c.dc_muted (Locale.tr "translate.settings_hint")
+    wrapped_label_rooms ~w:content_w ~size:11 ~line_h:17
+      ~fg:c.dc_muted hint_text
   in
   let hint =
     Layout.tower ~name:"translate_settings_hint" ~sep:2 ~margins:0
       ~align:Draw.Min hint_lines
   in
-  let target_label =
-    Layout.resident ~w:content_w ~h:22
-      (Widget.label ~size:13 ~align:Draw.Min
-         ~fg:(Draw.opaque c.dc_accent) (Locale.tr "translate.target_label"))
+  let provider_label =
+    Layout.resident ~w:content_w ~h:20
+      (Widget.label ~size:12 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_accent) (Locale.tr "translate.provider_label"))
   in
-  let make_option (code, label) =
-    let selected = !translate_target_ref = code in
+  let provider_w = (content_w - 8) / 3 in
+  let make_provider_button code label =
+    let selected = !provider_ref = code in
     let text = (if selected then "● " else "○ ") ^ label in
     let fg = if selected then c.dc_accent else c.dc_text in
     let bg = if selected then c.dc_selected else c.dc_card in
-    let lbl = Widget.label ~size:13 ~align:Draw.Min ~fg:(Draw.opaque fg) text in
+    let lbl =
+      Widget.label ~size:12 ~align:Draw.Center ~fg:(Draw.opaque fg) text
+    in
     let btn =
       Widget.button ~kind:Button.Trigger
         ~label:(Widget.get_label lbl)
         ~bg_on:(Style.opaque_bg c.dc_btn_press)
         ~bg_off:(Style.opaque_bg bg)
-        ~bg_over:(Some (Style.opaque_bg c.dc_btn_hover))
+        ~bg_over:(Some (Style.opaque_bg
+                          (if selected then c.dc_selected_hover
+                           else c.dc_hover)))
+        ~border_color:(Draw.opaque c.dc_line)
+        ~action:(fun _ ->
+          if !provider_ref <> code then begin
+            read_inputs ();
+            let d = make_draft code in
+            close_modal ();
+            show_translate_settings_dialog ~draft:(Some d) ()
+          end)
+        text
+    in
+    Layout.resident ~w:provider_w ~h:28 btn
+  in
+  let provider_row =
+    Layout.flat ~name:"translate_provider_row" ~sep:4 ~margins:0 [
+      make_provider_button "google" (Locale.tr "translate.provider_google");
+      make_provider_button "deepl" (Locale.tr "translate.provider_deepl");
+      make_provider_button "openai" (Locale.tr "translate.provider_openai");
+    ]
+  in
+  let make_input_row ~(label_text : string) ~(prompt : string)
+      ~(initial : string) ~(field : string ref) ~(max_chars : int)
+      ~(input_slot : Input_field.t option ref) : Layout.t =
+    let label_w = 96 in
+    let input_w = content_w - label_w - 8 in
+    let label_room =
+      Layout.resident ~w:label_w ~h:30
+        (Widget.label ~size:12 ~align:Draw.Min
+           ~fg:(Draw.opaque c.dc_text) label_text)
+    in
+    let input =
+      Input_field.create ~font_size:13 ~width:input_w ~height:30
+        ~prompt ~max_chars
+        ~filter:(fun s ->
+          not (String.contains s '\n' || String.contains s '\r'))
+        ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text ~prompt_rgb:c.dc_muted
+        ~border_rgb:c.dc_input_border
+        ~on_change:(fun t -> field := Input_field.get_text t)
+        ~on_submit:(fun _ -> ()) initial
+    in
+    input_slot := Some input;
+    let input_room =
+      match Input_field.layout input with
+      | Some r -> r
+      | None -> Layout.empty ~w:input_w ~h:30 ()
+    in
+    Layout.flat ~name:"translate_field_row" ~sep:8 ~margins:0
+      [label_room; input_room]
+  in
+  let field_rows =
+    match !provider_ref with
+    | "deepl" ->
+        [ make_input_row ~label_text:(Locale.tr "translate.deepl_key_label")
+            ~prompt:"xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx"
+            ~initial:!deepl_key_ref ~field:deepl_key_ref ~max_chars:512
+            ~input_slot:deepl_input_ref ]
+    | "openai" ->
+        [ make_input_row ~label_text:(Locale.tr "translate.openai_base_label")
+            ~prompt:"https://api.openai.com/v1"
+            ~initial:!openai_base_ref ~field:openai_base_ref ~max_chars:512
+            ~input_slot:openai_base_input_ref;
+          make_input_row ~label_text:(Locale.tr "translate.openai_model_label")
+            ~prompt:"gpt-4o-mini"
+            ~initial:!openai_model_ref ~field:openai_model_ref ~max_chars:128
+            ~input_slot:openai_model_input_ref;
+          make_input_row ~label_text:(Locale.tr "translate.openai_key_label")
+            ~prompt:"sk-..."
+            ~initial:!openai_key_ref ~field:openai_key_ref ~max_chars:512
+            ~input_slot:openai_key_input_ref ]
+    | _ -> []
+  in
+  let fields =
+    Layout.tower ~name:"translate_fields" ~sep:4 ~margins:0
+      ~align:Draw.Min field_rows
+  in
+  let target_label =
+    Layout.resident ~w:content_w ~h:20
+      (Widget.label ~size:12 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_accent) (Locale.tr "translate.target_label"))
+  in
+  let target_btn_w = (content_w - 4) / 2 in
+  let make_target_option (code, label) =
+    let selected = !translate_target_ref = code in
+    let text = (if selected then "● " else "○ ") ^ label in
+    let fg = if selected then c.dc_accent else c.dc_text in
+    let bg = if selected then c.dc_selected else c.dc_card in
+    let lbl = Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque fg) text in
+    let btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label lbl)
+        ~bg_on:(Style.opaque_bg c.dc_btn_press)
+        ~bg_off:(Style.opaque_bg bg)
+        ~bg_over:(Some (Style.opaque_bg
+                          (if selected then c.dc_selected_hover
+                           else c.dc_hover)))
         ~border_color:(Draw.opaque c.dc_line)
         ~action:(fun _ ->
           translate_target_ref := code;
@@ -7130,43 +7343,120 @@ let show_translate_settings_dialog () =
            | Some db ->
                (try Db.save_setting db "translate_target" code with _ -> ())
            | None -> ());
-          close_modal ())
-        ""
+          read_inputs ();
+          let d = make_draft !provider_ref in
+          close_modal ();
+          show_translate_settings_dialog ~draft:(Some d) ())
+        text
     in
-    Layout.resident ~w:content_w ~h:28 btn
+    Layout.resident ~w:target_btn_w ~h:28 btn
   in
   let options = translate_target_options () in
-  let rows = List.map make_option options in
-  let list_content =
-    Layout.tower ~name:"translate_target_list" ~sep:4 ~margins:2 rows
+  let rec pair_options = function
+    | a :: b :: rest -> [a; b] :: pair_options rest
+    | [a] -> [[a]]
+    | [] -> []
   in
-  let total_h = List.length rows * 32 + 4 in
-  let list_h = min 292 total_h in
-  let clip =
-    Layout.make_clip ~w:content_w ~h:list_h ~scrollbar:(total_h > list_h)
-      list_content
+  let target_rows =
+    List.map (fun pair ->
+      Layout.flat ~name:"translate_target_row" ~sep:4 ~margins:0
+        (List.map make_target_option pair)
+    ) (pair_options options)
   in
-  Layout.set_background clip (Some (Layout.opaque_bg c.dc_card));
-  let close_btn =
-    make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "translate.close")
-      ~primary:true ~action:(fun () -> close_modal ())
+  let target_grid =
+    Layout.tower ~name:"translate_target_grid" ~sep:4 ~margins:0
+      ~align:Draw.Min target_rows
+  in
+  let error_label =
+    Widget.label ~size:12 ~align:Draw.Min
+      ~fg:(Draw.opaque
+             (if rgb_is_dark c.dc_card then (255, 140, 130)
+              else (190, 60, 50)))
+      ""
+  in
+  let error_room = Layout.resident ~w:content_w ~h:18 error_label in
+  let cancel_btn =
+    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "translate.cancel")
+      ~primary:false ~action:(fun () -> close_modal ())
+  in
+  let save_btn =
+    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "translate.save")
+      ~primary:true
+      ~action:(fun () ->
+        read_inputs ();
+        let p = !provider_ref in
+        let d_key = translate_trim !deepl_key_ref in
+        let o_key = translate_trim !openai_key_ref in
+        let o_base = translate_trim !openai_base_ref in
+        let o_model = translate_trim !openai_model_ref in
+        let valid_url s =
+          String.length s >= 7
+          && (String.sub s 0 7 = "http://"
+              || (String.length s >= 8 && String.sub s 0 8 = "https://"))
+        in
+        let err =
+          match p with
+          | "deepl" ->
+              if d_key = "" then Some (Locale.tr "translate.error_deepl_key")
+              else None
+          | "openai" ->
+              if o_key = "" then Some (Locale.tr "translate.error_openai_key")
+              else if not (valid_url o_base) then
+                Some (Locale.tr "translate.error_openai_base")
+              else if o_model = "" then
+                Some (Locale.tr "translate.error_openai_model")
+              else None
+          | _ -> None
+        in
+        match err with
+        | Some msg ->
+            Widget.set_text error_label msg;
+            Widget.update error_label
+        | None ->
+            translate_provider_ref := p;
+            translate_deepl_key_ref := d_key;
+            translate_openai_key_ref := o_key;
+            translate_openai_base_ref :=
+              (if o_base = "" then Translate.default_config.base_url else o_base);
+            translate_openai_model_ref :=
+              (if o_model = "" then Translate.default_config.model else o_model);
+            (match !db_ref with
+             | Some db ->
+                 (try
+                    Db.save_setting db "translate_provider"
+                      !translate_provider_ref;
+                    Db.save_setting db "translate_deepl_key"
+                      !translate_deepl_key_ref;
+                    Db.save_setting db "translate_openai_key"
+                      !translate_openai_key_ref;
+                    Db.save_setting db "translate_openai_base"
+                      !translate_openai_base_ref;
+                    Db.save_setting db "translate_openai_model"
+                      !translate_openai_model_ref
+                  with _ -> ())
+             | None -> ());
+            close_modal ())
   in
   let footer =
-    Layout.flat ~name:"translate_settings_footer" ~sep:0 ~margins:0 [
-      Layout.empty ~w:(content_w - 96) ~h:30 ();
-      close_btn;
+    Layout.flat ~name:"translate_settings_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (content_w - 88 - 8 - 88)) ~h:30 ();
+      cancel_btn;
+      save_btn;
     ]
   in
   let popup =
-    Layout.tower ~name:"translate_settings_popup" ~sep:8 ~hmargin:18 ~vmargin:14
-      ~align:Draw.Min ~background:(dialog_card_background c) [
-      title;
-      dialog_separator ~w:content_w ~color:c.dc_line;
-      hint;
-      target_label;
-      clip;
-      footer;
-    ]
+    Layout.tower ~name:"translate_settings_popup" ~sep:6 ~hmargin:20 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title;
+        dialog_separator ~w:content_w ~color:c.dc_line;
+        hint;
+        provider_label;
+        provider_row]
+       @ (if field_rows = [] then [] else [fields])
+       @ [target_label;
+          target_grid;
+          error_room;
+          footer])
   in
   show_modal popup
 
@@ -7254,7 +7544,9 @@ let save_translation_note ~(range : int * int * int)
       !ok
   | _ -> false
 
+(** 翻译结果弹窗：显示原文/译文与翻译服务，可直接点击目标语言按钮重新翻译 *)
 let show_translation_result_dialog ~(on_save : string -> bool)
+    ~(on_retranslate : string -> unit) ~(target_pref : string)
     (r : Translate.translation) =
   let open Bogue in
   let c = dialog_colors () in
@@ -7266,9 +7558,13 @@ let show_translation_result_dialog ~(on_save : string -> bool)
          ~fg:(Draw.opaque c.dc_text) (Locale.tr "translate.title"))
   in
   let subtitle_text =
-    Printf.sprintf "%s → %s  ·  Google Translate"
-      (translate_language_label r.Translate.detected_lang)
-      (translate_language_label r.Translate.target_lang)
+    let s =
+      Printf.sprintf "%s → %s  ·  %s"
+        (translate_language_label r.Translate.detected_lang)
+        (translate_language_label r.Translate.target_lang)
+        r.Translate.provider
+    in
+    if String.length s > 120 then String.sub s 0 120 else s
   in
   let subtitle =
     Layout.resident ~w:content_w ~h:18
@@ -7308,7 +7604,7 @@ let show_translation_result_dialog ~(on_save : string -> bool)
   let total_h =
     List.fold_left (fun acc l -> acc + Layout.height l + 4) 0 items
   in
-  let clip_h = max 60 (min 300 total_h) in
+  let clip_h = max 60 (min 280 total_h) in
   let content =
     Layout.tower ~name:"translate_result_content" ~sep:4 ~margins:2
       ~align:Draw.Min items
@@ -7318,6 +7614,48 @@ let show_translation_result_dialog ~(on_save : string -> bool)
       content
   in
   Layout.set_background clip (Some (Layout.opaque_bg c.dc_card));
+  let retranslate_label =
+    Layout.resident ~w:content_w ~h:18
+      (Widget.label ~size:11 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_muted) (Locale.tr "translate.retranslate_label"))
+  in
+  let options = translate_target_options () in
+  let count = List.length options in
+  let sep = 4 in
+  let target_btn_w = (content_w - (count - 1) * sep) / count in
+  let make_target_button (code, _label) =
+    let selected = target_pref = code in
+    let text = translate_target_short_label code in
+    let fg = if selected then c.dc_accent else c.dc_text in
+    let bg = if selected then c.dc_selected else c.dc_btn in
+    let lbl = Widget.label ~size:11 ~align:Draw.Center ~fg:(Draw.opaque fg) text in
+    let btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Widget.get_label lbl)
+        ~bg_on:(Style.opaque_bg c.dc_btn_press)
+        ~bg_off:(Style.opaque_bg bg)
+        ~bg_over:(Some (Style.opaque_bg
+                          (if selected then c.dc_selected_hover
+                           else c.dc_btn_hover)))
+        ~border_color:(Draw.opaque (if selected then c.dc_accent else c.dc_line))
+        ~action:(fun _ ->
+          if code <> target_pref then begin
+            translate_target_ref := code;
+            (match !db_ref with
+             | Some db ->
+                 (try Db.save_setting db "translate_target" code with _ -> ())
+             | None -> ());
+            close_modal ();
+            on_retranslate code
+          end)
+        text
+    in
+    Layout.resident ~w:target_btn_w ~h:26 btn
+  in
+  let target_row =
+    Layout.flat ~name:"translate_target_selector" ~sep ~margins:0
+      (List.map make_target_button options)
+  in
   let copy_btn =
     make_dialog_button ~w:92 ~h:30 ~text:(Locale.tr "translate.copy")
       ~primary:false
@@ -7349,8 +7687,299 @@ let show_translation_result_dialog ~(on_save : string -> bool)
     ]
   in
   let popup =
-    Layout.tower ~name:"translate_result_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+    Layout.tower ~name:"translate_result_popup" ~sep:9 ~hmargin:20 ~vmargin:14
       ~align:Draw.Min ~background:(dialog_card_background c) [
+      title;
+      subtitle;
+      dialog_separator ~w:content_w ~color:c.dc_line;
+      clip;
+      retranslate_label;
+      target_row;
+      footer;
+    ]
+  in
+  show_modal popup
+
+(** 记录一次成功的翻译到翻译历史（仅保留最近 200 条） *)
+let record_translation_history (r : Translate.translation) : unit =
+  match !db_ref with
+  | Some db ->
+      let book_id = try current_book_id () with _ -> "" in
+      (try
+         ignore
+           (Db.add_translation_history db ~book_id
+              ~source_text:r.Translate.source_text
+              ~translated_text:r.Translate.translated_text
+              ~detected_lang:r.Translate.detected_lang
+              ~target_lang:r.Translate.target_lang
+              ~provider:r.Translate.provider ())
+       with _ -> ())
+  | None -> ()
+
+let translate_single_line (s : string) : string =
+  let b = Buffer.create (String.length s) in
+  String.iter (fun ch ->
+    match ch with
+    | '\n' | '\r' | '\t' -> Buffer.add_char b ' '
+    | _ -> Buffer.add_char b ch) s;
+  String.trim (Buffer.contents b)
+
+let translate_truncate_text (s : string) (max_chars : int) : string =
+  let n = String.length s in
+  let pos = ref 0 and count = ref 0 in
+  while !pos < n && !count < max_chars do
+    pos := Engine.utf8_next_pos s !pos;
+    incr count
+  done;
+  if !pos >= n then s else String.sub s 0 !pos ^ "…"
+
+(** 把历史中的译文保存为当前页普通笔记（不带选区锚点） *)
+let save_history_as_plain_note (h : Db.translation_history) : bool =
+  match !db_ref with
+  | Some db when current_book_id () <> "" ->
+      (try
+         let nid =
+           Db.add_note db (current_book_id ()) (current_page_1 ()) None
+             h.Db.th_translated_text
+         in
+         if nid >= 0 then begin
+           Hashtbl.remove collapsed_note_ids nid;
+           focused_note_id := Some nid;
+           focused_highlight_id := None;
+           scroll_to_focused_ref := true;
+           !ensure_notes_visible_ref ();
+           refresh_page_notes ();
+           render_underlines_only ();
+           !refresh_notes_ref ();
+           true
+         end else false
+       with _ -> false)
+  | _ -> false
+
+(** 翻译历史列表与详情弹窗 *)
+let rec show_translate_history_dialog () =
+  let entries =
+    match !db_ref with
+    | Some db -> (try Db.get_translation_history db ~limit:100 () with _ -> [])
+    | None -> []
+  in
+  if entries = [] then
+    show_info_dialog (Locale.tr "translate.history_empty")
+  else begin
+    let open Bogue in
+    let c = dialog_colors () in
+    let w = 560 in
+    let content_w = w - 40 in
+    let title =
+      Layout.resident ~w:content_w ~h:26
+        (Widget.label ~size:18 ~align:Draw.Min
+           ~fg:(Draw.opaque c.dc_text) (Locale.tr "translate.history_title"))
+    in
+    let row_text (h : Db.translation_history) =
+      let time =
+        let t = String.trim h.Db.th_created_at in
+        if String.length t >= 16 then String.sub t 0 16 else t
+      in
+      let pair =
+        Printf.sprintf "%s → %s"
+          (translate_language_label h.Db.th_detected_lang)
+          (translate_language_label h.Db.th_target_lang)
+      in
+      let summary =
+        Printf.sprintf "%s  [%s]  %s  →  %s"
+          time pair
+          (translate_single_line h.Db.th_source_text)
+          (translate_single_line h.Db.th_translated_text)
+      in
+      translate_truncate_text summary 82
+    in
+    let make_entry (h : Db.translation_history) =
+      let text = row_text h in
+      let lbl =
+        Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque c.dc_text) text
+      in
+      let btn =
+        Widget.button ~kind:Button.Trigger
+          ~label:(Widget.get_label lbl)
+          ~bg_on:(Style.opaque_bg c.dc_btn_press)
+          ~bg_off:(Style.opaque_bg c.dc_card)
+          ~bg_over:(Some (Style.opaque_bg c.dc_hover))
+          ~border_color:(Draw.opaque c.dc_line)
+          ~action:(fun _ ->
+            close_modal ();
+            show_translation_history_detail h)
+          text
+      in
+      let row_btn = Layout.resident ~w:(content_w - 40) ~h:30 btn in
+      let del_lbl =
+        Widget.label ~size:12 ~align:Draw.Center
+          ~fg:(Draw.opaque c.dc_text) "×"
+      in
+      let del_btn =
+        Widget.button ~kind:Button.Trigger
+          ~label:(Widget.get_label del_lbl)
+          ~bg_on:(Style.opaque_bg c.dc_btn_press)
+          ~bg_off:(Style.opaque_bg c.dc_btn)
+          ~bg_over:(Some (Style.opaque_bg c.dc_btn_hover))
+          ~border_color:(Draw.opaque c.dc_line)
+          ~action:(fun _ ->
+            (match !db_ref with
+             | Some db ->
+                 (try Db.delete_translation_history db h.Db.th_id with _ -> ())
+             | None -> ());
+            close_modal ();
+            show_translate_history_dialog ())
+          "×"
+      in
+      Layout.flat ~name:"translate_history_row" ~sep:4 ~margins:0
+        [row_btn; Layout.resident ~w:32 ~h:30 del_btn]
+    in
+    let rows = List.map make_entry entries in
+    let content =
+      Layout.tower ~name:"translate_history_list" ~sep:4 ~margins:2 rows
+    in
+    let total_h = List.length rows * 34 + 4 in
+    let clip_h = max 60 (min 320 total_h) in
+    let clip =
+      Layout.make_clip ~w:content_w ~h:clip_h ~scrollbar:(total_h > clip_h)
+        content
+    in
+    Layout.set_background clip (Some (Layout.opaque_bg c.dc_card));
+    let clear_btn =
+      make_dialog_button ~w:108 ~h:30 ~text:(Locale.tr "translate.history_clear")
+        ~primary:false
+        ~action:(fun () ->
+          (match !db_ref with
+           | Some db -> (try Db.clear_translation_history db with _ -> ())
+           | None -> ());
+          close_modal ();
+          show_info_dialog (Locale.tr "translate.history_cleared"))
+    in
+    let close_btn =
+      make_dialog_button ~w:84 ~h:30 ~text:(Locale.tr "translate.close")
+        ~primary:true ~action:(fun () -> close_modal ())
+    in
+    let footer =
+      Layout.flat ~name:"translate_history_footer" ~sep:8 ~margins:0 [
+        clear_btn;
+        Layout.empty ~w:(max 0 (content_w - 108 - 8 - 84)) ~h:30 ();
+        close_btn;
+      ]
+    in
+    let popup =
+      Layout.tower ~name:"translate_history_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+        ~align:Draw.Min ~background:(dialog_card_background c) [
+        title;
+        dialog_separator ~w:content_w ~color:c.dc_line;
+        clip;
+        footer;
+      ]
+    in
+    show_modal popup
+  end
+
+and show_translation_history_detail (h : Db.translation_history) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 560 in
+  let content_w = w - 40 in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:18 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text)
+         (Locale.tr "translate.history_detail_title"))
+  in
+  let subtitle_text =
+    let s =
+      Printf.sprintf "%s  ·  %s → %s  ·  %s"
+        (String.trim h.Db.th_created_at)
+        (translate_language_label h.Db.th_detected_lang)
+        (translate_language_label h.Db.th_target_lang)
+        h.Db.th_provider
+    in
+    translate_truncate_text s 76
+  in
+  let subtitle =
+    Layout.resident ~w:content_w ~h:18
+      (Widget.label ~size:11 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_muted) subtitle_text)
+  in
+  let heading key =
+    Layout.resident ~w:content_w ~h:20
+      (Widget.label ~size:12 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_accent) (Locale.tr key))
+  in
+  let source_lines =
+    wrapped_label_rooms ~w:content_w ~size:12 ~line_h:19
+      ~fg:c.dc_muted h.Db.th_source_text
+  in
+  let result_lines =
+    wrapped_label_rooms ~w:content_w ~size:14 ~line_h:22
+      ~fg:c.dc_text h.Db.th_translated_text
+  in
+  let items =
+    [heading "translate.source_label"] @ source_lines
+    @ [heading "translate.result_label"] @ result_lines
+  in
+  let total_h =
+    List.fold_left (fun acc l -> acc + Layout.height l + 4) 0 items
+  in
+  let clip_h = max 60 (min 300 total_h) in
+  let content =
+    Layout.tower ~name:"translate_history_detail_content" ~sep:4 ~margins:2
+      ~align:Draw.Min items
+  in
+  let clip =
+    Layout.make_clip ~w:content_w ~h:clip_h ~scrollbar:(total_h > clip_h)
+      content
+  in
+  Layout.set_background clip (Some (Layout.opaque_bg c.dc_card));
+  let copy_btn =
+    make_dialog_button ~w:92 ~h:30 ~text:(Locale.tr "translate.copy")
+      ~primary:false
+      ~action:(fun () ->
+        (try ignore (Tsdl.Sdl.set_clipboard_text h.Db.th_translated_text)
+         with _ -> ());
+        close_modal ())
+  in
+  let save_btn =
+    make_dialog_button ~w:104 ~h:30 ~text:(Locale.tr "translate.history_save_note")
+      ~primary:true
+      ~action:(fun () ->
+        if save_history_as_plain_note h then begin
+          close_modal ();
+          show_info_dialog (Locale.tr "translate.history_saved_note")
+        end else
+          show_info_dialog (Locale.tr "translate.history_save_failed"))
+  in
+  let delete_btn =
+    make_dialog_button ~w:76 ~h:30 ~text:(Locale.tr "translate.history_delete")
+      ~primary:false
+      ~action:(fun () ->
+        (match !db_ref with
+         | Some db ->
+             (try Db.delete_translation_history db h.Db.th_id with _ -> ())
+         | None -> ());
+        close_modal ();
+        show_translate_history_dialog ())
+  in
+  let close_btn =
+    make_dialog_button ~w:84 ~h:30 ~text:(Locale.tr "translate.close")
+      ~primary:false ~action:(fun () -> close_modal ())
+  in
+  let buttons_w = 92 + 104 + 76 + 84 + 24 in
+  let footer =
+    Layout.flat ~name:"translate_history_detail_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (content_w - buttons_w)) ~h:30 ();
+      copy_btn;
+      save_btn;
+      delete_btn;
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"translate_history_detail_popup" ~sep:8 ~hmargin:20
+      ~vmargin:14 ~align:Draw.Min ~background:(dialog_card_background c) [
       title;
       subtitle;
       dialog_separator ~w:content_w ~color:c.dc_line;
@@ -7362,30 +7991,55 @@ let show_translation_result_dialog ~(on_save : string -> bool)
 
 (** 通用在线翻译入口：显示加载弹窗，后台线程请求，完成后显示结果；
     on_save 决定「保存为笔记」如何落库（文本选区笔记或固定页区域笔记） *)
-let start_translation_text ~(text : string) ~(on_save : string -> bool) =
+let rec start_translation_text_impl ~(target_override : string option)
+    ~(text : string) ~(on_save : string -> bool) =
   if String.trim text = "" then
     show_info_dialog (Locale.tr "translate.empty")
   else begin
-    let target_pref = !translate_target_ref in
-    incr translate_request_gen;
-    let gen = !translate_request_gen in
-    show_translation_loading_dialog
-      ~on_close:(fun () ->
-        if gen = !translate_request_gen then incr translate_request_gen)
-      ();
-    ignore (Thread.create (fun () ->
-      let result =
-        try Translate.translate ~target_pref ~text
-        with exn -> Error (Printexc.to_string exn)
-      in
-      (try
-         Bogue.Sync.push (fun () ->
-           if gen = !translate_request_gen then
-             match result with
-             | Ok r -> show_translation_result_dialog ~on_save r
-             | Error msg -> show_translation_error_dialog msg)
-       with _ -> ())) ())
+    let target_pref =
+      match target_override with
+      | Some t ->
+          translate_target_ref := t;
+          (match !db_ref with
+           | Some db ->
+               (try Db.save_setting db "translate_target" t with _ -> ())
+           | None -> ());
+          t
+      | None -> !translate_target_ref
+    in
+    let cfg = current_translate_config () in
+    match translate_config_error_localized cfg with
+    | Some msg -> show_info_dialog msg
+    | None ->
+        incr translate_request_gen;
+        let gen = !translate_request_gen in
+        show_translation_loading_dialog
+          ~on_close:(fun () ->
+            if gen = !translate_request_gen then incr translate_request_gen)
+          ();
+        let on_retranslate new_target =
+          start_translation_text_impl ~target_override:(Some new_target)
+            ~text ~on_save
+        in
+        ignore (Thread.create (fun () ->
+          let result =
+            try Translate.translate ~config:cfg ~target_pref ~text
+            with exn -> Error (Printexc.to_string exn)
+          in
+          (try
+             Bogue.Sync.push (fun () ->
+               if gen = !translate_request_gen then
+                 match result with
+                 | Ok r ->
+                     record_translation_history r;
+                     show_translation_result_dialog ~on_save ~on_retranslate
+                       ~target_pref r
+                 | Error msg -> show_translation_error_dialog msg)
+           with _ -> ())) ())
   end
+
+let start_translation_text ~(text : string) ~(on_save : string -> bool) =
+  start_translation_text_impl ~target_override:None ~text ~on_save
 
 (** 右键「翻译」入口：选区文字 -> 译文可保存为选区笔记 *)
 let start_translation (ch, s, e) =
@@ -7397,6 +8051,7 @@ let start_translation (ch, s, e) =
       save_translation_note ~range ~highlight translated)
 
 let () = start_translation_ref := start_translation
+
 
 (** ── 固定版式区域框选批注：区域笔记创建、区域文本翻译与操作弹窗 ── *)
 
@@ -9888,7 +10543,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         (Printexc.to_string e);
       false
   in
-  new_window_ref := (fun () -> ignore (spawn_new_window ()));
   let menu_cbs : Menubar.menu_callbacks = {
     on_open_book_dialog = (fun () ->
       File_dialog.open_book_dialog
@@ -9901,7 +10555,6 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
         ~theme:(current_theme_mode ())
         ~initial_dir:(get_last_dir ())
         ~on_open:(fun path -> ignore (spawn_new_window ~path ())) ());
-    on_new_window = (fun () -> ignore (spawn_new_window ()));
     recent_files = (fun () ->
       match !db_ref with
       | Some db ->
@@ -9961,6 +10614,7 @@ let build_layout (kernel : Kernel.t) (state : window_state) : Bogue.Layout.t =
     active_custom_theme_id = (fun () -> Styles.get_active_custom_id ());
     on_show_font_chooser = (fun () -> show_font_chooser ());
     on_show_translate_settings = (fun () -> show_translate_settings_dialog ());
+    on_show_translate_history = (fun () -> show_translate_history_dialog ());
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
     on_show_classroom_pending = (fun () -> show_classroom_pending_dialog ());
@@ -12911,6 +13565,24 @@ let load_layout_params (db : Db.t) =
   (match Db.load_setting db "translate_target" with
    | Some s when Translate.is_supported_target s ->
        translate_target_ref := s
+   | _ -> ());
+  (match Db.load_setting db "translate_provider" with
+   | Some s when Translate.is_supported_provider s ->
+       translate_provider_ref := Translate.normalize_provider s
+   | _ -> ());
+  (match Db.load_setting db "translate_deepl_key" with
+   | Some s -> translate_deepl_key_ref := String.trim s
+   | None -> ());
+  (match Db.load_setting db "translate_openai_key" with
+   | Some s -> translate_openai_key_ref := String.trim s
+   | None -> ());
+  (match Db.load_setting db "translate_openai_base" with
+   | Some s when String.trim s <> "" ->
+       translate_openai_base_ref := String.trim s
+   | _ -> ());
+  (match Db.load_setting db "translate_openai_model" with
+   | Some s when String.trim s <> "" ->
+       translate_openai_model_ref := String.trim s
    | _ -> ())
 
 let run_app ?(initial_file : string option = None) ?(new_window = false)
@@ -13094,8 +13766,6 @@ let run_app ?(initial_file : string option = None) ?(new_window = false)
       if not (text_editing_active ()) then open_search ()) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.p (fun _ ->
       if not (text_editing_active ()) then !print_pages_ref ()) in
-  let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.n (fun _ ->
-      if not (text_editing_active ()) then !new_window_ref ()) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.t (fun _ ->
       if not (text_editing_active ()) then !new_tab_dialog_ref ()) in
   let shortcuts = Main.shortcuts_add_ctrl shortcuts Tsdl.Sdl.K.d (fun _ ->

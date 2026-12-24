@@ -315,7 +315,6 @@ type menu_callbacks = {
   on_open_book_dialog : unit -> unit;
   on_open_book_new_tab : unit -> unit;
   on_open_book_new_window : unit -> unit;
-  on_new_window : unit -> unit;
   recent_files : unit -> (string * string) list;
   on_open_recent_file : string -> unit;
   on_import_notes : unit -> unit;
@@ -337,6 +336,7 @@ type menu_callbacks = {
   active_custom_theme_id : unit -> int option;
   on_show_font_chooser : unit -> unit;
   on_show_translate_settings : unit -> unit;
+  on_show_translate_history : unit -> unit;
   on_show_help : unit -> unit;
   on_show_about : unit -> unit;
   on_show_classroom_pending : unit -> unit;
@@ -390,8 +390,6 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       Menu.content = Menu.Action (fun () -> callbacks.on_open_book_dialog ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.open_new_window");
       Menu.content = Menu.Action (fun () -> callbacks.on_open_book_new_window ()) };
-    { Menu.label = Menu.Text (Locale.tr "menu.new_window");
-      Menu.content = Menu.Action (fun () -> callbacks.on_new_window ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.recent_files");
       Menu.content = Menu.Tower recent_entries };
     { Menu.label = Menu.Text (Locale.tr "menu.import_notes");
@@ -534,6 +532,8 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
           Menu.content = Menu.Action (fun () -> callbacks.on_show_font_chooser ()) };
         { Menu.label = Menu.Text (Locale.tr "menu.translate_settings");
           Menu.content = Menu.Action (fun () -> callbacks.on_show_translate_settings ()) };
+        { Menu.label = Menu.Text (Locale.tr "menu.translate_history");
+          Menu.content = Menu.Action (fun () -> callbacks.on_show_translate_history ()) };
         { Menu.label = Menu.Text (Locale.tr "menu.language");
           Menu.content = Menu.Tower [
             { Menu.label = Menu.Text "English";
