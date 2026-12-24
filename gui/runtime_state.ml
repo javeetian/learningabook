@@ -84,3 +84,31 @@ let bookmarks_page_changed_ref : (unit -> unit) ref = ref (fun () -> ())
 let corrected_pages : int array ref = ref [||]
 let ch_pages_cache : (Engine.page list) option array ref = ref [||]
 let ch_page_offset : int array ref = ref [||]  (* 每章在 engine_pages 中的起始 0-based 索引 *)
+
+(* 封面与闪烁高亮共享状态 *)
+let cover_image_path_ref : string option ref = ref None
+let cover_chapter_index_ref : int ref = ref (-1)
+let flash_range : (int * int * int) option ref = ref None
+let flash_timeout : Bogue.Timeout.t option ref = ref None
+
+(* 右键选区菜单状态与「...」双击判定 *)
+let selection_menu_ref : (Bogue.Layout.t * Bogue.Layout.t) option ref = ref None
+let close_selection_menu_ref : (unit -> unit) ref = ref (fun () -> ())
+(* 右键菜单当前作用的范围与已有高亮/笔记，以及用于更新文案的按钮 *)
+let menu_range_ref : (int * int * int) option ref = ref None
+let menu_highlight_ref : Db.highlight option ref = ref None
+let menu_note_ref : Db.note option ref = ref None
+let selection_menu_highlight_btn : Bogue.Widget.t option ref = ref None
+let selection_menu_note_btn : Bogue.Widget.t option ref = ref None
+let selection_menu_palette_btn : Bogue.Widget.t option ref = ref None
+(* 右键菜单可见时的轮询：点击菜单外区域自动关闭菜单 *)
+let selection_menu_bounds : (int * int * int * int) option ref = ref None
+let selection_menu_armed = ref false
+let selection_menu_poll : Bogue.Timeout.t option ref = ref None
+let selection_menu_opened_at = ref 0.0
+let selection_menu_gen = ref 0
+(* 「...」按钮单击/双击判定与延迟执行 *)
+let palette_click_pending = ref false
+let palette_click_last = ref 0.0
+let palette_click_timeout : Bogue.Timeout.t option ref = ref None
+let palette_click_gen = ref 0
