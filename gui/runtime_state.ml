@@ -121,3 +121,17 @@ let status_canvas_ref : Engine.canvas option ref = ref None
 let status_text_ref : string ref = ref ""
 let status_width_ref : int ref = ref 1200
 let status_height_ref : int ref = ref Styles.statusbar_height
+
+(* 阅读区交互引用 *)
+let reader_room : Bogue.Layout.t option ref = ref None
+let sel_last_render = ref 0.0
+let last_underline_click : (int * int * float) option ref = ref None
+let last_reader_click : (int * int * float) option ref = ref None
+let context_range_ref : (int * int * int) option ref = ref None
+
+(* 阅读区事件共享状态 *)
+let reader_widget_ref : Bogue.Widget.t option ref = ref None
+let sel_anchor : (int * int) option ref = ref None   (* (章节, 字节偏移) *)
+let sel_cursor : (int * int) option ref = ref None
+let sel_dragging = ref false
+let last_wheel_turn = ref 0.0
