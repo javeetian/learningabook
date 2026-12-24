@@ -112,3 +112,12 @@ let palette_click_pending = ref false
 let palette_click_last = ref 0.0
 let palette_click_timeout : Bogue.Timeout.t option ref = ref None
 let palette_click_gen = ref 0
+
+let secondary_window_ref : bool ref = ref false
+let custom_titlebar_active_ref = ref false
+
+(* 状态栏共享状态 *)
+let status_canvas_ref : Engine.canvas option ref = ref None
+let status_text_ref : string ref = ref ""
+let status_width_ref : int ref = ref 1200
+let status_height_ref : int ref = ref Styles.statusbar_height
