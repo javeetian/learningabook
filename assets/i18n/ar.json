@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "السمة",
   "plugin.reading_progress.language": "اللغة",
   "plugin.reading_progress.no_book": "لا يوجد كتاب مفتوح.",
-  "sidebar.plugins": "الإضافات"
+  "sidebar.plugins": "الإضافات",
+  "plugin.reading_progress.desc": "تقدم القراءة وإحصائيات الجلسة",
+  "plugin.document_tools.desc": "استيراد وتصدير وطباعة وخصائص المستند",
+  "plugin.kernel.reader.desc": "إضافة القراءة الأساسية",
+  "plugin.kernel.notes.desc": "إضافة الملاحظات والتظليل",
+  "plugin.kernel.search.desc": "إضافة البحث النصي الكامل",
+  "plugin.kernel.thumbnails.desc": "إضافة صور الصفحات المصغرة"
 }

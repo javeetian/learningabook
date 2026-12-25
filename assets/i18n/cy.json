@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Thema",
   "plugin.reading_progress.language": "Iaith",
   "plugin.reading_progress.no_book": "Nid oes llyfr ar agor.",
-  "sidebar.plugins": "Ategion"
+  "sidebar.plugins": "Ategion",
+  "plugin.reading_progress.desc": "Cynnydd darllen ac ystadegau sesiwn",
+  "plugin.document_tools.desc": "Mewnforio, allforio, argraffu a phriodweddau dogfen",
+  "plugin.kernel.reader.desc": "Prif ategyn darllen llyfrau",
+  "plugin.kernel.notes.desc": "Ategyn nodiadau ac amlygiadau",
+  "plugin.kernel.search.desc": "Ategyn chwilio testun llawn",
+  "plugin.kernel.thumbnails.desc": "Ategyn mân-luniau tudalennau"
 }

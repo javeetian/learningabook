@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Giao diện",
   "plugin.reading_progress.language": "Ngôn ngữ",
   "plugin.reading_progress.no_book": "Chưa mở sách.",
-  "sidebar.plugins": "Plugin"
+  "sidebar.plugins": "Plugin",
+  "plugin.reading_progress.desc": "Tiến độ đọc và thống kê phiên",
+  "plugin.document_tools.desc": "Nhập, xuất, in và thuộc tính tài liệu",
+  "plugin.kernel.reader.desc": "Plugin đọc sách chính",
+  "plugin.kernel.notes.desc": "Plugin ghi chú và đánh dấu",
+  "plugin.kernel.search.desc": "Plugin tìm kiếm toàn văn",
+  "plugin.kernel.thumbnails.desc": "Plugin ảnh thu nhỏ trang"
 }

@@ -52,6 +52,8 @@ let delete_note_by_id (note_id : int) =
 (** 把选中范围保存为高亮；保存后高亮仍留在页面上 *)
 let add_highlight_range ?(color = default_highlight_color)
     ?(style = "highlight") (ch : int) (s : int) (e : int) =
+  if not (plugin_enabled "Notes") then ()
+  else
   match !db_ref with
   | Some db when current_book_id () <> "" ->
       let text = selected_text ch s e in
@@ -74,6 +76,8 @@ let add_highlight_range ?(color = default_highlight_color)
     未高亮时不自动创建高亮。 *)
 let create_blank_note_for_range (ch : int) (s : int) (e : int)
     (highlight_opt : Db.highlight option) =
+  if not (plugin_enabled "Notes") then ()
+  else
   match !db_ref with
   | Some db when current_book_id () <> "" ->
       let book_id = current_book_id () in

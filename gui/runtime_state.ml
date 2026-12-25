@@ -198,3 +198,9 @@ let load_int_setting (db : Db.t) (key : string) (default : int)
        | Some v when v >= lo && v <= hi -> v
        | _ -> default)
   | None -> default
+
+(** 查询指定名称的内核插件是否启用（默认启用，便于无内核环境测试） *)
+let plugin_enabled (name : string) : bool =
+  match !kernel_ref with
+  | Some k -> Kernel.is_enabled k name
+  | None -> true

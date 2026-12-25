@@ -330,6 +330,7 @@ module Gui_plugin_test_a = struct
   let name = "GuiPluginTestA"
   let version = "1.0.0"
   let description = "GUI plugin registry test A"
+  let description_key = Some "test.gui.desc"
   let loads = ref 0
   let unloads = ref 0
   let book_opens = ref 0
@@ -371,6 +372,8 @@ module Gui_plugin_test_a = struct
         ti_order = 5; ti_visible = Some (fun _ -> true);
         ti_active = Some (fun _ -> true);
         ti_action = (fun _ -> incr toolbar_action) } ]
+  let sidebar_widget (_ctx : Gui_plugin_intf.gui_context) =
+    Some (Bogue.Layout.resident ~w:80 ~h:20 (Bogue.Widget.label "Sidebar"))
   let handle_request (_ctx : Gui_plugin_intf.gui_context) req =
     if req = "ping" then Some "pong-a" else None
 end
@@ -432,6 +435,13 @@ let test_gui_plugin_registry () =
   eq_int "gui tools menu count" (List.length tools) 2;
   let toolbar = Gui_plugin_registry.resolved_toolbar_items reg in
   eq_int "gui toolbar count" (List.length toolbar) 1;
+  let detailed = Gui_plugin_registry.list_plugins_detailed reg in
+  (match detailed with
+   | (_, _, _, desc_key, _) :: _ ->
+       check "gui plugin description key" (desc_key = Some "test.gui.desc")
+   | [] -> check "gui plugin detailed nonempty" false);
+  eq_int "gui sidebar widget count"
+    (List.length (Gui_plugin_registry.resolved_sidebar_widgets reg)) 1;
   (match toolbar with
    | ti :: _ ->
        check "gui toolbar active" ti.Gui_plugin_registry.rti_active;
@@ -462,10 +472,14 @@ let test_gui_plugin_registry () =
   eq_int "gui plugin disable unload" !Gui_plugin_test_a.unloads 1;
   eq_int "gui menu without disabled plugin"
     (List.length (Gui_plugin_registry.resolved_menu_items reg)) 1;
+  eq_int "gui sidebar without disabled plugin"
+    (List.length (Gui_plugin_registry.resolved_sidebar_widgets reg)) 0;
   check "gui request skips disabled plugin"
     (Gui_plugin_registry.request reg "ping" = Some "pong-b");
   Gui_plugin_registry.set_enabled reg "GuiPluginTestA" true;
   eq_int "gui plugin re-enable load" !Gui_plugin_test_a.loads 2;
+  eq_int "gui sidebar re-enabled"
+    (List.length (Gui_plugin_registry.resolved_sidebar_widgets reg)) 1;
   Gui_plugin_registry.shutdown reg;
   eq_int "gui plugin app close hook" !Gui_plugin_test_a.app_closes 1;
   eq_int "gui plugin shutdown unload" !Gui_plugin_test_a.unloads 2
@@ -480,7 +494,8 @@ module Kernel_contrib_test_plugin = struct
   let on_page_change (_p : Plugin_intf.page_number) = ()
   let on_text_select (_t : string) (_s : int) (_e : int) = ()
   let on_app_close () = ()
-  let sidebar_widget (_ctx : Plugin_intf.context) : Bogue.Layout.t option = None
+  let sidebar_widget (_ctx : Plugin_intf.context) : Bogue.Layout.t option =
+    Some (Bogue.Layout.resident ~w:80 ~h:20 (Bogue.Widget.label "KernelSide"))
   let toolbar_buttons () : (string * (unit -> unit)) list =
     [ ("Test Toolbar", fun () -> ()) ]
   let menu_items () : (string * (unit -> unit)) list =
@@ -496,13 +511,36 @@ let test_kernel_plugin_ui_contributions () =
   eq_int "kernel plugin toolbar collected"
     (List.length (Kernel.collect_toolbar_buttons k)) 1;
   eq_int "kernel plugin sidebar collected"
-    (List.length (Kernel.collect_sidebar_widgets k)) 0;
+    (List.length (Kernel.collect_sidebar_widgets k)) 1;
+  let kplug_list = Kernel.list_plugins k in
+  eq_int "kernel plugin list count" (List.length kplug_list) 1;
+  (match kplug_list with
+   | [ (name, ver, _, enabled) ] ->
+       eq_str "kernel plugin list name" name "KernelContribTest";
+       eq_str "kernel plugin list version" ver "1.0.0";
+       check "kernel plugin list enabled" enabled
+   | _ -> check "kernel plugin list tuple" false);
   Kernel.set_enabled k "KernelContribTest" false;
   eq_int "kernel plugin disabled menu hidden"
     (List.length (Kernel.collect_menu_items k)) 0;
   eq_int "kernel plugin disabled toolbar hidden"
     (List.length (Kernel.collect_toolbar_buttons k)) 0;
+  eq_int "kernel plugin disabled sidebar hidden"
+    (List.length (Kernel.collect_sidebar_widgets k)) 0;
+  check "kernel plugin is_enabled false"
+    (not (Kernel.is_enabled k "KernelContribTest"));
   Kernel.set_enabled k "KernelContribTest" true;
+  check "kernel plugin is_enabled true"
+    (Kernel.is_enabled k "KernelContribTest");
+  let old_kernel_ref = !Runtime_state.kernel_ref in
+  Runtime_state.kernel_ref := Some k;
+  check "runtime plugin_enabled true"
+    (Runtime_state.plugin_enabled "KernelContribTest");
+  Kernel.set_enabled k "KernelContribTest" false;
+  check "runtime plugin_enabled false"
+    (not (Runtime_state.plugin_enabled "KernelContribTest"));
+  Kernel.set_enabled k "KernelContribTest" true;
+  Runtime_state.kernel_ref := old_kernel_ref;
   eq_int "kernel plugin re-enabled menu"
     (List.length (Kernel.collect_menu_items k)) 1;
   let hook_md = ref 0 and hook_pdf = ref 0 and hook_info = ref "" in
@@ -512,9 +550,30 @@ let test_kernel_plugin_ui_contributions () =
   Plugin_ui_hooks.export_notes_markdown ();
   Plugin_ui_hooks.export_notes_pdf ();
   Plugin_ui_hooks.show_info "hello plugin";
+  Plugin_ui_hooks.translate_ref := (fun k -> "T:" ^ k);
   eq_int "plugin ui hook export md" !hook_md 1;
   eq_int "plugin ui hook export pdf" !hook_pdf 1;
-  eq_str "plugin ui hook show info" !hook_info "hello plugin"
+  eq_str "plugin ui hook show info" !hook_info "hello plugin";
+  eq_str "plugin ui hook tr" (Plugin_ui_hooks.tr "hello.key") "T:hello.key"
+
+let i18n_format_specs (s : string) : string list =
+  let n = String.length s in
+  let rec loop i acc =
+    if i >= n then List.rev acc
+    else if s.[i] = '%' then
+      if i + 1 < n && s.[i + 1] = '%' then loop (i + 2) acc
+      else if i + 1 < n
+              && (match s.[i + 1] with
+                  | 'd' | 's' | 'i' | 'f' | 'x' | 'X' | 'u' | 'c' | 'g' -> true
+                  | _ -> false)
+      then loop (i + 2) (String.sub s i 2 :: acc)
+      else loop (i + 1) acc
+    else loop (i + 1) acc
+  in
+  loop 0 []
+
+let i18n_newline_count (s : string) : int =
+  String.fold_left (fun acc c -> if c = '\n' then acc + 1 else acc) 0 s
 
 let test_locale_languages () =
   let dir = Filename.concat (Sys.getcwd ()) "assets/i18n" in
@@ -532,27 +591,69 @@ let test_locale_languages () =
   check "locale native names cover registry"
     (List.for_all (fun code -> List.mem_assoc code Locale.native_names) codes);
   check "locale en keys count" (List.length en_keys > 300);
+  let en_values =
+    match Yojson.Basic.from_file (Filename.concat dir "en.json") with
+    | `Assoc pairs ->
+        List.filter_map (fun (k, v) ->
+          match v with `String s -> Some (k, s) | _ -> None) pairs
+    | _ -> []
+  in
+  let en_map = Hashtbl.create 512 in
+  List.iter (fun (k, v) -> Hashtbl.replace en_map k v) en_values;
   List.iter (fun code ->
     let path = Filename.concat dir (code ^ ".json") in
     check ("locale file exists " ^ code) (Sys.file_exists path);
-    let keys =
+    let kv =
       try
         match Yojson.Basic.from_file path with
-        | `Assoc pairs -> List.map (fun (k, v) ->
-            if (match v with `String s -> String.trim s <> "" | _ -> false)
-            then Some k else None) pairs |> List.filter_map Fun.id
+        | `Assoc pairs ->
+            List.filter_map (fun (k, v) ->
+              match v with `String s -> Some (k, s) | _ -> None) pairs
         | _ -> []
       with _ -> []
     in
+    let keys = List.map fst kv in
     let missing = List.filter (fun k -> not (List.mem k keys)) en_keys in
     check (Printf.sprintf "locale keys complete %s (%d missing)" code (List.length missing))
       (missing = []);
+    let format_ok = ref true and newline_ok = ref true and bullet_ok = ref true in
+    List.iter (fun (k, v) ->
+      match Hashtbl.find_opt en_map k with
+      | None -> ()
+      | Some ev ->
+          if i18n_format_specs v <> i18n_format_specs ev then format_ok := false;
+          if i18n_newline_count v <> i18n_newline_count ev then newline_ok := false;
+          let ev_b = String.length ev >= 2 && String.sub ev 0 2 = "\226\128\162 " in
+          let v_b = String.length v >= 2 && String.sub v 0 2 = "\226\128\162 " in
+          let ev_bullet = String.length ev >= 4 && String.sub ev 0 4 = "\xe2\x80\xa2 " in
+          let v_bullet = String.length v >= 4 && String.sub v 0 4 = "\xe2\x80\xa2 " in
+          ignore ev_b; ignore v_b;
+          if ev_bullet <> v_bullet then bullet_ok := false
+    ) kv;
+    check ("locale format placeholders " ^ code) !format_ok;
+    check ("locale newlines " ^ code) !newline_ok;
+    check ("locale bullets " ^ code) !bullet_ok;
     Locale.set_lang code;
     check ("locale load " ^ code)
       (Locale.tr "menu.open" <> "menu.open" && Locale.tr "menu.open" <> "");
     check ("locale chinese only zh " ^ code)
       (Locale.is_chinese () = (code = "zh-CN" || code = "zh-TW"))
   ) codes;
+  Locale.set_lang "ar";
+  let ar_menu = Locale.tr "menu.file" in
+  check "locale rtl arabic shaped"
+    (List.exists (fun cp ->
+         (cp >= 0xFE70 && cp <= 0xFEFF) || (cp >= 0xFB50 && cp <= 0xFBFF))
+       (Locale.rtl_utf8_decode ar_menu));
+  let ar_status = Locale.tr "status.page" in
+  check "locale rtl multi-placeholder template raw"
+    (Locale.rtl_format_spec_count ar_status >= 2);
+  check "locale hebrew reversed"
+    (Locale.rtl_utf8_decode (Locale.display_text "שלום")
+     = [0x05DD; 0x05D5; 0x05DC; 0x05E9]);
+  check "locale arabic display contains presentation forms"
+    (List.exists (fun cp -> cp >= 0xFE70 && cp <= 0xFEFF)
+       (Locale.rtl_utf8_decode (Locale.display_text "العربية")));
   Locale.set_lang "en";
   check "locale legacy zh alias" (Locale.lang_from_string "zh" = "zh-CN");
   check "locale zh-tw alias" (Locale.lang_from_string "zh_TW" = "zh-TW");

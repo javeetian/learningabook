@@ -145,6 +145,7 @@ let refresh_statusbar () =
                  Printf.sprintf fmt
                    cur total book.Plugin_intf.title book.Plugin_intf.author)
         | None -> Locale.tr "status.no_book" in
+      let info = Locale.display_current info in
       status_text_ref := info;
       (match !status_canvas_ref with
        | Some _ ->

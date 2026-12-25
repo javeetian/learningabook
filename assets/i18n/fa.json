@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "پوسته",
   "plugin.reading_progress.language": "زبان",
   "plugin.reading_progress.no_book": "کتابی باز نیست.",
-  "sidebar.plugins": "افزونه‌ها"
+  "sidebar.plugins": "افزونه‌ها",
+  "plugin.reading_progress.desc": "پیشرفت مطالعه و آمار نشست",
+  "plugin.document_tools.desc": "ورود، خروج، چاپ و ویژگی‌های سند",
+  "plugin.kernel.reader.desc": "افزونه اصلی کتاب‌خوانی",
+  "plugin.kernel.notes.desc": "افزونه یادداشت‌ها و برجسته‌سازی",
+  "plugin.kernel.search.desc": "افزونه جستجوی تمام‌متن",
+  "plugin.kernel.thumbnails.desc": "افزونه تصاویر بندانگشتی صفحه"
 }

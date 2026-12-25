@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Mandhari",
   "plugin.reading_progress.language": "Lugha",
   "plugin.reading_progress.no_book": "Hakuna kitabu kilichofunguliwa.",
-  "sidebar.plugins": "Programu jalizi"
+  "sidebar.plugins": "Programu jalizi",
+  "plugin.reading_progress.desc": "Maendeleo ya kusoma na takwimu za kipindi",
+  "plugin.document_tools.desc": "Ingiza, hamisha, chapisha na sifa za hati",
+  "plugin.kernel.reader.desc": "Programu jalizi kuu ya kusoma vitabu",
+  "plugin.kernel.notes.desc": "Programu jalizi ya maelezo na msisitizo",
+  "plugin.kernel.search.desc": "Programu jalizi ya utafutaji wa maandishi kamili",
+  "plugin.kernel.thumbnails.desc": "Programu jalizi ya vijipicha vya kurasa"
 }

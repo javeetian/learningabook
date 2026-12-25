@@ -35,6 +35,21 @@ let register (k : t) (module P : PLUGIN) : unit =
   (* 立即调用 on_load *)
   P.on_load k.ctx
 
+(** 已注册插件列表：(name, version, description, enabled) *)
+let list_plugins (k : t) : (string * string * string * bool) list =
+  List.rev_map (fun name ->
+    match Hashtbl.find_opt k.plugins name with
+    | Some rp ->
+        let (module I : PLUGIN_INFO) = rp._info in
+        (name, I.version, I.description, !(rp.enabled))
+    | None -> (name, "", "", false)
+  ) !(k.order)
+
+let is_enabled (k : t) (name : string) : bool =
+  match Hashtbl.find_opt k.plugins name with
+  | Some rp -> !(rp.enabled)
+  | None -> false
+
 (** 启用 / 禁用插件 *)
 let set_enabled (k : t) (name : string) (flag : bool) : unit =
   match Hashtbl.find_opt k.plugins name with

@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Téama",
   "plugin.reading_progress.language": "Teanga",
   "plugin.reading_progress.no_book": "Níl aon leabhar oscailte.",
-  "sidebar.plugins": "Breiseáin"
+  "sidebar.plugins": "Breiseáin",
+  "plugin.reading_progress.desc": "Dul chun cinn léitheoireachta agus staitisticí seisiúin",
+  "plugin.document_tools.desc": "Iompórtáil, easpórtáil, cló agus airíonna doiciméid",
+  "plugin.kernel.reader.desc": "Príomhbhreiseán léitheoireachta leabhar",
+  "plugin.kernel.notes.desc": "Breiseán nótaí agus aibhsithe",
+  "plugin.kernel.search.desc": "Breiseán cuardaigh téacs iomláin",
+  "plugin.kernel.thumbnails.desc": "Breiseán mionghrianghraif leathanaigh"
 }

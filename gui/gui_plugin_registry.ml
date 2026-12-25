@@ -109,6 +109,14 @@ let list_plugins (t : t) : (string * string * string * bool) list =
     (P.name, P.version, P.description, !(r.enabled))
   ) t.plugins
 
+(** 已注册插件详情：(name, version, description, description_key, enabled) *)
+let list_plugins_detailed (t : t) :
+    (string * string * string * string option * bool) list =
+  List.map (fun r ->
+    let module P = (val r.plugin : GUI_PLUGIN) in
+    (P.name, P.version, P.description, P.description_key, !(r.enabled))
+  ) t.plugins
+
 let iter_enabled (t : t) (f : (module GUI_PLUGIN) -> gui_context -> unit) : unit =
   match t.ctx with
   | None -> ()
@@ -254,6 +262,25 @@ let resolved_toolbar_items (t : t) : resolved_toolbar_item list =
            else let c = compare o1 o2 in
                 if c <> 0 then c else String.compare id1 id2)
       |> List.map (fun (_, _, _, item) -> item)
+
+(** 收集已启用插件贡献的侧栏布局：[(插件名, 布局)]，异常隔离 *)
+let resolved_sidebar_widgets (t : t) : (string * Bogue.Layout.t) list =
+  match t.ctx with
+  | None -> []
+  | Some ctx ->
+      List.filter_map (fun r ->
+        if not !(r.enabled) then None
+        else begin
+          let module P = (val r.plugin : GUI_PLUGIN) in
+          try
+            match P.sidebar_widget ctx with
+            | Some layout -> Some (P.name, layout)
+            | None -> None
+          with exn ->
+            log_error P.name "sidebar_widget" exn;
+            None
+        end
+      ) t.plugins
 
 (** 插件间请求：按注册顺序转发，第一个返回 [Some _] 的结果生效 *)
 let request (t : t) (req : string) : string option =

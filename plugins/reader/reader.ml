@@ -902,7 +902,10 @@ let sidebar_widget (ctx : context) : Bogue.Layout.t option =
       let w = 170 in
       let title_text =
         let t = String.trim book.title in
-        if t = "" then "Untitled" else t
+        if t <> "" then t
+        else
+          let b = Filename.basename book.file_path in
+          if b <> "" then b else "—"
       in
       let total = try page_count () with _ -> 0 in
       let fmt =
@@ -924,8 +927,9 @@ let sidebar_widget (ctx : context) : Bogue.Layout.t option =
             [ Layout.resident ~w ~h:18
                 (Widget.label ~size:11 ~align:Draw.Min
                    ~fg:(Draw.opaque fg)
-                   (Printf.sprintf "Selection: %d"
-                      (String.length (String.trim txt)))) ]
+                   (Plugin_ui_hooks.tr "plugin.reading_progress.selection"
+                    ^ ": "
+                    ^ string_of_int (String.length (String.trim txt)))) ]
         | _ -> []
       in
       Some

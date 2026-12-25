@@ -67,6 +67,9 @@ type toolbar_item = {
 module type GUI_PLUGIN = sig
   include Plugin_intf.PLUGIN_INFO
 
+  (* 可选：插件说明的 i18n 键；为 None 时使用 description *)
+  val description_key : string option
+
   (* ── 生命周期钩子 ── *)
   val on_gui_load : gui_context -> unit
   val on_gui_unload : unit -> unit
@@ -81,6 +84,7 @@ module type GUI_PLUGIN = sig
   (* ── UI 贡献点 ── *)
   val menu_items : gui_context -> menu_item list
   val toolbar_items : gui_context -> toolbar_item list
+  val sidebar_widget : gui_context -> Bogue.Layout.t option
 
   (* ── 插件间请求（由 Gui_plugin_registry.request 转发） ── *)
   val handle_request : gui_context -> string -> string option
@@ -88,6 +92,7 @@ end
 
 (** 默认实现：只需要覆写实际使用的钩子/贡献点。 *)
 module Defaults = struct
+  let description_key : string option = None
   let on_gui_load (_ctx : gui_context) = ()
   let on_gui_unload () = ()
   let on_book_open (_ctx : gui_context) (_book : Plugin_intf.book_handle) = ()
@@ -100,5 +105,6 @@ module Defaults = struct
   let on_app_close (_ctx : gui_context) = ()
   let menu_items (_ctx : gui_context) : menu_item list = []
   let toolbar_items (_ctx : gui_context) : toolbar_item list = []
+  let sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
   let handle_request (_ctx : gui_context) (_req : string) : string option = None
 end

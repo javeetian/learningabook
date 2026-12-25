@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Språk",
   "plugin.reading_progress.no_book": "Ingen bok är öppnad.",
-  "sidebar.plugins": "Tillägg"
+  "sidebar.plugins": "Tillägg",
+  "plugin.reading_progress.desc": "Läsförlopp och sessionsstatistik",
+  "plugin.document_tools.desc": "Importera, exportera, skriv ut och dokumentegenskaper",
+  "plugin.kernel.reader.desc": "Kärnplugin för bokläsning",
+  "plugin.kernel.notes.desc": "Plugin för anteckningar och markeringar",
+  "plugin.kernel.search.desc": "Plugin för fulltextsökning",
+  "plugin.kernel.thumbnails.desc": "Plugin för sidminiatyrer"
 }

@@ -47,7 +47,7 @@ let show_language_chooser ~(current : string) ~(on_select : Locale.lang -> unit)
           ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
           ignore (Tsdl.Sdl.render_draw_rect renderer (Some rect));
           let (tr, tg, tb) = if selected then c.dc_accent else c.dc_text in
-          let label = Locale.native_language_name code in
+          let label = Locale.display_text (Locale.native_language_name code) in
           let max_chars = 18 in
           let n = String.length label in
           let pos = ref 0 and count = ref 0 in

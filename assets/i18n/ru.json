@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Тема",
   "plugin.reading_progress.language": "Язык",
   "plugin.reading_progress.no_book": "Книга не открыта.",
-  "sidebar.plugins": "Плагины"
+  "sidebar.plugins": "Плагины",
+  "plugin.reading_progress.desc": "Прогресс чтения и статистика сеанса",
+  "plugin.document_tools.desc": "Импорт, экспорт, печать и свойства документа",
+  "plugin.kernel.reader.desc": "Основной плагин чтения",
+  "plugin.kernel.notes.desc": "Плагин заметок и выделений",
+  "plugin.kernel.search.desc": "Плагин полнотекстового поиска",
+  "plugin.kernel.thumbnails.desc": "Плагин миниатюр страниц"
 }

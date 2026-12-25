@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Lingua",
   "plugin.reading_progress.no_book": "Nessun libro è aperto.",
-  "sidebar.plugins": "Plugin"
+  "sidebar.plugins": "Plugin",
+  "plugin.reading_progress.desc": "Avanzamento della lettura e statistiche della sessione",
+  "plugin.document_tools.desc": "Importa, esporta, stampa e proprietà del documento",
+  "plugin.kernel.reader.desc": "Plugin principale di lettura",
+  "plugin.kernel.notes.desc": "Plugin note ed evidenziazioni",
+  "plugin.kernel.search.desc": "Plugin di ricerca full-text",
+  "plugin.kernel.thumbnails.desc": "Plugin miniature pagine"
 }

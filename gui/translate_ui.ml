@@ -952,7 +952,7 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
   in
   let source_lines =
     wrapped_fallback_label_rooms ~w:content_w ~size:12 ~line_h:19
-      ~fg:c.dc_muted ~bg:c.dc_card source_text
+      ~fg:c.dc_muted ~bg:c.dc_card (Locale.display_current source_text)
   in
   let pending_dots_label =
     match view with
@@ -966,7 +966,7 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
     match view with
     | Translate_done r ->
         wrapped_fallback_label_rooms ~w:content_w ~size:14 ~line_h:22
-          ~fg:c.dc_text ~bg:c.dc_card r.Translate.translated_text
+          ~fg:c.dc_text ~bg:c.dc_card (Locale.display_current r.Translate.translated_text)
     | Translate_pending _ ->
         (match pending_dots_label with
          | Some lbl -> [Layout.resident ~w:content_w ~h:22 lbl]
@@ -1488,11 +1488,11 @@ and show_translation_history_detail (h : Db.translation_history) =
   in
   let source_lines =
     wrapped_fallback_label_rooms ~w:content_w ~size:12 ~line_h:19
-      ~fg:c.dc_muted ~bg:c.dc_card h.Db.th_source_text
+      ~fg:c.dc_muted ~bg:c.dc_card (Locale.display_current h.Db.th_source_text)
   in
   let result_lines =
     wrapped_fallback_label_rooms ~w:content_w ~size:14 ~line_h:22
-      ~fg:c.dc_text ~bg:c.dc_card h.Db.th_translated_text
+      ~fg:c.dc_text ~bg:c.dc_card (Locale.display_current h.Db.th_translated_text)
   in
   let items =
     [heading "translate.source_label"] @ source_lines

@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "ธีม",
   "plugin.reading_progress.language": "ภาษา",
   "plugin.reading_progress.no_book": "ยังไม่ได้เปิดหนังสือ",
-  "sidebar.plugins": "ปลั๊กอิน"
+  "sidebar.plugins": "ปลั๊กอิน",
+  "plugin.reading_progress.desc": "ความคืบหน้าการอ่านและสถิติเซสชัน",
+  "plugin.document_tools.desc": "นำเข้า ส่งออก พิมพ์ และคุณสมบัติเอกสาร",
+  "plugin.kernel.reader.desc": "ปลั๊กอินการอ่านหลัก",
+  "plugin.kernel.notes.desc": "ปลั๊กอินโน้ตและไฮไลต์",
+  "plugin.kernel.search.desc": "ปลั๊กอินค้นหาเต็มข้อความ",
+  "plugin.kernel.thumbnails.desc": "ปลั๊กอินภาพย่อหน้า"
 }

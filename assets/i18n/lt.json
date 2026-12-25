@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Kalba",
   "plugin.reading_progress.no_book": "Nėra atidarytos knygos.",
-  "sidebar.plugins": "Papildiniai"
+  "sidebar.plugins": "Papildiniai",
+  "plugin.reading_progress.desc": "Skaitymo eiga ir sesijos statistika",
+  "plugin.document_tools.desc": "Importuoti, eksportuoti, spausdinti ir dokumento ypatybės",
+  "plugin.kernel.reader.desc": "Pagrindinis knygų skaitymo papildinys",
+  "plugin.kernel.notes.desc": "Pastabų ir paryškinimų papildinys",
+  "plugin.kernel.search.desc": "Viso teksto paieškos papildinys",
+  "plugin.kernel.thumbnails.desc": "Puslapių miniatiūrų papildinys"
 }

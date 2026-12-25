@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Temă",
   "plugin.reading_progress.language": "Limbă",
   "plugin.reading_progress.no_book": "Nicio carte deschisă.",
-  "sidebar.plugins": "Extensii"
+  "sidebar.plugins": "Extensii",
+  "plugin.reading_progress.desc": "Progresul citirii și statistici de sesiune",
+  "plugin.document_tools.desc": "Import, export, imprimare și proprietăți document",
+  "plugin.kernel.reader.desc": "Plugin principal de citire cărți",
+  "plugin.kernel.notes.desc": "Plugin de note și evidențieri",
+  "plugin.kernel.search.desc": "Plugin de căutare în text complet",
+  "plugin.kernel.thumbnails.desc": "Plugin de miniaturi ale paginilor"
 }

@@ -9,6 +9,8 @@ let description = "Import, export, print and document properties tools"
 
 include Defaults
 
+let description_key = Some "plugin.document_tools.desc"
+
 let get_last_dir () =
   match !Runtime_state.db_ref with
   | Some db ->

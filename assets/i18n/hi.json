@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "थीम",
   "plugin.reading_progress.language": "भाषा",
   "plugin.reading_progress.no_book": "कोई किताब खुली नहीं है।",
-  "sidebar.plugins": "प्लगइन"
+  "sidebar.plugins": "प्लगइन",
+  "plugin.reading_progress.desc": "पढ़ने की प्रगति और सत्र आँकड़े",
+  "plugin.document_tools.desc": "आयात, निर्यात, प्रिंट और दस्तावेज़ गुण",
+  "plugin.kernel.reader.desc": "मुख्य पुस्तक पढ़ने प्लगइन",
+  "plugin.kernel.notes.desc": "नोट्स और हाइलाइट प्लगइन",
+  "plugin.kernel.search.desc": "पूर्ण-पाठ खोज प्लगइन",
+  "plugin.kernel.thumbnails.desc": "पृष्ठ थंबनेल प्लगइन"
 }

@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "테마",
   "plugin.reading_progress.language": "언어",
   "plugin.reading_progress.no_book": "열린 책이 없습니다.",
-  "sidebar.plugins": "플러그인"
+  "sidebar.plugins": "플러그인",
+  "plugin.reading_progress.desc": "읽기 진행률 및 세션 통계",
+  "plugin.document_tools.desc": "가져오기, 내보내기, 인쇄 및 문서 속성",
+  "plugin.kernel.reader.desc": "핵심 도서 읽기 플러그인",
+  "plugin.kernel.notes.desc": "노트 및 하이라이트 플러그인",
+  "plugin.kernel.search.desc": "전문 검색 플러그인",
+  "plugin.kernel.thumbnails.desc": "페이지 썸네일 플러그인"
 }

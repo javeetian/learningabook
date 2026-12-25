@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "主題",
   "plugin.reading_progress.language": "語言",
   "plugin.reading_progress.no_book": "未開啟書籍。",
-  "sidebar.plugins": "外掛"
+  "sidebar.plugins": "外掛",
+  "plugin.reading_progress.desc": "閱讀進度與工作階段統計",
+  "plugin.document_tools.desc": "匯入、匯出、列印與文件屬性",
+  "plugin.kernel.reader.desc": "核心閱讀外掛",
+  "plugin.kernel.notes.desc": "筆記與醒目提示外掛",
+  "plugin.kernel.search.desc": "全文搜尋外掛",
+  "plugin.kernel.thumbnails.desc": "頁面縮圖外掛"
 }

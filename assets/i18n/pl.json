@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Motyw",
   "plugin.reading_progress.language": "Język",
   "plugin.reading_progress.no_book": "Nie otwarto żadnej książki.",
-  "sidebar.plugins": "Wtyczki"
+  "sidebar.plugins": "Wtyczki",
+  "plugin.reading_progress.desc": "Postęp czytania i statystyki sesji",
+  "plugin.document_tools.desc": "Import, eksport, drukowanie i właściwości dokumentu",
+  "plugin.kernel.reader.desc": "Główna wtyczka czytnika",
+  "plugin.kernel.notes.desc": "Wtyczka notatek i wyróżnień",
+  "plugin.kernel.search.desc": "Wtyczka wyszukiwania pełnotekstowego",
+  "plugin.kernel.thumbnails.desc": "Wtyczka miniatur stron"
 }

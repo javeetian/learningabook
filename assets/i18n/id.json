@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Bahasa",
   "plugin.reading_progress.no_book": "Tidak ada buku yang terbuka.",
-  "sidebar.plugins": "Plugin"
+  "sidebar.plugins": "Plugin",
+  "plugin.reading_progress.desc": "Kemajuan membaca dan statistik sesi",
+  "plugin.document_tools.desc": "Impor, ekspor, cetak, dan properti dokumen",
+  "plugin.kernel.reader.desc": "Plugin baca buku inti",
+  "plugin.kernel.notes.desc": "Plugin catatan dan sorotan",
+  "plugin.kernel.search.desc": "Plugin pencarian teks lengkap",
+  "plugin.kernel.thumbnails.desc": "Plugin thumbnail halaman"
 }

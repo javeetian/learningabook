@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tēma",
   "plugin.reading_progress.language": "Valoda",
   "plugin.reading_progress.no_book": "Nav atvērta grāmata.",
-  "sidebar.plugins": "Spraudņi"
+  "sidebar.plugins": "Spraudņi",
+  "plugin.reading_progress.desc": "Lasīšanas progress un sesijas statistika",
+  "plugin.document_tools.desc": "Importēt, eksportēt, drukāt un dokumenta rekvizīti",
+  "plugin.kernel.reader.desc": "Galvenais grāmatu lasīšanas spraudnis",
+  "plugin.kernel.notes.desc": "Piezīmju un izcēlumu spraudnis",
+  "plugin.kernel.search.desc": "Pilna teksta meklēšanas spraudnis",
+  "plugin.kernel.thumbnails.desc": "Lapu sīktēlu spraudnis"
 }

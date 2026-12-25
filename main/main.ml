@@ -205,9 +205,26 @@ let () =
     (module Reading_progress_plugin);
   Gui_plugin_registry.register Gui_plugin_registry.default
     (module Document_tools_plugin);
-  (* 内置插件：阅读进度与本次会话统计（工具菜单 + 工具栏入口 + 插件间请求）。
+  (* 内置插件：阅读进度与本次会话统计（插件菜单 + 工具栏入口 + 插件间请求）。
      新增第三方 GUI 插件可仿照：
      Gui_plugin_registry.register Gui_plugin_registry.default (module My_gui_plugin); *)
+
+  (* 恢复上次插件管理弹窗中保存的启用/禁用状态 *)
+  let apply_saved_plugin_states () =
+    List.iter (fun (name, _, _, enabled) ->
+      match Db.load_setting db ("plugin.gui." ^ name) with
+      | Some "0" when enabled ->
+          Gui_plugin_registry.set_enabled Gui_plugin_registry.default name false
+      | Some "1" when not enabled ->
+          Gui_plugin_registry.set_enabled Gui_plugin_registry.default name true
+      | _ -> ()) (Gui_plugin_registry.list_plugins Gui_plugin_registry.default);
+    List.iter (fun (name, _, _, enabled) ->
+      match Db.load_setting db ("plugin.kernel." ^ name) with
+      | Some "0" when enabled -> Kernel.set_enabled kernel name false
+      | Some "1" when not enabled -> Kernel.set_enabled kernel name true
+      | _ -> ()) (Kernel.list_plugins kernel)
+  in
+  apply_saved_plugin_states ();
 
   (match Db.load_setting db "theme" with
    | Some "dark" -> Kernel.set_theme kernel `Dark

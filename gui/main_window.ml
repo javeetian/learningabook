@@ -122,9 +122,17 @@ let () = set_host {
   h_page_of_anchor = page_of_anchor;
   h_prev_utf8_boundary = prev_utf8_boundary;
   h_plugin_sidebar_widgets = (fun () ->
-    match !kernel_ref with
-    | Some k -> (try Kernel.collect_sidebar_widgets k with _ -> [])
-    | None -> []);
+    let gui =
+      try Gui_plugin_registry.resolved_sidebar_widgets
+            Gui_plugin_registry.default
+      with _ -> []
+    in
+    let kernel =
+      match !kernel_ref with
+      | Some k -> (try Kernel.collect_sidebar_widgets k with _ -> [])
+      | None -> []
+    in
+    gui @ kernel);
 }
 (* ── PDF 视图操作：工具切换、缩放、旋转、适合页面/宽度、滚动 ── *)
 include Pdf_view_ops

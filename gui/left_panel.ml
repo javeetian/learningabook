@@ -634,9 +634,12 @@ let search_fmt1 (key : string) (n : int) : string =
   with _ -> string_of_int n
 
 let search_fmt2 (key : string) (a : int) (b : int) : string =
-  try
-    Printf.sprintf (Scanf.format_from_string (Locale.tr key) "%d %d") a b
-  with _ -> Printf.sprintf "%d / %d" a b
+  let text =
+    try
+      Printf.sprintf (Scanf.format_from_string (Locale.tr key) "%d %d") a b
+    with _ -> Printf.sprintf "%d / %d" a b
+  in
+  Locale.display_current text
 
 let search_page_label (page : int) : string =
   search_fmt1 "search.page_fmt" page
@@ -1167,7 +1170,8 @@ let build_left_panel () : Bogue.Layout.t =
       let plugin_widgets =
         try h_plugin_sidebar_widgets () with _ -> []
       in
-      let has_thumbs = !fixed_mode_ref && !fixed_page_count_ref > 0 in
+      let has_thumbs = !fixed_mode_ref && !fixed_page_count_ref > 0
+                       && plugin_enabled "Thumbnails" in
       if !left_tab_ref = Left_tab_thumbnails && not has_thumbs then
         left_tab_ref := Left_tab_toc;
       if !left_tab_ref = Left_tab_plugins && plugin_widgets = [] then

@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Thema",
   "plugin.reading_progress.language": "Taal",
   "plugin.reading_progress.no_book": "Er is geen boek geopend.",
-  "sidebar.plugins": "Plug-ins"
+  "sidebar.plugins": "Plug-ins",
+  "plugin.reading_progress.desc": "Leesvoortgang en sessiestatistieken",
+  "plugin.document_tools.desc": "Importeren, exporteren, afdrukken en documenteigenschappen",
+  "plugin.kernel.reader.desc": "Kern-leesplug-in",
+  "plugin.kernel.notes.desc": "Notities- en markeerplug-in",
+  "plugin.kernel.search.desc": "Volledige-tekstzoekplug-in",
+  "plugin.kernel.thumbnails.desc": "Paginaminatuurplug-in"
 }

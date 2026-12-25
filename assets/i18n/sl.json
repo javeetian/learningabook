@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Jezik",
   "plugin.reading_progress.no_book": "Nobena knjiga ni odprta.",
-  "sidebar.plugins": "Vtičniki"
+  "sidebar.plugins": "Vtičniki",
+  "plugin.reading_progress.desc": "Napredek branja in statistika seje",
+  "plugin.document_tools.desc": "Uvoz, izvoz, tiskanje in lastnosti dokumenta",
+  "plugin.kernel.reader.desc": "Osnovni vtičnik za branje knjig",
+  "plugin.kernel.notes.desc": "Vtičnik za opombe in poudarke",
+  "plugin.kernel.search.desc": "Vtičnik za iskanje po celem besedilu",
+  "plugin.kernel.thumbnails.desc": "Vtičnik za sličice strani"
 }

@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Idioma",
   "plugin.reading_progress.no_book": "No hi ha cap llibre obert.",
-  "sidebar.plugins": "Complementes"
+  "sidebar.plugins": "Complementes",
+  "plugin.reading_progress.desc": "Progrés de lectura i estadístiques de sessió",
+  "plugin.document_tools.desc": "Importa, exporta, imprimeix i propietats del document",
+  "plugin.kernel.reader.desc": "Connector principal de lectura de llibres",
+  "plugin.kernel.notes.desc": "Connector de notes i ressaltats",
+  "plugin.kernel.search.desc": "Connector de cerca de text complet",
+  "plugin.kernel.thumbnails.desc": "Connector de miniatures de pàgines"
 }

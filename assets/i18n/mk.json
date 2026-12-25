@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Тема",
   "plugin.reading_progress.language": "Јазик",
   "plugin.reading_progress.no_book": "Нема отворена книга.",
-  "sidebar.plugins": "Додатоци"
+  "sidebar.plugins": "Додатоци",
+  "plugin.reading_progress.desc": "Напредок на читање и статистика на сесијата",
+  "plugin.document_tools.desc": "Увези, извези, печати и својства на документот",
+  "plugin.kernel.reader.desc": "Основен додаток за читање книги",
+  "plugin.kernel.notes.desc": "Додаток за белешки и обележувања",
+  "plugin.kernel.search.desc": "Додаток за пребарување на целиот текст",
+  "plugin.kernel.thumbnails.desc": "Додаток за минијатури на страници"
 }

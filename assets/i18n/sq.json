@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Gjuha",
   "plugin.reading_progress.no_book": "Nuk është hapur asnjë libër.",
-  "sidebar.plugins": "Shtojcat"
+  "sidebar.plugins": "Shtojcat",
+  "plugin.reading_progress.desc": "Progresi i leximit dhe statistikat e seancës",
+  "plugin.document_tools.desc": "Importo, eksporto, printo dhe vetitë e dokumentit",
+  "plugin.kernel.reader.desc": "Shtojca bazë e leximit të librave",
+  "plugin.kernel.notes.desc": "Shtojca e shënimeve dhe theksimeve",
+  "plugin.kernel.search.desc": "Shtojca e kërkimit në tekst të plotë",
+  "plugin.kernel.thumbnails.desc": "Shtojca e miniaturatve të faqeve"
 }

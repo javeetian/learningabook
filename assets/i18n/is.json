@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Þema",
   "plugin.reading_progress.language": "Tungumál",
   "plugin.reading_progress.no_book": "Engin bók er opin.",
-  "sidebar.plugins": "Viðbætur"
+  "sidebar.plugins": "Viðbætur",
+  "plugin.reading_progress.desc": "Lestrarframvinda og tölfræði lotu",
+  "plugin.document_tools.desc": "Flytja inn, flytja út, prenta og eiginleikar skjals",
+  "plugin.kernel.reader.desc": "Kjarnaforrit fyrir bóklestur",
+  "plugin.kernel.notes.desc": "Forrit fyrir athugasemdir og áherslur",
+  "plugin.kernel.search.desc": "Forrit fyrir leit í öllum texta",
+  "plugin.kernel.thumbnails.desc": "Forrit fyrir smámyndir síðna"
 }

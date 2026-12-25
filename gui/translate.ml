@@ -220,7 +220,7 @@ let language_label (raw : string) : string =
         (match Locale.get_lang () with
          | "zh-CN" -> l.lo_zh
          | "en" -> l.lo_en
-         | _ -> Locale.native_language_name l.lo_code)
+         | _ -> Locale.display_text (Locale.native_language_name l.lo_code))
     | None -> String.uppercase_ascii s
 
 let truncate_chars ~max_chars (s : string) : string * bool =

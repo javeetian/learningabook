@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "テーマ",
   "plugin.reading_progress.language": "言語",
   "plugin.reading_progress.no_book": "書籍が開かれていません。",
-  "sidebar.plugins": "プラグイン"
+  "sidebar.plugins": "プラグイン",
+  "plugin.reading_progress.desc": "読書の進捗とセッション統計",
+  "plugin.document_tools.desc": "インポート、エクスポート、印刷、文書プロパティ",
+  "plugin.kernel.reader.desc": "書籍閲覧コアプラグイン",
+  "plugin.kernel.notes.desc": "ノートとハイライトプラグイン",
+  "plugin.kernel.search.desc": "全文検索プラグイン",
+  "plugin.kernel.thumbnails.desc": "ページサムネイルプラグイン"
 }

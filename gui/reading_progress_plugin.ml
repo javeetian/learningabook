@@ -30,7 +30,8 @@ let session = {
 
 let name = "ReadingProgress"
 let version = "1.0.0"
-let description = "Reading progress and per-session statistics GUI plugin"
+let description = "Reading progress and session statistics"
+let description_key = Some "plugin.reading_progress.desc"
 
 (** 按 UTF-8 码点统计字符数 *)
 let utf8_length (s : string) : int =
@@ -124,7 +125,7 @@ let theme_label = function
   | `Custom -> Locale.tr "theme.custom"
 
 let language_label (lang : Locale.lang) : string =
-  Locale.native_language_name lang
+  Locale.display_text (Locale.native_language_name lang)
 
 let line key value = Locale.tr key ^ ": " ^ value
 
@@ -155,6 +156,71 @@ let summary (ctx : gui_context) : string =
         line "plugin.reading_progress.theme" (theme_label session.theme);
         line "plugin.reading_progress.language" (language_label session.lang);
       ]
+
+let sidebar_truncate (s : string) (max_chars : int) : string =
+  let n = String.length s in
+  let pos = ref 0 and count = ref 0 in
+  while !pos < n && !count < max_chars do
+    let c = Char.code s.[!pos] in
+    let len =
+      if c < 0x80 then 1
+      else if c land 0xE0 = 0xC0 then 2
+      else if c land 0xF0 = 0xE0 then 3
+      else 4
+    in
+    pos := min n (!pos + len);
+    incr count
+  done;
+  if !pos >= n then s else String.sub s 0 !pos ^ "..."
+
+let sidebar_colors = function
+  | `Light -> ((240, 240, 240), (40, 40, 40), (70, 130, 190))
+  | `Dark -> ((38, 38, 38), (225, 225, 225), (138, 190, 240))
+  | `Paper -> ((243, 232, 208), (80, 60, 40), (150, 90, 40))
+  | `Ocean | `Forest | `Custom -> ((40, 54, 72), (228, 234, 242), (130, 180, 240))
+
+let sidebar_widget (ctx : gui_context) : Bogue.Layout.t option =
+  match ctx.current_book () with
+  | None -> None
+  | Some book ->
+      let open Bogue in
+      sync_progress ctx;
+      let (_, fg, accent) = sidebar_colors (ctx.theme ()) in
+      let w = 170 in
+      let line key value =
+        Layout.resident ~w ~h:18
+          (Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque fg)
+             (sidebar_truncate (Locale.tr key ^ ": " ^ value) 26))
+      in
+      let raw_title = String.trim book.Plugin_intf.title in
+      let title_text =
+        if raw_title <> "" then raw_title
+        else Filename.basename book.Plugin_intf.file_path
+      in
+      let title =
+        Layout.resident ~w ~h:20
+          (Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque accent)
+             (sidebar_truncate title_text 24))
+      in
+      let total = max 0 session.total in
+      let elapsed = int_of_float (Unix.gettimeofday () -. session.started_at) in
+      let rows = [
+        title;
+        line "plugin.reading_progress.page"
+          (Printf.sprintf "%d / %d" (max 1 session.page) total);
+        line "plugin.reading_progress.percent"
+          (Printf.sprintf "%d%%" (progress_percent ()));
+        line "plugin.reading_progress.visited"
+          (string_of_int (visited_count ()));
+        line "plugin.reading_progress.session" (format_duration elapsed);
+        line "plugin.reading_progress.selection"
+          (string_of_int session.selection_chars);
+        line "plugin.reading_progress.theme" (theme_label session.theme);
+        line "plugin.reading_progress.language" (language_label session.lang);
+      ] in
+      Some
+        (Layout.tower ~name:"reading_progress_plugin_sidebar" ~sep:4
+           ~hmargin:0 ~vmargin:2 ~align:Draw.Min rows)
 
 let menu_items (_ctx : gui_context) : menu_item list =
   [ { mi_id = "reading-progress";

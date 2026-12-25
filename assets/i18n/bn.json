@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "থিম",
   "plugin.reading_progress.language": "ভাষা",
   "plugin.reading_progress.no_book": "কোনো বই খোলা নেই।",
-  "sidebar.plugins": "প্লাগইন"
+  "sidebar.plugins": "প্লাগইন",
+  "plugin.reading_progress.desc": "পড়ার অগ্রগতি ও সেশন পরিসংখ্যান",
+  "plugin.document_tools.desc": "আমদানি, রপ্তানি, মুদ্রণ ও নথির বৈশিষ্ট্য",
+  "plugin.kernel.reader.desc": "মূল বই পড়ার প্লাগইন",
+  "plugin.kernel.notes.desc": "নোট ও হাইলাইট প্লাগইন",
+  "plugin.kernel.search.desc": "পূর্ণ-পাঠ অনুসন্ধান প্লাগইন",
+  "plugin.kernel.thumbnails.desc": "পৃষ্ঠা থাম্বনেইল প্লাগইন"
 }

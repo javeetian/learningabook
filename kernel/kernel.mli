@@ -4,6 +4,8 @@ val create     : unit -> t
 val get_ctx    : t -> Plugin_intf.context
 val register   : t -> (module Plugin_intf.PLUGIN) -> unit
 val set_enabled : t -> string -> bool -> unit
+val list_plugins : t -> (string * string * string * bool) list
+val is_enabled : t -> string -> bool
 
 (* 生命周期入口 *)
 val open_book      : t -> Plugin_intf.book_handle -> unit

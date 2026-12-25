@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Teema",
   "plugin.reading_progress.language": "Keel",
   "plugin.reading_progress.no_book": "Avatud raamatut pole.",
-  "sidebar.plugins": "Lisandmoodulid"
+  "sidebar.plugins": "Lisandmoodulid",
+  "plugin.reading_progress.desc": "Lugemise edenemine ja sessiooni statistika",
+  "plugin.document_tools.desc": "Impordi, ekspordi, prindi ja dokumendi atribuudid",
+  "plugin.kernel.reader.desc": "Põhiline raamatulugemise lisandmoodul",
+  "plugin.kernel.notes.desc": "Märkmete ja esiletõstmiste lisandmoodul",
+  "plugin.kernel.search.desc": "Täistekstiotsingu lisandmoodul",
+  "plugin.kernel.thumbnails.desc": "Lehekülgede pisipiltide lisandmoodul"
 }

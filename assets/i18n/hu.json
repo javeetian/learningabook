@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Téma",
   "plugin.reading_progress.language": "Nyelv",
   "plugin.reading_progress.no_book": "Nincs nyitva könyv.",
-  "sidebar.plugins": "Bővítmények"
+  "sidebar.plugins": "Bővítmények",
+  "plugin.reading_progress.desc": "Olvasási előrehaladás és munkamenet-statisztika",
+  "plugin.document_tools.desc": "Importálás, exportálás, nyomtatás és dokumentumtulajdonságok",
+  "plugin.kernel.reader.desc": "Könyvolvasó alapprogrambővítmény",
+  "plugin.kernel.notes.desc": "Jegyzetek és kiemelések bővítmény",
+  "plugin.kernel.search.desc": "Teljes szöveges keresés bővítmény",
+  "plugin.kernel.thumbnails.desc": "Oldal előnézeti képek bővítmény"
 }

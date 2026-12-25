@@ -499,7 +499,7 @@ let import_notes_markdown (path : string) =
                           "Import complete: %d highlights, %d notes; %d duplicates skipped; %d not located."
                           !added_h !added_n !duplicate !unresolved
                     in
-                    show_info_dialog summary
+                    show_info_dialog (Locale.display_current summary)
                   end
                 end))
   | _ -> show_info_dialog (Locale.tr "export.no_book")

@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Motiv",
   "plugin.reading_progress.language": "Jazyk",
   "plugin.reading_progress.no_book": "Není otevřena žádná kniha.",
-  "sidebar.plugins": "Doplňky"
+  "sidebar.plugins": "Doplňky",
+  "plugin.reading_progress.desc": "Postup čtení a statistiky relace",
+  "plugin.document_tools.desc": "Import, export, tisk a vlastnosti dokumentu",
+  "plugin.kernel.reader.desc": "Základní plugin pro čtení knih",
+  "plugin.kernel.notes.desc": "Plugin pro poznámky a zvýraznění",
+  "plugin.kernel.search.desc": "Plugin pro fulltextové vyhledávání",
+  "plugin.kernel.thumbnails.desc": "Plugin pro náhledy stránek"
 }

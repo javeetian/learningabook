@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Θέμα",
   "plugin.reading_progress.language": "Γλώσσα",
   "plugin.reading_progress.no_book": "Δεν είναι ανοιχτό κανένα βιβλίο.",
-  "sidebar.plugins": "Πρόσθετα"
+  "sidebar.plugins": "Πρόσθετα",
+  "plugin.reading_progress.desc": "Πρόοδος ανάγνωσης και στατιστικά συνεδρίας",
+  "plugin.document_tools.desc": "Εισαγωγή, εξαγωγή, εκτύπωση και ιδιότητες εγγράφου",
+  "plugin.kernel.reader.desc": "Κύριο πρόσθετο ανάγνωσης βιβλίων",
+  "plugin.kernel.notes.desc": "Πρόσθετο σημειώσεων και επισημάνσεων",
+  "plugin.kernel.search.desc": "Πρόσθετο αναζήτησης πλήρους κειμένου",
+  "plugin.kernel.thumbnails.desc": "Πρόσθετο μικρογραφιών σελίδων"
 }

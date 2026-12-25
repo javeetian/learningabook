@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "ערכת נושא",
   "plugin.reading_progress.language": "שפה",
   "plugin.reading_progress.no_book": "אין ספר פתוח.",
-  "sidebar.plugins": "תוספים"
+  "sidebar.plugins": "תוספים",
+  "plugin.reading_progress.desc": "התקדמות קריאה וסטטיסטיקת הפעלה",
+  "plugin.document_tools.desc": "ייבוא, ייצוא, הדפסה ומאפייני מסמך",
+  "plugin.kernel.reader.desc": "תוסף קריאת ספרים מרכזי",
+  "plugin.kernel.notes.desc": "תוסף הערות והדגשות",
+  "plugin.kernel.search.desc": "תוסף חיפוש טקסט מלא",
+  "plugin.kernel.thumbnails.desc": "תוסף תמונות ממוזערות של עמודים"
 }

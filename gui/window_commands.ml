@@ -419,6 +419,9 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
       | None -> "");
     go_to_page = (fun page -> go_page_abs page);
     refresh_ui = (fun () ->
+      (try h_refresh_page_highlights () with _ -> ());
+      (try h_refresh_page_notes () with _ -> ());
+      (try render_cur () with _ -> ());
       (try !do_refresh_menubar () with _ -> ());
       (try !do_refresh_toolbar () with _ -> ());
       (try refresh_toc () with _ -> ());
@@ -445,6 +448,7 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
   Plugin_ui_hooks.export_notes_pdf_ref :=
     (fun () -> export_notes_pdf ());
   Plugin_ui_hooks.show_info_ref := (fun msg -> show_info_dialog msg);
+  Plugin_ui_hooks.translate_ref := Locale.tr;
   let refresh_after_plugin_action () =
     try gui_plugin_ctx.refresh_ui () with _ -> ()
   in
@@ -537,7 +541,10 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
         Language_dialog.show_language_chooser
           ~current:(Locale.get_lang ()) ~on_select:switch_lang ());
     on_show_plugin_manager = (fun () ->
-        Plugin_manager_dialog.show ~on_change:gui_plugin_ctx.refresh_ui ());
+        Plugin_manager_dialog.show
+          ~kernel:(match !kernel_ref with Some k -> Some k | None -> None)
+          ~db:!db_ref
+          ~on_change:gui_plugin_ctx.refresh_ui ());
     on_set_theme = (fun theme -> h_set_theme_now theme);
     current_theme = (fun () -> current_theme_mode ());
     on_edit_custom_theme = (fun () -> show_custom_theme_dialog ());

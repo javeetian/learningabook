@@ -235,6 +235,10 @@ let ensure_fixed_texts_loaded () : unit =
     | None -> ()
 
 let refresh_page_highlights () =
+  if not (plugin_enabled "Notes") then begin
+    all_highlights_ref := [];
+    page_highlights := []
+  end else
   match !db_ref with
   | Some db when current_book_id () <> "" ->
       (try
@@ -309,6 +313,10 @@ let refresh_annotations () : unit =
 
 (** 刷新当前页笔记缓存；旧笔记按当前排版回填锚点 *)
 let refresh_page_notes () =
+  if not (plugin_enabled "Notes") then begin
+    all_notes_ref := [];
+    page_notes := []
+  end else begin
   refresh_annotations ();
   match !db_ref with
   | Some db when current_book_id () <> "" ->
@@ -360,6 +368,7 @@ let refresh_page_notes () =
   | _ ->
       all_notes_ref := [];
       page_notes := []
+  end
 
 (** 取消/离开正在编辑的新建空白笔记时，如果还没保存就删除它 *)
 let cleanup_new_note () =

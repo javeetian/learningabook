@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Dil",
   "plugin.reading_progress.no_book": "Açık kitap yok.",
-  "sidebar.plugins": "Eklentiler"
+  "sidebar.plugins": "Eklentiler",
+  "plugin.reading_progress.desc": "Okuma ilerlemesi ve oturum istatistikleri",
+  "plugin.document_tools.desc": "İçe aktarma, dışa aktarma, yazdırma ve belge özellikleri",
+  "plugin.kernel.reader.desc": "Temel okuma eklentisi",
+  "plugin.kernel.notes.desc": "Not ve vurgulama eklentisi",
+  "plugin.kernel.search.desc": "Tam metin arama eklentisi",
+  "plugin.kernel.thumbnails.desc": "Sayfa küçük resmi eklentisi"
 }

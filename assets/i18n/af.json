@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Taal",
   "plugin.reading_progress.no_book": "Geen boek is oop nie.",
-  "sidebar.plugins": "Inproppe"
+  "sidebar.plugins": "Inproppe",
+  "plugin.reading_progress.desc": "Leesvordering en sessiestatistieke",
+  "plugin.document_tools.desc": "Invoer, uitvoer, druk en dokumenteienskappe",
+  "plugin.kernel.reader.desc": "Kern-leesinprop",
+  "plugin.kernel.notes.desc": "Notas- en uitliginprop",
+  "plugin.kernel.search.desc": "Volledige-teks soekinprop",
+  "plugin.kernel.thumbnails.desc": "Bladsy-thumbnailinprop"
 }

@@ -95,10 +95,17 @@ let sidebar_widget (ctx : context) : Bogue.Layout.t option =
     else begin
       let (_, fg, accent) = sidebar_colors ctx.theme in
       let w = 170 in
+      let title_text =
+        let n = List.length notes in
+        try
+          Printf.sprintf
+            (Scanf.format_from_string (Plugin_ui_hooks.tr "notes.count") "%d") n
+        with _ -> string_of_int n
+      in
       let title =
         Layout.resident ~w ~h:20
           (Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque accent)
-             (Printf.sprintf "Notes: %d" (List.length notes)))
+             title_text)
       in
       let rows =
         notes

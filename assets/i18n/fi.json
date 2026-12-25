@@ -336,5 +336,11 @@
   "plugin.reading_progress.theme": "Teema",
   "plugin.reading_progress.language": "Kieli",
   "plugin.reading_progress.no_book": "Kirjaa ei ole avattu.",
-  "sidebar.plugins": "Liitännäiset"
+  "sidebar.plugins": "Liitännäiset",
+  "plugin.reading_progress.desc": "Lukemisen edistyminen ja istunnon tilastot",
+  "plugin.document_tools.desc": "Tuo, vie, tulosta ja asiakirjan ominaisuudet",
+  "plugin.kernel.reader.desc": "Kirjanluvun ydinliitännäinen",
+  "plugin.kernel.notes.desc": "Muistiinpano- ja korostusliitännäinen",
+  "plugin.kernel.search.desc": "Koko tekstin hakuliitännäinen",
+  "plugin.kernel.thumbnails.desc": "Sivun pikkukuvat -liitännäinen"
 }
