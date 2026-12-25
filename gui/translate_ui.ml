@@ -345,18 +345,24 @@ let show_translate_language_palette ~(current : string) ~(title : string)
   let error_room =
     Layout.resident ~w:content_w ~h:18 error_label
   in
+  let cancel_w =
+    dialog_button_width ~min_w:88 (Locale.tr "translate.cancel")
+  in
+  let apply_w =
+    dialog_button_width ~min_w:88 (Locale.tr "translate.palette_apply")
+  in
   let cancel_btn =
-    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "translate.cancel")
+    make_dialog_button ~w:cancel_w ~h:30 ~text:(Locale.tr "translate.cancel")
       ~primary:false ~action:(fun () -> close_modal ())
   in
   let apply_btn =
-    make_dialog_button ~w:88 ~h:30
+    make_dialog_button ~w:apply_w ~h:30
       ~text:(Locale.tr "translate.palette_apply") ~primary:true
       ~action:(fun () -> submit ())
   in
   let footer =
     Layout.flat ~name:"translate_palette_footer" ~sep:8 ~margins:0 [
-      Layout.empty ~w:(content_w - 88 - 8 - 88) ~h:30 ();
+      Layout.empty ~w:(max 0 (content_w - cancel_w - apply_w - 8)) ~h:30 ();
       cancel_btn;
       apply_btn;
     ]
@@ -703,12 +709,18 @@ let rec show_translate_settings_dialog ?(draft = None)
       ""
   in
   let error_room = Layout.resident ~w:content_w ~h:18 error_label in
+  let cancel_w =
+    dialog_button_width ~min_w:88 (Locale.tr "translate.cancel")
+  in
+  let save_w =
+    dialog_button_width ~min_w:88 (Locale.tr "translate.save")
+  in
   let cancel_btn =
-    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "translate.cancel")
+    make_dialog_button ~w:cancel_w ~h:30 ~text:(Locale.tr "translate.cancel")
       ~primary:false ~action:(fun () -> close_modal ())
   in
   let save_btn =
-    make_dialog_button ~w:88 ~h:30 ~text:(Locale.tr "translate.save")
+    make_dialog_button ~w:save_w ~h:30 ~text:(Locale.tr "translate.save")
       ~primary:true
       ~action:(fun () ->
         read_inputs ();
@@ -767,7 +779,7 @@ let rec show_translate_settings_dialog ?(draft = None)
   in
   let footer =
     Layout.flat ~name:"translate_settings_footer" ~sep:8 ~margins:0 [
-      Layout.empty ~w:(max 0 (content_w - 88 - 8 - 88)) ~h:30 ();
+      Layout.empty ~w:(max 0 (content_w - cancel_w - save_w - 8)) ~h:30 ();
       cancel_btn;
       save_btn;
     ]
@@ -1201,8 +1213,17 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
     | Translate_done r -> Some r.Translate.translated_text
     | Translate_pending _ -> None
   in
+  let copy_w =
+    dialog_button_width ~min_w:92 (Locale.tr "translate.copy")
+  in
+  let save_w =
+    dialog_button_width ~min_w:104 (Locale.tr "translate.save_note")
+  in
+  let close_w =
+    dialog_button_width ~min_w:84 (Locale.tr "translate.close")
+  in
   let copy_btn =
-    make_dialog_button ~w:92 ~h:30 ~text:(Locale.tr "translate.copy")
+    make_dialog_button ~w:copy_w ~h:30 ~text:(Locale.tr "translate.copy")
       ~primary:false
       ~action:(fun () ->
         match translated_text_opt with
@@ -1212,7 +1233,7 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
         | None -> ())
   in
   let save_btn =
-    make_dialog_button ~w:104 ~h:30 ~text:(Locale.tr "translate.save_note")
+    make_dialog_button ~w:save_w ~h:30 ~text:(Locale.tr "translate.save_note")
       ~primary:(translated_text_opt <> None)
       ~action:(fun () ->
         match translated_text_opt with
@@ -1224,10 +1245,10 @@ let rec show_translation_result_dialog ~(on_save : string -> bool)
         | None -> ())
   in
   let close_btn =
-    make_dialog_button ~w:84 ~h:30 ~text:(Locale.tr "translate.close")
+    make_dialog_button ~w:close_w ~h:30 ~text:(Locale.tr "translate.close")
       ~primary:false ~action:(fun () -> close_modal ())
   in
-  let buttons_w = 92 + 104 + 84 + 16 in
+  let buttons_w = copy_w + save_w + close_w + 16 in
   let footer =
     Layout.flat ~name:"translate_result_footer" ~sep:8 ~margins:0 [
       Layout.empty ~w:(max 0 (content_w - buttons_w)) ~h:30 ();
@@ -1422,8 +1443,14 @@ let rec show_translate_history_dialog () =
         content
     in
     Layout.set_background clip (Some (Layout.opaque_bg c.dc_card));
+    let clear_w =
+      dialog_button_width ~min_w:108 (Locale.tr "translate.history_clear")
+    in
+    let close_w =
+      dialog_button_width ~min_w:84 (Locale.tr "translate.close")
+    in
     let clear_btn =
-      make_dialog_button ~w:108 ~h:30 ~text:(Locale.tr "translate.history_clear")
+      make_dialog_button ~w:clear_w ~h:30 ~text:(Locale.tr "translate.history_clear")
         ~primary:false
         ~action:(fun () ->
           (match !db_ref with
@@ -1433,13 +1460,13 @@ let rec show_translate_history_dialog () =
           show_info_dialog (Locale.tr "translate.history_cleared"))
     in
     let close_btn =
-      make_dialog_button ~w:84 ~h:30 ~text:(Locale.tr "translate.close")
+      make_dialog_button ~w:close_w ~h:30 ~text:(Locale.tr "translate.close")
         ~primary:true ~action:(fun () -> close_modal ())
     in
     let footer =
       Layout.flat ~name:"translate_history_footer" ~sep:8 ~margins:0 [
         clear_btn;
-        Layout.empty ~w:(max 0 (content_w - 108 - 8 - 84)) ~h:30 ();
+        Layout.empty ~w:(max 0 (content_w - clear_w - 8 - close_w)) ~h:30 ();
         close_btn;
       ]
     in
@@ -1511,8 +1538,20 @@ and show_translation_history_detail (h : Db.translation_history) =
       content
   in
   Layout.set_background clip (Some (Layout.opaque_bg c.dc_card));
+  let copy_w =
+    dialog_button_width ~min_w:92 (Locale.tr "translate.copy")
+  in
+  let save_w =
+    dialog_button_width ~min_w:104 (Locale.tr "translate.history_save_note")
+  in
+  let delete_w =
+    dialog_button_width ~min_w:76 (Locale.tr "translate.history_delete")
+  in
+  let close_w =
+    dialog_button_width ~min_w:84 (Locale.tr "translate.close")
+  in
   let copy_btn =
-    make_dialog_button ~w:92 ~h:30 ~text:(Locale.tr "translate.copy")
+    make_dialog_button ~w:copy_w ~h:30 ~text:(Locale.tr "translate.copy")
       ~primary:false
       ~action:(fun () ->
         (try ignore (Tsdl.Sdl.set_clipboard_text h.Db.th_translated_text)
@@ -1520,7 +1559,7 @@ and show_translation_history_detail (h : Db.translation_history) =
         close_modal ())
   in
   let save_btn =
-    make_dialog_button ~w:104 ~h:30 ~text:(Locale.tr "translate.history_save_note")
+    make_dialog_button ~w:save_w ~h:30 ~text:(Locale.tr "translate.history_save_note")
       ~primary:true
       ~action:(fun () ->
         if save_history_as_plain_note h then begin
@@ -1530,7 +1569,7 @@ and show_translation_history_detail (h : Db.translation_history) =
           show_info_dialog (Locale.tr "translate.history_save_failed"))
   in
   let delete_btn =
-    make_dialog_button ~w:76 ~h:30 ~text:(Locale.tr "translate.history_delete")
+    make_dialog_button ~w:delete_w ~h:30 ~text:(Locale.tr "translate.history_delete")
       ~primary:false
       ~action:(fun () ->
         (match !db_ref with
@@ -1541,10 +1580,10 @@ and show_translation_history_detail (h : Db.translation_history) =
         show_translate_history_dialog ())
   in
   let close_btn =
-    make_dialog_button ~w:84 ~h:30 ~text:(Locale.tr "translate.close")
+    make_dialog_button ~w:close_w ~h:30 ~text:(Locale.tr "translate.close")
       ~primary:false ~action:(fun () -> close_modal ())
   in
-  let buttons_w = 92 + 104 + 76 + 84 + 24 in
+  let buttons_w = copy_w + save_w + delete_w + close_w + 24 in
   let footer =
     Layout.flat ~name:"translate_history_detail_footer" ~sep:8 ~margins:0 [
       Layout.empty ~w:(max 0 (content_w - buttons_w)) ~h:30 ();

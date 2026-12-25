@@ -182,6 +182,13 @@ let dialog_separator ~(w : int) ~(color : int * int * int) : Bogue.Layout.t =
   Layout.resident ~w ~h:1
     (Widget.box ~w ~h:1 ~style:(Style.of_bg (Style.opaque_bg color)) ())
 
+(** 按按钮文字实际宽度计算按钮宽度（下限为 [min_w]），避免本地化长文案被截断 *)
+let dialog_button_width ?(min_w = 0) (text : string) : int =
+  let open Bogue in
+  let lbl = Label.create ~size:14 text in
+  let tw, _ = Label.size lbl in
+  max min_w (tw + 24)
+
 let make_dialog_button ~(w : int) ~(h : int) ~(text : string) ~(primary : bool)
     ~(action : unit -> unit) : Bogue.Layout.t =
   let open Bogue in
@@ -195,9 +202,14 @@ let make_dialog_button ~(w : int) ~(h : int) ~(text : string) ~(primary : bool)
     else
       (c.dc_btn, c.dc_btn_hover, c.dc_btn_press, c.dc_text)
   in
+  let label =
+    Label.create ~size:14 ~align:Draw.Center ~fg:(Draw.opaque fg) text
+  in
+  let tw, _ = Label.size label in
+  let w = max w (tw + 24) in
   let btn =
     Widget.button ~kind:Button.Trigger
-      ~label:(Label.create ~size:14 ~align:Draw.Center ~fg:(Draw.opaque fg) text)
+      ~label
       ~bg_off:(Style.opaque_bg bg)
       ~bg_on:(Style.opaque_bg press)
       ~bg_over:(Some (Style.opaque_bg hover))

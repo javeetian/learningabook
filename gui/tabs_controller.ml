@@ -598,7 +598,211 @@ let rec tab_drag_tick () =
         end else if had_highlight then
           !refresh_tabs_bar_ref ()
       end
+(* ── 标签栏书名悬停提示 ──
+   当书名因标签宽度不足被截断时，鼠标在标签上停留片刻后显示完整书名提示；
+   提示按窗口宽度自动折行，移开、点击、拖动或重建标签栏时隐藏。 *)
+let tab_tooltip_delay_ms = 1500
+let tab_tooltip_poll_ms = 50
+let tab_tooltip_hover_id_ref : int option ref = ref None
+let tab_tooltip_timer_ref : Timeout.t option ref = ref None
+let tab_tooltip_hover_gen = ref 0
+let tab_tooltip_layout_ref : Layout.t option ref = ref None
+
+let tab_bounds_of_id (id : int) : (int * int) option =
+  match List.find_opt (fun (tid, _) -> tid = id) !tabs_bar_bounds_ref with
+  | Some (_, xb) -> Some xb
+  | None -> None
+
+let pointer_in_tab (id : int) : bool =
+  match tab_bounds_of_id id with
+  | None -> false
+  | Some (x0, x1) ->
+      let x, y = Mouse.pos () in
+      x >= x0 - 2 && x <= x1 + 2
+      && y >= !tabs_bar_top_ref
+      && y <= !tabs_bar_top_ref + !tabs_bar_h_ref
+
+let cancel_tab_tooltip_timer () =
+  (match !tab_tooltip_timer_ref with
+   | Some t -> (try Timeout.cancel t with _ -> ())
+   | None -> ());
+  tab_tooltip_timer_ref := None
+
+let destroy_tab_tooltip () =
+  match !tab_tooltip_layout_ref with
+  | None -> ()
+  | Some tooltip ->
+      (try Layout.set_show tooltip false with _ -> ());
+      (match !root_layout_ref with
+       | None -> ()
+       | Some root ->
+           (try
+              let rooms = Layout.get_rooms root in
+              let same_room a b =
+                Bogue__B_layout.equal
+                  (Obj.magic a : Bogue__B_layout.room)
+                  (Obj.magic b : Bogue__B_layout.room)
+              in
+              let kept =
+                List.filter (fun r -> not (same_room r tooltip)) rooms
+              in
+              Layout.set_rooms root ~sync:false kept
+            with _ -> ()));
+  tab_tooltip_layout_ref := None
+
+let hide_tab_tooltip () =
+  cancel_tab_tooltip_timer ();
+  tab_tooltip_hover_id_ref := None;
+  incr tab_tooltip_hover_gen;
+  destroy_tab_tooltip ()
+
+(* 超长且无空格的连续文本按字符宽度硬换行，保证提示框内能显示完整书名 *)
+let split_tab_tooltip_line (font : Engine.font) ~(max_w : int)
+    (line : string) : string list =
+  if Engine.display_width font ~char_spacing:0 line <= max_w then [line]
+  else begin
+    let result = ref [] in
+    let buf = Buffer.create 64 in
+    let flush () =
+      if Buffer.length buf > 0 then begin
+        result := Buffer.contents buf :: !result;
+        Buffer.clear buf
+      end
+    in
+    let n = String.length line in
+    let i = ref 0 in
+    while !i < n do
+      let dec = String.get_utf_8_uchar line !i in
+      let len = max 1 (Uchar.utf_decode_length dec) in
+      let ch = String.sub line !i len in
+      if ch = "\n" then flush ()
+      else begin
+        Buffer.add_string buf ch;
+        if Engine.display_width font ~char_spacing:0 (Buffer.contents buf)
+           > max_w then begin
+          Buffer.truncate buf (Buffer.length buf - len);
+          flush ();
+          Buffer.add_string buf ch
+        end
+      end;
+      i := !i + len
+    done;
+    flush ();
+    List.rev !result
+  end
+
+let build_tab_tooltip (root : Layout.t) (tab : reader_tab) : Layout.t =
+  let theme_mode = current_theme_mode () in
+  let theme = Styles.get_theme theme_mode in
+  let bg = theme.Styles.sidebar_bg in
+  let fg = theme.Styles.text_color in
+  let font = Lazy.force search_result_font in
+  let root_w = max 100 (Layout.width root) in
+  let max_total_w = min 420 (max 140 (root_w - 16)) in
+  let inner_max = max 60 (max_total_w - 20) in
+  let title = tab.tab_title in
+  let full_w = Engine.display_width font ~char_spacing:0 title in
+  let lines =
+    if full_w <= inner_max then [title]
+    else
+      let wrapped =
+        Ui_fallback_text.wrap_cjk ~max_units:(max 16 (inner_max / 8)) title
+      in
+      let ls =
+        String.split_on_char '\n' wrapped |> List.filter (fun l -> l <> "")
+      in
+      let base = if ls = [] then [title] else ls in
+      List.concat_map
+        (split_tab_tooltip_line font ~max_w:inner_max) base
+  in
+  let widest =
+    List.fold_left (fun acc line ->
+      max acc (Engine.display_width font ~char_spacing:0 line)) 0 lines
+  in
+  let text_w =
+    if List.length lines = 1 && full_w <= inner_max then max 24 (full_w + 2)
+    else max 24 (min inner_max (widest + 8))
+  in
+  let line_h = 18 in
+  let rooms =
+    List.map (fun line ->
+      Layout.resident ~w:text_w ~h:line_h
+        (Widget.label ~size:12 ~align:Draw.Min
+           ~fg:(Draw.opaque fg) line)) lines
+  in
+  let tooltip =
+    Layout.tower ~name:"tab_title_tooltip" ~sep:0 ~hmargin:8 ~vmargin:6
+      ~align:Draw.Min ~background:(Layout.opaque_bg bg) rooms
+  in
+  Layout.set_shadow tooltip
+    (Some (Style.mk_shadow ~offset:(1, 3) ~size:4 ~width:8 ~radius:3 ()));
+  Layout.disable_resize tooltip;
+  tooltip
+
+let rec show_tab_tooltip (id : int) : unit =
+  match !root_layout_ref, tab_by_id id with
+  | Some root, Some tab when pointer_in_tab id ->
+      destroy_tab_tooltip ();
+      let tooltip = build_tab_tooltip root tab in
+      let tw = Layout.width tooltip in
+      let x0 =
+        match tab_bounds_of_id id with
+        | Some (a, _) -> a
+        | None -> 4
+      in
+      let root_w = Layout.width root in
+      let x = max 4 (min x0 (max 4 (root_w - tw - 4))) in
+      let y = !tabs_bar_top_ref + !tabs_bar_h_ref + 2 in
+      (try
+         Bogue__B_popup.attach_on_top
+           (Obj.magic root : Bogue__B_layout.room)
+           (Obj.magic tooltip : Bogue__B_layout.room);
+         Layout.setx tooltip x;
+         Layout.sety tooltip y;
+         Layout.disable_resize tooltip;
+         Layout.fade_in ~duration:150 tooltip;
+         tab_tooltip_layout_ref := Some tooltip
+       with _ -> ());
+      tab_tooltip_timer_ref :=
+        Some (Timeout.add tab_tooltip_poll_ms
+                (fun () -> tab_tooltip_poll_tick id))
+  | _ -> ()
+and tab_tooltip_poll_tick (id : int) : unit =
+  tab_tooltip_timer_ref := None;
+  let still_hover =
+    !tab_tooltip_hover_id_ref = Some id
+    && tab_by_id id <> None
+    && pointer_in_tab id
+    && not (tab_drag_left_pressed ())
+    && !tab_drag_state_ref = None
+  in
+  if still_hover then
+    tab_tooltip_timer_ref :=
+      Some (Timeout.add tab_tooltip_poll_ms
+              (fun () -> tab_tooltip_poll_tick id))
+  else
+    hide_tab_tooltip ()
+
+let schedule_tab_tooltip (id : int) : unit =
+  cancel_tab_tooltip_timer ();
+  destroy_tab_tooltip ();
+  incr tab_tooltip_hover_gen;
+  let gen = !tab_tooltip_hover_gen in
+  tab_tooltip_hover_id_ref := Some id;
+  tab_tooltip_timer_ref :=
+    Some (Timeout.add tab_tooltip_delay_ms (fun () ->
+      tab_tooltip_timer_ref := None;
+      if !tab_tooltip_hover_id_ref = Some id
+         && !tab_tooltip_hover_gen = gen
+         && !tab_drag_state_ref = None
+         && not (tab_drag_left_pressed ())
+         && pointer_in_tab id
+      then show_tab_tooltip id
+      else if !tab_tooltip_hover_gen = gen then
+        tab_tooltip_hover_id_ref := None))
+
 let start_tab_drag (id : int) (x : int) (y : int) =
+  hide_tab_tooltip ();
   tab_drag_suppress_click_ref := false;
   destroy_tab_drag_ghost ();
   (match !tab_drag_timer_ref with
@@ -655,6 +859,9 @@ let build_tabs_bar ~(width : int) () : Layout.t =
       let font = Lazy.force search_result_font in
       truncate_single_line font ~max_w:(max 8 (title_w - 10)) tab.tab_title
     in
+    let title_truncated =
+      title_text <> tab.tab_title && String.trim tab.tab_title <> ""
+    in
     let title_lbl =
       Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque fg) title_text
     in
@@ -686,6 +893,16 @@ let build_tabs_bar ~(width : int) () : Layout.t =
                start_tab_drag tab.tab_id x y
            | _ -> ())
          Trigger.buttons_down);
+    if title_truncated then begin
+      Widget.add_connection title_btn
+        (Widget.connect_main title_btn title_btn
+           (fun _ _ _ -> schedule_tab_tooltip tab.tab_id)
+           [Trigger.mouse_enter]);
+      Widget.add_connection title_btn
+        (Widget.connect_main title_btn title_btn
+           (fun _ _ _ -> hide_tab_tooltip ())
+           [Trigger.mouse_leave])
+    end;
     let title_room =
       Layout.resident ~name:("tab_title_" ^ string_of_int tab.tab_id)
         ~w:title_w ~h:24 title_btn
@@ -700,7 +917,7 @@ let build_tabs_bar ~(width : int) () : Layout.t =
             ~bg_off:(Style.opaque_bg bg)
             ~bg_over:(Some (Style.opaque_bg (rgb_mix (200, 70, 70) bar_bg 0.35)))
             ~border_color:(Draw.opaque line_rgb)
-            ~action:(fun _ -> h_close_tab tab.tab_id) ""
+            ~action:(fun _ -> hide_tab_tooltip (); h_close_tab tab.tab_id) ""
         in
         [Layout.resident ~w:20 ~h:24 x_btn]
       else []
@@ -761,6 +978,7 @@ let rebuild_tabs_bar_for_width (w : int) =
         Layout.disable_resize new_bar
       end
 let refresh_tabs_bar () =
+  hide_tab_tooltip ();
   try
     rebuild_tabs_bar_for_width !tabs_bar_width_ref;
     !relayout_ref ();
