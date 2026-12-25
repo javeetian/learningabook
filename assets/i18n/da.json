@@ -159,7 +159,7 @@
   "font.group_search": "Søgeresultater",
   "font.no_match": "Ingen matchende skrifttyper",
   "menu.help": "Hjælp",
-  "menu.tools": "Udvidelser",
+  "menu.tools": "Værktøjer",
   "menu.help_guide": "Hjælpevejledning",
   "menu.about": "Om",
   "help.title": "Hjælp",
@@ -346,5 +346,8 @@
   "plugin.core": "kerne",
   "plugin.gui.notes_panel.name": "Notepanel",
   "plugin.gui.notes_panel.desc": "Redigeringspanel til noter og fremhævninger",
-  "plugin.translate.desc": "Oversættelse af markeret tekst og oversættelseshistorik"
+  "plugin.translate.desc": "Oversættelse af markeret tekst og oversættelseshistorik",
+  "plugin.format.text.desc": "Parser til ombrydeligt tekstformat",
+  "plugin.format.fixed.desc": "Parser til fast sideopsætning",
+  "menu.builtin_plugins": "Indbyggede"
 }

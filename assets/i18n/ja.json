@@ -159,7 +159,7 @@
   "font.group_search": "検索結果",
   "font.no_match": "一致するフォントがありません",
   "menu.help": "ヘルプ",
-  "menu.tools": "プラグイン",
+  "menu.tools": "ツール",
   "menu.help_guide": "ヘルプガイド",
   "menu.about": "このアプリについて",
   "help.title": "ヘルプ",
@@ -346,5 +346,8 @@
   "plugin.core": "コア",
   "plugin.gui.notes_panel.name": "ノートパネル",
   "plugin.gui.notes_panel.desc": "ノートとハイライトの編集パネル",
-  "plugin.translate.desc": "選択テキストの翻訳と翻訳履歴"
+  "plugin.translate.desc": "選択テキストの翻訳と翻訳履歴",
+  "plugin.format.text.desc": "リフロー可能なテキスト形式パーサー",
+  "plugin.format.fixed.desc": "固定レイアウトページ形式パーサー",
+  "menu.builtin_plugins": "組み込み"
 }

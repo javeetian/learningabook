@@ -159,7 +159,7 @@
   "font.group_search": "Результати пошуку",
   "font.no_match": "Шрифтів не знайдено",
   "menu.help": "Довідка",
-  "menu.tools": "Плагіни",
+  "menu.tools": "Інструменти",
   "menu.help_guide": "Посібник",
   "menu.about": "Про програму",
   "help.title": "Довідка",
@@ -346,5 +346,8 @@
   "plugin.core": "ядро",
   "plugin.gui.notes_panel.name": "Панель нотаток",
   "plugin.gui.notes_panel.desc": "Панель редагування нотаток і виділень",
-  "plugin.translate.desc": "Переклад виділеного тексту та історія перекладів"
+  "plugin.translate.desc": "Переклад виділеного тексту та історія перекладів",
+  "plugin.format.text.desc": "Парсер потічного текстового формату",
+  "plugin.format.fixed.desc": "Парсер формату з фіксованою версткою",
+  "menu.builtin_plugins": "Вбудовані"
 }

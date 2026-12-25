@@ -163,19 +163,6 @@ let () =
 
   init_i18n data_dir db;
 
-  (* 注册静态书籍格式插件：以后新增格式只需实现 Book_format.PARSER 并在此注册 *)
-  Book_format.register (module Epub_format);
-  Book_format.register (module Mobi_format);
-  Book_format.register (module Fb2_format);
-  Book_format.register (module Rtf_format);
-  Book_format.register (module Html_format);
-  Book_format.register (module Md_format);
-  Book_format.register (module Txt_format);
-  Book_format.register (module Org_format);
-  Book_format.register_fixed (module Pdf_format);
-  Book_format.register_fixed (module Cbz_format);
-  Book_format.register_fixed (module Cbr_format);
-
   let kernel = Kernel.create () in
 
   (match mode with
@@ -196,6 +183,20 @@ let () =
   (* 核心服务：固定页缩略图（通过 Kernel.request "Thumbnails" 查询） *)
   Thumbnails.set_kernel kernel;
   Kernel.register_core kernel (module Thumbnails);
+
+  (* 格式插件：统一通过内核插件框架注册（可启停并持久化）；
+     启用时由适配器把解析器加入 Book_format 活动注册表，禁用时自动注销 *)
+  Kernel.register kernel (module Format_plugin.Make_text (Epub_format));
+  Kernel.register kernel (module Format_plugin.Make_text (Mobi_format));
+  Kernel.register kernel (module Format_plugin.Make_text (Fb2_format));
+  Kernel.register kernel (module Format_plugin.Make_text (Rtf_format));
+  Kernel.register kernel (module Format_plugin.Make_text (Html_format));
+  Kernel.register kernel (module Format_plugin.Make_text (Md_format));
+  Kernel.register kernel (module Format_plugin.Make_text (Txt_format));
+  Kernel.register kernel (module Format_plugin.Make_text (Org_format));
+  Kernel.register kernel (module Format_plugin.Make_fixed (Pdf_format));
+  Kernel.register kernel (module Format_plugin.Make_fixed (Cbz_format));
+  Kernel.register kernel (module Format_plugin.Make_fixed (Cbr_format));
 
   (* GUI 功能插件：实现 Gui_plugin_intf.GUI_PLUGIN 后在此注册到默认注册表。
      主窗口构建界面时会注入 gui_context 并调用 on_gui_load、派发书籍/翻页/主题等事件；

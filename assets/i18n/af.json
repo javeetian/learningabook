@@ -159,7 +159,7 @@
   "font.group_search": "Soekresultate",
   "font.no_match": "Geen ooreenstemmende fonte nie",
   "menu.help": "Hulp",
-  "menu.tools": "Inproppe",
+  "menu.tools": "Gereedskap",
   "menu.help_guide": "Hulpgids",
   "menu.about": "Oor",
   "help.title": "Hulp",
@@ -346,5 +346,8 @@
   "plugin.core": "kern",
   "plugin.gui.notes_panel.name": "Notas-paneel",
   "plugin.gui.notes_panel.desc": "Redigeerpaneel vir notas en uitligings",
-  "plugin.translate.desc": "Vertaling van geselekteerde teks en vertaalgeskiedenis"
+  "plugin.translate.desc": "Vertaling van geselekteerde teks en vertaalgeskiedenis",
+  "plugin.format.text.desc": "Ontleder vir herbruikbare teksformaat",
+  "plugin.format.fixed.desc": "Ontleder vir vaste bladsy-uitleg",
+  "menu.builtin_plugins": "Ingebou"
 }

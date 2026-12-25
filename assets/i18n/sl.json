@@ -159,7 +159,7 @@
   "font.group_search": "Rezultati iskanja",
   "font.no_match": "Ni ujemajočih pisav",
   "menu.help": "Pomoč",
-  "menu.tools": "Vtičniki",
+  "menu.tools": "Orodja",
   "menu.help_guide": "Vodnik za pomoč",
   "menu.about": "O aplikaciji",
   "help.title": "Pomoč",
@@ -346,5 +346,8 @@
   "plugin.core": "jedro",
   "plugin.gui.notes_panel.name": "Plošča opomb",
   "plugin.gui.notes_panel.desc": "Plošča za urejanje opomb in poudarkov",
-  "plugin.translate.desc": "Prevajanje izbranega besedila in zgodovina prevodov"
+  "plugin.translate.desc": "Prevajanje izbranega besedila in zgodovina prevodov",
+  "plugin.format.text.desc": "Razčlenjevalnik pretakajočega se besedilnega formata",
+  "plugin.format.fixed.desc": "Razčlenjevalnik formata s fiksno postavitvijo strani",
+  "menu.builtin_plugins": "Vgrajeni"
 }

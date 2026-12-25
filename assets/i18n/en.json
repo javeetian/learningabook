@@ -159,7 +159,7 @@
   "font.group_search": "Search Results",
   "font.no_match": "No matching fonts",
   "menu.help": "Help",
-  "menu.tools": "Plugins",
+  "menu.tools": "Tools",
   "menu.help_guide": "Help Guide",
   "menu.about": "About",
   "help.title": "Help",
@@ -346,5 +346,8 @@
   "plugin.core": "core",
   "plugin.gui.notes_panel.name": "Notes Panel",
   "plugin.gui.notes_panel.desc": "Notes and highlights editing panel",
-  "plugin.translate.desc": "Selected-text translation and translation history"
+  "plugin.translate.desc": "Selected-text translation and translation history",
+  "plugin.format.text.desc": "Reflowable text format parser",
+  "plugin.format.fixed.desc": "Fixed-layout page format parser",
+  "menu.builtin_plugins": "Built-in"
 }

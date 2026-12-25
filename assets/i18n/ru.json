@@ -159,7 +159,7 @@
   "font.group_search": "Результаты поиска",
   "font.no_match": "Шрифты не найдены",
   "menu.help": "Справка",
-  "menu.tools": "Плагины",
+  "menu.tools": "Инструменты",
   "menu.help_guide": "Руководство",
   "menu.about": "О программе",
   "help.title": "Справка",
@@ -346,5 +346,8 @@
   "plugin.core": "ядро",
   "plugin.gui.notes_panel.name": "Панель заметок",
   "plugin.gui.notes_panel.desc": "Панель редактирования заметок и выделений",
-  "plugin.translate.desc": "Перевод выделенного текста и история переводов"
+  "plugin.translate.desc": "Перевод выделенного текста и история переводов",
+  "plugin.format.text.desc": "Парсер перетекающего текстового формата",
+  "plugin.format.fixed.desc": "Парсер формата с фиксированной вёрсткой",
+  "menu.builtin_plugins": "Встроенные"
 }

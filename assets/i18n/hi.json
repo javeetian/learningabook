@@ -159,7 +159,7 @@
   "font.group_search": "खोज परिणाम",
   "font.no_match": "कोई मेल खाता फ़ॉन्ट नहीं",
   "menu.help": "सहायता",
-  "menu.tools": "प्लगइन",
+  "menu.tools": "उपकरण",
   "menu.help_guide": "सहायता गाइड",
   "menu.about": "के बारे में",
   "help.title": "सहायता",
@@ -346,5 +346,8 @@
   "plugin.core": "मुख्य",
   "plugin.gui.notes_panel.name": "नोट पैनल",
   "plugin.gui.notes_panel.desc": "नोट्स और हाइलाइट संपादन पैनल",
-  "plugin.translate.desc": "चयनित पाठ अनुवाद और अनुवाद इतिहास"
+  "plugin.translate.desc": "चयनित पाठ अनुवाद और अनुवाद इतिहास",
+  "plugin.format.text.desc": "पुनर्प्रवाहित पाठ प्रारूप पार्सर",
+  "plugin.format.fixed.desc": "निश्चित लेआउट पृष्ठ प्रारूप पार्सर",
+  "menu.builtin_plugins": "अंतर्निहित"
 }

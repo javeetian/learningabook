@@ -159,7 +159,7 @@
   "font.group_search": "Rezultati pretrage",
   "font.no_match": "Nema odgovarajućih fontova",
   "menu.help": "Pomoć",
-  "menu.tools": "Dodaci",
+  "menu.tools": "Alati",
   "menu.help_guide": "Vodič za pomoć",
   "menu.about": "O aplikaciji",
   "help.title": "Pomoć",
@@ -346,5 +346,8 @@
   "plugin.core": "jezgra",
   "plugin.gui.notes_panel.name": "Ploča bilješki",
   "plugin.gui.notes_panel.desc": "Ploča za uređivanje bilješki i isticanja",
-  "plugin.translate.desc": "Prijevod odabranog teksta i povijest prijevoda"
+  "plugin.translate.desc": "Prijevod odabranog teksta i povijest prijevoda",
+  "plugin.format.text.desc": "Analizator formata tekstualnog toka",
+  "plugin.format.fixed.desc": "Analizator formata s fiksnim izgledom stranice",
+  "menu.builtin_plugins": "Ugrađeni"
 }

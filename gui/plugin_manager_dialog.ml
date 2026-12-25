@@ -10,6 +10,7 @@ let rec show ~(kernel : Kernel.t option)
   let c = dialog_colors () in
   let w = 560 in
   let content_w = w - 40 in
+  let row_w = content_w - 10 in
   let localize key fallback =
     match key with
     | Some k when Locale.has_key k -> Locale.tr k
@@ -22,19 +23,12 @@ let rec show ~(kernel : Kernel.t option)
          let description = localize desc_key desc in
          (true, name, display_name, version, description, core, enabled))
   in
-  let kernel_key name suffix =
-    "plugin.kernel." ^ String.lowercase_ascii name ^ "." ^ suffix
-  in
   let kernel_plugins =
     match kernel with
     | None -> []
     | Some k ->
-        Kernel.list_plugins k
-        |> List.map (fun (name, version, desc, enabled) ->
-             let name_key =
-               Some (kernel_key name "name")
-             in
-             let desc_key = Some (kernel_key name "desc") in
+        Kernel.list_plugins_detailed k
+        |> List.map (fun (name, version, desc, name_key, desc_key, enabled) ->
              let display_name = localize name_key name in
              let description = localize desc_key desc in
              (false, name, display_name, version, description, false, enabled))
@@ -79,11 +73,11 @@ let rec show ~(kernel : Kernel.t option)
         ~action
         title
     in
-    let btn_room = Layout.resident ~w:content_w ~h:30 btn in
+    let btn_room = Layout.resident ~w:row_w ~h:30 btn in
     let desc_rooms =
       if description = "" then []
       else
-        wrapped_label_rooms ~w:content_w ~size:11 ~line_h:16
+        wrapped_label_rooms ~w:row_w ~size:11 ~line_h:16
           ~fg:c.dc_muted description
     in
     let room =
@@ -94,14 +88,14 @@ let rec show ~(kernel : Kernel.t option)
     room
   in
   let make_heading text =
-    Layout.resident ~w:content_w ~h:22
+    Layout.resident ~w:row_w ~h:22
       (Widget.label ~size:12 ~align:Draw.Min
          ~fg:(Draw.opaque c.dc_accent) text)
   in
   let rows =
     match gui_plugins, kernel_plugins with
     | [], [] ->
-        [ Layout.resident ~w:content_w ~h:24
+        [ Layout.resident ~w:row_w ~h:24
             (Widget.label ~size:12 ~align:Draw.Min
                ~fg:(Draw.opaque c.dc_muted) "—") ]
     | g, k ->
@@ -116,9 +110,15 @@ let rec show ~(kernel : Kernel.t option)
         end;
         !parts
   in
-  let list_room =
+  let list_content =
     Layout.tower ~name:"plugin_manager_list" ~sep:8 ~hmargin:0 ~vmargin:0
       ~align:Draw.Min rows
+  in
+  let approx_h = List.length rows * 62 + 12 in
+  let list_room =
+    if approx_h > 430 then
+      Layout.make_clip ~w:content_w ~h:430 ~scrollbar:true list_content
+    else list_content
   in
   Layout.disable_resize list_room;
   let title_room =

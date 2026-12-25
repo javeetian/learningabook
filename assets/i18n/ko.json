@@ -159,7 +159,7 @@
   "font.group_search": "검색 결과",
   "font.no_match": "일치하는 글꼴 없음",
   "menu.help": "도움말",
-  "menu.tools": "플러그인",
+  "menu.tools": "도구",
   "menu.help_guide": "도움말 가이드",
   "menu.about": "정보",
   "help.title": "도움말",
@@ -346,5 +346,8 @@
   "plugin.core": "핵심",
   "plugin.gui.notes_panel.name": "노트 패널",
   "plugin.gui.notes_panel.desc": "노트 및 하이라이트 편집 패널",
-  "plugin.translate.desc": "선택한 텍스트 번역 및 번역 기록"
+  "plugin.translate.desc": "선택한 텍스트 번역 및 번역 기록",
+  "plugin.format.text.desc": "재배치 가능한 텍스트 형식 파서",
+  "plugin.format.fixed.desc": "고정 레이아웃 페이지 형식 파서",
+  "menu.builtin_plugins": "내장"
 }

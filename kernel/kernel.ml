@@ -49,15 +49,24 @@ let register (k : t) (module P : PLUGIN) : unit =
   (* 立即调用 on_load *)
   P.on_load k.ctx
 
-(** 可选插件列表：(name, version, description, enabled)，不含核心服务 *)
-let list_plugins (k : t) : (string * string * string * bool) list =
+(** 可选插件详情：(name, version, description, name_key, description_key, enabled)，
+    不含核心服务 *)
+let list_plugins_detailed (k : t) :
+    (string * string * string * string option * string option * bool) list =
   List.rev !(k.order)
   |> List.filter_map (fun name ->
        match Hashtbl.find_opt k.plugins name with
        | Some rp when not rp.core ->
            let (module I : PLUGIN_INFO) = rp._info in
-           Some (name, I.version, I.description, !(rp.enabled))
+           Some (name, I.version, I.description, I.name_key, I.description_key,
+                 !(rp.enabled))
        | _ -> None)
+
+(** 可选插件列表：(name, version, description, enabled)，不含核心服务 *)
+let list_plugins (k : t) : (string * string * string * bool) list =
+  list_plugins_detailed k
+  |> List.map (fun (name, version, description, _, _, enabled) ->
+       (name, version, description, enabled))
 
 (** 核心服务列表：(name, version, description)，仅供诊断/文档使用 *)
 let list_core_services (k : t) : (string * string * string) list =
@@ -99,14 +108,26 @@ let set_enabled (k : t) (name : string) (flag : bool) : unit =
                name (Printexc.to_string exn))
       end
 
-(** 从设置回调恢复可选插件的启用状态；核心服务忽略 *)
+(** 从设置回调恢复可选插件的启用状态；核心服务忽略。
+    状态从启用变为禁用时调用 on_unload，从禁用变为启用时调用 on_load，
+    确保格式插件等依赖生命周期注册资源的插件不会残留生效。 *)
 let load_enabled_states (k : t) ~(get_setting : string -> string option) : unit =
   List.iter (fun name ->
     match Hashtbl.find_opt k.plugins name with
     | Some rp when not rp.core ->
         (match get_setting ("plugin.kernel." ^ name) with
-         | Some "0" -> rp.enabled := false
-         | Some "1" -> rp.enabled := true
+         | Some "0" when !(rp.enabled) ->
+             rp.enabled := false;
+             let (module P : PLUGIN) = rp.plugin in
+             (try P.on_unload () with exn ->
+                Printf.eprintf "[Kernel] plugin '%s' on_unload raised: %s\n%!"
+                  name (Printexc.to_string exn))
+         | Some "1" when not !(rp.enabled) ->
+             rp.enabled := true;
+             let (module P : PLUGIN) = rp.plugin in
+             (try P.on_load k.ctx with exn ->
+                Printf.eprintf "[Kernel] plugin '%s' on_load raised: %s\n%!"
+                  name (Printexc.to_string exn))
          | _ -> ())
     | _ -> ()
   ) !(k.order)

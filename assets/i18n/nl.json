@@ -159,7 +159,7 @@
   "font.group_search": "Zoekresultaten",
   "font.no_match": "Geen overeenkomende lettertypen",
   "menu.help": "Help",
-  "menu.tools": "Plug-ins",
+  "menu.tools": "Hulpmiddelen",
   "menu.help_guide": "Helpgids",
   "menu.about": "Over",
   "help.title": "Help",
@@ -346,5 +346,8 @@
   "plugin.core": "kern",
   "plugin.gui.notes_panel.name": "Notitiepaneel",
   "plugin.gui.notes_panel.desc": "Bewerkingspaneel voor notities en markeringen",
-  "plugin.translate.desc": "Vertaling van geselecteerde tekst en vertaalgeschiedenis"
+  "plugin.translate.desc": "Vertaling van geselecteerde tekst en vertaalgeschiedenis",
+  "plugin.format.text.desc": "Parser voor herschikbare tekstindeling",
+  "plugin.format.fixed.desc": "Parser voor vaste pagina-indeling",
+  "menu.builtin_plugins": "Ingebouwd"
 }

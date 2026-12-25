@@ -1,7 +1,7 @@
 # 书籍格式静态插件工作计划
 
 **状态**：阶段 0–3 已完成（2026-12-21）；MOBI / AZW / KF8、FB2、RTF、HTML、MD、TXT、Org mode、PDF（PDFium 后端）、CBZ 与 CBR 静态格式插件已接入；固定版式阅读链路全部完成
-**最后更新**：2026-12-21
+**最后更新**：2026-12-25（格式插件统一接入内核插件框架：通过 `Format_plugin` 适配器 `Kernel.register` 注册，可启停/持久化/在插件管理展示；`plugins/notes` 死代码已移除，笔记 UI 由 GUI 插件 NotesPanel 提供）
 
 ## 一、目标
 
@@ -14,8 +14,8 @@
 
 ## 二、现状与问题
 
-- `plugins/reader` 与 `plugins/notes` 是**应用插件**，实现 [plugin_intf.mli](../kernel/plugin_intf.mli) 的 `PLUGIN` 接口（生命周期、侧边栏、菜单、请求响应）。
-- 当前 [main.ml](../main/main.ml) 在 native 构建下静态注册 `Reader` 和 `Notes`；字节码 `.cmo` 动态加载只是未随发行版构建的遗留骨架。
+- `plugins/reader` 是应用插件（现已注册为内核核心服务 `Reader`，实现 [plugin_intf.mli](../kernel/plugin_intf.mli) 的 `PLUGIN` 接口）；笔记 UI 已整合为 GUI 插件 [notes_panel_plugin.ml](../gui/notes_panel_plugin.ml)（NotesPanel），原 `plugins/notes` 死代码已移除。
+- 当前 [main.ml](../main/main.ml) 在 native 构建下静态注册 `Reader` / `Search` / `Thumbnails` 核心服务与各 GUI 插件；字节码 `.cmo` 动态加载只是未随发行版构建的遗留骨架。
 - [reader.ml](../plugins/reader/reader.ml) 的 `on_book_open` 无条件调用 `Epub_parser.parse`，没有格式分派。
 - [main_window.ml](../gui/main_window.ml) 固定向名为 `"Reader"` 的插件发送 `get_chapter_texts`、`get_all_text`、`get_toc`、`get_cover_image`、`get_cover_chapter`、`get_cover_front` 请求。
 - [file_dialog.ml](../gui/file_dialog.ml) 的 `looks_like_epub` 只接受 `.epub`，界面文案也写死为“打开 EPUB”。
@@ -95,16 +95,20 @@ plugins/formats/epub/
 
 入口注册流程（`main.ml`）：
 
-1. `Book_format.register (module Epub_format)`
-2. 创建 kernel
-3. 设置数据库并注册 `Reader` / `Notes` 应用插件
+1. 创建 Kernel 并注册核心服务（Reader / Search / Thumbnails）
+2. 通过统一插件框架注册格式插件：
+   - `Kernel.register kernel (module Format_plugin.Make_text (Epub_format))`
+   - 固定版式格式使用 `Format_plugin.Make_fixed (Pdf_format)`
+3. 注册 GUI 功能插件并恢复启用状态
 4. 启动 GUI
+
+`Format_plugin` 适配器在启用（`on_load`）时调用 `Book_format.register` / `register_fixed` 把解析器加入活动注册表，禁用/卸载（`on_unload`）时调用 `Book_format.unregister` 注销；因此格式插件与其它内核插件共享元数据、启停、持久化（`plugin.kernel.<FORMAT>`）与插件管理弹窗，插件描述通过 `plugin.format.text.desc` / `plugin.format.fixed.desc` 本地化。
 
 新增格式时需要触碰的位置固定为：
 
 - 新增 `plugins/formats/<格式>/` 库；
 - 在 [main/dune](../main/dune) 的 `libraries` 加入该库；
-- 在 [main.ml](../main/main.ml) 增加一行 `Book_format.register (module Xxx_format)`。
+- 在 [main.ml](../main/main.ml) 增加一行 `Kernel.register kernel (module Format_plugin.Make_text (Xxx_format))`（固定版式用 `Make_fixed`）。
 
 ### 3.4 Reader 与 GUI 边界
 

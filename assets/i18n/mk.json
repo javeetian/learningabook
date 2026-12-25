@@ -159,7 +159,7 @@
   "font.group_search": "Резултати од пребарување",
   "font.no_match": "Нема соодветни фонтови",
   "menu.help": "Помош",
-  "menu.tools": "Додатоци",
+  "menu.tools": "Алатки",
   "menu.help_guide": "Водич за помош",
   "menu.about": "За",
   "help.title": "Помош",
@@ -346,5 +346,8 @@
   "plugin.core": "јадро",
   "plugin.gui.notes_panel.name": "Панел за белешки",
   "plugin.gui.notes_panel.desc": "Панел за уредување белешки и обележувања",
-  "plugin.translate.desc": "Превод на избраниот текст и историја на преводи"
+  "plugin.translate.desc": "Превод на избраниот текст и историја на преводи",
+  "plugin.format.text.desc": "Парсер на текстуален формат што се прелева",
+  "plugin.format.fixed.desc": "Парсер на формат со фиксен распоред на страници",
+  "menu.builtin_plugins": "Вградени"
 }

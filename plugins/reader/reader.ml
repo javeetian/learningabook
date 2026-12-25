@@ -368,6 +368,8 @@ let set_db (db : Db.t) = st.db <- Some db
 let name = "Reader"
 let version = "0.1.0"
 let description = "Book reader core plugin (format-agnostic)"
+let name_key = None
+let description_key = Some "plugin.kernel.reader.desc"
 
 (* ── Lifecycle ── *)
 

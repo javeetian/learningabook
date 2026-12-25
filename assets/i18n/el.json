@@ -159,7 +159,7 @@
   "font.group_search": "Αποτελέσματα αναζήτησης",
   "font.no_match": "Δεν βρέθηκαν γραμματοσειρές",
   "menu.help": "Βοήθεια",
-  "menu.tools": "Πρόσθετα",
+  "menu.tools": "Εργαλεία",
   "menu.help_guide": "Οδηγός βοήθειας",
   "menu.about": "Σχετικά",
   "help.title": "Βοήθεια",
@@ -346,5 +346,8 @@
   "plugin.core": "βασικό",
   "plugin.gui.notes_panel.name": "Πάνελ σημειώσεων",
   "plugin.gui.notes_panel.desc": "Πάνελ επεξεργασίας σημειώσεων και επισημάνσεων",
-  "plugin.translate.desc": "Μετάφραση επιλεγμένου κειμένου και ιστορικό μεταφράσεων"
+  "plugin.translate.desc": "Μετάφραση επιλεγμένου κειμένου και ιστορικό μεταφράσεων",
+  "plugin.format.text.desc": "Αναλυτής μορφής ροής κειμένου",
+  "plugin.format.fixed.desc": "Αναλυτής μορφής σταθερής διάταξης σελίδας",
+  "menu.builtin_plugins": "Ενσωματωμένα"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Søkeresultater",
   "font.no_match": "Ingen samsvarende skrifter",
   "menu.help": "Hjelp",
-  "menu.tools": "Utvidelser",
+  "menu.tools": "Verktøy",
   "menu.help_guide": "Hjelpeveiledning",
   "menu.about": "Om",
   "help.title": "Hjelp",
@@ -346,5 +346,8 @@
   "plugin.core": "kjerne",
   "plugin.gui.notes_panel.name": "Notatpanel",
   "plugin.gui.notes_panel.desc": "Redigeringspanel for notater og uthevinger",
-  "plugin.translate.desc": "Oversettelse av merket tekst og oversettelseslogg"
+  "plugin.translate.desc": "Oversettelse av merket tekst og oversettelseslogg",
+  "plugin.format.text.desc": "Parser for omløpelig tekstformat",
+  "plugin.format.fixed.desc": "Parser for fast sidelayout",
+  "menu.builtin_plugins": "Innebygde"
 }

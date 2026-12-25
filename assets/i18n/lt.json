@@ -159,7 +159,7 @@
   "font.group_search": "Paieškos rezultatai",
   "font.no_match": "Nėra atitinkančių šriftų",
   "menu.help": "Pagalba",
-  "menu.tools": "Papildiniai",
+  "menu.tools": "Įrankiai",
   "menu.help_guide": "Naudotojo vadovas",
   "menu.about": "Apie",
   "help.title": "Pagalba",
@@ -346,5 +346,8 @@
   "plugin.core": "branduolys",
   "plugin.gui.notes_panel.name": "Pastabų skydelis",
   "plugin.gui.notes_panel.desc": "Pastabų ir paryškinimų redagavimo skydelis",
-  "plugin.translate.desc": "Pažymėto teksto vertimas ir vertimų istorija"
+  "plugin.translate.desc": "Pažymėto teksto vertimas ir vertimų istorija",
+  "plugin.format.text.desc": "Perteklinio teksto formato analizatorius",
+  "plugin.format.fixed.desc": "Fiksuoto puslapio maketo formato analizatorius",
+  "menu.builtin_plugins": "Įmontuoti"
 }

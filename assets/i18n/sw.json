@@ -159,7 +159,7 @@
   "font.group_search": "Matokeo ya Utafutaji",
   "font.no_match": "Hakuna fonti zinazolingana",
   "menu.help": "Msaada",
-  "menu.tools": "Programu jalizi",
+  "menu.tools": "Zana",
   "menu.help_guide": "Mwongozo wa Msaada",
   "menu.about": "Kuhusu",
   "help.title": "Msaada",
@@ -346,5 +346,8 @@
   "plugin.core": "msingi",
   "plugin.gui.notes_panel.name": "Paneli ya maelezo",
   "plugin.gui.notes_panel.desc": "Paneli ya kuhariri maelezo na msisitizo",
-  "plugin.translate.desc": "Tafsiri ya maandishi yaliyochaguliwa na historia ya tafsiri"
+  "plugin.translate.desc": "Tafsiri ya maandishi yaliyochaguliwa na historia ya tafsiri",
+  "plugin.format.text.desc": "Kichambuzi cha umbizo la maandishi yanayoweza kumiminiwa",
+  "plugin.format.fixed.desc": "Kichambuzi cha umbizo la ukurasa usiobadilika",
+  "menu.builtin_plugins": "Iliyojengwa ndani"
 }

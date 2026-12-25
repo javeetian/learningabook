@@ -159,7 +159,7 @@
   "font.group_search": "Arama Sonuçları",
   "font.no_match": "Eşleşen yazı tipi yok",
   "menu.help": "Yardım",
-  "menu.tools": "Eklentiler",
+  "menu.tools": "Araçlar",
   "menu.help_guide": "Kullanım Kılavuzu",
   "menu.about": "Hakkında",
   "help.title": "Yardım",
@@ -346,5 +346,8 @@
   "plugin.core": "çekirdek",
   "plugin.gui.notes_panel.name": "Not paneli",
   "plugin.gui.notes_panel.desc": "Not ve vurgulama düzenleme paneli",
-  "plugin.translate.desc": "Seçilen metni çevirme ve çeviri geçmişi"
+  "plugin.translate.desc": "Seçilen metni çevirme ve çeviri geçmişi",
+  "plugin.format.text.desc": "Yeniden akışkan metin biçimi ayrıştırıcısı",
+  "plugin.format.fixed.desc": "Sabit düzenli sayfa biçimi ayrıştırıcısı",
+  "menu.builtin_plugins": "Yerleşik"
 }

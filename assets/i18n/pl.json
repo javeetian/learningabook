@@ -159,7 +159,7 @@
   "font.group_search": "Wyniki wyszukiwania",
   "font.no_match": "Brak pasujących czcionek",
   "menu.help": "Pomoc",
-  "menu.tools": "Wtyczki",
+  "menu.tools": "Narzędzia",
   "menu.help_guide": "Przewodnik pomocy",
   "menu.about": "O programie",
   "help.title": "Pomoc",
@@ -346,5 +346,8 @@
   "plugin.core": "rdzeń",
   "plugin.gui.notes_panel.name": "Panel notatek",
   "plugin.gui.notes_panel.desc": "Panel edycji notatek i wyróżnień",
-  "plugin.translate.desc": "Tłumaczenie zaznaczonego tekstu i historia tłumaczeń"
+  "plugin.translate.desc": "Tłumaczenie zaznaczonego tekstu i historia tłumaczeń",
+  "plugin.format.text.desc": "Parser przewijalnego formatu tekstowego",
+  "plugin.format.fixed.desc": "Parser formatu stałego układu stron",
+  "menu.builtin_plugins": "Wbudowane"
 }

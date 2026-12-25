@@ -6,6 +6,7 @@ val register   : t -> (module Plugin_intf.PLUGIN) -> unit
 val register_core : t -> (module Plugin_intf.PLUGIN) -> unit
 val set_enabled : t -> string -> bool -> unit
 val list_plugins : t -> (string * string * string * bool) list
+val list_plugins_detailed : t -> (string * string * string * string option * string option * bool) list
 val list_core_services : t -> (string * string * string) list
 val is_core : t -> string -> bool
 val is_enabled : t -> string -> bool

@@ -159,7 +159,7 @@
   "font.group_search": "Canlyniadau chwilio",
   "font.no_match": "Dim ffontiau sy'n cyfateb",
   "menu.help": "Cymorth",
-  "menu.tools": "Ategion",
+  "menu.tools": "Offer",
   "menu.help_guide": "Canllaw cymorth",
   "menu.about": "Ynghylch",
   "help.title": "Cymorth",
@@ -346,5 +346,8 @@
   "plugin.core": "craidd",
   "plugin.gui.notes_panel.name": "Panel nodiadau",
   "plugin.gui.notes_panel.desc": "Panel golygu nodiadau ac amlygiadau",
-  "plugin.translate.desc": "Cyfieithu testun dethol a hanes cyfieithu"
+  "plugin.translate.desc": "Cyfieithu testun dethol a hanes cyfieithu",
+  "plugin.format.text.desc": "Dosrannydd fformat testun ail-lifo",
+  "plugin.format.fixed.desc": "Dosrannydd fformat cynllun tudalen sefydlog",
+  "menu.builtin_plugins": "Mewnol"
 }

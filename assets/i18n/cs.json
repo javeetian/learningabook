@@ -159,7 +159,7 @@
   "font.group_search": "Výsledky hledání",
   "font.no_match": "Žádná odpovídající písma",
   "menu.help": "Nápověda",
-  "menu.tools": "Doplňky",
+  "menu.tools": "Nástroje",
   "menu.help_guide": "Průvodce nápovědou",
   "menu.about": "O aplikaci",
   "help.title": "Nápověda",
@@ -346,5 +346,8 @@
   "plugin.core": "jádro",
   "plugin.gui.notes_panel.name": "Panel poznámek",
   "plugin.gui.notes_panel.desc": "Panel pro úpravu poznámek a zvýraznění",
-  "plugin.translate.desc": "Překlad vybraného textu a historie překladů"
+  "plugin.translate.desc": "Překlad vybraného textu a historie překladů",
+  "plugin.format.text.desc": "Parser přetékajícího textového formátu",
+  "plugin.format.fixed.desc": "Parser formátu s pevným rozvržením stránek",
+  "menu.builtin_plugins": "Vestavěné"
 }

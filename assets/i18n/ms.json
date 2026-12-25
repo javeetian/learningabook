@@ -159,7 +159,7 @@
   "font.group_search": "Hasil Carian",
   "font.no_match": "Tiada fon yang sepadan",
   "menu.help": "Bantuan",
-  "menu.tools": "Plugin",
+  "menu.tools": "Alat",
   "menu.help_guide": "Panduan Bantuan",
   "menu.about": "Perihal",
   "help.title": "Bantuan",
@@ -346,5 +346,8 @@
   "plugin.core": "teras",
   "plugin.gui.notes_panel.name": "Panel nota",
   "plugin.gui.notes_panel.desc": "Panel suntingan nota dan sorotan",
-  "plugin.translate.desc": "Terjemahan teks terpilih dan sejarah terjemahan"
+  "plugin.translate.desc": "Terjemahan teks terpilih dan sejarah terjemahan",
+  "plugin.format.text.desc": "Penghurai format teks boleh alir semula",
+  "plugin.format.fixed.desc": "Penghurai format susun atur halaman tetap",
+  "menu.builtin_plugins": "Terbina dalam"
 }

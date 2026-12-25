@@ -159,7 +159,7 @@
   "font.group_search": "搜索结果",
   "font.no_match": "没有匹配的字体",
   "menu.help": "帮助",
-  "menu.tools": "插件",
+  "menu.tools": "工具",
   "menu.help_guide": "使用帮助",
   "menu.about": "关于",
   "help.title": "使用帮助",
@@ -346,5 +346,8 @@
   "plugin.core": "核心",
   "plugin.gui.notes_panel.name": "笔记面板",
   "plugin.gui.notes_panel.desc": "笔记与高亮编辑面板",
-  "plugin.translate.desc": "选中文本翻译与翻译历史"
+  "plugin.translate.desc": "选中文本翻译与翻译历史",
+  "plugin.format.text.desc": "可重排文本格式解析插件",
+  "plugin.format.fixed.desc": "固定版式页面格式解析插件",
+  "menu.builtin_plugins": "内置"
 }

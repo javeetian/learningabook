@@ -159,7 +159,7 @@
   "font.group_search": "Rezultatet e kërkimit",
   "font.no_match": "Nuk ka fonte që përputhen",
   "menu.help": "Ndihmë",
-  "menu.tools": "Shtojcat",
+  "menu.tools": "Vegla",
   "menu.help_guide": "Udhëzues ndihme",
   "menu.about": "Rreth",
   "help.title": "Ndihmë",
@@ -346,5 +346,8 @@
   "plugin.core": "bazë",
   "plugin.gui.notes_panel.name": "Paneli i shënimeve",
   "plugin.gui.notes_panel.desc": "Paneli i redaktimit të shënimeve dhe theksimeve",
-  "plugin.translate.desc": "Përkthimi i tekstit të zgjedhur dhe historia e përkthimeve"
+  "plugin.translate.desc": "Përkthimi i tekstit të zgjedhur dhe historia e përkthimeve",
+  "plugin.format.text.desc": "Analizues i formatit të tekstit të rigjedhshëm",
+  "plugin.format.fixed.desc": "Analizues i formatit me faqe me plan të fiksuar",
+  "menu.builtin_plugins": "I integruar"
 }

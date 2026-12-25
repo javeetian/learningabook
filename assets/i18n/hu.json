@@ -159,7 +159,7 @@
   "font.group_search": "Keresési eredmények",
   "font.no_match": "Nincs megfelelő betűtípus",
   "menu.help": "Súgó",
-  "menu.tools": "Bővítmények",
+  "menu.tools": "Eszközök",
   "menu.help_guide": "Használati útmutató",
   "menu.about": "Névjegy",
   "help.title": "Súgó",
@@ -346,5 +346,8 @@
   "plugin.core": "mag",
   "plugin.gui.notes_panel.name": "Jegyzetpanel",
   "plugin.gui.notes_panel.desc": "Jegyzetek és kiemelések szerkesztőpanelje",
-  "plugin.translate.desc": "Kijelölt szöveg fordítása és fordítási előzmények"
+  "plugin.translate.desc": "Kijelölt szöveg fordítása és fordítási előzmények",
+  "plugin.format.text.desc": "Újratördelhető szövegformátum-elemző",
+  "plugin.format.fixed.desc": "Rögzített oldalelrendezésű formátum elemzője",
+  "menu.builtin_plugins": "Beépített"
 }

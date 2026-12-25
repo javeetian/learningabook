@@ -159,7 +159,7 @@
   "font.group_search": "نتائج البحث",
   "font.no_match": "لا توجد خطوط مطابقة",
   "menu.help": "مساعدة",
-  "menu.tools": "الإضافات",
+  "menu.tools": "أدوات",
   "menu.help_guide": "دليل المساعدة",
   "menu.about": "حول",
   "help.title": "مساعدة",
@@ -346,5 +346,8 @@
   "plugin.core": "أساسي",
   "plugin.gui.notes_panel.name": "لوحة الملاحظات",
   "plugin.gui.notes_panel.desc": "لوحة تحرير الملاحظات والتظليل",
-  "plugin.translate.desc": "ترجمة النص المحدد وسجل الترجمة"
+  "plugin.translate.desc": "ترجمة النص المحدد وسجل الترجمة",
+  "plugin.format.text.desc": "محلل تنسيق النص القابل لإعادة التدفق",
+  "plugin.format.fixed.desc": "محلل تنسيق الصفحات ذات التخطيط الثابت",
+  "menu.builtin_plugins": "مدمج"
 }

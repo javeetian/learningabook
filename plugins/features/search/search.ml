@@ -21,6 +21,8 @@ let max_results = 200
 let name = "Search"
 let version = "0.1.0"
 let description = "Full-text search static feature plugin"
+let name_key = None
+let description_key = Some "plugin.kernel.search.desc"
 
 (** 注入内核引用 —— 由 main.ml 在注册前调用，用于向 Reader 请求文本 *)
 let set_kernel (k : Kernel.t) = st.kernel <- Some k

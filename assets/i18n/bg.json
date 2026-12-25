@@ -159,7 +159,7 @@
   "font.group_search": "Резултати от търсенето",
   "font.no_match": "Няма съвпадащи шрифтове",
   "menu.help": "Помощ",
-  "menu.tools": "Плъгини",
+  "menu.tools": "Инструменти",
   "menu.help_guide": "Ръководство за помощ",
   "menu.about": "Относно",
   "help.title": "Помощ",
@@ -346,5 +346,8 @@
   "plugin.core": "ядро",
   "plugin.gui.notes_panel.name": "Панел за бележки",
   "plugin.gui.notes_panel.desc": "Панел за редактиране на бележки и открояване",
-  "plugin.translate.desc": "Превод на избрания текст и история на преводите"
+  "plugin.translate.desc": "Превод на избрания текст и история на преводите",
+  "plugin.format.text.desc": "Парсер за преливащ се текстов формат",
+  "plugin.format.fixed.desc": "Парсер за формат с фиксирано оформление на страници",
+  "menu.builtin_plugins": "Вградени"
 }

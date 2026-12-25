@@ -159,7 +159,7 @@
   "font.group_search": "搜尋結果",
   "font.no_match": "沒有符合的字型",
   "menu.help": "說明",
-  "menu.tools": "外掛",
+  "menu.tools": "工具",
   "menu.help_guide": "說明指南",
   "menu.about": "關於",
   "help.title": "說明",
@@ -346,5 +346,8 @@
   "plugin.core": "核心",
   "plugin.gui.notes_panel.name": "筆記面板",
   "plugin.gui.notes_panel.desc": "筆記與醒目提示編輯面板",
-  "plugin.translate.desc": "選取文字翻譯與翻譯歷史"
+  "plugin.translate.desc": "選取文字翻譯與翻譯歷史",
+  "plugin.format.text.desc": "可重排文字格式解析外掛",
+  "plugin.format.fixed.desc": "固定版面頁面格式解析外掛",
+  "menu.builtin_plugins": "內建"
 }

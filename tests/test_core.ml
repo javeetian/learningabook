@@ -538,6 +538,8 @@ module Kernel_core_test_plugin = struct
   let name = "KernelCoreTest"
   let version = "1.0.0"
   let description = "Kernel core service test"
+  let name_key = None
+  let description_key = None
   let on_load (_ctx : Plugin_intf.context) = ()
   let on_unload () = ()
   let on_book_open (_b : Plugin_intf.book_handle) = ()
@@ -555,6 +557,8 @@ module Kernel_contrib_test_plugin = struct
   let name = "KernelContribTest"
   let version = "1.0.0"
   let description = "Kernel plugin UI contribution test"
+  let name_key = None
+  let description_key = None
   let unloads = ref 0
   let on_load (_ctx : Plugin_intf.context) = ()
   let on_unload () = incr unloads
@@ -570,6 +574,124 @@ module Kernel_contrib_test_plugin = struct
     [ ("Test Menu", fun () -> ()) ]
   let handle_request (_req : string) : string option = None
 end
+
+module Format_test_text = struct
+  let name = "tfmt"
+  let version = "1.2.3"
+  let description = "Test text format"
+  let extensions = [".tfmt"]
+  let parse (_path : string) : (Book_format.document, string) result =
+    Ok { Book_format.title = "T"; author = "A"; chapters = [];
+         total_chars = 0; cover_image = None }
+end
+
+module Format_test_fixed = struct
+  let name = "tfix"
+  let version = "2.0.0"
+  let description = "Test fixed format"
+  let extensions = [".tfix"]
+  let open_document ?password:_ (_path : string)
+      : (Book_format.fixed_document, string) result =
+    Ok { Book_format.fd_title = "F"; fd_author = "A";
+         fd_pages = [||]; fd_outline = [];
+         fd_render_page = (fun ~page:_ ~max_width:_ ~max_height:_ -> Error "none");
+         fd_render_page_theme = None;
+         fd_close = (fun () -> ());
+         fd_page_layout = None;
+         fd_page_links = None;
+         fd_page_text = None }
+  let probe_open ?password:_ (_path : string) : (unit, string) result = Ok ()
+end
+
+let test_format_plugin_framework () =
+  let k = Kernel.create () in
+  let saved = Hashtbl.create 4 in
+  let save_setting key value = Hashtbl.replace saved key value in
+  check "format text unsupported before register"
+    (not (Book_format.looks_like_supported "a.tfmt"));
+  check "format fixed unsupported before register"
+    (not (Book_format.looks_like_supported "a.tfix"));
+  Kernel.register k (module Format_plugin.Make_text (Format_test_text));
+  Kernel.register k (module Format_plugin.Make_fixed (Format_test_fixed));
+  check "format text supported after register"
+    (Book_format.looks_like_supported "a.tfmt");
+  check "format fixed supported after register"
+    (Book_format.looks_like_supported "a.tfix");
+  check "format parse_file_any text ok"
+    (match Book_format.parse_file_any "a.tfmt" with
+     | Ok (Book_format.Reflow_document doc) -> doc.Book_format.title = "T"
+     | _ -> false);
+  check "format parse_file_any fixed ok"
+    (match Book_format.parse_file_any "a.tfix" with
+     | Ok (Book_format.Fixed_document fd) -> fd.Book_format.fd_title = "F"
+     | _ -> false);
+  let detailed = Kernel.list_plugins_detailed k in
+  (match List.find_opt (fun (name, _, _, _, _, _) -> name = "TFMT") detailed with
+   | Some (_, version, _, name_key, desc_key, enabled) ->
+       eq_str "format plugin version" version "1.2.3";
+       check "format plugin no name key" (name_key = None);
+       check "format plugin description key"
+         (desc_key = Some "plugin.format.text.desc");
+       check "format plugin starts enabled" enabled
+   | None -> check "format plugin detailed entry" false);
+  (match List.find_opt (fun (name, _, _, _, _, _) -> name = "TFIX") detailed with
+   | Some (_, _, _, _, desc_key, _) ->
+       check "fixed format plugin description key"
+         (desc_key = Some "plugin.format.fixed.desc")
+   | None -> check "fixed format plugin detailed entry" false);
+  check "format request extensions"
+    (Kernel.request k "TFMT" "extensions" = Some ".tfmt");
+  check "format request kind"
+    (Kernel.request k "TFMT" "kind" = Some "text");
+  check "fixed format request kind"
+    (Kernel.request k "TFIX" "kind" = Some "fixed");
+  check "format list_formats text"
+    (List.exists (fun (f : Book_format.format_info) ->
+         f.Book_format.f_name = "tfmt"
+         && f.Book_format.f_kind = Book_format.Text_format)
+       (Book_format.list_formats ()));
+  check "format list_formats fixed"
+    (List.exists (fun (f : Book_format.format_info) ->
+         f.Book_format.f_name = "tfix"
+         && f.Book_format.f_kind = Book_format.Fixed_format)
+       (Book_format.list_formats ()));
+  Kernel.set_enabled_persistent k ~save_setting "TFMT" false;
+  check "format disable persisted"
+    (Hashtbl.find_opt saved "plugin.kernel.TFMT" = Some "0");
+  check "format disabled unsupported"
+    (not (Book_format.looks_like_supported "a.tfmt"));
+  check "format disabled parse fails"
+    (match Book_format.parse_file_any "a.tfmt" with Error _ -> true | Ok _ -> false);
+  check "format disabled listed as disabled"
+    (match List.find_opt (fun (name, _, _, _, _, _) -> name = "TFMT")
+             (Kernel.list_plugins_detailed k) with
+     | Some (_, _, _, _, _, enabled) -> not enabled
+     | None -> false);
+  check "format fixed unaffected by text disable"
+    (Book_format.looks_like_supported "a.tfix");
+  Kernel.set_enabled k "TFMT" true;
+  check "format re-enabled supported"
+    (Book_format.looks_like_supported "a.tfmt");
+  (* load_enabled_states 从启用变为禁用时必须调用 on_unload 注销解析器 *)
+  let k2 = Kernel.create () in
+  Kernel.register k2 (module Format_plugin.Make_text (Format_test_text));
+  check "format k2 active before states"
+    (Book_format.looks_like_supported "a.tfmt");
+  Kernel.load_enabled_states k2
+    ~get_setting:(fun key ->
+      if key = "plugin.kernel.TFMT" then Some "0" else None);
+  check "format load states unregisters disabled parser"
+    (not (Book_format.looks_like_supported "a.tfmt"));
+  check "format load states marks disabled"
+    (not (Kernel.is_enabled k2 "TFMT"));
+  Kernel.set_enabled k2 "TFMT" true;
+  check "format re-enabled after load states"
+    (Book_format.looks_like_supported "a.tfmt");
+  Kernel.set_enabled k2 "TFMT" false;
+  Kernel.set_enabled k "TFIX" false;
+  check "format cleanup unregisters all"
+    (not (Book_format.looks_like_supported "a.tfmt")
+     && not (Book_format.looks_like_supported "a.tfix"))
 
 let test_kernel_plugin_ui_contributions () =
   let k = Kernel.create () in
@@ -873,6 +995,7 @@ let () =
   test_gui_plugin_registry ();
   test_locale_languages ();
   test_kernel_plugin_ui_contributions ();
+  test_format_plugin_framework ();
   test_builtin_gui_plugin ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

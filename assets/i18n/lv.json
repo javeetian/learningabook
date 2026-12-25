@@ -159,7 +159,7 @@
   "font.group_search": "Meklēšanas rezultāti",
   "font.no_match": "Nav atbilstošu fontu",
   "menu.help": "Palīdzība",
-  "menu.tools": "Spraudņi",
+  "menu.tools": "Rīki",
   "menu.help_guide": "Palīgrāmatis",
   "menu.about": "Par programmu",
   "help.title": "Palīdzība",
@@ -346,5 +346,8 @@
   "plugin.core": "kodols",
   "plugin.gui.notes_panel.name": "Piezīmju panelis",
   "plugin.gui.notes_panel.desc": "Piezīmju un izcēlumu rediģēšanas panelis",
-  "plugin.translate.desc": "Atlasītā teksta tulkošana un tulkojumu vēsture"
+  "plugin.translate.desc": "Atlasītā teksta tulkošana un tulkojumu vēsture",
+  "plugin.format.text.desc": "Plūstoša teksta formāta parsētājs",
+  "plugin.format.fixed.desc": "Fiksēta lapas izkārtojuma formāta parsētājs",
+  "menu.builtin_plugins": "Iebūvētie"
 }

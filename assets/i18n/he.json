@@ -159,7 +159,7 @@
   "font.group_search": "תוצאות חיפוש",
   "font.no_match": "אין גופנים תואמים",
   "menu.help": "עזרה",
-  "menu.tools": "תוספים",
+  "menu.tools": "כלים",
   "menu.help_guide": "מדריך עזרה",
   "menu.about": "אודות",
   "help.title": "עזרה",
@@ -346,5 +346,8 @@
   "plugin.core": "ליבה",
   "plugin.gui.notes_panel.name": "חלונית הערות",
   "plugin.gui.notes_panel.desc": "חלונית עריכת הערות והדגשות",
-  "plugin.translate.desc": "תרגום טקסט נבחר והיסטוריית תרגומים"
+  "plugin.translate.desc": "תרגום טקסט נבחר והיסטוריית תרגומים",
+  "plugin.format.text.desc": "מנתח תבנית טקסט זורמת",
+  "plugin.format.fixed.desc": "מנתח תבנית עמוד בפריסה קבועה",
+  "menu.builtin_plugins": "מובנה"
 }

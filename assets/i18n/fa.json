@@ -159,7 +159,7 @@
   "font.group_search": "نتایج جستجو",
   "font.no_match": "قلم منطبقی یافت نشد",
   "menu.help": "راهنما",
-  "menu.tools": "افزونه‌ها",
+  "menu.tools": "ابزارها",
   "menu.help_guide": "راهنمای کمک",
   "menu.about": "درباره",
   "help.title": "راهنما",
@@ -346,5 +346,8 @@
   "plugin.core": "هسته",
   "plugin.gui.notes_panel.name": "پنل یادداشت‌ها",
   "plugin.gui.notes_panel.desc": "پنل ویرایش یادداشت‌ها و برجسته‌سازی",
-  "plugin.translate.desc": "ترجمه متن انتخاب‌شده و تاریخچه ترجمه"
+  "plugin.translate.desc": "ترجمه متن انتخاب‌شده و تاریخچه ترجمه",
+  "plugin.format.text.desc": "تجزیه‌گر قالب متن قابل جریان مجدد",
+  "plugin.format.fixed.desc": "تجزیه‌گر قالب صفحه با چیدمان ثابت",
+  "menu.builtin_plugins": "درون‌ساخت"
 }

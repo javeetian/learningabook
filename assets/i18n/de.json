@@ -159,7 +159,7 @@
   "font.group_search": "Suchergebnisse",
   "font.no_match": "Keine passenden Schriftarten",
   "menu.help": "Hilfe",
-  "menu.tools": "Plugins",
+  "menu.tools": "Werkzeuge",
   "menu.help_guide": "Hilfeanleitung",
   "menu.about": "Über",
   "help.title": "Hilfe",
@@ -346,5 +346,8 @@
   "plugin.core": "Kern",
   "plugin.gui.notes_panel.name": "Notizbereich",
   "plugin.gui.notes_panel.desc": "Bearbeitungsbereich für Notizen und Hervorhebungen",
-  "plugin.translate.desc": "Übersetzung ausgewählter Texte und Übersetzungsverlauf"
+  "plugin.translate.desc": "Übersetzung ausgewählter Texte und Übersetzungsverlauf",
+  "plugin.format.text.desc": "Parser für umfließende Textformate",
+  "plugin.format.fixed.desc": "Parser für feste Seitenlayouts",
+  "menu.builtin_plugins": "Integriert"
 }

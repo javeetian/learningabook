@@ -159,7 +159,7 @@
   "font.group_search": "Rezultatele căutării",
   "font.no_match": "Nu există fonturi potrivite",
   "menu.help": "Ajutor",
-  "menu.tools": "Extensii",
+  "menu.tools": "Instrumente",
   "menu.help_guide": "Ghid de utilizare",
   "menu.about": "Despre",
   "help.title": "Ajutor",
@@ -346,5 +346,8 @@
   "plugin.core": "nucleu",
   "plugin.gui.notes_panel.name": "Panou de note",
   "plugin.gui.notes_panel.desc": "Panou de editare note și evidențieri",
-  "plugin.translate.desc": "Traducerea textului selectat și istoricul traducerilor"
+  "plugin.translate.desc": "Traducerea textului selectat și istoricul traducerilor",
+  "plugin.format.text.desc": "Analizor pentru format text reflowabil",
+  "plugin.format.fixed.desc": "Analizor pentru format cu aspect fix al paginii",
+  "menu.builtin_plugins": "Integrate"
 }

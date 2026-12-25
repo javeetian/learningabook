@@ -132,14 +132,48 @@ let register_entry (e : entry) : unit =
 let register (p : (module PARSER)) : unit =
   let module P = (val p : PARSER) in
   register_entry (Text_parser p);
-  Printf.eprintf "[Format] registered static plugin %s %s (%s): %s\n%!"
+  Printf.eprintf "[Format] registered format plugin %s %s (%s): %s\n%!"
     P.name P.version (String.concat ", " P.extensions) P.description
 
 let register_fixed (p : (module FIXED_PARSER)) : unit =
   let module P = (val p : FIXED_PARSER) in
   register_entry (Fixed_parser p);
-  Printf.eprintf "[Format] registered static fixed plugin %s %s (%s): %s\n%!"
+  Printf.eprintf "[Format] registered format plugin %s %s (%s): %s\n%!"
     P.name P.version (String.concat ", " P.extensions) P.description
+
+let unregister (name : string) : unit =
+  entries := List.filter (fun e -> entry_name e <> name) !entries
+
+type format_kind =
+  | Text_format
+  | Fixed_format
+
+type format_info = {
+  f_name : string;
+  f_version : string;
+  f_description : string;
+  f_extensions : string list;
+  f_kind : format_kind;
+}
+
+let info_of_entry = function
+  | Text_parser p ->
+      let module P = (val p : PARSER) in
+      { f_name = P.name;
+        f_version = P.version;
+        f_description = P.description;
+        f_extensions = List.map String.lowercase_ascii P.extensions;
+        f_kind = Text_format }
+  | Fixed_parser p ->
+      let module P = (val p : FIXED_PARSER) in
+      { f_name = P.name;
+        f_version = P.version;
+        f_description = P.description;
+        f_extensions = List.map String.lowercase_ascii P.extensions;
+        f_kind = Fixed_format }
+
+let list_formats () : format_info list =
+  List.map info_of_entry !entries
 
 let parsers () : (module PARSER) list =
   List.filter_map (function

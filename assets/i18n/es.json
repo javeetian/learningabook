@@ -159,7 +159,7 @@
   "font.group_search": "Resultados de búsqueda",
   "font.no_match": "No hay fuentes que coincidan",
   "menu.help": "Ayuda",
-  "menu.tools": "Complementos",
+  "menu.tools": "Herramientas",
   "menu.help_guide": "Guía de ayuda",
   "menu.about": "Acerca de",
   "help.title": "Ayuda",
@@ -346,5 +346,8 @@
   "plugin.core": "núcleo",
   "plugin.gui.notes_panel.name": "Panel de notas",
   "plugin.gui.notes_panel.desc": "Panel de edición de notas y resaltados",
-  "plugin.translate.desc": "Traducción de texto seleccionado e historial de traducciones"
+  "plugin.translate.desc": "Traducción de texto seleccionado e historial de traducciones",
+  "plugin.format.text.desc": "Analizador de formato de texto reajustable",
+  "plugin.format.fixed.desc": "Analizador de formato de diseño fijo",
+  "menu.builtin_plugins": "Integrado"
 }

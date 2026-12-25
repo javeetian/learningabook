@@ -159,7 +159,7 @@
   "font.group_search": "Resultats de la cerca",
   "font.no_match": "No hi ha tipus de lletra coincidents",
   "menu.help": "Ajuda",
-  "menu.tools": "Complementes",
+  "menu.tools": "Eines",
   "menu.help_guide": "Guia d'ajuda",
   "menu.about": "Quant a",
   "help.title": "Ajuda",
@@ -346,5 +346,8 @@
   "plugin.core": "nucli",
   "plugin.gui.notes_panel.name": "Panell de notes",
   "plugin.gui.notes_panel.desc": "Panell d'edició de notes i ressaltats",
-  "plugin.translate.desc": "Traducció del text seleccionat i historial de traduccions"
+  "plugin.translate.desc": "Traducció del text seleccionat i historial de traduccions",
+  "plugin.format.text.desc": "Analitzador de format de text refluïble",
+  "plugin.format.fixed.desc": "Analitzador de format de maquetació fixa",
+  "menu.builtin_plugins": "Integrat"
 }

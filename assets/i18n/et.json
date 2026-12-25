@@ -159,7 +159,7 @@
   "font.group_search": "Otsingutulemused",
   "font.no_match": "Sobivaid fonte pole",
   "menu.help": "Abi",
-  "menu.tools": "Lisandmoodulid",
+  "menu.tools": "Tööriistad",
   "menu.help_guide": "Kasutusjuhend",
   "menu.about": "Teave",
   "help.title": "Abi",
@@ -346,5 +346,8 @@
   "plugin.core": "tuum",
   "plugin.gui.notes_panel.name": "Märkmete paneel",
   "plugin.gui.notes_panel.desc": "Märkmete ja esiletõstmiste redigeerimispaneel",
-  "plugin.translate.desc": "Valitud teksti tõlkimine ja tõlkeajalugu"
+  "plugin.translate.desc": "Valitud teksti tõlkimine ja tõlkeajalugu",
+  "plugin.format.text.desc": "Ümbervoolava tekstivormingu parser",
+  "plugin.format.fixed.desc": "Fikseeritud leheküljepaigutuse vormingu parser",
+  "menu.builtin_plugins": "Sisseehitatud"
 }

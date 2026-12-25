@@ -159,7 +159,7 @@
   "font.group_search": "Kết quả tìm kiếm",
   "font.no_match": "Không có phông chữ phù hợp",
   "menu.help": "Trợ giúp",
-  "menu.tools": "Plugin",
+  "menu.tools": "Công cụ",
   "menu.help_guide": "Hướng dẫn trợ giúp",
   "menu.about": "Giới thiệu",
   "help.title": "Trợ giúp",
@@ -346,5 +346,8 @@
   "plugin.core": "lõi",
   "plugin.gui.notes_panel.name": "Bảng ghi chú",
   "plugin.gui.notes_panel.desc": "Bảng chỉnh sửa ghi chú và đánh dấu",
-  "plugin.translate.desc": "Dịch văn bản đã chọn và lịch sử dịch"
+  "plugin.translate.desc": "Dịch văn bản đã chọn và lịch sử dịch",
+  "plugin.format.text.desc": "Trình phân tích định dạng văn bản có thể xuống dòng",
+  "plugin.format.fixed.desc": "Trình phân tích định dạng bố cục cố định",
+  "menu.builtin_plugins": "Tích hợp"
 }

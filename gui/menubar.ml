@@ -556,9 +556,6 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     (40, { Menu.label = Menu.Text (Locale.tr "menu.language" ^ "...");
            Menu.content =
              Menu.Action (fun () -> callbacks.on_show_language_chooser ()) });
-    (50, { Menu.label = Menu.Text (Locale.tr "sidebar.plugins" ^ "...");
-           Menu.content =
-             Menu.Action (fun () -> callbacks.on_show_plugin_manager ()) });
   ] in
   let help_entries_ordered : (int * Menu.entry) list = [
     (10, { Menu.label = Menu.Text (Locale.tr "menu.help_guide");
@@ -618,29 +615,36 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
         Menu.Tower
           (merge_ordered settings_entries_ordered
              (plugin_entries Gui_plugin_intf.Menu_settings)) };
-    { Menu.label = Menu.Text (Locale.tr "menu.help");
+  ] in
+  (* “工具”菜单承载插件工具入口（有贡献项时显示）；“插件”菜单独立展示
+     内置插件管理（原设置菜单中的“插件...”，现改名为“内置...”）与插件管理贡献项 *)
+  let tools_menu =
+    match plugin_entries Gui_plugin_intf.Menu_tools with
+    | [] -> []
+    | tools ->
+        [ { Menu.label = Menu.Text (Locale.tr "menu.tools");
+            Menu.content = Menu.Tower (merge_ordered [] tools) } ]
+  in
+  let plugins_entries_ordered : (int * Menu.entry) list = [
+    (10, { Menu.label = Menu.Text (Locale.tr "menu.builtin_plugins" ^ "...");
+           Menu.content =
+             Menu.Action (fun () -> callbacks.on_show_plugin_manager ()) });
+  ] in
+  let plugins_menu =
+    { Menu.label = Menu.Text (Locale.tr "sidebar.plugins");
       Menu.content =
         Menu.Tower
-          (merge_ordered help_entries_ordered
-             (plugin_entries Gui_plugin_intf.Menu_help)) };
-  ] in
+          (merge_ordered plugins_entries_ordered
+             (plugin_entries Gui_plugin_intf.Menu_plugins)) }
+  in
   let entries =
-    match plugin_entries Gui_plugin_intf.Menu_tools with
-    | [] -> entries
-    | tools ->
-        let tool_entries = merge_ordered [] tools in
-        let tools_entry =
-          { Menu.label = Menu.Text (Locale.tr "menu.tools");
-            Menu.content = Menu.Tower tool_entries }
-        in
-        let help_label = Menu.Text (Locale.tr "menu.help") in
-        let rec insert_before_help = function
-          | [] -> [ tools_entry ]
-          | (e : Menu.entry) :: rest when e.Menu.label = help_label ->
-              tools_entry :: e :: rest
-          | e :: rest -> e :: insert_before_help rest
-        in
-        insert_before_help entries
+    entries @ tools_menu
+    @ [ plugins_menu;
+        { Menu.label = Menu.Text (Locale.tr "menu.help");
+          Menu.content =
+            Menu.Tower
+              (merge_ordered help_entries_ordered
+                 (plugin_entries Gui_plugin_intf.Menu_help)) } ]
   in
   let bar = Menu.bar entries in
   (* 菜单项保持文字的自然宽度并左对齐，窗口变宽时右侧留白；

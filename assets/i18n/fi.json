@@ -159,7 +159,7 @@
   "font.group_search": "Hakutulokset",
   "font.no_match": "Ei vastaavia fontteja",
   "menu.help": "Ohje",
-  "menu.tools": "Liitännäiset",
+  "menu.tools": "Työkalut",
   "menu.help_guide": "Ohjeopas",
   "menu.about": "Tietoja",
   "help.title": "Ohje",
@@ -346,5 +346,8 @@
   "plugin.core": "ydin",
   "plugin.gui.notes_panel.name": "Muistiinpanopaneeli",
   "plugin.gui.notes_panel.desc": "Muistiinpanojen ja korostusten muokkauspaneeli",
-  "plugin.translate.desc": "Valitun tekstin käännös ja käännöshistoria"
+  "plugin.translate.desc": "Valitun tekstin käännös ja käännöshistoria",
+  "plugin.format.text.desc": "Uudelleen virtautuvan tekstimuodon jäsennin",
+  "plugin.format.fixed.desc": "Kiinteän sivuasettelun muodon jäsennin",
+  "menu.builtin_plugins": "Sisäänrakennetut"
 }

@@ -37,12 +37,16 @@ type gui_context = {
   save_setting : string -> string -> unit;
 }
 
-(** 插件菜单项挂载到哪个内置菜单；[Menu_tools] 会在存在条目时创建“工具”菜单 *)
+(** 插件菜单项挂载到哪个内置菜单：
+    - [Menu_tools]：存在条目时创建“工具”菜单；
+    - [Menu_plugins]：顶部“插件”菜单（与内置插件管理入口并列）；
+    - 其余对应同名内置菜单。 *)
 type menu_section =
   | Menu_file
   | Menu_view
   | Menu_settings
   | Menu_tools
+  | Menu_plugins
   | Menu_help
 
 type menu_item = {
@@ -102,10 +106,6 @@ type shortcut_item = {
 (** GUI 插件模块签名。可使用 [Defaults] 提供生命周期/贡献点的默认空实现后覆写需要项。 *)
 module type GUI_PLUGIN = sig
   include Plugin_intf.PLUGIN_INFO
-
-  (* Optional i18n keys for display name / description; None falls back to raw values *)
-  val name_key : string option
-  val description_key : string option
 
   (* 核心插件不可在插件管理中关闭（核心功能本身不通过插件机制提供） *)
   val core : bool

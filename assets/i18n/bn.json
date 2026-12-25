@@ -159,7 +159,7 @@
   "font.group_search": "অনুসন্ধানের ফলাফল",
   "font.no_match": "মিলযুক্ত কোনো ফন্ট নেই",
   "menu.help": "সহায়তা",
-  "menu.tools": "প্লাগইন",
+  "menu.tools": "সরঞ্জাম",
   "menu.help_guide": "সহায়তা নির্দেশিকা",
   "menu.about": "সম্পর্কে",
   "help.title": "সহায়তা",
@@ -346,5 +346,8 @@
   "plugin.core": "মূল",
   "plugin.gui.notes_panel.name": "নোট প্যানেল",
   "plugin.gui.notes_panel.desc": "নোট ও হাইলাইট সম্পাদনা প্যানেল",
-  "plugin.translate.desc": "নির্বাচিত পাঠ অনুবাদ ও অনুবাদের ইতিহাস"
+  "plugin.translate.desc": "নির্বাচিত পাঠ অনুবাদ ও অনুবাদের ইতিহাস",
+  "plugin.format.text.desc": "পুনর্বিন্যাসযোগ্য পাঠ্য বিন্যাস পার্সার",
+  "plugin.format.fixed.desc": "স্থির বিন্যাস পৃষ্ঠা বিন্যাস পার্সার",
+  "menu.builtin_plugins": "অন্তর্নির্মিত"
 }

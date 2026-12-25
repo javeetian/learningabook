@@ -159,7 +159,7 @@
   "font.group_search": "ผลการค้นหา",
   "font.no_match": "ไม่พบแบบอักษรที่ตรงกัน",
   "menu.help": "ช่วยเหลือ",
-  "menu.tools": "ปลั๊กอิน",
+  "menu.tools": "เครื่องมือ",
   "menu.help_guide": "คู่มือช่วยเหลือ",
   "menu.about": "เกี่ยวกับ",
   "help.title": "ช่วยเหลือ",
@@ -346,5 +346,8 @@
   "plugin.core": "แกนหลัก",
   "plugin.gui.notes_panel.name": "แผงโน้ต",
   "plugin.gui.notes_panel.desc": "แผงแก้ไขโน้ตและไฮไลต์",
-  "plugin.translate.desc": "แปลข้อความที่เลือกและประวัติการแปล"
+  "plugin.translate.desc": "แปลข้อความที่เลือกและประวัติการแปล",
+  "plugin.format.text.desc": "ตัวแยกวิเคราะห์รูปแบบข้อความที่จัดเรียงใหม่ได้",
+  "plugin.format.fixed.desc": "ตัวแยกวิเคราะห์รูปแบบหน้าแบบเค้าโครงคงที่",
+  "menu.builtin_plugins": "ในตัว"
 }

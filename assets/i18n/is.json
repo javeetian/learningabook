@@ -159,7 +159,7 @@
   "font.group_search": "Leitarniðurstöður",
   "font.no_match": "Engar samsvarandi leturgerðir",
   "menu.help": "Hjálp",
-  "menu.tools": "Viðbætur",
+  "menu.tools": "Verkfæri",
   "menu.help_guide": "Notendahandbók",
   "menu.about": "Um forritið",
   "help.title": "Hjálp",
@@ -346,5 +346,8 @@
   "plugin.core": "kjarni",
   "plugin.gui.notes_panel.name": "Athugasemdapallur",
   "plugin.gui.notes_panel.desc": "Breytingapallur fyrir athugasemdir og áherslur",
-  "plugin.translate.desc": "Þýðing á völdum texta og þýðingasaga"
+  "plugin.translate.desc": "Þýðing á völdum texta og þýðingasaga",
+  "plugin.format.text.desc": "Þáttari fyrir endurstreymt textasnið",
+  "plugin.format.fixed.desc": "Þáttari fyrir fasta síðuuppsetningu",
+  "menu.builtin_plugins": "Innebygðir"
 }

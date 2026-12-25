@@ -159,7 +159,7 @@
   "font.group_search": "Torthaí cuardaigh",
   "font.no_match": "Níl aon chlónna meaitseála ann",
   "menu.help": "Cabhair",
-  "menu.tools": "Breiseáin",
+  "menu.tools": "Uirlisí",
   "menu.help_guide": "Treoir chabhrach",
   "menu.about": "Maidir le",
   "help.title": "Cabhair",
@@ -346,5 +346,8 @@
   "plugin.core": "croí",
   "plugin.gui.notes_panel.name": "Painéal nóta",
   "plugin.gui.notes_panel.desc": "Painéal eagarthóireachta nótaí agus aibhsithe",
-  "plugin.translate.desc": "Aistriúchán téacs roghnaithe agus stair aistriúchán"
+  "plugin.translate.desc": "Aistriúchán téacs roghnaithe agus stair aistriúchán",
+  "plugin.format.text.desc": "Parsálaí formáid téacs in-athshruthaithe",
+  "plugin.format.fixed.desc": "Parsálaí formáid leagan amach seasta leathanaigh",
+  "menu.builtin_plugins": "Insuite"
 }

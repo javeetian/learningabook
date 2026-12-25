@@ -1,13 +1,16 @@
-(** 书籍格式静态插件接口与注册表。
+(** 书籍格式插件接口与活动格式注册表。
 
-    每种书籍格式实现为一个静态插件（编译期链接进主程序），在 main.ml 中显式注册：
+    每种书籍格式实现为一个静态插件（编译期链接进主程序），在 main.ml 中通过
+    [Format_plugin.Make_text] / [Format_plugin.Make_fixed] 适配为内核插件后
+    [Kernel.register] 统一注册（与其它插件共享元数据、启停、生命周期与持久化）：
 
       1. 新建一个库实现 [PARSER]（可重排文本）或 [FIXED_PARSER]（固定版式页面）；
       2. 在 main/dune 的 libraries 中加入该库；
-      3. 在 main.ml 中调用 [register] / [register_fixed]。
+      3. 在 main.ml 中以格式插件适配器注册到 Kernel。
 
-    文件选择框与 Reader 会通过本模块按扩展名选择对应格式解析器，
-    无需修改 GUI 或 Reader 主流程。 *)
+    格式插件启用时由适配器调用 [register] / [register_fixed] 加入本活动注册表，
+    禁用或卸载时调用 [unregister] 移除；文件选择框与 Reader 只看到当前启用的格式，
+    通过本模块按扩展名选择对应格式解析器，无需修改 GUI 或 Reader 主流程。 *)
 
 (** {2 可重排文本文档模型} *)
 
@@ -158,10 +161,30 @@ type parsed_document =
 (** {2 注册表} *)
 
 val register : (module PARSER) -> unit
-(** 静态注册可重排格式解析器；同名解析器后注册的会覆盖先注册的。 *)
+(** 注册可重排格式解析器；同名解析器后注册的会覆盖先注册的。
+    通常由 [Format_plugin.Make_text] 适配器在插件 on_load 中调用。 *)
 
 val register_fixed : (module FIXED_PARSER) -> unit
-(** 静态注册固定版式格式解析器；同名解析器后注册的会覆盖先注册的。 *)
+(** 注册固定版式格式解析器；同名解析器后注册的会覆盖先注册的。
+    通常由 [Format_plugin.Make_fixed] 适配器在插件 on_load 中调用。 *)
+
+val unregister : string -> unit
+(** 按解析器名称注销活动解析器（插件禁用或卸载时调用）；不存在时忽略。 *)
+
+type format_kind =
+  | Text_format
+  | Fixed_format
+
+type format_info = {
+  f_name : string;
+  f_version : string;
+  f_description : string;
+  f_extensions : string list;
+  f_kind : format_kind;
+}
+
+val list_formats : unit -> format_info list
+(** 当前活动（已启用）格式插件信息，按注册顺序排列。 *)
 
 val parsers : unit -> (module PARSER) list
 (** 已注册的可重排解析器列表（按注册顺序）。 *)

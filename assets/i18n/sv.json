@@ -159,7 +159,7 @@
   "font.group_search": "Sökresultat",
   "font.no_match": "Inga matchande typsnitt",
   "menu.help": "Hjälp",
-  "menu.tools": "Tillägg",
+  "menu.tools": "Verktyg",
   "menu.help_guide": "Hjälpguide",
   "menu.about": "Om",
   "help.title": "Hjälp",
@@ -346,5 +346,8 @@
   "plugin.core": "kärna",
   "plugin.gui.notes_panel.name": "Anteckningspanel",
   "plugin.gui.notes_panel.desc": "Redigeringspanel för anteckningar och markeringar",
-  "plugin.translate.desc": "Översättning av markerad text och översättningshistorik"
+  "plugin.translate.desc": "Översättning av markerad text och översättningshistorik",
+  "plugin.format.text.desc": "Parser för omflödesbart textformat",
+  "plugin.format.fixed.desc": "Parser för fast sidlayout",
+  "menu.builtin_plugins": "Inbyggda"
 }

@@ -24,6 +24,8 @@ let max_cache = 48
 let name = "Thumbnails"
 let version = "0.1.0"
 let description = "Fixed page thumbnail static feature plugin"
+let name_key = None
+let description_key = Some "plugin.kernel.thumbnails.desc"
 
 (** 注入内核引用 —— 由 main.ml 在注册前调用 *)
 let set_kernel (k : Kernel.t) = st.kernel <- Some k

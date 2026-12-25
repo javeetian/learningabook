@@ -32,11 +32,14 @@ type context = {
   event_bus : Event_bus.t;
 }
 
-(** 插件标识信息 *)
+(** 插件标识信息（GUI / 内核 / 格式插件统一使用） *)
 module type PLUGIN_INFO = sig
   val name : string
   val version : string
   val description : string
+  (* 可选 i18n 键：None 时回退原始 name / description *)
+  val name_key : string option
+  val description_key : string option
 end
 
 (** 完整的插件签名 —— 每个插件模块必须满足 *)
