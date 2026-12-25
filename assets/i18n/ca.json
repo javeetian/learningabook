@@ -159,7 +159,7 @@
   "font.group_search": "Resultats de la cerca",
   "font.no_match": "No hi ha tipus de lletra coincidents",
   "menu.help": "Ajuda",
-  "menu.tools": "Eines",
+  "menu.tools": "Complementes",
   "menu.help_guide": "Guia d'ajuda",
   "menu.about": "Quant a",
   "help.title": "Ajuda",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Caràcters seleccionats",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Idioma",
-  "plugin.reading_progress.no_book": "No hi ha cap llibre obert."
+  "plugin.reading_progress.no_book": "No hi ha cap llibre obert.",
+  "sidebar.plugins": "Complementes"
 }

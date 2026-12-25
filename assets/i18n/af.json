@@ -159,7 +159,7 @@
   "font.group_search": "Soekresultate",
   "font.no_match": "Geen ooreenstemmende fonte nie",
   "menu.help": "Hulp",
-  "menu.tools": "Gereedskap",
+  "menu.tools": "Inproppe",
   "menu.help_guide": "Hulpgids",
   "menu.about": "Oor",
   "help.title": "Hulp",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Geselekteerde karakters",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Taal",
-  "plugin.reading_progress.no_book": "Geen boek is oop nie."
+  "plugin.reading_progress.no_book": "Geen boek is oop nie.",
+  "sidebar.plugins": "Inproppe"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Paieškos rezultatai",
   "font.no_match": "Nėra atitinkančių šriftų",
   "menu.help": "Pagalba",
-  "menu.tools": "Įrankiai",
+  "menu.tools": "Papildiniai",
   "menu.help_guide": "Naudotojo vadovas",
   "menu.about": "Apie",
   "help.title": "Pagalba",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Pažymėti simboliai",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Kalba",
-  "plugin.reading_progress.no_book": "Nėra atidarytos knygos."
+  "plugin.reading_progress.no_book": "Nėra atidarytos knygos.",
+  "sidebar.plugins": "Papildiniai"
 }

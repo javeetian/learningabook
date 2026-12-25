@@ -159,7 +159,7 @@
   "font.group_search": "搜索结果",
   "font.no_match": "没有匹配的字体",
   "menu.help": "帮助",
-  "menu.tools": "工具",
+  "menu.tools": "插件",
   "menu.help_guide": "使用帮助",
   "menu.about": "关于",
   "help.title": "使用帮助",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "选中字符数",
   "plugin.reading_progress.theme": "主题",
   "plugin.reading_progress.language": "语言",
-  "plugin.reading_progress.no_book": "没有打开书籍。"
+  "plugin.reading_progress.no_book": "没有打开书籍。",
+  "sidebar.plugins": "插件"
 }

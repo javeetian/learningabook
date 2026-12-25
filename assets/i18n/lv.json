@@ -159,7 +159,7 @@
   "font.group_search": "Meklēšanas rezultāti",
   "font.no_match": "Nav atbilstošu fontu",
   "menu.help": "Palīdzība",
-  "menu.tools": "Rīki",
+  "menu.tools": "Spraudņi",
   "menu.help_guide": "Palīgrāmatis",
   "menu.about": "Par programmu",
   "help.title": "Palīdzība",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Atlasītās rakstzīmes",
   "plugin.reading_progress.theme": "Tēma",
   "plugin.reading_progress.language": "Valoda",
-  "plugin.reading_progress.no_book": "Nav atvērta grāmata."
+  "plugin.reading_progress.no_book": "Nav atvērta grāmata.",
+  "sidebar.plugins": "Spraudņi"
 }

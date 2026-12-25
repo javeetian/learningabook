@@ -159,7 +159,7 @@
   "font.group_search": "Torthaí cuardaigh",
   "font.no_match": "Níl aon chlónna meaitseála ann",
   "menu.help": "Cabhair",
-  "menu.tools": "Uirlisí",
+  "menu.tools": "Breiseáin",
   "menu.help_guide": "Treoir chabhrach",
   "menu.about": "Maidir le",
   "help.title": "Cabhair",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Carachtair roghnaithe",
   "plugin.reading_progress.theme": "Téama",
   "plugin.reading_progress.language": "Teanga",
-  "plugin.reading_progress.no_book": "Níl aon leabhar oscailte."
+  "plugin.reading_progress.no_book": "Níl aon leabhar oscailte.",
+  "sidebar.plugins": "Breiseáin"
 }

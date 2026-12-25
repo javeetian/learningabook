@@ -159,7 +159,7 @@
   "font.group_search": "অনুসন্ধানের ফলাফল",
   "font.no_match": "মিলযুক্ত কোনো ফন্ট নেই",
   "menu.help": "সহায়তা",
-  "menu.tools": "সরঞ্জাম",
+  "menu.tools": "প্লাগইন",
   "menu.help_guide": "সহায়তা নির্দেশিকা",
   "menu.about": "সম্পর্কে",
   "help.title": "সহায়তা",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "নির্বাচিত অক্ষর",
   "plugin.reading_progress.theme": "থিম",
   "plugin.reading_progress.language": "ভাষা",
-  "plugin.reading_progress.no_book": "কোনো বই খোলা নেই।"
+  "plugin.reading_progress.no_book": "কোনো বই খোলা নেই।",
+  "sidebar.plugins": "প্লাগইন"
 }

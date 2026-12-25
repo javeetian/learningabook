@@ -159,7 +159,7 @@
   "font.group_search": "Hasil Pencarian",
   "font.no_match": "Tidak ada huruf yang cocok",
   "menu.help": "Bantuan",
-  "menu.tools": "Alat",
+  "menu.tools": "Plugin",
   "menu.help_guide": "Panduan Bantuan",
   "menu.about": "Tentang",
   "help.title": "Bantuan",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Karakter yang dipilih",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Bahasa",
-  "plugin.reading_progress.no_book": "Tidak ada buku yang terbuka."
+  "plugin.reading_progress.no_book": "Tidak ada buku yang terbuka.",
+  "sidebar.plugins": "Plugin"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Резултати претраге",
   "font.no_match": "Нема одговарајућих фонтова",
   "menu.help": "Помоћ",
-  "menu.tools": "Алати",
+  "menu.tools": "Додаци",
   "menu.help_guide": "Водич за помоћ",
   "menu.about": "О програму",
   "help.title": "Помоћ",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Изабрани знакови",
   "plugin.reading_progress.theme": "Тема",
   "plugin.reading_progress.language": "Језик",
-  "plugin.reading_progress.no_book": "Ниједна књига није отворена."
+  "plugin.reading_progress.no_book": "Ниједна књига није отворена.",
+  "sidebar.plugins": "Додаци"
 }

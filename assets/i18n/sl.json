@@ -159,7 +159,7 @@
   "font.group_search": "Rezultati iskanja",
   "font.no_match": "Ni ujemajočih pisav",
   "menu.help": "Pomoč",
-  "menu.tools": "Orodja",
+  "menu.tools": "Vtičniki",
   "menu.help_guide": "Vodnik za pomoč",
   "menu.about": "O aplikaciji",
   "help.title": "Pomoč",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Izbrani znaki",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Jezik",
-  "plugin.reading_progress.no_book": "Nobena knjiga ni odprta."
+  "plugin.reading_progress.no_book": "Nobena knjiga ni odprta.",
+  "sidebar.plugins": "Vtičniki"
 }

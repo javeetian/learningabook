@@ -159,7 +159,7 @@
   "font.group_search": "תוצאות חיפוש",
   "font.no_match": "אין גופנים תואמים",
   "menu.help": "עזרה",
-  "menu.tools": "כלים",
+  "menu.tools": "תוספים",
   "menu.help_guide": "מדריך עזרה",
   "menu.about": "אודות",
   "help.title": "עזרה",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "תווים נבחרים",
   "plugin.reading_progress.theme": "ערכת נושא",
   "plugin.reading_progress.language": "שפה",
-  "plugin.reading_progress.no_book": "אין ספר פתוח."
+  "plugin.reading_progress.no_book": "אין ספר פתוח.",
+  "sidebar.plugins": "תוספים"
 }

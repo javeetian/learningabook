@@ -367,16 +367,9 @@ type menu_callbacks = {
   on_open_book_new_window : unit -> unit;
   recent_files : unit -> (string * string) list;
   on_open_recent_file : string -> unit;
-  on_import_notes : unit -> unit;
-  on_export_notes : unit -> unit;
-  on_export_notes_pdf : unit -> unit;
-  on_export_page_image : unit -> unit;
-  on_export_page_text : unit -> unit;
-  on_print_pages : unit -> unit;
-  on_print_notes : unit -> unit;
-  on_show_doc_properties : unit -> unit;
   on_close : unit -> unit;
   on_show_language_chooser : unit -> unit;
+  on_show_plugin_manager : unit -> unit;
   on_set_theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] -> unit;
   current_theme : unit -> [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ];
   on_edit_custom_theme : unit -> unit;
@@ -444,25 +437,6 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       Menu.content = Menu.Action (fun () -> callbacks.on_open_book_new_window ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.recent_files");
       Menu.content = Menu.Tower recent_entries };
-    { Menu.label = Menu.Text (Locale.tr "menu.import_notes");
-      Menu.content = Menu.Action (fun () -> callbacks.on_import_notes ()) };
-    { Menu.label = Menu.Text (Locale.tr "menu.export");
-      Menu.content = Menu.Tower [
-        { Menu.label = Menu.Text (Locale.tr "menu.export_notes");
-          Menu.content = Menu.Action (fun () -> callbacks.on_export_notes ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.export_notes_pdf");
-          Menu.content = Menu.Action (fun () -> callbacks.on_export_notes_pdf ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.export_page_image");
-          Menu.content = Menu.Action (fun () -> callbacks.on_export_page_image ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.export_page_text");
-          Menu.content = Menu.Action (fun () -> callbacks.on_export_page_text ()) };
-      ] };
-    { Menu.label = Menu.Text (Locale.tr "menu.print_pages");
-      Menu.content = Menu.Action (fun () -> callbacks.on_print_pages ()) };
-    { Menu.label = Menu.Text (Locale.tr "menu.print_notes");
-      Menu.content = Menu.Action (fun () -> callbacks.on_print_notes ()) };
-    { Menu.label = Menu.Text (Locale.tr "menu.doc_properties");
-      Menu.content = Menu.Action (fun () -> callbacks.on_show_doc_properties ()) };
     { Menu.label = Menu.Text (Locale.tr "menu.close");
       Menu.content = Menu.Action (fun () -> callbacks.on_close ()) };
   ] in
@@ -592,6 +566,9 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
         { Menu.label = Menu.Text (Locale.tr "menu.language" ^ "...");
           Menu.content =
             Menu.Action (fun () -> callbacks.on_show_language_chooser ()) };
+        { Menu.label = Menu.Text (Locale.tr "sidebar.plugins" ^ "...");
+          Menu.content =
+            Menu.Action (fun () -> callbacks.on_show_plugin_manager ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.help");
       Menu.content = Menu.Tower [

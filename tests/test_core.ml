@@ -470,6 +470,52 @@ let test_gui_plugin_registry () =
   eq_int "gui plugin app close hook" !Gui_plugin_test_a.app_closes 1;
   eq_int "gui plugin shutdown unload" !Gui_plugin_test_a.unloads 2
 
+module Kernel_contrib_test_plugin = struct
+  let name = "KernelContribTest"
+  let version = "1.0.0"
+  let description = "Kernel plugin UI contribution test"
+  let on_load (_ctx : Plugin_intf.context) = ()
+  let on_unload () = ()
+  let on_book_open (_b : Plugin_intf.book_handle) = ()
+  let on_page_change (_p : Plugin_intf.page_number) = ()
+  let on_text_select (_t : string) (_s : int) (_e : int) = ()
+  let on_app_close () = ()
+  let sidebar_widget (_ctx : Plugin_intf.context) : Bogue.Layout.t option = None
+  let toolbar_buttons () : (string * (unit -> unit)) list =
+    [ ("Test Toolbar", fun () -> ()) ]
+  let menu_items () : (string * (unit -> unit)) list =
+    [ ("Test Menu", fun () -> ()) ]
+  let handle_request (_req : string) : string option = None
+end
+
+let test_kernel_plugin_ui_contributions () =
+  let k = Kernel.create () in
+  Kernel.register k (module Kernel_contrib_test_plugin);
+  eq_int "kernel plugin menu collected"
+    (List.length (Kernel.collect_menu_items k)) 1;
+  eq_int "kernel plugin toolbar collected"
+    (List.length (Kernel.collect_toolbar_buttons k)) 1;
+  eq_int "kernel plugin sidebar collected"
+    (List.length (Kernel.collect_sidebar_widgets k)) 0;
+  Kernel.set_enabled k "KernelContribTest" false;
+  eq_int "kernel plugin disabled menu hidden"
+    (List.length (Kernel.collect_menu_items k)) 0;
+  eq_int "kernel plugin disabled toolbar hidden"
+    (List.length (Kernel.collect_toolbar_buttons k)) 0;
+  Kernel.set_enabled k "KernelContribTest" true;
+  eq_int "kernel plugin re-enabled menu"
+    (List.length (Kernel.collect_menu_items k)) 1;
+  let hook_md = ref 0 and hook_pdf = ref 0 and hook_info = ref "" in
+  Plugin_ui_hooks.export_notes_markdown_ref := (fun () -> incr hook_md);
+  Plugin_ui_hooks.export_notes_pdf_ref := (fun () -> incr hook_pdf);
+  Plugin_ui_hooks.show_info_ref := (fun msg -> hook_info := msg);
+  Plugin_ui_hooks.export_notes_markdown ();
+  Plugin_ui_hooks.export_notes_pdf ();
+  Plugin_ui_hooks.show_info "hello plugin";
+  eq_int "plugin ui hook export md" !hook_md 1;
+  eq_int "plugin ui hook export pdf" !hook_pdf 1;
+  eq_str "plugin ui hook show info" !hook_info "hello plugin"
+
 let test_locale_languages () =
   let dir = Filename.concat (Sys.getcwd ()) "assets/i18n" in
   Locale.load_from_dir dir;
@@ -634,6 +680,7 @@ let () =
   test_pdf_export ();
   test_gui_plugin_registry ();
   test_locale_languages ();
+  test_kernel_plugin_ui_contributions ();
   test_builtin_gui_plugin ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

@@ -159,7 +159,7 @@
   "font.group_search": "Резултати от търсенето",
   "font.no_match": "Няма съвпадащи шрифтове",
   "menu.help": "Помощ",
-  "menu.tools": "Инструменти",
+  "menu.tools": "Плъгини",
   "menu.help_guide": "Ръководство за помощ",
   "menu.about": "Относно",
   "help.title": "Помощ",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Избрани знаци",
   "plugin.reading_progress.theme": "Тема",
   "plugin.reading_progress.language": "Език",
-  "plugin.reading_progress.no_book": "Няма отворена книга."
+  "plugin.reading_progress.no_book": "Няма отворена книга.",
+  "sidebar.plugins": "Плъгини"
 }

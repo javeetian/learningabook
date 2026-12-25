@@ -159,7 +159,7 @@
   "font.group_search": "검색 결과",
   "font.no_match": "일치하는 글꼴 없음",
   "menu.help": "도움말",
-  "menu.tools": "도구",
+  "menu.tools": "플러그인",
   "menu.help_guide": "도움말 가이드",
   "menu.about": "정보",
   "help.title": "도움말",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "선택한 문자 수",
   "plugin.reading_progress.theme": "테마",
   "plugin.reading_progress.language": "언어",
-  "plugin.reading_progress.no_book": "열린 책이 없습니다."
+  "plugin.reading_progress.no_book": "열린 책이 없습니다.",
+  "sidebar.plugins": "플러그인"
 }

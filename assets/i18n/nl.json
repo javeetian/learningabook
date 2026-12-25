@@ -159,7 +159,7 @@
   "font.group_search": "Zoekresultaten",
   "font.no_match": "Geen overeenkomende lettertypen",
   "menu.help": "Help",
-  "menu.tools": "Hulpmiddelen",
+  "menu.tools": "Plug-ins",
   "menu.help_guide": "Helpgids",
   "menu.about": "Over",
   "help.title": "Help",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Geselecteerde tekens",
   "plugin.reading_progress.theme": "Thema",
   "plugin.reading_progress.language": "Taal",
-  "plugin.reading_progress.no_book": "Er is geen boek geopend."
+  "plugin.reading_progress.no_book": "Er is geen boek geopend.",
+  "sidebar.plugins": "Plug-ins"
 }

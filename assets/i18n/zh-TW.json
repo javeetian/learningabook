@@ -159,7 +159,7 @@
   "font.group_search": "搜尋結果",
   "font.no_match": "沒有符合的字型",
   "menu.help": "說明",
-  "menu.tools": "工具",
+  "menu.tools": "外掛",
   "menu.help_guide": "說明指南",
   "menu.about": "關於",
   "help.title": "說明",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "選取字元數",
   "plugin.reading_progress.theme": "主題",
   "plugin.reading_progress.language": "語言",
-  "plugin.reading_progress.no_book": "未開啟書籍。"
+  "plugin.reading_progress.no_book": "未開啟書籍。",
+  "sidebar.plugins": "外掛"
 }

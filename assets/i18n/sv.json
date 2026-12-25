@@ -159,7 +159,7 @@
   "font.group_search": "Sökresultat",
   "font.no_match": "Inga matchande typsnitt",
   "menu.help": "Hjälp",
-  "menu.tools": "Verktyg",
+  "menu.tools": "Tillägg",
   "menu.help_guide": "Hjälpguide",
   "menu.about": "Om",
   "help.title": "Hjälp",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Valda tecken",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Språk",
-  "plugin.reading_progress.no_book": "Ingen bok är öppnad."
+  "plugin.reading_progress.no_book": "Ingen bok är öppnad.",
+  "sidebar.plugins": "Tillägg"
 }

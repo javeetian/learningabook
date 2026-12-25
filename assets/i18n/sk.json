@@ -159,7 +159,7 @@
   "font.group_search": "Výsledky hľadania",
   "font.no_match": "Žiadne zodpovedajúce písma",
   "menu.help": "Pomocník",
-  "menu.tools": "Nástroje",
+  "menu.tools": "Doplnky",
   "menu.help_guide": "Sprievodca pomocou",
   "menu.about": "O aplikácii",
   "help.title": "Pomocník",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Vybrané znaky",
   "plugin.reading_progress.theme": "Téma",
   "plugin.reading_progress.language": "Jazyk",
-  "plugin.reading_progress.no_book": "Nie je otvorená žiadna kniha."
+  "plugin.reading_progress.no_book": "Nie je otvorená žiadna kniha.",
+  "sidebar.plugins": "Doplnky"
 }

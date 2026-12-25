@@ -159,7 +159,7 @@
   "font.group_search": "Výsledky hledání",
   "font.no_match": "Žádná odpovídající písma",
   "menu.help": "Nápověda",
-  "menu.tools": "Nástroje",
+  "menu.tools": "Doplňky",
   "menu.help_guide": "Průvodce nápovědou",
   "menu.about": "O aplikaci",
   "help.title": "Nápověda",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Vybrané znaky",
   "plugin.reading_progress.theme": "Motiv",
   "plugin.reading_progress.language": "Jazyk",
-  "plugin.reading_progress.no_book": "Není otevřena žádná kniha."
+  "plugin.reading_progress.no_book": "Není otevřena žádná kniha.",
+  "sidebar.plugins": "Doplňky"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Wyniki wyszukiwania",
   "font.no_match": "Brak pasujących czcionek",
   "menu.help": "Pomoc",
-  "menu.tools": "Narzędzia",
+  "menu.tools": "Wtyczki",
   "menu.help_guide": "Przewodnik pomocy",
   "menu.about": "O programie",
   "help.title": "Pomoc",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Zaznaczone znaki",
   "plugin.reading_progress.theme": "Motyw",
   "plugin.reading_progress.language": "Język",
-  "plugin.reading_progress.no_book": "Nie otwarto żadnej książki."
+  "plugin.reading_progress.no_book": "Nie otwarto żadnej książki.",
+  "sidebar.plugins": "Wtyczki"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Resultados da pesquisa",
   "font.no_match": "Nenhuma fonte correspondente",
   "menu.help": "Ajuda",
-  "menu.tools": "Ferramentas",
+  "menu.tools": "Plugins",
   "menu.help_guide": "Guia de ajuda",
   "menu.about": "Sobre",
   "help.title": "Ajuda",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Caracteres selecionados",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Idioma",
-  "plugin.reading_progress.no_book": "Nenhum livro está aberto."
+  "plugin.reading_progress.no_book": "Nenhum livro está aberto.",
+  "sidebar.plugins": "Plugins"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Hasil Carian",
   "font.no_match": "Tiada fon yang sepadan",
   "menu.help": "Bantuan",
-  "menu.tools": "Alat",
+  "menu.tools": "Plugin",
   "menu.help_guide": "Panduan Bantuan",
   "menu.about": "Perihal",
   "help.title": "Bantuan",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Aksara dipilih",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Bahasa",
-  "plugin.reading_progress.no_book": "Tiada buku dibuka."
+  "plugin.reading_progress.no_book": "Tiada buku dibuka.",
+  "sidebar.plugins": "Plugin"
 }

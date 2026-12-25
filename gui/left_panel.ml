@@ -17,6 +17,7 @@ type host = {
   h_load_book_bookmarks : Db.t -> string -> Db.bookmark list;
   h_page_of_anchor : int -> int -> int option;
   h_prev_utf8_boundary : string -> int -> int;
+  h_plugin_sidebar_widgets : unit -> (string * Bogue.Layout.t) list;
 }
 
 let host_ref : host option ref = ref None
@@ -33,6 +34,7 @@ let h_layout_chapter ?(log = true) i = (get_host ()).h_layout_chapter ~log i
 let h_load_book_bookmarks a0 a1 = (get_host ()).h_load_book_bookmarks a0 a1
 let h_page_of_anchor a0 a1 = (get_host ()).h_page_of_anchor a0 a1
 let h_prev_utf8_boundary a0 a1 = (get_host ()).h_prev_utf8_boundary a0 a1
+let h_plugin_sidebar_widgets () = (get_host ()).h_plugin_sidebar_widgets ()
 
 (* ── 目录栏 ── *)
 
@@ -187,7 +189,7 @@ let build_toc_content ~(width : int) ~(height : int) () : Bogue.Layout.t =
 
 (* ── 左栏页签与固定页缩略图（Thumbnails 静态功能插件的前端） ── *)
 
-type left_panel_tab = Left_tab_toc | Left_tab_thumbnails | Left_tab_bookmarks
+type left_panel_tab = Left_tab_toc | Left_tab_thumbnails | Left_tab_bookmarks | Left_tab_plugins
 let left_tab_ref : left_panel_tab ref = ref Left_tab_toc
 
 type thumbnail_list_metrics = {
@@ -1082,6 +1084,50 @@ let reset_search_state () =
   search_content_ref := None
 
 (** 构建左侧栏：顶部搜索输入框 + 结果计数/上一个/下一个，下方为目录或搜索结果 *)
+(* 插件侧栏内容：渲染 Kernel 插件通过 sidebar_widget 贡献的布局 *)
+let build_plugin_sidebar_content ~(width : int) ~(height : int)
+    ~(plugins : (string * Bogue.Layout.t) list) () : Bogue.Layout.t =
+  let open Bogue in
+  let theme_mode = current_theme_mode () in
+  let theme = Styles.get_theme theme_mode in
+  let panel_bg =
+    if theme_mode = `Light then (240, 240, 240)
+    else theme.Styles.sidebar_bg
+  in
+  let text_rgb = theme.Styles.text_color in
+  let accent_rgb = theme.Styles.accent_color in
+  let line_rgb =
+    if theme_mode = `Light then (215, 215, 215)
+    else if theme_mode = `Dark then (54, 54, 54)
+    else if theme_mode = `Paper then (205, 192, 168)
+    else rgb_mix text_rgb theme.Styles.sidebar_bg 0.2
+  in
+  let section_w = max 40 (width - 16) in
+  let section (name, layout) =
+    let header =
+      Layout.resident ~w:section_w ~h:22
+        (Widget.label ~size:12 ~align:Draw.Min
+           ~fg:(Draw.opaque accent_rgb) name)
+    in
+    let sep =
+      Layout.resident ~w:section_w ~h:1
+        (Widget.box ~w:section_w ~h:1
+           ~style:(Style.of_bg (Style.opaque_bg line_rgb)) ())
+    in
+    Layout.tower ~name:("plugin_sidebar_" ^ name) ~sep:4 ~hmargin:0
+      ~vmargin:0 [header; sep; layout]
+  in
+  let body =
+    Layout.tower ~name:"plugin_sidebar_content" ~sep:10 ~hmargin:8
+      ~vmargin:8 ~align:Draw.Min
+      ~background:(Layout.opaque_bg panel_bg)
+      (List.map section plugins)
+  in
+  Layout.disable_resize body;
+  (* 高度不足时由父布局裁切；保留 height 参数用于日志/兼容 *)
+  ignore height;
+  body
+
 let build_left_panel () : Bogue.Layout.t =
   let open Bogue in
   let theme_mode = current_theme_mode () in
@@ -1118,13 +1164,19 @@ let build_left_panel () : Bogue.Layout.t =
     search_count_label_ref := None;
     search_content_ref := None;
     if h_current_book_id () <> "" then begin
+      let plugin_widgets =
+        try h_plugin_sidebar_widgets () with _ -> []
+      in
       let has_thumbs = !fixed_mode_ref && !fixed_page_count_ref > 0 in
       if !left_tab_ref = Left_tab_thumbnails && not has_thumbs then
+        left_tab_ref := Left_tab_toc;
+      if !left_tab_ref = Left_tab_plugins && plugin_widgets = [] then
         left_tab_ref := Left_tab_toc;
       let tabs_spec =
         [(Left_tab_toc, "sidebar.toc")]
         @ (if has_thumbs then [(Left_tab_thumbnails, "sidebar.thumbnails")] else [])
         @ [(Left_tab_bookmarks, "sidebar.bookmarks")]
+        @ (if plugin_widgets <> [] then [(Left_tab_plugins, "sidebar.plugins")] else [])
       in
       let tabs = build_left_tabs ~width:w ~tabs:tabs_spec () in
       let tab_h = Layout.height tabs in
@@ -1136,6 +1188,10 @@ let build_left_panel () : Bogue.Layout.t =
         | Left_tab_bookmarks ->
             clear_thumbnail_state ();
             build_bookmark_content ~width:w ~height:content_h ()
+        | Left_tab_plugins ->
+            clear_thumbnail_state ();
+            build_plugin_sidebar_content ~width:w ~height:content_h
+              ~plugins:plugin_widgets ()
         | Left_tab_toc ->
             clear_thumbnail_state ();
             build_toc_content ~width:w ~height:content_h ()

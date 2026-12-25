@@ -159,7 +159,7 @@
   "font.group_search": "نتائج البحث",
   "font.no_match": "لا توجد خطوط مطابقة",
   "menu.help": "مساعدة",
-  "menu.tools": "أدوات",
+  "menu.tools": "الإضافات",
   "menu.help_guide": "دليل المساعدة",
   "menu.about": "حول",
   "help.title": "مساعدة",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "الأحرف المحددة",
   "plugin.reading_progress.theme": "السمة",
   "plugin.reading_progress.language": "اللغة",
-  "plugin.reading_progress.no_book": "لا يوجد كتاب مفتوح."
+  "plugin.reading_progress.no_book": "لا يوجد كتاب مفتوح.",
+  "sidebar.plugins": "الإضافات"
 }

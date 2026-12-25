@@ -159,7 +159,7 @@
   "font.group_search": "Arama Sonuçları",
   "font.no_match": "Eşleşen yazı tipi yok",
   "menu.help": "Yardım",
-  "menu.tools": "Araçlar",
+  "menu.tools": "Eklentiler",
   "menu.help_guide": "Kullanım Kılavuzu",
   "menu.about": "Hakkında",
   "help.title": "Yardım",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Seçilen karakterler",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Dil",
-  "plugin.reading_progress.no_book": "Açık kitap yok."
+  "plugin.reading_progress.no_book": "Açık kitap yok.",
+  "sidebar.plugins": "Eklentiler"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Leitarniðurstöður",
   "font.no_match": "Engar samsvarandi leturgerðir",
   "menu.help": "Hjálp",
-  "menu.tools": "Verkfæri",
+  "menu.tools": "Viðbætur",
   "menu.help_guide": "Notendahandbók",
   "menu.about": "Um forritið",
   "help.title": "Hjálp",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Valdir stafir",
   "plugin.reading_progress.theme": "Þema",
   "plugin.reading_progress.language": "Tungumál",
-  "plugin.reading_progress.no_book": "Engin bók er opin."
+  "plugin.reading_progress.no_book": "Engin bók er opin.",
+  "sidebar.plugins": "Viðbætur"
 }

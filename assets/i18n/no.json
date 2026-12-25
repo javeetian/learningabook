@@ -159,7 +159,7 @@
   "font.group_search": "Søkeresultater",
   "font.no_match": "Ingen samsvarende skrifter",
   "menu.help": "Hjelp",
-  "menu.tools": "Verktøy",
+  "menu.tools": "Utvidelser",
   "menu.help_guide": "Hjelpeveiledning",
   "menu.about": "Om",
   "help.title": "Hjelp",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Valgte tegn",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Språk",
-  "plugin.reading_progress.no_book": "Ingen bok er åpnet."
+  "plugin.reading_progress.no_book": "Ingen bok er åpnet.",
+  "sidebar.plugins": "Utvidelser"
 }

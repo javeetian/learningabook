@@ -439,17 +439,58 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
        Gui_plugin_registry.dispatch_page_change Gui_plugin_registry.default
          (gui_plugin_ctx.current_page ())
    | None -> ());
+  (* 供 Kernel 插件调用的 GUI 动作钩子（导出/信息弹窗） *)
+  Plugin_ui_hooks.export_notes_markdown_ref :=
+    (fun () -> export_notes_markdown ());
+  Plugin_ui_hooks.export_notes_pdf_ref :=
+    (fun () -> export_notes_pdf ());
+  Plugin_ui_hooks.show_info_ref := (fun msg -> show_info_dialog msg);
+  let refresh_after_plugin_action () =
+    try gui_plugin_ctx.refresh_ui () with _ -> ()
+  in
+  let kernel_menu_items () =
+    match !kernel_ref with
+    | None -> []
+    | Some k ->
+        (try Kernel.collect_menu_items k with _ -> [])
+        |> List.map (fun (label, action) ->
+             (label, fun () ->
+                (try action () with exn ->
+                   Printf.eprintf "[PluginUI] menu action failed: %s\n%!"
+                     (Printexc.to_string exn));
+                refresh_after_plugin_action ()))
+  in
+  let kernel_toolbar_items () =
+    match !kernel_ref with
+    | None -> []
+    | Some k ->
+        (try Kernel.collect_toolbar_buttons k with _ -> [])
+        |> List.map (fun (label, action) ->
+             (label, false, fun () ->
+                (try action () with exn ->
+                   Printf.eprintf "[PluginUI] toolbar action failed: %s\n%!"
+                     (Printexc.to_string exn));
+                refresh_after_plugin_action ()))
+  in
   let plugin_menu_items section =
-    Gui_plugin_registry.resolved_menu_items Gui_plugin_registry.default
-    |> List.filter (fun r -> r.Gui_plugin_registry.rmi_section = section)
-    |> List.map (fun r ->
-         (r.Gui_plugin_registry.rmi_label, r.Gui_plugin_registry.rmi_action))
+    let gui_items =
+      Gui_plugin_registry.resolved_menu_items Gui_plugin_registry.default
+      |> List.filter (fun r -> r.Gui_plugin_registry.rmi_section = section)
+      |> List.map (fun r ->
+           (r.Gui_plugin_registry.rmi_label, r.Gui_plugin_registry.rmi_action))
+    in
+    if section = Gui_plugin_intf.Menu_tools then
+      gui_items @ kernel_menu_items ()
+    else gui_items
   in
   let plugin_toolbar_items () =
-    Gui_plugin_registry.resolved_toolbar_items Gui_plugin_registry.default
-    |> List.map (fun r ->
-         (r.Gui_plugin_registry.rti_label, r.Gui_plugin_registry.rti_active,
-          r.Gui_plugin_registry.rti_action))
+    let gui_items =
+      Gui_plugin_registry.resolved_toolbar_items Gui_plugin_registry.default
+      |> List.map (fun r ->
+           (r.Gui_plugin_registry.rti_label, r.Gui_plugin_registry.rti_active,
+            r.Gui_plugin_registry.rti_action))
+    in
+    gui_items @ kernel_toolbar_items ()
   in
   let switch_lang (lang : Locale.lang) =
     Locale.set_lang lang;
@@ -487,30 +528,6 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
       | None -> []);
     on_open_recent_file = (fun path ->
       (try open_path_in_new_tab path with _ -> ()));
-    on_import_notes = (fun () ->
-      match !kernel_ref with
-      | Some k ->
-          (match (Kernel.get_ctx k).Plugin_intf.current_book with
-           | Some book ->
-               let dir = Filename.dirname book.Plugin_intf.file_path in
-               let initial_dir =
-                 if dir <> "" && Sys.file_exists dir && Sys.is_directory dir
-                 then dir
-                 else get_last_dir ()
-               in
-               File_dialog.open_notes_dialog
-                 ~theme:(current_theme_mode ())
-                 ~initial_dir
-                 ~on_open:import_notes_markdown ()
-           | None -> show_info_dialog (Locale.tr "export.no_book"))
-      | None -> show_info_dialog (Locale.tr "export.no_book"));
-    on_export_notes = (fun () -> export_notes_markdown ());
-    on_export_notes_pdf = (fun () -> export_notes_pdf ());
-    on_export_page_image = (fun () -> export_current_page_image ());
-    on_export_page_text = (fun () -> export_current_page_text ());
-    on_print_pages = (fun () -> print_pages ());
-    on_print_notes = (fun () -> print_notes_highlights ());
-    on_show_doc_properties = (fun () -> show_document_properties ());
     on_close = (fun () ->
         !save_ui_state_ref ();
         (try save_current_anchor () with _ -> ());
@@ -519,6 +536,8 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
     on_show_language_chooser = (fun () ->
         Language_dialog.show_language_chooser
           ~current:(Locale.get_lang ()) ~on_select:switch_lang ());
+    on_show_plugin_manager = (fun () ->
+        Plugin_manager_dialog.show ~on_change:gui_plugin_ctx.refresh_ui ());
     on_set_theme = (fun theme -> h_set_theme_now theme);
     current_theme = (fun () -> current_theme_mode ());
     on_edit_custom_theme = (fun () -> show_custom_theme_dialog ());

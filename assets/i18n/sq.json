@@ -159,7 +159,7 @@
   "font.group_search": "Rezultatet e kërkimit",
   "font.no_match": "Nuk ka fonte që përputhen",
   "menu.help": "Ndihmë",
-  "menu.tools": "Vegla",
+  "menu.tools": "Shtojcat",
   "menu.help_guide": "Udhëzues ndihme",
   "menu.about": "Rreth",
   "help.title": "Ndihmë",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Karaktere të zgjedhura",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Gjuha",
-  "plugin.reading_progress.no_book": "Nuk është hapur asnjë libër."
+  "plugin.reading_progress.no_book": "Nuk është hapur asnjë libër.",
+  "sidebar.plugins": "Shtojcat"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Søgeresultater",
   "font.no_match": "Ingen matchende skrifttyper",
   "menu.help": "Hjælp",
-  "menu.tools": "Værktøjer",
+  "menu.tools": "Udvidelser",
   "menu.help_guide": "Hjælpevejledning",
   "menu.about": "Om",
   "help.title": "Hjælp",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Valgte tegn",
   "plugin.reading_progress.theme": "Tema",
   "plugin.reading_progress.language": "Sprog",
-  "plugin.reading_progress.no_book": "Ingen bog er åbnet."
+  "plugin.reading_progress.no_book": "Ingen bog er åbnet.",
+  "sidebar.plugins": "Udvidelser"
 }

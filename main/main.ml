@@ -203,6 +203,8 @@ let () =
      插件可通过 menu_items / toolbar_items 向“工具”等菜单与工具栏添加界面入口。 *)
   Gui_plugin_registry.register Gui_plugin_registry.default
     (module Reading_progress_plugin);
+  Gui_plugin_registry.register Gui_plugin_registry.default
+    (module Document_tools_plugin);
   (* 内置插件：阅读进度与本次会话统计（工具菜单 + 工具栏入口 + 插件间请求）。
      新增第三方 GUI 插件可仿照：
      Gui_plugin_registry.register Gui_plugin_registry.default (module My_gui_plugin); *)

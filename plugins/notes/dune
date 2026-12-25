@@ -1,4 +1,4 @@
 (library
   (name notes)
   (wrapped false)
-  (libraries kernel storage))
+  (libraries kernel storage bogue))

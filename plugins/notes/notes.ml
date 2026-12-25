@@ -46,36 +46,88 @@ let on_app_close () = ()
 
 (* ── UI ── *)
 
-let sidebar_widget (_ctx : context) : Bogue.Layout.t option =
-  (* TODO: 阶段二用 Bogue 渲染笔记列表
-     if st.notes = [] then None
-     else
-       let items = List.map (fun note ->
-         let text = Bogue.Widget.rich_text note.n_content in
-         let card = Bogue.Widget.frame ~style:`Raised text in
-         card
-       ) st.notes in
-       Some (Bogue.Layout.flat ~name:"notes_list" items) *)
-  None
+let sidebar_colors (theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ]) =
+  match theme with
+  | `Light -> ((240, 240, 240), (40, 40, 40), (70, 130, 190))
+  | `Dark -> ((38, 38, 38), (225, 225, 225), (138, 190, 240))
+  | `Paper -> ((243, 232, 208), (80, 60, 40), (150, 90, 40))
+  | `Ocean | `Forest | `Custom -> ((40, 54, 72), (228, 234, 242), (130, 180, 240))
 
-let toolbar_buttons () : (string * (unit -> unit)) list =
-  [
-    ("Add Note", fun () ->
-       match st.db with
-       | Some db ->
-           (* TODO: 弹出批注输入框，保存到 DB *)
-           ignore (Db.add_note db st.book_id st.current_page None "");
-           st.notes <- Db.get_notes_for_page db st.book_id st.current_page
-       | None -> ());
-  ]
+let utf8_truncate (s : string) (max_chars : int) : string =
+  let n = String.length s in
+  let pos = ref 0 and count = ref 0 in
+  while !pos < n && !count < max_chars do
+    let c = Char.code s.[!pos] in
+    let len =
+      if c < 0x80 then 1
+      else if c land 0xE0 = 0xC0 then 2
+      else if c land 0xF0 = 0xE0 then 3
+      else 4
+    in
+    pos := min n (!pos + len);
+    incr count
+  done;
+  if !pos >= n then s else String.sub s 0 !pos ^ "..."
 
-let menu_items () : (string * (unit -> unit)) list =
-  [
-    ("Export Notes (Markdown)", fun () ->
-       ());
-    ("Export Notes (PDF)", fun () ->
-       ());
-  ]
+let sidebar_widget (ctx : context) : Bogue.Layout.t option =
+  let open Bogue in
+  let book_id =
+    match ctx.current_book with
+    | Some b -> b.id
+    | None -> st.book_id
+  in
+  if book_id = "" then None
+  else begin
+    let notes =
+      match st.db with
+      | Some db ->
+          (try Db.get_notes_for_book db book_id with _ -> [])
+          |> List.filter (fun (n : Db.note) -> String.trim n.Db.n_content <> "")
+      | None -> []
+    in
+    let notes =
+      if notes <> [] then notes
+      else
+        st.notes
+        |> List.filter (fun (n : Db.note) -> String.trim n.Db.n_content <> "")
+    in
+    if notes = [] then None
+    else begin
+      let (_, fg, accent) = sidebar_colors ctx.theme in
+      let w = 170 in
+      let title =
+        Layout.resident ~w ~h:20
+          (Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque accent)
+             (Printf.sprintf "Notes: %d" (List.length notes)))
+      in
+      let rows =
+        notes
+        |> List.filteri (fun i _ -> i < 8)
+        |> List.map (fun (n : Db.note) ->
+             let text = utf8_truncate (String.trim n.Db.n_content) 22 in
+             Layout.resident ~w ~h:20
+               (Widget.label ~size:12 ~align:Draw.Min
+                  ~fg:(Draw.opaque fg) text))
+      in
+      let extra =
+        let rest = List.length notes - 8 in
+        if rest > 0 then
+          [ Layout.resident ~w ~h:18
+              (Widget.label ~size:11 ~align:Draw.Min
+                 ~fg:(Draw.opaque fg) (Printf.sprintf "+%d" rest)) ]
+        else []
+      in
+      Some
+        (Layout.tower ~name:"notes_plugin_sidebar" ~sep:4 ~hmargin:0
+           ~vmargin:2 ~align:Draw.Min (title :: rows @ extra))
+    end
+  end
+
+(* 内置 GUI 已提供完整的笔记/导出/打印入口；这里不再重复贡献菜单项与工具栏按钮，
+   仅保留“插件”页签中的 sidebar_widget，避免与文件菜单/原生工具栏重复。 *)
+let toolbar_buttons () : (string * (unit -> unit)) list = []
+
+let menu_items () : (string * (unit -> unit)) list = []
 
 (* ── 数据导出 ── *)
 

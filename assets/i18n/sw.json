@@ -159,7 +159,7 @@
   "font.group_search": "Matokeo ya Utafutaji",
   "font.no_match": "Hakuna fonti zinazolingana",
   "menu.help": "Msaada",
-  "menu.tools": "Zana",
+  "menu.tools": "Programu jalizi",
   "menu.help_guide": "Mwongozo wa Msaada",
   "menu.about": "Kuhusu",
   "help.title": "Msaada",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Herufi zilizochaguliwa",
   "plugin.reading_progress.theme": "Mandhari",
   "plugin.reading_progress.language": "Lugha",
-  "plugin.reading_progress.no_book": "Hakuna kitabu kilichofunguliwa."
+  "plugin.reading_progress.no_book": "Hakuna kitabu kilichofunguliwa.",
+  "sidebar.plugins": "Programu jalizi"
 }

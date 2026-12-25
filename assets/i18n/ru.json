@@ -159,7 +159,7 @@
   "font.group_search": "Результаты поиска",
   "font.no_match": "Шрифты не найдены",
   "menu.help": "Справка",
-  "menu.tools": "Инструменты",
+  "menu.tools": "Плагины",
   "menu.help_guide": "Руководство",
   "menu.about": "О программе",
   "help.title": "Справка",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Выбрано символов",
   "plugin.reading_progress.theme": "Тема",
   "plugin.reading_progress.language": "Язык",
-  "plugin.reading_progress.no_book": "Книга не открыта."
+  "plugin.reading_progress.no_book": "Книга не открыта.",
+  "sidebar.plugins": "Плагины"
 }

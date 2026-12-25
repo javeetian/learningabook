@@ -159,7 +159,7 @@
   "font.group_search": "खोज परिणाम",
   "font.no_match": "कोई मेल खाता फ़ॉन्ट नहीं",
   "menu.help": "सहायता",
-  "menu.tools": "उपकरण",
+  "menu.tools": "प्लगइन",
   "menu.help_guide": "सहायता गाइड",
   "menu.about": "के बारे में",
   "help.title": "सहायता",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "चयनित अक्षर",
   "plugin.reading_progress.theme": "थीम",
   "plugin.reading_progress.language": "भाषा",
-  "plugin.reading_progress.no_book": "कोई किताब खुली नहीं है।"
+  "plugin.reading_progress.no_book": "कोई किताब खुली नहीं है।",
+  "sidebar.plugins": "प्लगइन"
 }

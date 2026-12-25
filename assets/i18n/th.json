@@ -159,7 +159,7 @@
   "font.group_search": "ผลการค้นหา",
   "font.no_match": "ไม่พบแบบอักษรที่ตรงกัน",
   "menu.help": "ช่วยเหลือ",
-  "menu.tools": "เครื่องมือ",
+  "menu.tools": "ปลั๊กอิน",
   "menu.help_guide": "คู่มือช่วยเหลือ",
   "menu.about": "เกี่ยวกับ",
   "help.title": "ช่วยเหลือ",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "จำนวนตัวอักษรที่เลือก",
   "plugin.reading_progress.theme": "ธีม",
   "plugin.reading_progress.language": "ภาษา",
-  "plugin.reading_progress.no_book": "ยังไม่ได้เปิดหนังสือ"
+  "plugin.reading_progress.no_book": "ยังไม่ได้เปิดหนังสือ",
+  "sidebar.plugins": "ปลั๊กอิน"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Kết quả tìm kiếm",
   "font.no_match": "Không có phông chữ phù hợp",
   "menu.help": "Trợ giúp",
-  "menu.tools": "Công cụ",
+  "menu.tools": "Plugin",
   "menu.help_guide": "Hướng dẫn trợ giúp",
   "menu.about": "Giới thiệu",
   "help.title": "Trợ giúp",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Số ký tự đã chọn",
   "plugin.reading_progress.theme": "Giao diện",
   "plugin.reading_progress.language": "Ngôn ngữ",
-  "plugin.reading_progress.no_book": "Chưa mở sách."
+  "plugin.reading_progress.no_book": "Chưa mở sách.",
+  "sidebar.plugins": "Plugin"
 }

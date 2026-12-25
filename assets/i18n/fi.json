@@ -159,7 +159,7 @@
   "font.group_search": "Hakutulokset",
   "font.no_match": "Ei vastaavia fontteja",
   "menu.help": "Ohje",
-  "menu.tools": "Työkalut",
+  "menu.tools": "Liitännäiset",
   "menu.help_guide": "Ohjeopas",
   "menu.about": "Tietoja",
   "help.title": "Ohje",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Valitut merkit",
   "plugin.reading_progress.theme": "Teema",
   "plugin.reading_progress.language": "Kieli",
-  "plugin.reading_progress.no_book": "Kirjaa ei ole avattu."
+  "plugin.reading_progress.no_book": "Kirjaa ei ole avattu.",
+  "sidebar.plugins": "Liitännäiset"
 }

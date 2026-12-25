@@ -159,7 +159,7 @@
   "font.group_search": "Rezultatele căutării",
   "font.no_match": "Nu există fonturi potrivite",
   "menu.help": "Ajutor",
-  "menu.tools": "Instrumente",
+  "menu.tools": "Extensii",
   "menu.help_guide": "Ghid de utilizare",
   "menu.about": "Despre",
   "help.title": "Ajutor",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Caractere selectate",
   "plugin.reading_progress.theme": "Temă",
   "plugin.reading_progress.language": "Limbă",
-  "plugin.reading_progress.no_book": "Nicio carte deschisă."
+  "plugin.reading_progress.no_book": "Nicio carte deschisă.",
+  "sidebar.plugins": "Extensii"
 }

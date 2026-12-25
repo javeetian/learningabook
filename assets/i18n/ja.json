@@ -159,7 +159,7 @@
   "font.group_search": "検索結果",
   "font.no_match": "一致するフォントがありません",
   "menu.help": "ヘルプ",
-  "menu.tools": "ツール",
+  "menu.tools": "プラグイン",
   "menu.help_guide": "ヘルプガイド",
   "menu.about": "このアプリについて",
   "help.title": "ヘルプ",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "選択した文字数",
   "plugin.reading_progress.theme": "テーマ",
   "plugin.reading_progress.language": "言語",
-  "plugin.reading_progress.no_book": "書籍が開かれていません。"
+  "plugin.reading_progress.no_book": "書籍が開かれていません。",
+  "sidebar.plugins": "プラグイン"
 }

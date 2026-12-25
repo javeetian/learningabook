@@ -159,7 +159,7 @@
   "font.group_search": "Otsingutulemused",
   "font.no_match": "Sobivaid fonte pole",
   "menu.help": "Abi",
-  "menu.tools": "Tööriistad",
+  "menu.tools": "Lisandmoodulid",
   "menu.help_guide": "Kasutusjuhend",
   "menu.about": "Teave",
   "help.title": "Abi",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Valitud tähemärgid",
   "plugin.reading_progress.theme": "Teema",
   "plugin.reading_progress.language": "Keel",
-  "plugin.reading_progress.no_book": "Avatud raamatut pole."
+  "plugin.reading_progress.no_book": "Avatud raamatut pole.",
+  "sidebar.plugins": "Lisandmoodulid"
 }

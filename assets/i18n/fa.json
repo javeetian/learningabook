@@ -159,7 +159,7 @@
   "font.group_search": "نتایج جستجو",
   "font.no_match": "قلم منطبقی یافت نشد",
   "menu.help": "راهنما",
-  "menu.tools": "ابزارها",
+  "menu.tools": "افزونه‌ها",
   "menu.help_guide": "راهنمای کمک",
   "menu.about": "درباره",
   "help.title": "راهنما",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "نویسه‌های انتخاب‌شده",
   "plugin.reading_progress.theme": "پوسته",
   "plugin.reading_progress.language": "زبان",
-  "plugin.reading_progress.no_book": "کتابی باز نیست."
+  "plugin.reading_progress.no_book": "کتابی باز نیست.",
+  "sidebar.plugins": "افزونه‌ها"
 }

@@ -159,7 +159,7 @@
   "font.group_search": "Αποτελέσματα αναζήτησης",
   "font.no_match": "Δεν βρέθηκαν γραμματοσειρές",
   "menu.help": "Βοήθεια",
-  "menu.tools": "Εργαλεία",
+  "menu.tools": "Πρόσθετα",
   "menu.help_guide": "Οδηγός βοήθειας",
   "menu.about": "Σχετικά",
   "help.title": "Βοήθεια",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Επιλεγμένοι χαρακτήρες",
   "plugin.reading_progress.theme": "Θέμα",
   "plugin.reading_progress.language": "Γλώσσα",
-  "plugin.reading_progress.no_book": "Δεν είναι ανοιχτό κανένα βιβλίο."
+  "plugin.reading_progress.no_book": "Δεν είναι ανοιχτό κανένα βιβλίο.",
+  "sidebar.plugins": "Πρόσθετα"
 }

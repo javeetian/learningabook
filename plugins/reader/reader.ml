@@ -870,22 +870,73 @@ let fixed_page_links_json (page : int) : string =
 
 (* ── UI ── *)
 
-let sidebar_widget (_ctx : context) : Bogue.Layout.t option = None
+let sidebar_colors (theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ]) =
+  match theme with
+  | `Light -> ((240, 240, 240), (40, 40, 40), (70, 130, 190))
+  | `Dark -> ((38, 38, 38), (225, 225, 225), (138, 190, 240))
+  | `Paper -> ((243, 232, 208), (80, 60, 40), (150, 90, 40))
+  | `Ocean | `Forest | `Custom -> ((40, 54, 72), (228, 234, 242), (130, 180, 240))
 
-let toolbar_buttons () : (string * (unit -> unit)) list =
-  [ ("Bookmark", fun () ->
-       match st.db with
-       | Some db -> Db.add_bookmark db st.book_id st.current_page ""
-       | None -> ());
-    ("Highlight", fun () ->
-       match st.db with
-       | Some db ->
-           ignore (Db.add_highlight db st.book_id st.current_page 0 0 "" st.current_color)
-       | None -> ()); ]
+let utf8_truncate (s : string) (max_chars : int) : string =
+  let n = String.length s in
+  let pos = ref 0 and count = ref 0 in
+  while !pos < n && !count < max_chars do
+    let c = Char.code s.[!pos] in
+    let len =
+      if c < 0x80 then 1
+      else if c land 0xE0 = 0xC0 then 2
+      else if c land 0xF0 = 0xE0 then 3
+      else 4
+    in
+    pos := min n (!pos + len);
+    incr count
+  done;
+  if !pos >= n then s else String.sub s 0 !pos ^ "..."
 
-let menu_items () : (string * (unit -> unit)) list =
-  [ ("Open...", fun () -> ());
-    ("Export Notes...", fun () -> ()); ]
+let sidebar_widget (ctx : context) : Bogue.Layout.t option =
+  let open Bogue in
+  match ctx.current_book with
+  | None -> None
+  | Some book ->
+      let (_, fg, accent) = sidebar_colors ctx.theme in
+      let w = 170 in
+      let title_text =
+        let t = String.trim book.title in
+        if t = "" then "Untitled" else t
+      in
+      let total = try page_count () with _ -> 0 in
+      let fmt =
+        if st.current_format = "" then "?"
+        else String.uppercase_ascii st.current_format
+      in
+      let rooms = [
+        Layout.resident ~w ~h:20
+          (Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque accent)
+             (utf8_truncate title_text 24));
+        Layout.resident ~w ~h:20
+          (Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque fg)
+             (Printf.sprintf "%s  %d / %d" fmt (max 1 ctx.current_page)
+                (max 1 total)));
+      ] in
+      let selection_line =
+        match ctx.selection_range, ctx.selected_text with
+        | Some (s, e), Some txt when e > s ->
+            [ Layout.resident ~w ~h:18
+                (Widget.label ~size:11 ~align:Draw.Min
+                   ~fg:(Draw.opaque fg)
+                   (Printf.sprintf "Selection: %d"
+                      (String.length (String.trim txt)))) ]
+        | _ -> []
+      in
+      Some
+        (Layout.tower ~name:"reader_plugin_sidebar" ~sep:4 ~hmargin:0
+           ~vmargin:2 ~align:Draw.Min (rooms @ selection_line))
+
+(* 内置 GUI 已提供书签、选区高亮、导出等入口；这里不再重复贡献菜单项与工具栏按钮，
+   仅保留“插件”页签中的 sidebar_widget，避免与原生菜单/工具栏重复。 *)
+let toolbar_buttons () : (string * (unit -> unit)) list = []
+
+let menu_items () : (string * (unit -> unit)) list = []
 
 (* ── Data ── *)
 

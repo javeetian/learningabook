@@ -159,7 +159,7 @@
   "font.group_search": "Keresési eredmények",
   "font.no_match": "Nincs megfelelő betűtípus",
   "menu.help": "Súgó",
-  "menu.tools": "Eszközök",
+  "menu.tools": "Bővítmények",
   "menu.help_guide": "Használati útmutató",
   "menu.about": "Névjegy",
   "help.title": "Súgó",
@@ -335,5 +335,6 @@
   "plugin.reading_progress.selection": "Kijelölt karakterek",
   "plugin.reading_progress.theme": "Téma",
   "plugin.reading_progress.language": "Nyelv",
-  "plugin.reading_progress.no_book": "Nincs nyitva könyv."
+  "plugin.reading_progress.no_book": "Nincs nyitva könyv.",
+  "sidebar.plugins": "Bővítmények"
 }
