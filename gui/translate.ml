@@ -168,7 +168,10 @@ let find_language (raw : string) : language_option option =
        | Some _ as found -> found
        | None ->
            (match String.index_opt low '-' with
-            | Some i -> find_code_ci (String.sub low 0 i)
+            | Some i ->
+                let base = String.sub low 0 i in
+                if base = "nb" || base = "nn" then find_code_ci "no"
+                else find_code_ci base
             | None -> None))
 
 let is_valid_custom_target_code (code : string) : bool =
@@ -215,8 +218,9 @@ let language_label (raw : string) : string =
     match find_language s with
     | Some l ->
         (match Locale.get_lang () with
-         | Locale.Zh -> l.lo_zh
-         | Locale.En -> l.lo_en)
+         | "zh-CN" -> l.lo_zh
+         | "en" -> l.lo_en
+         | _ -> Locale.native_language_name l.lo_code)
     | None -> String.uppercase_ascii s
 
 let truncate_chars ~max_chars (s : string) : string * bool =
@@ -281,13 +285,15 @@ let system_target_lang () : string option =
   | Some l -> Some l.lo_code
   | None -> None
 
+let locale_target_lang () : string =
+  match find_language (Locale.get_lang ()) with
+  | Some l -> l.lo_code
+  | None -> "en"
+
 let ui_target_lang () : string =
   match system_target_lang () with
   | Some code -> code
-  | None ->
-      (match Locale.get_lang () with
-       | Locale.Zh -> "zh-CN"
-       | Locale.En -> "en")
+  | None -> locale_target_lang ()
 
 (** auto 模式下检测到的源语言与目标语言相同时改译的另一语言 *)
 let alternate_target_lang (target : string) : string =
@@ -661,10 +667,7 @@ let translate ~(config : provider_config) ~(target_pref : string)
           let ui_target =
             match deepl_target_lang ui_target with
             | Some _ -> ui_target
-            | None ->
-                (match Locale.get_lang () with
-                 | Locale.Zh -> "zh-CN"
-                 | Locale.En -> "en")
+            | None -> locale_target_lang ()
           in
           match do_req ui_target with
           | Error _ as err -> err

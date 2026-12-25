@@ -51,8 +51,7 @@ let run ?(initial_file : string option = None) ?(new_window = false)
      再构建界面；之后切换主题时会重新应用并重建相关控件。 *)
   Palette.apply (current_theme_mode ());
   (* Bogue UI 字体使用系统字体（跨平台可靠），assets/fonts/ 内置字体仅供阅读区使用 *)
-  Theme.set_label_font Engine.default_font_path;
-  Theme.set_text_font Engine.default_font_path;
+  apply_ui_font_for_language ();
   (* 阅读区字体使用持久化的选择（或回退到默认字体） *)
   let font_path = reader_font_path () in
   (try engine_font := Some (Engine.open_font ~size:!Menubar.font_size_ref font_path)

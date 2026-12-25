@@ -151,3 +151,44 @@ let left_align_menu_labels () =
         | Bogue__B_layout.Resident _ -> ()
       in
       (try visit (Obj.magic root : Bogue__B_layout.room) with _ -> ())
+
+(** 根据当前界面语言选择覆盖对应文字系统的 UI 字体并应用到 Bogue 全局控件：
+    中文使用默认 CJK 字体，日文/韩文使用系统 CJK 字体，
+    其余语言优先使用 Arial Unicode MS（覆盖阿拉伯文、希伯来文、泰文、印地文等），
+    避免切换多国语言后菜单/控件出现方框。 *)
+let ui_font_path_for_language () : string =
+  let lang = Locale.get_lang () in
+  let candidates =
+    match lang with
+    | "zh-CN" | "zh-TW" ->
+        [Engine.default_font_path;
+         "C:/Windows/Fonts/msyh.ttc";
+         "C:/Windows/Fonts/simsun.ttc"]
+    | "ja" ->
+        ["C:/Windows/Fonts/YuGothR.ttc";
+         "C:/Windows/Fonts/msgothic.ttc";
+         "C:/Windows/Fonts/msyh.ttc";
+         Engine.default_font_path]
+    | "ko" ->
+        ["C:/Windows/Fonts/malgun.ttf";
+         "C:/Windows/Fonts/ARIALUNI.ttf";
+         Engine.default_font_path]
+    | _ ->
+        ["C:/Windows/Fonts/ARIALUNI.ttf";
+         "C:/Windows/Fonts/segoeui.ttf";
+         "C:/Windows/Fonts/Nirmala.ttf";
+         "C:/Windows/Fonts/LeelawUI.ttf";
+         "C:/Windows/Fonts/tahoma.ttf";
+         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf";
+         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc";
+         Engine.default_font_path]
+  in
+  match List.find_opt (fun p -> p <> "" && Sys.file_exists p) candidates with
+  | Some p -> p
+  | None -> Engine.default_font_path
+
+let apply_ui_font_for_language () =
+  let open Bogue in
+  let path = ui_font_path_for_language () in
+  (try Theme.set_label_font path with _ -> ());
+  (try Theme.set_text_font path with _ -> ())

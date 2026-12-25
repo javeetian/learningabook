@@ -1,6 +1,5 @@
 (** 菜单栏 & 工具栏模块 *)
 
-open Locale
 
 (* ── 工具栏参数引用 ── *)
 
@@ -377,7 +376,7 @@ type menu_callbacks = {
   on_print_notes : unit -> unit;
   on_show_doc_properties : unit -> unit;
   on_close : unit -> unit;
-  on_switch_lang : Locale.lang -> unit;
+  on_show_language_chooser : unit -> unit;
   on_set_theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] -> unit;
   current_theme : unit -> [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ];
   on_edit_custom_theme : unit -> unit;
@@ -590,13 +589,9 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
           Menu.content = Menu.Action (fun () -> callbacks.on_show_translate_settings ()) };
         { Menu.label = Menu.Text (Locale.tr "menu.translate_history");
           Menu.content = Menu.Action (fun () -> callbacks.on_show_translate_history ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.language");
-          Menu.content = Menu.Tower [
-            { Menu.label = Menu.Text "English";
-              Menu.content = Menu.Action (fun () -> callbacks.on_switch_lang En) };
-            { Menu.label = Menu.Text "中文";
-              Menu.content = Menu.Action (fun () -> callbacks.on_switch_lang Zh) };
-          ] };
+        { Menu.label = Menu.Text (Locale.tr "menu.language" ^ "...");
+          Menu.content =
+            Menu.Action (fun () -> callbacks.on_show_language_chooser ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.help");
       Menu.content = Menu.Tower [

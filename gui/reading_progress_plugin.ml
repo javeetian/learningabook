@@ -23,7 +23,7 @@ let session = {
   total = 0;
   started_at = Unix.gettimeofday ();
   theme = `Light;
-  lang = Locale.En;
+  lang = "en";
   selection_chars = 0;
   visited = Hashtbl.create 16;
 }
@@ -123,9 +123,8 @@ let theme_label = function
   | `Forest -> Locale.tr "theme.forest"
   | `Custom -> Locale.tr "theme.custom"
 
-let language_label = function
-  | Locale.En -> "English"
-  | Locale.Zh -> "中文"
+let language_label (lang : Locale.lang) : string =
+  Locale.native_language_name lang
 
 let line key value = Locale.tr key ^ ": " ^ value
 

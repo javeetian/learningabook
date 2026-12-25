@@ -197,32 +197,30 @@ let font_builtin_display_name (base : string) : (string * string) option =
 
 (** 当前字体路径对应的友好名称 *)
 let font_display_name_for_path (path : string) : string =
-  let lang = Locale.get_lang () in
   let base = String.lowercase_ascii (font_file_base path) in
   if norm_font_path path = norm_font_path Engine.default_font_path then begin
     let mapped = Hashtbl.find_opt font_name_table base in
     let default_name = Locale.tr "font.system_default" in
     match mapped with
     | Some (zh, en, _) ->
-        let n = match lang with Locale.Zh -> zh | Locale.En -> en in
-        if lang = Locale.Zh then default_name ^ "（" ^ n ^ "）"
+        let n = if Locale.is_chinese () then zh else en in
+        if Locale.is_chinese () then default_name ^ "（" ^ n ^ "）"
         else default_name ^ " (" ^ n ^ ")"
     | None -> default_name
   end else
     match font_builtin_display_name (font_file_base path) with
     | Some (zh, en) ->
-        let n = match lang with Locale.Zh -> zh | Locale.En -> en in
+        let n = if Locale.is_chinese () then zh else en in
         let builtin = Locale.tr "font.builtin" in
-        if lang = Locale.Zh then n ^ "（" ^ builtin ^ "）"
+        if Locale.is_chinese () then n ^ "（" ^ builtin ^ "）"
         else n ^ " (" ^ builtin ^ ")"
     | None ->
         (match Hashtbl.find_opt font_name_table base with
          | Some (zh, en, _) ->
-             (match lang with Locale.Zh -> zh | Locale.En -> en)
+             (if Locale.is_chinese () then zh else en)
          | None -> font_file_base path)
 
 let build_font_choices () : font_choice list =
-  let lang = Locale.get_lang () in
   let seen = Hashtbl.create 512 in
   let entries = ref [] in
   let add ~(name : string) ~(path : string) ~(group : int) ~(rank : int) =
@@ -266,10 +264,10 @@ let build_font_choices () : font_choice list =
         let base = font_file_base path in
         match font_builtin_display_name base with
         | Some (zh, en) ->
-            let n = match lang with Locale.Zh -> zh | Locale.En -> en in
+            let n = if Locale.is_chinese () then zh else en in
             let builtin = Locale.tr "font.builtin" in
             let name =
-              if lang = Locale.Zh then n ^ "（" ^ builtin ^ "）"
+              if Locale.is_chinese () then n ^ "（" ^ builtin ^ "）"
               else n ^ " (" ^ builtin ^ ")"
             in
             add ~name ~path ~group:0 ~rank:(1 + i)
@@ -284,7 +282,7 @@ let build_font_choices () : font_choice list =
     let lower = String.lowercase_ascii base in
     match Hashtbl.find_opt font_name_table lower with
     | Some (zh, en, cat) ->
-        let name = match lang with Locale.Zh -> zh | Locale.En -> en in
+        let name = if Locale.is_chinese () then zh else en in
         let group =
           match cat with
           | Font_cjk -> 1

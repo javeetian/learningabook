@@ -175,11 +175,11 @@ let test_db () =
 
 let test_translate () =
   Locale.load_from_dir (Filename.concat (Sys.getcwd ()) "assets/i18n");
-  Locale.set_lang Locale.En;
+  Locale.set_lang "en";
   eq_str "translate en label ko" (Translate.language_label "ko") "Korean";
-  Locale.set_lang Locale.Zh;
+  Locale.set_lang "zh-CN";
   eq_str "translate zh label ko" (Translate.language_label "ko") "韩语";
-  Locale.set_lang Locale.En;
+  Locale.set_lang "en";
 
   check "normalize zh" (Translate.normalize_target_code_input "zh" = Some "zh-CN");
   check "normalize zh-TW alias"
@@ -400,7 +400,7 @@ let test_gui_plugin_registry () =
     is_fixed_layout = (fun () -> false);
     is_pdf = (fun () -> false);
     theme = (fun () -> `Light);
-    language = (fun () -> Locale.En);
+    language = (fun () -> "en");
     current_selection = (fun () -> ("", None));
     show_info = (fun _ -> ());
     show_modal = (fun ?on_close:_ _ -> ());
@@ -442,8 +442,8 @@ let test_gui_plugin_registry () =
   eq_int "gui page hook" !Gui_plugin_test_a.last_page 7;
   Gui_plugin_registry.dispatch_theme_change reg `Dark;
   check "gui theme hook" (!Gui_plugin_test_a.last_theme = Some `Dark);
-  Gui_plugin_registry.dispatch_language_change reg Locale.Zh;
-  check "gui language hook" (!Gui_plugin_test_a.last_lang = Some Locale.Zh);
+  Gui_plugin_registry.dispatch_language_change reg "zh-CN";
+  check "gui language hook" (!Gui_plugin_test_a.last_lang = Some "zh-CN");
   Gui_plugin_registry.dispatch_selection reg "hello" (Some (2, 5));
   check "gui selection hook"
     (!Gui_plugin_test_a.last_selection = Some ("hello", Some (2, 5)));
@@ -470,8 +470,54 @@ let test_gui_plugin_registry () =
   eq_int "gui plugin app close hook" !Gui_plugin_test_a.app_closes 1;
   eq_int "gui plugin shutdown unload" !Gui_plugin_test_a.unloads 2
 
+let test_locale_languages () =
+  let dir = Filename.concat (Sys.getcwd ()) "assets/i18n" in
+  Locale.load_from_dir dir;
+  let en_keys =
+    match Yojson.Basic.from_file (Filename.concat dir "en.json") with
+    | `Assoc pairs -> List.map fst pairs
+    | _ -> []
+  in
+  let codes =
+    List.map (fun (l : Translate.language_option) -> l.Translate.lo_code)
+      Translate.language_registry
+  in
+  eq_int "locale language registry count" (List.length codes) 48;
+  check "locale native names cover registry"
+    (List.for_all (fun code -> List.mem_assoc code Locale.native_names) codes);
+  check "locale en keys count" (List.length en_keys > 300);
+  List.iter (fun code ->
+    let path = Filename.concat dir (code ^ ".json") in
+    check ("locale file exists " ^ code) (Sys.file_exists path);
+    let keys =
+      try
+        match Yojson.Basic.from_file path with
+        | `Assoc pairs -> List.map (fun (k, v) ->
+            if (match v with `String s -> String.trim s <> "" | _ -> false)
+            then Some k else None) pairs |> List.filter_map Fun.id
+        | _ -> []
+      with _ -> []
+    in
+    let missing = List.filter (fun k -> not (List.mem k keys)) en_keys in
+    check (Printf.sprintf "locale keys complete %s (%d missing)" code (List.length missing))
+      (missing = []);
+    Locale.set_lang code;
+    check ("locale load " ^ code)
+      (Locale.tr "menu.open" <> "menu.open" && Locale.tr "menu.open" <> "");
+    check ("locale chinese only zh " ^ code)
+      (Locale.is_chinese () = (code = "zh-CN" || code = "zh-TW"))
+  ) codes;
+  Locale.set_lang "en";
+  check "locale legacy zh alias" (Locale.lang_from_string "zh" = "zh-CN");
+  check "locale zh-tw alias" (Locale.lang_from_string "zh_TW" = "zh-TW");
+  check "locale native name ja" (Locale.native_language_name "ja" = "日本語");
+  check "locale nb-NO maps to no"
+    (match Translate.find_language "nb-NO" with
+     | Some l -> l.Translate.lo_code = "no"
+     | None -> false)
+
 let test_builtin_gui_plugin () =
-  Locale.set_lang Locale.En;
+  Locale.set_lang "en";
   let reg = Gui_plugin_registry.create () in
   let kernel = Kernel.create () in
   let book_ref : Plugin_intf.book_handle option ref = ref None in
@@ -487,7 +533,7 @@ let test_builtin_gui_plugin () =
     is_fixed_layout = (fun () -> false);
     is_pdf = (fun () -> false);
     theme = (fun () -> `Light);
-    language = (fun () -> Locale.En);
+    language = (fun () -> "en");
     current_selection = (fun () -> ("", None));
     show_info = (fun msg -> last_info := msg);
     show_modal = (fun ?on_close:_ _ -> ());
@@ -546,7 +592,7 @@ let test_builtin_gui_plugin () =
        check "builtin plugin toolbar info" (contains_sub !last_info "Progress Book")
    | _ -> check "builtin plugin toolbar single item" false);
   Gui_plugin_registry.dispatch_theme_change reg `Dark;
-  Gui_plugin_registry.dispatch_language_change reg Locale.Zh;
+  Gui_plugin_registry.dispatch_language_change reg "zh-CN";
   Gui_plugin_registry.dispatch_selection reg "你好" (Some (0, 6));
   page_ref := 10;
   Gui_plugin_registry.dispatch_page_change reg 10;
@@ -559,7 +605,7 @@ let test_builtin_gui_plugin () =
   check "builtin plugin summary percent" (contains_sub summary "100%");
   check "builtin plugin summary selection" (contains_sub summary "Selected characters: 2");
   check "builtin plugin summary theme" (contains_sub summary "Dark");
-  check "builtin plugin summary language" (contains_sub summary "中文");
+  check "builtin plugin summary language" (contains_sub summary "简体中文");
   let toolbar_end = Gui_plugin_registry.resolved_toolbar_items reg in
   (match toolbar_end with
    | [ti] ->
@@ -587,6 +633,7 @@ let () =
   test_pdf_lazy_text ();
   test_pdf_export ();
   test_gui_plugin_registry ();
+  test_locale_languages ();
   test_builtin_gui_plugin ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

@@ -451,6 +451,22 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
          (r.Gui_plugin_registry.rti_label, r.Gui_plugin_registry.rti_active,
           r.Gui_plugin_registry.rti_action))
   in
+  let switch_lang (lang : Locale.lang) =
+    Locale.set_lang lang;
+    App_chrome.apply_ui_font_for_language ();
+    reset_selection_menu ();
+    (match !db_ref with Some d ->
+       Db.save_setting d "language" (Locale.lang_to_string lang)
+     | None -> ());
+    !do_refresh_menubar ();
+    !do_refresh_toolbar ();
+    (try !refresh_tabs_bar_ref () with _ -> ());
+    refresh_statusbar ();
+    refresh_toc ();
+    !refresh_notes_ref ();
+    Gui_plugin_registry.dispatch_language_change
+      Gui_plugin_registry.default lang
+  in
   let menu_cbs : Menubar.menu_callbacks = {
     on_open_book_dialog = (fun () ->
       File_dialog.open_book_dialog
@@ -500,20 +516,9 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
         (try save_current_anchor () with _ -> ());
         Gui_plugin_registry.shutdown Gui_plugin_registry.default;
         Kernel.shutdown kernel; exit 0);
-    on_switch_lang = (fun lang ->
-        Locale.set_lang lang;
-        reset_selection_menu ();
-        (match !db_ref with Some d ->
-           Db.save_setting d "language" (Locale.lang_to_string lang)
-         | None -> ());
-        !do_refresh_menubar ();
-        !do_refresh_toolbar ();
-        (try !refresh_tabs_bar_ref () with _ -> ());
-        refresh_statusbar ();
-        refresh_toc ();
-        !refresh_notes_ref ();
-        Gui_plugin_registry.dispatch_language_change
-          Gui_plugin_registry.default lang);
+    on_show_language_chooser = (fun () ->
+        Language_dialog.show_language_chooser
+          ~current:(Locale.get_lang ()) ~on_select:switch_lang ());
     on_set_theme = (fun theme -> h_set_theme_now theme);
     current_theme = (fun () -> current_theme_mode ());
     on_edit_custom_theme = (fun () -> show_custom_theme_dialog ());

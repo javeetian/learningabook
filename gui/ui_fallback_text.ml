@@ -69,6 +69,11 @@ let fallback_font_paths : string list Lazy.t = lazy (
     "C:/Windows/Fonts/YuGothR.ttc";
     "C:/Windows/Fonts/msjh.ttc";
     "C:/Windows/Fonts/msgothic.ttc";
+    (* Windows：阿拉伯文/泰文/印地文等后备字体 *)
+    "C:/Windows/Fonts/tahoma.ttf";
+    "C:/Windows/Fonts/LeelawUI.ttf";
+    "C:/Windows/Fonts/Nirmala.ttf";
+    "C:/Windows/Fonts/segoeui.ttf";
     (* macOS *)
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf";
     "/System/Library/Fonts/AppleSDGothicNeo.ttc";

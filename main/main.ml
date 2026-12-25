@@ -99,7 +99,11 @@ let init_i18n (data_dir : string) (db : Db.t) =
   Locale.load_from_dir i18n_dir;
   (match Db.load_setting db "language" with
    | Some lang_str -> Locale.set_lang (Locale.lang_from_string lang_str)
-   | None -> ())
+   | None ->
+       (* 未保存语言偏好时跟随系统语言；不在支持列表时回退英文 *)
+       match Translate.system_target_lang () with
+       | Some code -> Locale.set_lang code
+       | None -> Locale.set_lang Locale.default_lang)
 
 (** 初始化内置字体：复制到数据目录，返回首选字体绝对路径 *)
 let init_fonts (data_dir : string) : string option =
