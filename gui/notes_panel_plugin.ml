@@ -2,7 +2,7 @@
 
 open Gui_plugin_intf
 
-let name = "NotesPanel"
+let name = Gui_plugin_intf.notes_ui_plugin_id
 let version = "1.0.0"
 let description = "Notes and highlights editing panel"
 
@@ -11,10 +11,13 @@ include Defaults
 let name_key = Some "plugin.gui.notes_panel.name"
 let description_key = Some "plugin.gui.notes_panel.desc"
 
-let right_sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option =
-  Some (Notes_panel.build_notes_panel ())
+let right_sidebar_tabs (_ctx : gui_context) : right_sidebar_tab list =
+  [ { rst_id = "notes";
+      rst_title = Locale.tr "notes.title";
+      rst_build = (fun () -> Notes_panel.build_notes_panel ()) } ]
 
-let selection_menu_sections (_ctx : gui_context) : (int * Bogue.Layout.t) list =
+let selection_menu_sections (_ctx : gui_context)
+    (sel : selection_menu_context) : (int * Bogue.Layout.t) list =
   let open Bogue in
   let theme_mode =
     match !Runtime_state.kernel_ref with
@@ -23,11 +26,19 @@ let selection_menu_sections (_ctx : gui_context) : (int * Bogue.Layout.t) list =
   in
   let (r, g, b) = (Styles.get_theme theme_mode).Styles.sidebar_bg in
   let menu_w = 220 in
+  let highlight_label =
+    if sel.smc_highlight <> None then Locale.tr "menu.unhighlight"
+    else Locale.tr "menu.highlight"
+  in
+  let note_label =
+    if sel.smc_note <> None then Locale.tr "menu.delete_note"
+    else Locale.tr "menu.new_note"
+  in
   let highlight_btn =
-    Widget.button ~kind:Button.Trigger (Locale.tr "menu.highlight")
+    Widget.button ~kind:Button.Trigger highlight_label
       ~action:(fun _ -> Selection_menu.on_selection_menu_highlight ()) in
   let note_btn =
-    Widget.button ~kind:Button.Trigger (Locale.tr "menu.new_note")
+    Widget.button ~kind:Button.Trigger note_label
       ~action:(fun _ -> Selection_menu.on_selection_menu_note ()) in
   Runtime_state.selection_menu_highlight_btn := Some highlight_btn;
   Runtime_state.selection_menu_note_btn := Some note_btn;

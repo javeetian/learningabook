@@ -3,7 +3,8 @@
 
 open Ui_dialogs
 
-let rec show ~(kernel : Kernel.t option) ~(db : Db.t option)
+let rec show ~(kernel : Kernel.t option)
+    ~(save_setting : string -> string -> unit)
     ~(on_change : unit -> unit) () : unit =
   let open Bogue in
   let c = dialog_colors () in
@@ -16,10 +17,10 @@ let rec show ~(kernel : Kernel.t option) ~(db : Db.t option)
   in
   let gui_plugins =
     Gui_plugin_registry.list_plugins_detailed Gui_plugin_registry.default
-    |> List.map (fun (name, version, desc, name_key, desc_key, enabled) ->
+    |> List.map (fun (name, version, desc, name_key, desc_key, core, enabled) ->
          let display_name = localize name_key name in
          let description = localize desc_key desc in
-         (true, name, display_name, version, description, enabled))
+         (true, name, display_name, version, description, core, enabled))
   in
   let kernel_key name suffix =
     "plugin.kernel." ^ String.lowercase_ascii name ^ "." ^ suffix
@@ -36,29 +37,23 @@ let rec show ~(kernel : Kernel.t option) ~(db : Db.t option)
              let desc_key = Some (kernel_key name "desc") in
              let display_name = localize name_key name in
              let description = localize desc_key desc in
-             (false, name, display_name, version, description, enabled))
+             (false, name, display_name, version, description, false, enabled))
   in
   let toggle is_gui name enabled =
     let next = not enabled in
     if is_gui then
-      Gui_plugin_registry.set_enabled Gui_plugin_registry.default name next
+      Gui_plugin_registry.set_enabled_persistent Gui_plugin_registry.default
+        ~save_setting name next
     else
       (match kernel with
-       | Some k -> Kernel.set_enabled k name next
+       | Some k -> Kernel.set_enabled_persistent k ~save_setting name next
        | None -> ());
-    (match db with
-     | Some d ->
-         let key =
-           (if is_gui then "plugin.gui." else "plugin.kernel.") ^ name
-         in
-         (try Db.save_setting d key (if next then "1" else "0") with _ -> ())
-     | None -> ());
     (try on_change () with _ -> ());
     close_modal ();
-    show ~kernel ~db ~on_change ()
+    show ~kernel ~save_setting ~on_change ()
   in
-  let make_row (is_gui, name, display_name, version, description, enabled) =
-    let locked = (not is_gui) && name = "Reader" in
+  let make_row (is_gui, name, display_name, version, description, core, enabled) =
+    let locked = core in
     let state = if enabled then "● " else "○ " in
     let title =
       state ^ display_name

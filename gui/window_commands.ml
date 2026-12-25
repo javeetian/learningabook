@@ -24,6 +24,8 @@ open Bogue
 
 external print_bitmap_pages : int -> int -> (int -> string) -> string -> int = "caml_print_pages_with"
 
+type toolbar_sig_item = string * string * bool
+
 type api = {
   menu_cbs : Menubar.menu_callbacks;
   plugin_toolbar_items : unit -> (string * bool * (unit -> unit)) list;
@@ -484,21 +486,54 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
       Gui_plugin_registry.resolved_menu_items Gui_plugin_registry.default
       |> List.filter (fun r -> r.Gui_plugin_registry.rmi_section = section)
       |> List.map (fun r ->
-           (r.Gui_plugin_registry.rmi_label, r.Gui_plugin_registry.rmi_action))
+           (r.Gui_plugin_registry.rmi_order,
+            r.Gui_plugin_registry.rmi_label,
+            r.Gui_plugin_registry.rmi_action))
     in
     if section = Gui_plugin_intf.Menu_tools then
-      gui_items @ kernel_menu_items ()
+      let kernel_items =
+        kernel_menu_items ()
+        |> List.mapi (fun i (label, action) -> (1000 + i, label, action))
+      in
+      gui_items @ kernel_items
     else gui_items
   in
+  let last_toolbar_sig : toolbar_sig_item list option ref = ref None in
   let plugin_toolbar_items () =
-    let gui_items =
+    let resolved =
       Gui_plugin_registry.resolved_toolbar_items Gui_plugin_registry.default
-      |> List.map (fun r ->
-           (r.Gui_plugin_registry.rti_label, r.Gui_plugin_registry.rti_active,
-            r.Gui_plugin_registry.rti_action))
+    in
+    last_toolbar_sig :=
+      Some (List.map (fun r ->
+        (r.Gui_plugin_registry.rti_id,
+         r.Gui_plugin_registry.rti_label,
+         r.Gui_plugin_registry.rti_active)) resolved);
+    let gui_items =
+      List.map (fun r ->
+        (r.Gui_plugin_registry.rti_label, r.Gui_plugin_registry.rti_active,
+         r.Gui_plugin_registry.rti_action)) resolved
     in
     gui_items @ kernel_toolbar_items ()
   in
+  (* 翻页/选书/选区/主题变化后，如果插件工具栏按钮的激活/可见状态变了则重建工具栏 *)
+  let refresh_plugin_toolbar_if_changed () =
+    let resolved =
+      try Gui_plugin_registry.resolved_toolbar_items Gui_plugin_registry.default
+      with _ -> []
+    in
+    let sig_now =
+      List.map (fun r ->
+        (r.Gui_plugin_registry.rti_id,
+         r.Gui_plugin_registry.rti_label,
+         r.Gui_plugin_registry.rti_active)) resolved
+    in
+    match !last_toolbar_sig with
+    | Some prev when prev = sig_now -> ()
+    | _ ->
+        last_toolbar_sig := Some sig_now;
+        (try !do_refresh_toolbar () with _ -> ())
+  in
+  Gui_plugin_registry.on_event := refresh_plugin_toolbar_if_changed;
   let switch_lang (lang : Locale.lang) =
     Locale.set_lang lang;
     App_chrome.apply_ui_font_for_language ();
@@ -544,9 +579,14 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
         Language_dialog.show_language_chooser
           ~current:(Locale.get_lang ()) ~on_select:switch_lang ());
     on_show_plugin_manager = (fun () ->
+        let save_setting key value =
+          match !db_ref with
+          | Some d -> (try Db.save_setting d key value with _ -> ())
+          | None -> ()
+        in
         Plugin_manager_dialog.show
           ~kernel:(match !kernel_ref with Some k -> Some k | None -> None)
-          ~db:!db_ref
+          ~save_setting
           ~on_change:gui_plugin_ctx.refresh_ui ());
     on_set_theme = (fun theme -> h_set_theme_now theme);
     current_theme = (fun () -> current_theme_mode ());

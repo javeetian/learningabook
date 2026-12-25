@@ -3,9 +3,14 @@ type t
 val create     : unit -> t
 val get_ctx    : t -> Plugin_intf.context
 val register   : t -> (module Plugin_intf.PLUGIN) -> unit
+val register_core : t -> (module Plugin_intf.PLUGIN) -> unit
 val set_enabled : t -> string -> bool -> unit
 val list_plugins : t -> (string * string * string * bool) list
+val list_core_services : t -> (string * string * string) list
+val is_core : t -> string -> bool
 val is_enabled : t -> string -> bool
+val load_enabled_states : t -> get_setting:(string -> string option) -> unit
+val set_enabled_persistent : t -> save_setting:(string -> string -> unit) -> string -> bool -> unit
 
 (* 生命周期入口 *)
 val open_book      : t -> Plugin_intf.book_handle -> unit

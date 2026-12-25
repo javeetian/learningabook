@@ -94,17 +94,51 @@ let set_enabled (t : t) (name : string) (flag : bool) : unit =
   match List.find_opt (fun r -> plugin_name r = name) t.plugins with
   | None -> ()
   | Some r ->
-      let was = !(r.enabled) in
-      r.enabled := flag;
-      if was <> flag then begin
-        let module P = (val r.plugin : GUI_PLUGIN) in
-        match flag, t.ctx with
-        | true, Some ctx when t.started ->
-            safe name "on_gui_load" (fun () -> P.on_gui_load ctx)
-        | false, Some _ ->
-            safe name "on_gui_unload" P.on_gui_unload
-        | _ -> ()
+      let module P = (val r.plugin : GUI_PLUGIN) in
+      if P.core && not flag then ()
+      else begin
+        let was = !(r.enabled) in
+        r.enabled := flag;
+        if was <> flag then begin
+          match flag, t.ctx with
+          | true, Some ctx when t.started ->
+              safe name "on_gui_load" (fun () -> P.on_gui_load ctx)
+          | false, Some _ ->
+              safe name "on_gui_unload" P.on_gui_unload
+          | _ -> ()
+        end
       end
+
+let is_core (t : t) (name : string) : bool =
+  match List.find_opt (fun r -> plugin_name r = name) t.plugins with
+  | Some r ->
+      let module P = (val r.plugin : GUI_PLUGIN) in
+      P.core
+  | None -> false
+
+(** 从设置回调恢复 GUI 插件启用状态（核心插件忽略） *)
+let load_enabled_states (t : t) ~(get_setting : string -> string option) : unit =
+  List.iter (fun r ->
+    let module P = (val r.plugin : GUI_PLUGIN) in
+    if not P.core then
+      match get_setting ("plugin.gui." ^ P.name) with
+      | Some "0" -> r.enabled := false
+      | Some "1" -> r.enabled := true
+      | _ -> ()
+  ) t.plugins
+
+(** 启用/禁用 GUI 插件并持久化；核心插件不可禁用 *)
+let set_enabled_persistent (t : t) ~(save_setting : string -> string -> unit)
+    (name : string) (flag : bool) : unit =
+  match List.find_opt (fun r -> plugin_name r = name) t.plugins with
+  | Some r ->
+      let module P = (val r.plugin : GUI_PLUGIN) in
+      if not P.core then begin
+        set_enabled t name flag;
+        (try save_setting ("plugin.gui." ^ P.name) (if flag then "1" else "0")
+         with _ -> ())
+      end
+  | None -> ()
 
 let is_enabled (t : t) (name : string) : bool =
   match List.find_opt (fun r -> plugin_name r = name) t.plugins with
@@ -119,13 +153,13 @@ let list_plugins (t : t) : (string * string * string * bool) list =
   ) t.plugins
 
 (** Registered plugin details:
-    (name, version, description, name_key, description_key, enabled) *)
+    (name, version, description, name_key, description_key, core, enabled) *)
 let list_plugins_detailed (t : t) :
-    (string * string * string * string option * string option * bool) list =
+    (string * string * string * string option * string option * bool * bool) list =
   List.map (fun r ->
     let module P = (val r.plugin : GUI_PLUGIN) in
     (P.name, P.version, P.description, P.name_key, P.description_key,
-     !(r.enabled))
+     P.core, !(r.enabled))
   ) t.plugins
 
 let iter_enabled (t : t) (f : (module GUI_PLUGIN) -> gui_context -> unit) : unit =
@@ -161,29 +195,41 @@ let shutdown (t : t) : unit =
 
 (* ── 生命周期事件派发 ── *)
 
+(** 事件派发后的通知回调（宿主可据此刷新工具栏 active 状态等） *)
+let on_event : (unit -> unit) ref = ref (fun () -> ())
+
+let notify_event () =
+  (try !on_event () with _ -> ())
+
 let dispatch_book_open (t : t) (book : Plugin_intf.book_handle) : unit =
   iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
-    safe P.name "on_book_open" (fun () -> P.on_book_open ctx book))
+    safe P.name "on_book_open" (fun () -> P.on_book_open ctx book));
+  notify_event ()
 
 let dispatch_book_close (t : t) : unit =
   iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
-    safe P.name "on_book_close" (fun () -> P.on_book_close ctx))
+    safe P.name "on_book_close" (fun () -> P.on_book_close ctx));
+  notify_event ()
 
 let dispatch_page_change (t : t) (page : int) : unit =
   iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
-    safe P.name "on_page_change" (fun () -> P.on_page_change ctx page))
+    safe P.name "on_page_change" (fun () -> P.on_page_change ctx page));
+  notify_event ()
 
 let dispatch_theme_change (t : t) (theme : theme_mode) : unit =
   iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
-    safe P.name "on_theme_change" (fun () -> P.on_theme_change ctx theme))
+    safe P.name "on_theme_change" (fun () -> P.on_theme_change ctx theme));
+  notify_event ()
 
 let dispatch_language_change (t : t) (lang : Locale.lang) : unit =
   iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
-    safe P.name "on_language_change" (fun () -> P.on_language_change ctx lang))
+    safe P.name "on_language_change" (fun () -> P.on_language_change ctx lang));
+  notify_event ()
 
 let dispatch_selection (t : t) (text : string) (range : (int * int) option) : unit =
   iter_enabled t (fun (module P : GUI_PLUGIN) ctx ->
-    safe P.name "on_selection" (fun () -> P.on_selection ctx text range))
+    safe P.name "on_selection" (fun () -> P.on_selection ctx text range));
+  notify_event ()
 
 (* ── 贡献点解析 ── *)
 
@@ -293,30 +339,15 @@ let resolved_sidebar_widgets (t : t) : (string * Bogue.Layout.t) list =
         end
       ) t.plugins
 
-(** Resolve the first enabled plugin's right sidebar widget. *)
-let resolved_right_sidebar_widget (t : t) : Bogue.Layout.t option =
-  match t.ctx with
-  | None -> None
-  | Some ctx ->
-      let rec loop = function
-        | [] -> None
-        | r :: rest ->
-            if not !(r.enabled) then loop rest
-            else begin
-              let module P = (val r.plugin : GUI_PLUGIN) in
-              match
-                (try P.right_sidebar_widget ctx with exn ->
-                   log_error P.name "right_sidebar_widget" exn;
-                   None)
-              with
-              | Some _ as widget -> widget
-              | None -> loop rest
-            end
-      in
-      loop t.plugins
+type resolved_right_sidebar_tab = {
+  rrst_plugin : string;
+  rrst_id : string;
+  rrst_title : string;
+  rrst_build : unit -> Bogue.Layout.t;
+}
 
-(** 收集已启用插件贡献的快捷键 *)
-let resolved_shortcuts (t : t) : resolved_shortcut_item list =
+(** 收集所有已启用插件的右侧栏页签提供者 *)
+let resolved_right_sidebar_tabs (t : t) : resolved_right_sidebar_tab list =
   match t.ctx with
   | None -> []
   | Some ctx ->
@@ -325,44 +356,65 @@ let resolved_shortcuts (t : t) : resolved_shortcut_item list =
         else begin
           let module P = (val r.plugin : GUI_PLUGIN) in
           try
-            P.shortcuts ctx
-            |> List.filter_map (fun (si : shortcut_item) ->
-                 let visible =
-                   match si.si_visible with
-                   | None -> true
-                   | Some f ->
-                       (try f ctx with exn ->
-                          log_error P.name "si_visible" exn; false)
-                 in
-                 if not visible then None
-                 else
-                   Some {
-                     rsi_id = P.name ^ ":" ^ si.si_id;
-                     rsi_key = si.si_key;
-                     rsi_ctrl = si.si_ctrl;
-                     rsi_shift = si.si_shift;
-                     rsi_plugin = P.name;
-                     rsi_action = (fun () ->
-                       if not (is_enabled t P.name) then ()
-                       else
-                         let enabled =
-                           match si.si_enabled with
-                           | None -> true
-                           | Some f ->
-                               (try f ctx with exn ->
-                                  log_error P.name "si_enabled" exn; false)
-                         in
-                         if enabled then
-                           safe P.name "si_action" (fun () -> si.si_action ctx));
-                   })
+            P.right_sidebar_tabs ctx
+            |> List.map (fun (tab : right_sidebar_tab) ->
+                 {
+                   rrst_plugin = P.name;
+                   rrst_id = P.name ^ ":" ^ tab.rst_id;
+                   rrst_title = tab.rst_title;
+                   rrst_build = tab.rst_build;
+                 })
           with exn ->
-            log_error P.name "shortcuts" exn;
+            log_error P.name "right_sidebar_tabs" exn;
             []
         end
       ) t.plugins
 
-(** 收集已启用插件贡献的阅读区右键菜单片段，按槽位排序 *)
-let resolved_selection_menu_sections (t : t) : (int * Bogue.Layout.t) list =
+(** 收集所有插件声明的快捷键（包含当前禁用的插件：动态启用后无需重建快捷键表，
+    调用时再检查插件启用状态与 visible/enabled 条件） *)
+let resolved_shortcuts (t : t) : resolved_shortcut_item list =
+  match t.ctx with
+  | None -> []
+  | Some ctx ->
+      List.concat_map (fun r ->
+        let module P = (val r.plugin : GUI_PLUGIN) in
+        try
+          P.shortcuts ctx
+          |> List.map (fun (si : shortcut_item) ->
+               {
+                 rsi_id = P.name ^ ":" ^ si.si_id;
+                 rsi_key = si.si_key;
+                 rsi_ctrl = si.si_ctrl;
+                 rsi_shift = si.si_shift;
+                 rsi_plugin = P.name;
+                 rsi_action = (fun () ->
+                   if not (is_enabled t P.name) then ()
+                   else
+                     let visible =
+                       match si.si_visible with
+                       | None -> true
+                       | Some f ->
+                           (try f ctx with exn ->
+                              log_error P.name "si_visible" exn; false)
+                     in
+                     let enabled =
+                       match si.si_enabled with
+                       | None -> true
+                       | Some f ->
+                           (try f ctx with exn ->
+                              log_error P.name "si_enabled" exn; false)
+                     in
+                     if visible && enabled then
+                       safe P.name "si_action" (fun () -> si.si_action ctx));
+               })
+        with exn ->
+          log_error P.name "shortcuts" exn;
+          []
+      ) t.plugins
+
+(** 收集已启用插件贡献的阅读区右键菜单自定义片段，按槽位排序 *)
+let resolved_selection_menu_sections (t : t)
+    (sel : selection_menu_context) : (int * Bogue.Layout.t) list =
   match t.ctx with
   | None -> []
   | Some ctx ->
@@ -372,7 +424,7 @@ let resolved_selection_menu_sections (t : t) : (int * Bogue.Layout.t) list =
           else begin
             let module P = (val r.plugin : GUI_PLUGIN) in
             try
-              P.selection_menu_sections ctx
+              P.selection_menu_sections ctx sel
               |> List.map (fun (order, layout) -> (order, r.order, layout))
             with exn ->
               log_error P.name "selection_menu_sections" exn;
@@ -385,6 +437,71 @@ let resolved_selection_menu_sections (t : t) : (int * Bogue.Layout.t) list =
            let c = compare o1 o2 in
            if c <> 0 then c else compare p1 p2)
       |> List.map (fun (order, _, layout) -> (order, layout))
+
+type resolved_selection_menu_item = {
+  rsmi_id : string;
+  rsmi_order : int;
+  rsmi_label : string;
+  rsmi_action : unit -> unit;
+}
+
+(** 收集已启用插件的声明式右键菜单项，按槽位排序 *)
+let resolved_selection_menu_items (t : t)
+    (sel : selection_menu_context) : resolved_selection_menu_item list =
+  match t.ctx with
+  | None -> []
+  | Some ctx ->
+      let collected =
+        List.concat_map (fun r ->
+          if not !(r.enabled) then []
+          else begin
+            let module P = (val r.plugin : GUI_PLUGIN) in
+            try
+              P.selection_menu_items ctx sel
+              |> List.filter_map (fun (it : selection_menu_item) ->
+                   let visible =
+                     match it.smi_visible with
+                     | None -> true
+                     | Some f ->
+                         (try f ctx sel with exn ->
+                            log_error P.name "smi_visible" exn; false)
+                   in
+                   let enabled =
+                     match it.smi_enabled with
+                     | None -> true
+                     | Some f ->
+                         (try f ctx sel with exn ->
+                            log_error P.name "smi_enabled" exn; false)
+                   in
+                   if not (visible && enabled) then None
+                   else
+                     let label =
+                       try it.smi_label ctx sel with exn ->
+                         log_error P.name "smi_label" exn; it.smi_id
+                     in
+                     Some (r.order, it.smi_order, P.name ^ ":" ^ it.smi_id, {
+                       rsmi_id = P.name ^ ":" ^ it.smi_id;
+                       rsmi_order = it.smi_order;
+                       rsmi_label = label;
+                       rsmi_action = (fun () ->
+                         if not (is_enabled t P.name) then ()
+                         else
+                           safe P.name "smi_action" (fun () ->
+                             it.smi_action ctx sel));
+                     }))
+            with exn ->
+              log_error P.name "selection_menu_items" exn;
+              []
+          end
+        ) t.plugins
+      in
+      collected
+      |> List.sort (fun (o1, p1, id1, _) (o2, p2, id2, _) ->
+           let c = compare o1 o2 in
+           if c <> 0 then c
+           else let c = compare p1 p2 in
+                if c <> 0 then c else String.compare id1 id2)
+      |> List.map (fun (_, _, _, item) -> item)
 
 (** 插件间请求：按注册顺序转发，第一个返回 [Some _] 的结果生效 *)
 let request (t : t) (req : string) : string option =

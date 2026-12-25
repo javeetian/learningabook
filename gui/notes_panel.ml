@@ -816,22 +816,6 @@ let build_notes_panel () : Bogue.Layout.t =
 
 (** 重建并替换右侧笔记栏（页码变化、增删笔记、换书、换语言/主题时调用） *)
 let refresh_notes_panel () =
-  match !notes_room with
-  | Some old_panel ->
-      let enabled =
-        try
-          Gui_plugin_registry.is_enabled Gui_plugin_registry.default "NotesPanel"
-        with _ -> true
-      in
-      let new_panel =
-        if enabled then build_notes_panel ()
-        else
-          Bogue.Layout.empty ~w:(max 120 !notes_width_ref)
-            ~h:(max 240 !notes_panel_height) ()
-      in
-      let _ = Bogue.Layout.replace_room ~by:new_panel old_panel in
-      notes_room := Some new_panel;
-      h_relayout ()
-  | None -> ()
+  Right_sidebar.refresh ()
 
 let () = refresh_notes_ref := refresh_notes_panel

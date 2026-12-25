@@ -180,21 +180,22 @@ let () =
 
   (match mode with
    | `Static ->
+       (* 核心阅读服务：参与生命周期与请求分发，但不是可启停插件 *)
        Reader.set_db db;
-       Kernel.register kernel (module Reader);
+       Kernel.register_core kernel (module Reader);
    | `Dynamic ->
        Dynamic_loader.set_kernel kernel;
        let plugin_dir = Filename.concat data_dir "plugins" in
        mkdir_p plugin_dir;
        Dynamic_loader.scan_and_load plugin_dir);
 
-  (* 静态功能插件：全文搜索（通过 Kernel.request "Search" 查询） *)
+  (* 核心服务：全文搜索（通过 Kernel.request "Search" 查询） *)
   Search.set_kernel kernel;
-  Kernel.register kernel (module Search);
+  Kernel.register_core kernel (module Search);
 
-  (* 静态功能插件：固定页缩略图（通过 Kernel.request "Thumbnails" 查询） *)
+  (* 核心服务：固定页缩略图（通过 Kernel.request "Thumbnails" 查询） *)
   Thumbnails.set_kernel kernel;
-  Kernel.register kernel (module Thumbnails);
+  Kernel.register_core kernel (module Thumbnails);
 
   (* GUI 功能插件：实现 Gui_plugin_intf.GUI_PLUGIN 后在此注册到默认注册表。
      主窗口构建界面时会注入 gui_context 并调用 on_gui_load、派发书籍/翻页/主题等事件；
@@ -211,22 +212,11 @@ let () =
      新增第三方 GUI 插件可仿照：
      Gui_plugin_registry.register Gui_plugin_registry.default (module My_gui_plugin); *)
 
-  (* 恢复上次插件管理弹窗中保存的启用/禁用状态 *)
-  let apply_saved_plugin_states () =
-    List.iter (fun (name, _, _, enabled) ->
-      match Db.load_setting db ("plugin.gui." ^ name) with
-      | Some "0" when enabled ->
-          Gui_plugin_registry.set_enabled Gui_plugin_registry.default name false
-      | Some "1" when not enabled ->
-          Gui_plugin_registry.set_enabled Gui_plugin_registry.default name true
-      | _ -> ()) (Gui_plugin_registry.list_plugins Gui_plugin_registry.default);
-    List.iter (fun (name, _, _, enabled) ->
-      match Db.load_setting db ("plugin.kernel." ^ name) with
-      | Some "0" when enabled -> Kernel.set_enabled kernel name false
-      | Some "1" when not enabled -> Kernel.set_enabled kernel name true
-      | _ -> ()) (Kernel.list_plugins kernel)
-  in
-  apply_saved_plugin_states ();
+  (* 恢复上次插件管理弹窗中保存的启用/禁用状态（由注册表统一处理） *)
+  Gui_plugin_registry.load_enabled_states Gui_plugin_registry.default
+    ~get_setting:(fun key -> Db.load_setting db key);
+  Kernel.load_enabled_states kernel
+    ~get_setting:(fun key -> Db.load_setting db key);
 
   (match Db.load_setting db "theme" with
    | Some "dark" -> Kernel.set_theme kernel `Dark

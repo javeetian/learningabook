@@ -230,7 +230,9 @@ let palette_button_palette ((r, g, b) : int * int * int) =
   let fg = if dark then (255, 255, 255) else (24, 24, 24) in
   (hover, press, border, fg)
 
-let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout.t =
+let build_selection_menu (root : Bogue.Layout.t)
+    (sel : Gui_plugin_intf.selection_menu_context) :
+    Bogue.Layout.t * Bogue.Layout.t =
   let open Bogue in
   let theme_mode =
     match !kernel_ref with
@@ -245,17 +247,39 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
   let plugin_sections =
     try
       Gui_plugin_registry.resolved_selection_menu_sections
-        Gui_plugin_registry.default
+        Gui_plugin_registry.default sel
+    with _ -> []
+  in
+  let plugin_items =
+    try
+      Gui_plugin_registry.resolved_selection_menu_items
+        Gui_plugin_registry.default sel
     with _ -> []
   in
   let copy_section =
     (0, item (Locale.tr "menu.copy")
           (fun _ -> on_selection_menu_copy ()))
   in
+  let seq = ref 0 in
+  let tagged order layout =
+    incr seq;
+    (order, !seq, layout)
+  in
+  let section_parts =
+    List.map (fun (order, layout) -> tagged order layout) plugin_sections
+  in
+  let item_parts =
+    List.map (fun (it : Gui_plugin_registry.resolved_selection_menu_item) ->
+      tagged it.Gui_plugin_registry.rsmi_order
+        (item it.Gui_plugin_registry.rsmi_label
+           (fun _ -> it.Gui_plugin_registry.rsmi_action ()))) plugin_items
+  in
   let all_sections =
-    copy_section :: plugin_sections
-    |> List.sort (fun (o1, _) (o2, _) -> compare o1 o2)
-    |> List.map snd
+    tagged 0 (snd copy_section) :: section_parts @ item_parts
+    |> List.sort (fun (o1, s1, _) (o2, s2, _) ->
+         let c = compare o1 o2 in
+         if c <> 0 then c else compare s1 s2)
+    |> List.map (fun (_, _, layout) -> layout)
   in
   let popup = Layout.tower ~name:"selection_menu" ~sep:2 ~margins:6
       ~background:(Layout.opaque_bg (r, g, b)) all_sections in
@@ -331,14 +355,6 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
   match !root_layout_ref with
   | None -> ()
   | Some root ->
-      let popup, screen =
-        match !selection_menu_ref with
-        | Some pair -> pair
-        | None ->
-            let pair = build_selection_menu root in
-            selection_menu_ref := Some pair;
-            pair
-      in
       let ch, s, e = range in
       let existing_highlight = find_highlight_for_range ch s e in
       let existing_note =
@@ -347,21 +363,22 @@ let show_selection_menu (x : int) (y : int) (range : int * int * int) =
                             existing_highlight)
           ch s e
       in
+      let selected_text =
+        try h_selected_text ch s e with _ -> ""
+      in
       menu_range_ref := Some range;
       menu_highlight_ref := existing_highlight;
       menu_note_ref := existing_note;
-      (match !selection_menu_highlight_btn with
-       | Some w ->
-           Bogue.Widget.set_text w
-             (if existing_highlight <> None then Locale.tr "menu.unhighlight"
-              else Locale.tr "menu.highlight")
-       | None -> ());
-      (match !selection_menu_note_btn with
-       | Some w ->
-           Bogue.Widget.set_text w
-             (if existing_note <> None then Locale.tr "menu.delete_note"
-              else Locale.tr "menu.new_note")
-       | None -> ());
+      (* 每次右键按当前插件贡献/选区状态重建菜单，避免缓存过期 *)
+      reset_selection_menu ();
+      let sel : Gui_plugin_intf.selection_menu_context = {
+        smc_range = range;
+        smc_text = selected_text;
+        smc_highlight = existing_highlight;
+        smc_note = existing_note;
+      } in
+      let popup, screen = build_selection_menu root sel in
+      selection_menu_ref := Some (popup, screen);
       let palette_rgb = custom_highlight_rgb () in
       set_palette_button_color palette_rgb;
       Bogue.Layout.show ~duration:0 popup;

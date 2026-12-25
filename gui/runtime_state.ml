@@ -207,5 +207,7 @@ let plugin_enabled (name : string) : bool =
 
 (** 笔记/高亮 UI 插件当前是否启用（由 GUI 插件注册表状态驱动） *)
 let notes_ui_enabled () : bool =
-  try Gui_plugin_registry.is_enabled Gui_plugin_registry.default "NotesPanel"
+  try
+    Gui_plugin_registry.is_enabled Gui_plugin_registry.default
+      Gui_plugin_intf.notes_ui_plugin_id
   with _ -> true

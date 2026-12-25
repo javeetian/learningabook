@@ -8,24 +8,19 @@ let description = "Translation tools plugin"
 
 include Defaults
 
-let name_key = Some "translate.title"
+let name_key = Some "menu.translate"
 let description_key = Some "plugin.translate.desc"
 
-let selection_menu_sections (_ctx : gui_context)
-    : (int * Bogue.Layout.t) list =
-  let open Bogue in
-  let menu_w = 220 in
-  let translate_item =
-    Layout.resident ~w:menu_w ~h:30
-      (Widget.button ~kind:Button.Trigger (Locale.tr "menu.translate")
-         ~action:(fun _ ->
-           let range = !Runtime_state.menu_range_ref in
-           Selection_menu.close_selection_menu ();
-           match range with
-           | Some range -> !Translate_ui.start_translation_ref range
-           | None -> ()))
-  in
-  [ (100, translate_item) ]
+let selection_menu_items (_ctx : gui_context)
+    (_sel : selection_menu_context) : selection_menu_item list =
+  [ { smi_id = "translate";
+      smi_order = 100;
+      smi_label = (fun _ _ -> Locale.tr "menu.translate");
+      smi_visible = None;
+      smi_enabled = None;
+      smi_action = (fun _ctx sel ->
+        Selection_menu.close_selection_menu ();
+        !Translate_ui.start_translation_ref sel.smc_range) } ]
 
 let menu_items (_ctx : gui_context) : menu_item list =
   [ { mi_id = "translate-settings";

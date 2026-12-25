@@ -5,6 +5,7 @@ type registered_plugin = {
   _info    : (module PLUGIN_INFO);
   plugin  : (module PLUGIN);
   enabled : bool ref;
+  core    : bool;  (* true = 核心服务，不作为可启停插件 *)
 }
 
 (** 内核状态 *)
@@ -23,49 +24,108 @@ let create () : t =
     order   = ref [];
   }
 
-(** 注册插件（阶段一：编译时静态注册） *)
+(** 注册核心服务：参与生命周期/请求分发，但不出现在插件列表、不可禁用、不贡献插件 UI *)
+let register_core (k : t) (module P : PLUGIN) : unit =
+  let entry = {
+    _info   = (module P : PLUGIN_INFO);
+    plugin = (module P : PLUGIN);
+    enabled = ref true;
+    core = true;
+  } in
+  Hashtbl.replace k.plugins P.name entry;
+  k.order := P.name :: !(k.order);
+  P.on_load k.ctx
+
+(** 注册可选插件（阶段一：编译时静态注册） *)
 let register (k : t) (module P : PLUGIN) : unit =
   let entry = {
     _info   = (module P : PLUGIN_INFO);
     plugin = (module P : PLUGIN);
     enabled = ref true;
+    core = false;
   } in
   Hashtbl.replace k.plugins P.name entry;
   k.order := P.name :: !(k.order);
   (* 立即调用 on_load *)
   P.on_load k.ctx
 
-(** 已注册插件列表：(name, version, description, enabled) *)
+(** 可选插件列表：(name, version, description, enabled)，不含核心服务 *)
 let list_plugins (k : t) : (string * string * string * bool) list =
-  List.rev_map (fun name ->
-    match Hashtbl.find_opt k.plugins name with
-    | Some rp ->
-        let (module I : PLUGIN_INFO) = rp._info in
-        (name, I.version, I.description, !(rp.enabled))
-    | None -> (name, "", "", false)
-  ) !(k.order)
+  List.rev !(k.order)
+  |> List.filter_map (fun name ->
+       match Hashtbl.find_opt k.plugins name with
+       | Some rp when not rp.core ->
+           let (module I : PLUGIN_INFO) = rp._info in
+           Some (name, I.version, I.description, !(rp.enabled))
+       | _ -> None)
+
+(** 核心服务列表：(name, version, description)，仅供诊断/文档使用 *)
+let list_core_services (k : t) : (string * string * string) list =
+  List.rev !(k.order)
+  |> List.filter_map (fun name ->
+       match Hashtbl.find_opt k.plugins name with
+       | Some rp when rp.core ->
+           let (module I : PLUGIN_INFO) = rp._info in
+           Some (name, I.version, I.description)
+       | _ -> None)
+
+let is_core (k : t) (name : string) : bool =
+  match Hashtbl.find_opt k.plugins name with
+  | Some rp -> rp.core
+  | None -> false
 
 let is_enabled (k : t) (name : string) : bool =
   match Hashtbl.find_opt k.plugins name with
-  | Some rp -> !(rp.enabled)
+  | Some rp -> rp.core || !(rp.enabled)
   | None -> false
 
-(** 启用 / 禁用插件 *)
+(** 启用 / 禁用可选插件；核心服务不可禁用；状态变化时调用 on_load / on_unload *)
 let set_enabled (k : t) (name : string) (flag : bool) : unit =
   match Hashtbl.find_opt k.plugins name with
   | None -> ()
+  | Some rp when rp.core -> ()
   | Some rp ->
-      rp.enabled := flag;
-      if flag then begin
+      let was = !(rp.enabled) in
+      if was <> flag then begin
+        rp.enabled := flag;
         let (module P : PLUGIN) = rp.plugin in
-        P.on_load k.ctx
+        if flag then
+          (try P.on_load k.ctx with exn ->
+             Printf.eprintf "[Kernel] plugin '%s' on_load raised: %s\n%!"
+               name (Printexc.to_string exn))
+        else
+          (try P.on_unload () with exn ->
+             Printf.eprintf "[Kernel] plugin '%s' on_unload raised: %s\n%!"
+               name (Printexc.to_string exn))
       end
+
+(** 从设置回调恢复可选插件的启用状态；核心服务忽略 *)
+let load_enabled_states (k : t) ~(get_setting : string -> string option) : unit =
+  List.iter (fun name ->
+    match Hashtbl.find_opt k.plugins name with
+    | Some rp when not rp.core ->
+        (match get_setting ("plugin.kernel." ^ name) with
+         | Some "0" -> rp.enabled := false
+         | Some "1" -> rp.enabled := true
+         | _ -> ())
+    | _ -> ()
+  ) !(k.order)
+
+(** 持久化启用/禁用可选插件 *)
+let set_enabled_persistent (k : t) ~(save_setting : string -> string -> unit)
+    (name : string) (flag : bool) : unit =
+  match Hashtbl.find_opt k.plugins name with
+  | Some rp when not rp.core ->
+      set_enabled k name flag;
+      (try save_setting ("plugin.kernel." ^ name) (if flag then "1" else "0")
+       with _ -> ())
+  | _ -> ()
 
 (** 生命周期分发 —— 遍历所有已启用插件，调用对应钩子 *)
 let dispatch_to_enabled (k : t) (f : (module PLUGIN) -> unit) : unit =
   List.iter (fun name ->
     match Hashtbl.find_opt k.plugins name with
-    | Some rp when !(rp.enabled) ->
+    | Some rp when rp.core || !(rp.enabled) ->
         let (module P : PLUGIN) = rp.plugin in
         (try f (module P) with exn ->
           Printf.eprintf "[Kernel] plugin '%s' hook raised: %s\n%!"
@@ -111,7 +171,7 @@ let toggle_theme (k : t) : unit =
 let collect_sidebar_widgets (k : t) : (string * Bogue.Layout.t) list =
   List.filter_map (fun name ->
     match Hashtbl.find_opt k.plugins name with
-    | Some rp when !(rp.enabled) ->
+    | Some rp when not rp.core && !(rp.enabled) ->
         let (module P : PLUGIN) = rp.plugin in
         (try
            match P.sidebar_widget k.ctx with
@@ -128,7 +188,7 @@ let collect_sidebar_widgets (k : t) : (string * Bogue.Layout.t) list =
 let collect_toolbar_buttons (k : t) : (string * (unit -> unit)) list =
   List.concat_map (fun name ->
     match Hashtbl.find_opt k.plugins name with
-    | Some rp when !(rp.enabled) ->
+    | Some rp when not rp.core && !(rp.enabled) ->
         let (module P : PLUGIN) = rp.plugin in
         (try P.toolbar_buttons () with exn ->
           Printf.eprintf "[Kernel] plugin '%s' toolbar_buttons raised: %s\n%!"
@@ -141,7 +201,7 @@ let collect_toolbar_buttons (k : t) : (string * (unit -> unit)) list =
 let collect_menu_items (k : t) : (string * (unit -> unit)) list =
   List.concat_map (fun name ->
     match Hashtbl.find_opt k.plugins name with
-    | Some rp when !(rp.enabled) ->
+    | Some rp when not rp.core && !(rp.enabled) ->
         let (module P : PLUGIN) = rp.plugin in
         (try P.menu_items () with exn ->
           Printf.eprintf "[Kernel] plugin '%s' menu_items raised: %s\n%!"
@@ -153,7 +213,7 @@ let collect_menu_items (k : t) : (string * (unit -> unit)) list =
 (** 请求/响应：向指定插件发送请求 *)
 let request (k : t) (target_plugin : string) (req : string) : string option =
   match Hashtbl.find_opt k.plugins target_plugin with
-  | Some rp when !(rp.enabled) ->
+  | Some rp when rp.core || !(rp.enabled) ->
       let (module P : PLUGIN) = rp.plugin in
       (try P.handle_request req with exn ->
         Printf.eprintf "[Kernel] plugin '%s' handle_request raised: %s\n%!"

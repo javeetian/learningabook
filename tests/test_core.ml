@@ -374,6 +374,12 @@ module Gui_plugin_test_a = struct
         ti_action = (fun _ -> incr toolbar_action) } ]
   let sidebar_widget (_ctx : Gui_plugin_intf.gui_context) =
     Some (Bogue.Layout.resident ~w:80 ~h:20 (Bogue.Widget.label "Sidebar"))
+  let right_sidebar_tabs (_ctx : Gui_plugin_intf.gui_context) =
+    [ { Gui_plugin_intf.rst_id = "test-tab";
+        rst_title = "Test Tab";
+        rst_build = (fun () ->
+          Bogue.Layout.resident ~w:80 ~h:20
+            (Bogue.Widget.label "RightSidebar")) } ]
   let shortcut_action = ref 0
   let shortcuts (_ctx : Gui_plugin_intf.gui_context) =
     [ { Gui_plugin_intf.si_id = "test-shortcut";
@@ -446,14 +452,17 @@ let test_gui_plugin_registry () =
   eq_int "gui toolbar count" (List.length toolbar) 1;
   let detailed = Gui_plugin_registry.list_plugins_detailed reg in
   (match detailed with
-   | (_, _, _, _, desc_key, _) :: _ ->
-       check "gui plugin description key" (desc_key = Some "test.gui.desc")
+   | (_, _, _, _, desc_key, core, _) :: _ ->
+       check "gui plugin description key" (desc_key = Some "test.gui.desc");
+       check "gui plugin core flag" (not core)
    | [] -> check "gui plugin detailed nonempty" false);
   Locale.set_lang "en";
   check "locale has_key true" (Locale.has_key "menu.open");
   check "locale has_key false" (not (Locale.has_key "no.such.key.xyz"));
   eq_int "gui sidebar widget count"
     (List.length (Gui_plugin_registry.resolved_sidebar_widgets reg)) 1;
+  eq_int "gui right sidebar tab count"
+    (List.length (Gui_plugin_registry.resolved_right_sidebar_tabs reg)) 1;
   let sc_list = Gui_plugin_registry.resolved_shortcuts reg in
   eq_int "gui shortcut count" (List.length sc_list) 1;
   (match sc_list with
@@ -495,24 +504,60 @@ let test_gui_plugin_registry () =
     (List.length (Gui_plugin_registry.resolved_menu_items reg)) 1;
   eq_int "gui sidebar without disabled plugin"
     (List.length (Gui_plugin_registry.resolved_sidebar_widgets reg)) 0;
-  eq_int "gui shortcuts without disabled plugin"
-    (List.length (Gui_plugin_registry.resolved_shortcuts reg)) 0;
+  eq_int "gui right sidebar without disabled plugin"
+    (List.length (Gui_plugin_registry.resolved_right_sidebar_tabs reg)) 0;
+  let sc_disabled = Gui_plugin_registry.resolved_shortcuts reg in
+  eq_int "gui shortcuts remain registered for dynamic enable"
+    (List.length sc_disabled) 1;
+  (match sc_disabled with
+   | sc :: _ ->
+       let before = !Gui_plugin_test_a.shortcut_action in
+       sc.Gui_plugin_registry.rsi_action ();
+       eq_int "gui disabled plugin shortcut is no-op"
+         !Gui_plugin_test_a.shortcut_action before
+   | [] -> ());
   check "gui request skips disabled plugin"
     (Gui_plugin_registry.request reg "ping" = Some "pong-b");
   Gui_plugin_registry.set_enabled reg "GuiPluginTestA" true;
   eq_int "gui plugin re-enable load" !Gui_plugin_test_a.loads 2;
   eq_int "gui sidebar re-enabled"
     (List.length (Gui_plugin_registry.resolved_sidebar_widgets reg)) 1;
+  eq_int "gui right sidebar re-enabled"
+    (List.length (Gui_plugin_registry.resolved_right_sidebar_tabs reg)) 1;
+  (match Gui_plugin_registry.resolved_shortcuts reg with
+   | sc :: _ ->
+       sc.Gui_plugin_registry.rsi_action ();
+       eq_int "gui shortcut works after re-enable"
+         !Gui_plugin_test_a.shortcut_action 2
+   | [] -> check "gui shortcut re-enabled list" false);
   Gui_plugin_registry.shutdown reg;
   eq_int "gui plugin app close hook" !Gui_plugin_test_a.app_closes 1;
   eq_int "gui plugin shutdown unload" !Gui_plugin_test_a.unloads 2
+
+module Kernel_core_test_plugin = struct
+  let name = "KernelCoreTest"
+  let version = "1.0.0"
+  let description = "Kernel core service test"
+  let on_load (_ctx : Plugin_intf.context) = ()
+  let on_unload () = ()
+  let on_book_open (_b : Plugin_intf.book_handle) = ()
+  let on_page_change (_p : Plugin_intf.page_number) = ()
+  let on_text_select (_t : string) (_s : int) (_e : int) = ()
+  let on_app_close () = ()
+  let sidebar_widget (_ctx : Plugin_intf.context) : Bogue.Layout.t option = None
+  let toolbar_buttons () : (string * (unit -> unit)) list = []
+  let menu_items () : (string * (unit -> unit)) list = []
+  let handle_request (req : string) : string option =
+    if req = "ping" then Some "core-pong" else None
+end
 
 module Kernel_contrib_test_plugin = struct
   let name = "KernelContribTest"
   let version = "1.0.0"
   let description = "Kernel plugin UI contribution test"
+  let unloads = ref 0
   let on_load (_ctx : Plugin_intf.context) = ()
-  let on_unload () = ()
+  let on_unload () = incr unloads
   let on_book_open (_b : Plugin_intf.book_handle) = ()
   let on_page_change (_p : Plugin_intf.page_number) = ()
   let on_text_select (_t : string) (_s : int) (_e : int) = ()
@@ -544,6 +589,8 @@ let test_kernel_plugin_ui_contributions () =
        check "kernel plugin list enabled" enabled
    | _ -> check "kernel plugin list tuple" false);
   Kernel.set_enabled k "KernelContribTest" false;
+  eq_int "kernel plugin disable calls on_unload"
+    !Kernel_contrib_test_plugin.unloads 1;
   eq_int "kernel plugin disabled menu hidden"
     (List.length (Kernel.collect_menu_items k)) 0;
   eq_int "kernel plugin disabled toolbar hidden"
@@ -564,6 +611,21 @@ let test_kernel_plugin_ui_contributions () =
     (not (Runtime_state.plugin_enabled "KernelContribTest"));
   Kernel.set_enabled k "KernelContribTest" true;
   Runtime_state.kernel_ref := old_kernel_ref;
+  Kernel.register_core k (module Kernel_core_test_plugin);
+  check "kernel core service registered" (Kernel.is_core k "KernelCoreTest");
+  check "kernel core service enabled" (Kernel.is_enabled k "KernelCoreTest");
+  check "kernel core excluded from plugin list"
+    (List.for_all (fun (name, _, _, _) -> name <> "KernelCoreTest")
+       (Kernel.list_plugins k));
+  check "kernel core listed as service"
+    (List.exists (fun (name, _, _) -> name = "KernelCoreTest")
+       (Kernel.list_core_services k));
+  Kernel.set_enabled k "KernelCoreTest" false;
+  check "kernel core cannot be disabled" (Kernel.is_enabled k "KernelCoreTest");
+  eq_int "kernel core has no plugin UI"
+    (List.length (Kernel.collect_sidebar_widgets k)) 1;
+  check "kernel core request routed"
+    (Kernel.request k "KernelCoreTest" "ping" = Some "core-pong");
   eq_int "kernel plugin re-enabled menu"
     (List.length (Kernel.collect_menu_items k)) 1;
   let hook_md = ref 0 and hook_pdf = ref 0 and hook_info = ref "" in

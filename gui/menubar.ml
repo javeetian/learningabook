@@ -409,7 +409,7 @@ type menu_callbacks = {
   is_toolbar_visible : unit -> bool;
   is_statusbar_visible : unit -> bool;
   load_setting : string -> string option;
-  plugin_menu_items : Gui_plugin_intf.menu_section -> (string * (unit -> unit)) list;
+  plugin_menu_items : Gui_plugin_intf.menu_section -> (int * string * (unit -> unit)) list;
   plugin_toolbar_items : unit -> (string * bool * (unit -> unit)) list;
   get_last_dir : unit -> string;
   get_home : unit -> string;
@@ -432,15 +432,15 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
                 (fun () -> callbacks.on_open_recent_file path) }
         ) items
   in
-  let file_menu : Menu.entry list = [
-    { Menu.label = Menu.Text (Locale.tr "menu.open");
-      Menu.content = Menu.Action (fun () -> callbacks.on_open_book_dialog ()) };
-    { Menu.label = Menu.Text (Locale.tr "menu.open_new_window");
-      Menu.content = Menu.Action (fun () -> callbacks.on_open_book_new_window ()) };
-    { Menu.label = Menu.Text (Locale.tr "menu.recent_files");
-      Menu.content = Menu.Tower recent_entries };
-    { Menu.label = Menu.Text (Locale.tr "menu.close");
-      Menu.content = Menu.Action (fun () -> callbacks.on_close ()) };
+  let file_menu_ordered : (int * Menu.entry) list = [
+    (10, { Menu.label = Menu.Text (Locale.tr "menu.open");
+           Menu.content = Menu.Action (fun () -> callbacks.on_open_book_dialog ()) });
+    (20, { Menu.label = Menu.Text (Locale.tr "menu.open_new_window");
+           Menu.content = Menu.Action (fun () -> callbacks.on_open_book_new_window ()) });
+    (30, { Menu.label = Menu.Text (Locale.tr "menu.recent_files");
+           Menu.content = Menu.Tower recent_entries });
+    (90, { Menu.label = Menu.Text (Locale.tr "menu.close");
+           Menu.content = Menu.Action (fun () -> callbacks.on_close ()) });
   ] in
   let custom_theme_list = callbacks.custom_theme_list () in
   let custom_theme_entries =
@@ -487,6 +487,104 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
              Menu.content =
                Menu.Action (fun () -> callbacks.on_manage_custom_themes ()) } ])
   in
+  let plugin_entries section : (int * Menu.entry) list =
+    callbacks.plugin_menu_items section
+    |> List.map (fun (order, label, action) ->
+         (order,
+          { Menu.label = Menu.Text label;
+            Menu.content = Menu.Action (fun () -> action ()) }))
+  in
+  (* 合并内置菜单项与插件贡献项：按 order 排序，同 order 内置项优先、插件按注册顺序 *)
+  let merge_ordered (builtin : (int * Menu.entry) list)
+      (plugins : (int * Menu.entry) list) : Menu.entry list =
+    let seq = ref 0 in
+    let tag src (order, entry) =
+      incr seq;
+      (order, src, !seq, entry)
+    in
+    List.map (tag 0) builtin @ List.map (tag 1) plugins
+    |> List.sort (fun (o1, s1, q1, _) (o2, s2, q2, _) ->
+         let c = compare o1 o2 in
+         if c <> 0 then c
+         else let c = compare s1 s2 in
+              if c <> 0 then c else compare q1 q2)
+    |> List.map (fun (_, _, _, e) -> e)
+  in
+  let file_menu =
+    merge_ordered file_menu_ordered (plugin_entries Gui_plugin_intf.Menu_file)
+  in
+  let view_entries_ordered : (int * Menu.entry) list =
+    [ (5, { Menu.label = Menu.Text
+                 ((if callbacks.is_tabs_visible () then "● " else "○ ")
+                  ^ Locale.tr "menu.view_tabs" ^ "  F5");
+            Menu.content = Menu.Action (fun () -> callbacks.on_toggle_tabs ()) });
+      (6, { Menu.label = Menu.Text
+                 ((if callbacks.is_toolbar_visible () then "● " else "○ ")
+                  ^ Locale.tr "menu.view_toolbar" ^ "  F6");
+            Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toolbar ()) });
+      (7, { Menu.label = Menu.Text
+                 ((if callbacks.is_statusbar_visible () then "● " else "○ ")
+                  ^ Locale.tr "menu.view_statusbar" ^ "  F7");
+            Menu.content = Menu.Action (fun () -> callbacks.on_toggle_statusbar ()) });
+      (8, { Menu.label = Menu.Text
+                 ((if callbacks.is_toc_visible () then "● " else "○ ")
+                  ^ Locale.tr "menu.view_toc" ^ "  F8");
+            Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toc ()) });
+    ]
+    @ (if callbacks.is_notes_enabled () then
+         [ (9, { Menu.label = Menu.Text
+                      ((if callbacks.is_notes_visible () then "● " else "○ ")
+                       ^ Locale.tr "menu.view_notes" ^ "  F9");
+                 Menu.content = Menu.Action (fun () -> callbacks.on_toggle_notes ()) }) ]
+       else [])
+    @ [ (10, { Menu.label = Menu.Text
+                    ((if callbacks.is_menubar_visible () then "● " else "○ ")
+                     ^ Locale.tr "menu.view_menubar" ^ "  F10");
+               Menu.content = Menu.Action (fun () -> callbacks.on_toggle_menubar ()) });
+        (11, { Menu.label = Menu.Text
+                    ((if callbacks.is_fullscreen () then "● " else "○ ")
+                     ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
+               Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) });
+        (12, { Menu.label = Menu.Text
+                    ((if callbacks.is_zen () then "● " else "○ ")
+                     ^ Locale.tr "menu.view_zen" ^ "  F12");
+               Menu.content = Menu.Action (fun () -> callbacks.on_toggle_zen ()) }) ]
+  in
+  let settings_entries_ordered : (int * Menu.entry) list = [
+    (10, { Menu.label = Menu.Text (Locale.tr "menu.font");
+           Menu.content = Menu.Action (fun () -> callbacks.on_show_font_chooser ()) });
+    (40, { Menu.label = Menu.Text (Locale.tr "menu.language" ^ "...");
+           Menu.content =
+             Menu.Action (fun () -> callbacks.on_show_language_chooser ()) });
+    (50, { Menu.label = Menu.Text (Locale.tr "sidebar.plugins" ^ "...");
+           Menu.content =
+             Menu.Action (fun () -> callbacks.on_show_plugin_manager ()) });
+  ] in
+  let help_entries_ordered : (int * Menu.entry) list = [
+    (10, { Menu.label = Menu.Text (Locale.tr "menu.help_guide");
+           Menu.content = Menu.Action (fun () -> callbacks.on_show_help ()) });
+    (20, { Menu.label = Menu.Text (Locale.tr "menu.about");
+           Menu.content = Menu.Action (fun () -> callbacks.on_show_about ()) });
+  ] in
+  let search_menu_entry =
+    if callbacks.is_search_enabled () then
+      [ { Menu.label = Menu.Text (Locale.tr "menu.search_menu");
+          Menu.content = Menu.Tower [
+            { Menu.label = Menu.Text
+                  (Locale.tr "menu.search" ^ "  Ctrl+F");
+              Menu.content = Menu.Action (fun () -> callbacks.on_show_search ()) };
+            { Menu.label = Menu.Text
+                  (Locale.tr "menu.search_next" ^ "  F3");
+              Menu.content = Menu.Action (fun () -> callbacks.on_search_next ()) };
+            { Menu.label = Menu.Text
+                  (Locale.tr "menu.search_prev" ^ "  Shift+F3");
+              Menu.content = Menu.Action (fun () -> callbacks.on_search_prev ()) };
+            { Menu.label = Menu.Text
+                  (Locale.tr "menu.search_close" ^ "  Esc");
+              Menu.content = Menu.Action (fun () -> callbacks.on_close_search ()) };
+          ] } ]
+    else []
+  in
   let entries : Menu.entry list = [
     { Menu.label = Menu.Text (Locale.tr "menu.file"); Menu.content = Menu.Tower file_menu };
     { Menu.label = Menu.Text (Locale.tr "menu.mode");
@@ -497,55 +595,13 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
           Menu.content = Menu.Action (fun () -> callbacks.on_show_classroom_pending ()) };
       ] };
     { Menu.label = Menu.Text (Locale.tr "menu.view");
-      Menu.content = Menu.Tower [
-        { Menu.label = Menu.Text
-              ((if callbacks.is_tabs_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_tabs" ^ "  F5");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_tabs ()) };
-        { Menu.label = Menu.Text
-              ((if callbacks.is_toolbar_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_toolbar" ^ "  F6");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toolbar ()) };
-        { Menu.label = Menu.Text
-              ((if callbacks.is_statusbar_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_statusbar" ^ "  F7");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_statusbar ()) };
-        { Menu.label = Menu.Text
-              ((if callbacks.is_toc_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_toc" ^ "  F8");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_toc ()) };
-        { Menu.label = Menu.Text
-              ((if callbacks.is_notes_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_notes" ^ "  F9");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_notes ()) };
-        { Menu.label = Menu.Text
-              ((if callbacks.is_menubar_visible () then "● " else "○ ")
-               ^ Locale.tr "menu.view_menubar" ^ "  F10");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_menubar ()) };
-        { Menu.label = Menu.Text
-              ((if callbacks.is_fullscreen () then "● " else "○ ")
-               ^ Locale.tr "menu.view_fullscreen" ^ "  F11");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_fullscreen ()) };
-        { Menu.label = Menu.Text
-              ((if callbacks.is_zen () then "● " else "○ ")
-               ^ Locale.tr "menu.view_zen" ^ "  F12");
-          Menu.content = Menu.Action (fun () -> callbacks.on_toggle_zen ()) };
-      ] };
-    { Menu.label = Menu.Text (Locale.tr "menu.search_menu");
-      Menu.content = Menu.Tower [
-        { Menu.label = Menu.Text
-              (Locale.tr "menu.search" ^ "  Ctrl+F");
-          Menu.content = Menu.Action (fun () -> callbacks.on_show_search ()) };
-        { Menu.label = Menu.Text
-              (Locale.tr "menu.search_next" ^ "  F3");
-          Menu.content = Menu.Action (fun () -> callbacks.on_search_next ()) };
-        { Menu.label = Menu.Text
-              (Locale.tr "menu.search_prev" ^ "  Shift+F3");
-          Menu.content = Menu.Action (fun () -> callbacks.on_search_prev ()) };
-        { Menu.label = Menu.Text
-              (Locale.tr "menu.search_close" ^ "  Esc");
-          Menu.content = Menu.Action (fun () -> callbacks.on_close_search ()) };
-      ] };
+      Menu.content =
+        Menu.Tower
+          (merge_ordered view_entries_ordered
+             (plugin_entries Gui_plugin_intf.Menu_view)) };
+  ]
+  @ search_menu_entry
+  @ [
     { Menu.label = Menu.Text (Locale.tr "menu.bookmarks");
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text
@@ -558,95 +614,28 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     { Menu.label = Menu.Text (Locale.tr "menu.theme");
       Menu.content = Menu.Tower theme_entries };
     { Menu.label = Menu.Text (Locale.tr "menu.settings");
-      Menu.content = Menu.Tower [
-        { Menu.label = Menu.Text (Locale.tr "menu.font");
-          Menu.content = Menu.Action (fun () -> callbacks.on_show_font_chooser ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.language" ^ "...");
-          Menu.content =
-            Menu.Action (fun () -> callbacks.on_show_language_chooser ()) };
-        { Menu.label = Menu.Text (Locale.tr "sidebar.plugins" ^ "...");
-          Menu.content =
-            Menu.Action (fun () -> callbacks.on_show_plugin_manager ()) };
-      ] };
+      Menu.content =
+        Menu.Tower
+          (merge_ordered settings_entries_ordered
+             (plugin_entries Gui_plugin_intf.Menu_settings)) };
     { Menu.label = Menu.Text (Locale.tr "menu.help");
-      Menu.content = Menu.Tower [
-        { Menu.label = Menu.Text (Locale.tr "menu.help_guide");
-          Menu.content = Menu.Action (fun () -> callbacks.on_show_help ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.about");
-          Menu.content = Menu.Action (fun () -> callbacks.on_show_about ()) };
-      ] };
+      Menu.content =
+        Menu.Tower
+          (merge_ordered help_entries_ordered
+             (plugin_entries Gui_plugin_intf.Menu_help)) };
   ] in
-  let plugin_entries section =
-    callbacks.plugin_menu_items section
-    |> List.map (fun (label, action) ->
-         { Menu.label = Menu.Text label;
-           Menu.content = Menu.Action (fun () -> action ()) })
-  in
-  let append_plugins title_key section entries_list =
-    match plugin_entries section with
-    | [] -> entries_list
-    | plugin_items ->
-        List.map (fun (e : Menu.entry) ->
-          if e.Menu.label = Menu.Text (Locale.tr title_key) then
-            match e.Menu.content with
-            | Menu.Tower sub ->
-                { e with Menu.content = Menu.Tower (sub @ plugin_items) }
-            | _ -> e
-          else e
-        ) entries_list
-  in
-  let entries =
-    if callbacks.is_search_enabled () then entries
-    else
-      let search_label = Menu.Text (Locale.tr "menu.search_menu") in
-      List.filter (fun (e : Menu.entry) -> e.Menu.label <> search_label) entries
-  in
-  let entries =
-    if callbacks.is_notes_enabled () then entries
-    else
-      let needle = Locale.tr "menu.view_notes" in
-      let nlen = String.length needle in
-      let contains_sub hay =
-        let hlen = String.length hay in
-        let rec loop i =
-          if i + nlen > hlen then false
-          else if String.sub hay i nlen = needle then true
-          else loop (i + 1)
-        in
-        loop 0
-      in
-      let keep (s : Menu.entry) =
-        match s.Menu.label with
-        | Menu.Text t -> not (contains_sub t)
-        | _ -> true
-      in
-      let view_label = Menu.Text (Locale.tr "menu.view") in
-      List.map (fun (e : Menu.entry) ->
-        if e.Menu.label = view_label then
-          match e.Menu.content with
-          | Menu.Tower subs ->
-              { e with Menu.content = Menu.Tower (List.filter keep subs) }
-          | _ -> e
-        else e) entries
-  in
-  let entries =
-    entries
-    |> append_plugins "menu.file" Gui_plugin_intf.Menu_file
-    |> append_plugins "menu.view" Gui_plugin_intf.Menu_view
-    |> append_plugins "menu.settings" Gui_plugin_intf.Menu_settings
-    |> append_plugins "menu.help" Gui_plugin_intf.Menu_help
-  in
   let entries =
     match plugin_entries Gui_plugin_intf.Menu_tools with
     | [] -> entries
     | tools ->
+        let tool_entries = merge_ordered [] tools in
         let tools_entry =
           { Menu.label = Menu.Text (Locale.tr "menu.tools");
-            Menu.content = Menu.Tower tools }
+            Menu.content = Menu.Tower tool_entries }
         in
         let help_label = Menu.Text (Locale.tr "menu.help") in
         let rec insert_before_help = function
-          | [] -> [tools_entry]
+          | [] -> [ tools_entry ]
           | (e : Menu.entry) :: rest when e.Menu.label = help_label ->
               tools_entry :: e :: rest
           | e :: rest -> e :: insert_before_help rest

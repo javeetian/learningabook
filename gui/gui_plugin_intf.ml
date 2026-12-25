@@ -63,6 +63,31 @@ type toolbar_item = {
   ti_action : gui_context -> unit;
 }
 
+(** 阅读区右键菜单上下文：宿主在每次右键打开菜单时生成 *)
+type selection_menu_context = {
+  smc_range : int * int * int;                 (* (章节, 起始偏移, 结束偏移) *)
+  smc_text : string;                           (* 当前选中文本 *)
+  smc_highlight : Db.highlight option;         (* 当前范围已有高亮 *)
+  smc_note : Db.note option;                   (* 当前范围已有笔记 *)
+}
+
+(** 声明式右键菜单项：宿主负责渲染与排序，插件无需接触 Bogue/全局状态 *)
+type selection_menu_item = {
+  smi_id : string;
+  smi_order : int;
+  smi_label : gui_context -> selection_menu_context -> string;
+  smi_visible : (gui_context -> selection_menu_context -> bool) option;
+  smi_enabled : (gui_context -> selection_menu_context -> bool) option;
+  smi_action : gui_context -> selection_menu_context -> unit;
+}
+
+(** 右侧栏页签贡献项：多个插件可各提供一个或多个页签 *)
+type right_sidebar_tab = {
+  rst_id : string;
+  rst_title : string;
+  rst_build : unit -> Bogue.Layout.t;
+}
+
 (** 插件快捷键贡献项；插件被禁用时动作不会执行 *)
 type shortcut_item = {
   si_id : string;
@@ -82,6 +107,9 @@ module type GUI_PLUGIN = sig
   val name_key : string option
   val description_key : string option
 
+  (* 核心插件不可在插件管理中关闭（核心功能本身不通过插件机制提供） *)
+  val core : bool
+
   (* ── 生命周期钩子 ── *)
   val on_gui_load : gui_context -> unit
   val on_gui_unload : unit -> unit
@@ -97,10 +125,14 @@ module type GUI_PLUGIN = sig
   val menu_items : gui_context -> menu_item list
   val toolbar_items : gui_context -> toolbar_item list
   val shortcuts : gui_context -> shortcut_item list
-  (* 右键菜单片段：(排序槽位, 布局)，数值越小越靠前 *) 
-  val selection_menu_sections : gui_context -> (int * Bogue.Layout.t) list
+  (* 声明式右键菜单项（推荐第三方插件使用） *)
+  val selection_menu_items :
+    gui_context -> selection_menu_context -> selection_menu_item list
+  (* 自定义右键菜单布局片段：(排序槽位, 布局)，用于色板等复杂控件 *)
+  val selection_menu_sections :
+    gui_context -> selection_menu_context -> (int * Bogue.Layout.t) list
   val sidebar_widget : gui_context -> Bogue.Layout.t option
-  val right_sidebar_widget : gui_context -> Bogue.Layout.t option
+  val right_sidebar_tabs : gui_context -> right_sidebar_tab list
 
   (* ── 插件间请求（由 Gui_plugin_registry.request 转发） ── *)
   val handle_request : gui_context -> string -> string option
@@ -110,6 +142,7 @@ end
 module Defaults = struct
   let name_key : string option = None
   let description_key : string option = None
+  let core = false
   let on_gui_load (_ctx : gui_context) = ()
   let on_gui_unload () = ()
   let on_book_open (_ctx : gui_context) (_book : Plugin_intf.book_handle) = ()
@@ -123,8 +156,14 @@ module Defaults = struct
   let menu_items (_ctx : gui_context) : menu_item list = []
   let toolbar_items (_ctx : gui_context) : toolbar_item list = []
   let shortcuts (_ctx : gui_context) : shortcut_item list = []
-  let selection_menu_sections (_ctx : gui_context) : (int * Bogue.Layout.t) list = []
+  let selection_menu_items (_ctx : gui_context)
+      (_sel : selection_menu_context) : selection_menu_item list = []
+  let selection_menu_sections (_ctx : gui_context)
+      (_sel : selection_menu_context) : (int * Bogue.Layout.t) list = []
   let sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
-  let right_sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
+  let right_sidebar_tabs (_ctx : gui_context) : right_sidebar_tab list = []
   let handle_request (_ctx : gui_context) (_req : string) : string option = None
 end
+
+(** 内置笔记/高亮 UI 插件 id（宿主能力检查统一引用该常量） *)
+let notes_ui_plugin_id = "NotesPanel"

@@ -103,14 +103,9 @@ let build ~(kernel : Kernel.t) ~(state : window_state) : Bogue.Layout.t =
   let right_notes =
     notes_width_ref := state.right_width;
     let panel =
-      match
-        (try Gui_plugin_registry.resolved_right_sidebar_widget
-               Gui_plugin_registry.default
-         with _ -> None)
-      with
+      match Right_sidebar.build () with
       | Some p -> p
-      | None ->
-          Layout.empty ~w:(max 120 state.right_width) ~h:480 ()
+      | None -> Layout.empty ~w:(max 120 state.right_width) ~h:480 ()
     in
     notes_room := Some panel;
     panel
