@@ -4,7 +4,6 @@ open Runtime_state
 open Ui_colors
 open Annotation_model
 open Fixed_page_render
-open Translate_ui
 
 type host = {
   h_add_highlight_range : color:string -> style:string -> int -> int -> int -> unit;
@@ -249,18 +248,17 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
         Gui_plugin_registry.default
     with _ -> []
   in
+  let copy_section =
+    (0, item (Locale.tr "menu.copy")
+          (fun _ -> on_selection_menu_copy ()))
+  in
+  let all_sections =
+    copy_section :: plugin_sections
+    |> List.sort (fun (o1, _) (o2, _) -> compare o1 o2)
+    |> List.map snd
+  in
   let popup = Layout.tower ~name:"selection_menu" ~sep:2 ~margins:6
-      ~background:(Layout.opaque_bg (r, g, b)) (
-        item (Locale.tr "menu.copy")
-          (fun _ -> on_selection_menu_copy ())
-        :: plugin_sections
-        @ [ item (Locale.tr "menu.translate")
-              (fun _ ->
-                let range = !menu_range_ref in
-                close_selection_menu ();
-                match range with
-                | Some range -> !start_translation_ref range
-                | None -> ()) ]) in
+      ~background:(Layout.opaque_bg (r, g, b)) all_sections in
   let screen = Popup.attach root popup in
   Layout.disable_resize popup;
   (* 点击菜单外任意区域（由全屏透明遮罩接收）自动关闭菜单；

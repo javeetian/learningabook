@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin til sideminiaturer",
   "plugin.core": "kerne",
   "plugin.gui.notes_panel.name": "Notepanel",
-  "plugin.gui.notes_panel.desc": "Redigeringspanel til noter og fremhævninger"
+  "plugin.gui.notes_panel.desc": "Redigeringspanel til noter og fremhævninger",
+  "plugin.translate.desc": "Oversættelse af markeret tekst og oversættelseshistorik"
 }

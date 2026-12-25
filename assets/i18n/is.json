@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Forrit fyrir smámyndir síðna",
   "plugin.core": "kjarni",
   "plugin.gui.notes_panel.name": "Athugasemdapallur",
-  "plugin.gui.notes_panel.desc": "Breytingapallur fyrir athugasemdir og áherslur"
+  "plugin.gui.notes_panel.desc": "Breytingapallur fyrir athugasemdir og áherslur",
+  "plugin.translate.desc": "Þýðing á völdum texta og þýðingasaga"
 }

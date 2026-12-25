@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "ปลั๊กอินภาพย่อหน้า",
   "plugin.core": "แกนหลัก",
   "plugin.gui.notes_panel.name": "แผงโน้ต",
-  "plugin.gui.notes_panel.desc": "แผงแก้ไขโน้ตและไฮไลต์"
+  "plugin.gui.notes_panel.desc": "แผงแก้ไขโน้ตและไฮไลต์",
+  "plugin.translate.desc": "แปลข้อความที่เลือกและประวัติการแปล"
 }

@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Page thumbnails plugin",
   "plugin.core": "core",
   "plugin.gui.notes_panel.name": "Notes Panel",
-  "plugin.gui.notes_panel.desc": "Notes and highlights editing panel"
+  "plugin.gui.notes_panel.desc": "Notes and highlights editing panel",
+  "plugin.translate.desc": "Selected-text translation and translation history"
 }

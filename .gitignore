@@ -37,3 +37,4 @@ Thumbs.db
 
 # Store packaging (per-account identity, generated packages)
 packaging/store-identity.env
+__pycache__/

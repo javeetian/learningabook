@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Shtojca e miniaturatve të faqeve",
   "plugin.core": "bazë",
   "plugin.gui.notes_panel.name": "Paneli i shënimeve",
-  "plugin.gui.notes_panel.desc": "Paneli i redaktimit të shënimeve dhe theksimeve"
+  "plugin.gui.notes_panel.desc": "Paneli i redaktimit të shënimeve dhe theksimeve",
+  "plugin.translate.desc": "Përkthimi i tekstit të zgjedhur dhe historia e përkthimeve"
 }

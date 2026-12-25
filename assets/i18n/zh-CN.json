@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "页面缩略图插件",
   "plugin.core": "核心",
   "plugin.gui.notes_panel.name": "笔记面板",
-  "plugin.gui.notes_panel.desc": "笔记与高亮编辑面板"
+  "plugin.gui.notes_panel.desc": "笔记与高亮编辑面板",
+  "plugin.translate.desc": "选中文本翻译与翻译历史"
 }

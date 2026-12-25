@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin pro náhledy stránek",
   "plugin.core": "jádro",
   "plugin.gui.notes_panel.name": "Panel poznámek",
-  "plugin.gui.notes_panel.desc": "Panel pro úpravu poznámek a zvýraznění"
+  "plugin.gui.notes_panel.desc": "Panel pro úpravu poznámek a zvýraznění",
+  "plugin.translate.desc": "Překlad vybraného textu a historie překladů"
 }

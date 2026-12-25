@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "ページサムネイルプラグイン",
   "plugin.core": "コア",
   "plugin.gui.notes_panel.name": "ノートパネル",
-  "plugin.gui.notes_panel.desc": "ノートとハイライトの編集パネル"
+  "plugin.gui.notes_panel.desc": "ノートとハイライトの編集パネル",
+  "plugin.translate.desc": "選択テキストの翻訳と翻訳履歴"
 }

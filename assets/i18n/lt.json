@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Puslapių miniatiūrų papildinys",
   "plugin.core": "branduolys",
   "plugin.gui.notes_panel.name": "Pastabų skydelis",
-  "plugin.gui.notes_panel.desc": "Pastabų ir paryškinimų redagavimo skydelis"
+  "plugin.gui.notes_panel.desc": "Pastabų ir paryškinimų redagavimo skydelis",
+  "plugin.translate.desc": "Pažymėto teksto vertimas ir vertimų istorija"
 }

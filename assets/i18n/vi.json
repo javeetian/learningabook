@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin ảnh thu nhỏ trang",
   "plugin.core": "lõi",
   "plugin.gui.notes_panel.name": "Bảng ghi chú",
-  "plugin.gui.notes_panel.desc": "Bảng chỉnh sửa ghi chú và đánh dấu"
+  "plugin.gui.notes_panel.desc": "Bảng chỉnh sửa ghi chú và đánh dấu",
+  "plugin.translate.desc": "Dịch văn bản đã chọn và lịch sử dịch"
 }

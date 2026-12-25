@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "افزونه تصاویر بندانگشتی صفحه",
   "plugin.core": "هسته",
   "plugin.gui.notes_panel.name": "پنل یادداشت‌ها",
-  "plugin.gui.notes_panel.desc": "پنل ویرایش یادداشت‌ها و برجسته‌سازی"
+  "plugin.gui.notes_panel.desc": "پنل ویرایش یادداشت‌ها و برجسته‌سازی",
+  "plugin.translate.desc": "ترجمه متن انتخاب‌شده و تاریخچه ترجمه"
 }

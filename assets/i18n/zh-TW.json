@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "頁面縮圖外掛",
   "plugin.core": "核心",
   "plugin.gui.notes_panel.name": "筆記面板",
-  "plugin.gui.notes_panel.desc": "筆記與醒目提示編輯面板"
+  "plugin.gui.notes_panel.desc": "筆記與醒目提示編輯面板",
+  "plugin.translate.desc": "選取文字翻譯與翻譯歷史"
 }

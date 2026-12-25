@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Bladsy-thumbnailinprop",
   "plugin.core": "kern",
   "plugin.gui.notes_panel.name": "Notas-paneel",
-  "plugin.gui.notes_panel.desc": "Redigeerpaneel vir notas en uitligings"
+  "plugin.gui.notes_panel.desc": "Redigeerpaneel vir notas en uitligings",
+  "plugin.translate.desc": "Vertaling van geselekteerde teks en vertaalgeskiedenis"
 }

@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin för sidminiatyrer",
   "plugin.core": "kärna",
   "plugin.gui.notes_panel.name": "Anteckningspanel",
-  "plugin.gui.notes_panel.desc": "Redigeringspanel för anteckningar och markeringar"
+  "plugin.gui.notes_panel.desc": "Redigeringspanel för anteckningar och markeringar",
+  "plugin.translate.desc": "Översättning av markerad text och översättningshistorik"
 }

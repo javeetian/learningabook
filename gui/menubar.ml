@@ -561,10 +561,6 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
       Menu.content = Menu.Tower [
         { Menu.label = Menu.Text (Locale.tr "menu.font");
           Menu.content = Menu.Action (fun () -> callbacks.on_show_font_chooser ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.translate_settings");
-          Menu.content = Menu.Action (fun () -> callbacks.on_show_translate_settings ()) };
-        { Menu.label = Menu.Text (Locale.tr "menu.translate_history");
-          Menu.content = Menu.Action (fun () -> callbacks.on_show_translate_history ()) };
         { Menu.label = Menu.Text (Locale.tr "menu.language" ^ "...");
           Menu.content =
             Menu.Action (fun () -> callbacks.on_show_language_chooser ()) };

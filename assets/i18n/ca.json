@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Connector de miniatures de pàgines",
   "plugin.core": "nucli",
   "plugin.gui.notes_panel.name": "Panell de notes",
-  "plugin.gui.notes_panel.desc": "Panell d'edició de notes i ressaltats"
+  "plugin.gui.notes_panel.desc": "Panell d'edició de notes i ressaltats",
+  "plugin.translate.desc": "Traducció del text seleccionat i historial de traduccions"
 }

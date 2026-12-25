@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Paginaminatuurplug-in",
   "plugin.core": "kern",
   "plugin.gui.notes_panel.name": "Notitiepaneel",
-  "plugin.gui.notes_panel.desc": "Bewerkingspaneel voor notities en markeringen"
+  "plugin.gui.notes_panel.desc": "Bewerkingspaneel voor notities en markeringen",
+  "plugin.translate.desc": "Vertaling van geselecteerde tekst en vertaalgeschiedenis"
 }

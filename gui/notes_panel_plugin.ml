@@ -14,7 +14,7 @@ let description_key = Some "plugin.gui.notes_panel.desc"
 let right_sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option =
   Some (Notes_panel.build_notes_panel ())
 
-let selection_menu_sections (_ctx : gui_context) : Bogue.Layout.t list =
+let selection_menu_sections (_ctx : gui_context) : (int * Bogue.Layout.t) list =
   let open Bogue in
   let theme_mode =
     match !Runtime_state.kernel_ref with
@@ -96,12 +96,12 @@ let selection_menu_sections (_ctx : gui_context) : Bogue.Layout.t list =
                       (Ui_colors.rgb_mix (r, g, b) (255, 255, 255) 0.15)))
          ())
   in
-  [ Layout.resident ~w:menu_w ~h:30 highlight_btn;
-    Layout.resident ~w:menu_w ~h:30 note_btn;
-    divider;
-    color_row;
-    style_row;
-    divider ]
+  [ (10, Layout.resident ~w:menu_w ~h:30 highlight_btn);
+    (20, Layout.resident ~w:menu_w ~h:30 note_btn);
+    (30, divider);
+    (40, color_row);
+    (50, style_row);
+    (60, divider) ]
 
 let utf8_truncate (s : string) (max_chars : int) : string =
   let n = String.length s in

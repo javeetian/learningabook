@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "페이지 썸네일 플러그인",
   "plugin.core": "핵심",
   "plugin.gui.notes_panel.name": "노트 패널",
-  "plugin.gui.notes_panel.desc": "노트 및 하이라이트 편집 패널"
+  "plugin.gui.notes_panel.desc": "노트 및 하이라이트 편집 패널",
+  "plugin.translate.desc": "선택한 텍스트 번역 및 번역 기록"
 }

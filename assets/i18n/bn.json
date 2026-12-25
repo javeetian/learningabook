@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "পৃষ্ঠা থাম্বনেইল প্লাগইন",
   "plugin.core": "মূল",
   "plugin.gui.notes_panel.name": "নোট প্যানেল",
-  "plugin.gui.notes_panel.desc": "নোট ও হাইলাইট সম্পাদনা প্যানেল"
+  "plugin.gui.notes_panel.desc": "নোট ও হাইলাইট সম্পাদনা প্যানেল",
+  "plugin.translate.desc": "নির্বাচিত পাঠ অনুবাদ ও অনুবাদের ইতিহাস"
 }

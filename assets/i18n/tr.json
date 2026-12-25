@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Sayfa küçük resmi eklentisi",
   "plugin.core": "çekirdek",
   "plugin.gui.notes_panel.name": "Not paneli",
-  "plugin.gui.notes_panel.desc": "Not ve vurgulama düzenleme paneli"
+  "plugin.gui.notes_panel.desc": "Not ve vurgulama düzenleme paneli",
+  "plugin.translate.desc": "Seçilen metni çevirme ve çeviri geçmişi"
 }

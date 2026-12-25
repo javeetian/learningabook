@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Lehekülgede pisipiltide lisandmoodul",
   "plugin.core": "tuum",
   "plugin.gui.notes_panel.name": "Märkmete paneel",
-  "plugin.gui.notes_panel.desc": "Märkmete ja esiletõstmiste redigeerimispaneel"
+  "plugin.gui.notes_panel.desc": "Märkmete ja esiletõstmiste redigeerimispaneel",
+  "plugin.translate.desc": "Valitud teksti tõlkimine ja tõlkeajalugu"
 }

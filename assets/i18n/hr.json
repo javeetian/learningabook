@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Dodatak za sličice stranica",
   "plugin.core": "jezgra",
   "plugin.gui.notes_panel.name": "Ploča bilješki",
-  "plugin.gui.notes_panel.desc": "Ploča za uređivanje bilješki i isticanja"
+  "plugin.gui.notes_panel.desc": "Ploča za uređivanje bilješki i isticanja",
+  "plugin.translate.desc": "Prijevod odabranog teksta i povijest prijevoda"
 }

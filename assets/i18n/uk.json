@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Плагін мініатюр сторінок",
   "plugin.core": "ядро",
   "plugin.gui.notes_panel.name": "Панель нотаток",
-  "plugin.gui.notes_panel.desc": "Панель редагування нотаток і виділень"
+  "plugin.gui.notes_panel.desc": "Панель редагування нотаток і виділень",
+  "plugin.translate.desc": "Переклад виділеного тексту та історія перекладів"
 }

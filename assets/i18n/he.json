@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "תוסף תמונות ממוזערות של עמודים",
   "plugin.core": "ליבה",
   "plugin.gui.notes_panel.name": "חלונית הערות",
-  "plugin.gui.notes_panel.desc": "חלונית עריכת הערות והדגשות"
+  "plugin.gui.notes_panel.desc": "חלונית עריכת הערות והדגשות",
+  "plugin.translate.desc": "תרגום טקסט נבחר והיסטוריית תרגומים"
 }

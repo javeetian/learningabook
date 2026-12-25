@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Vtičnik za sličice strani",
   "plugin.core": "jedro",
   "plugin.gui.notes_panel.name": "Plošča opomb",
-  "plugin.gui.notes_panel.desc": "Plošča za urejanje opomb in poudarkov"
+  "plugin.gui.notes_panel.desc": "Plošča za urejanje opomb in poudarkov",
+  "plugin.translate.desc": "Prevajanje izbranega besedila in zgodovina prevodov"
 }

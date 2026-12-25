@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Wtyczka miniatur stron",
   "plugin.core": "rdzeń",
   "plugin.gui.notes_panel.name": "Panel notatek",
-  "plugin.gui.notes_panel.desc": "Panel edycji notatek i wyróżnień"
+  "plugin.gui.notes_panel.desc": "Panel edycji notatek i wyróżnień",
+  "plugin.translate.desc": "Tłumaczenie zaznaczonego tekstu i historia tłumaczeń"
 }

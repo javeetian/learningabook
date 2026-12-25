@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Плъгин за миниатюри на страници",
   "plugin.core": "ядро",
   "plugin.gui.notes_panel.name": "Панел за бележки",
-  "plugin.gui.notes_panel.desc": "Панел за редактиране на бележки и открояване"
+  "plugin.gui.notes_panel.desc": "Панел за редактиране на бележки и открояване",
+  "plugin.translate.desc": "Превод на избрания текст и история на преводите"
 }

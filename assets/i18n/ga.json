@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Breiseán mionghrianghraif leathanaigh",
   "plugin.core": "croí",
   "plugin.gui.notes_panel.name": "Painéal nóta",
-  "plugin.gui.notes_panel.desc": "Painéal eagarthóireachta nótaí agus aibhsithe"
+  "plugin.gui.notes_panel.desc": "Painéal eagarthóireachta nótaí agus aibhsithe",
+  "plugin.translate.desc": "Aistriúchán téacs roghnaithe agus stair aistriúchán"
 }

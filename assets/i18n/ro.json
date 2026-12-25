@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin de miniaturi ale paginilor",
   "plugin.core": "nucleu",
   "plugin.gui.notes_panel.name": "Panou de note",
-  "plugin.gui.notes_panel.desc": "Panou de editare note și evidențieri"
+  "plugin.gui.notes_panel.desc": "Panou de editare note și evidențieri",
+  "plugin.translate.desc": "Traducerea textului selectat și istoricul traducerilor"
 }

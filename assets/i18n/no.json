@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin for sideminiatyrer",
   "plugin.core": "kjerne",
   "plugin.gui.notes_panel.name": "Notatpanel",
-  "plugin.gui.notes_panel.desc": "Redigeringspanel for notater og uthevinger"
+  "plugin.gui.notes_panel.desc": "Redigeringspanel for notater og uthevinger",
+  "plugin.translate.desc": "Oversettelse av merket tekst og oversettelseslogg"
 }

@@ -222,6 +222,155 @@ let wrapped_label_rooms ~(w : int) ~(size : int) ~(line_h : int)
   ) lines
 
 
+(** 去掉帮助文本开头的项目符号 *)
+let help_strip_bullet (s : string) : string =
+  let s = String.trim s in
+  let n = String.length s in
+  if n >= 4 && String.sub s 0 4 = "\xe2\x80\xa2 " then
+    String.trim (String.sub s 4 (n - 4))
+  else s
+
+(** 修正拆分后不配对的小括号/全角括号 *)
+let help_balance_clause (s : string) : string =
+  let opens = ref 0 and closes = ref 0 and full_opens = ref 0 in
+  let n = String.length s in
+  let i = ref 0 in
+  while !i < n do
+    let c = s.[!i] in
+    if c = '(' then (incr opens; incr i)
+    else if c = ')' then (incr closes; incr i)
+    else if c = '\xef' && !i + 2 < n
+            && s.[!i + 1] = '\xbc' && s.[!i + 2] = '\x88' then
+      (incr opens; incr full_opens; i := !i + 3)
+    else if c = '\xef' && !i + 2 < n
+            && s.[!i + 1] = '\xbc' && s.[!i + 2] = '\x89' then
+      (incr closes; i := !i + 3)
+    else incr i
+  done;
+  let s = ref s in
+  if !opens > !closes then begin
+    let close_ch = if !full_opens > 0 then "\xef\xbc\x89" else ")" in
+    for _ = 1 to !opens - !closes do
+      s := !s ^ close_ch
+    done
+  end else if !closes > !opens then begin
+    let remove_one () =
+      let m = String.length !s in
+      if m >= 3 && !s.[m - 3] = '\xef' && !s.[m - 2] = '\xbc' && !s.[m - 1] = '\x89' then
+        s := String.trim (String.sub !s 0 (m - 3))
+      else if m >= 1 && !s.[m - 1] = ')' then
+        s := String.trim (String.sub !s 0 (m - 1))
+    in
+    for _ = 1 to !closes - !opens do
+      let before = String.length !s in
+      remove_one ();
+      if String.length !s = before then ()
+    done
+  end;
+  !s
+
+(** 把帮助段落按分号/句号拆分为便于阅读的子项；过长分句再按逗号拆分 *)
+let help_split_clauses (text : string) : string list =
+  let text = help_strip_bullet text in
+  let n = String.length text in
+  let out = ref [] in
+  let buf = Buffer.create n in
+  let push () =
+    let p = String.trim (Buffer.contents buf) in
+    Buffer.clear buf;
+    if p <> "" then out := p :: !out
+  in
+  let i = ref 0 in
+  while !i < n do
+    let c = text.[!i] in
+    if c = ';' || c = '\n' then begin
+      push ();
+      incr i
+    end else if c = '\xef' && !i + 2 < n
+                && text.[!i + 1] = '\xbc' && text.[!i + 2] = '\x9b' then begin
+      (* 全角分号 ； *)
+      push ();
+      i := !i + 3
+    end else if c = '\xe3' && !i + 2 < n
+                && text.[!i + 1] = '\x80' && text.[!i + 2] = '\x82' then begin
+      (* 句号 。 *)
+      push ();
+      i := !i + 3
+    end else begin
+      Buffer.add_char buf c;
+      incr i
+    end
+  done;
+  push ();
+  let raw = List.rev !out in
+  let split_long s =
+    if String.length s <= 140 then [ s ]
+    else begin
+      let buf = Buffer.create (String.length s) in
+      let parts = ref [] in
+      let push_part () =
+        let p = String.trim (Buffer.contents buf) in
+        Buffer.clear buf;
+        if p <> "" then parts := p :: !parts
+      in
+      let m = String.length s in
+      let i = ref 0 in
+      while !i < m do
+        let c = s.[!i] in
+        if c = ',' then begin
+          push_part ();
+          incr i
+        end else if c = '\xef' && !i + 2 < m
+                    && s.[!i + 1] = '\xbc' && s.[!i + 2] = '\x8c' then begin
+          (* 全角逗号 ， *)
+          push_part ();
+          i := !i + 3
+        end else begin
+          Buffer.add_char buf c;
+          incr i
+        end
+      done;
+      push_part ();
+      List.rev !parts
+    end
+  in
+  List.concat_map split_long raw
+  |> List.map help_balance_clause
+  |> List.filter (fun s -> String.trim s <> "")
+
+(** 渲染一条带项目符号的帮助内容，子项带独立圆点与换行缩进 *)
+let help_bullet_rooms ~(w : int) ~(size : int) ~(line_h : int)
+    ~(fg : int * int * int) ~(bullet_fg : int * int * int)
+    (text : string) : Bogue.Layout.t list =
+  let open Bogue in
+  let clauses = help_split_clauses text in
+  let rows =
+    List.map (fun clause ->
+      let bullet =
+        Layout.resident ~w:12 ~h:line_h
+          (Widget.label ~size ~align:Draw.Min
+             ~fg:(Draw.opaque bullet_fg) "•")
+      in
+      let body_lines =
+        wrapped_label_rooms ~w:(w - 16) ~size ~line_h ~fg clause
+      in
+      let body =
+        Layout.tower ~name:"help_clause_body" ~sep:0 ~margins:0 body_lines
+      in
+      let row =
+        Layout.flat ~name:"help_clause_row" ~sep:2 ~margins:0
+          ~align:Draw.Min [ bullet; body ]
+      in
+      Layout.disable_resize row;
+      row) clauses
+  in
+  let rec intersperse = function
+    | [] -> []
+    | [ x ] -> [ x ]
+    | x :: rest -> x :: Layout.empty ~w ~h:2 () :: intersperse rest
+  in
+  intersperse rows
+
 let show_help_dialog () =
   let open Bogue in
   let c = dialog_colors () in
@@ -247,12 +396,13 @@ let show_help_dialog () =
   let items =
     List.concat_map (function
       | `H key ->
-          [ Layout.resident ~w:label_w ~h:26
+          [ Layout.empty ~w:label_w ~h:4 ();
+            Layout.resident ~w:label_w ~h:26
               (Widget.label ~size:15 ~align:Draw.Min
                  ~fg:(Draw.opaque c.dc_accent) (Locale.tr key)) ]
       | `L key ->
-          wrapped_label_rooms ~w:label_w ~size:13 ~line_h:21
-            ~fg:c.dc_text (Locale.tr key)
+          help_bullet_rooms ~w:label_w ~size:12 ~line_h:20
+            ~fg:c.dc_text ~bullet_fg:c.dc_accent (Locale.tr key)
     ) entries
   in
   let content = Layout.tower ~name:"help_content" ~sep:2 ~margins:4 items in

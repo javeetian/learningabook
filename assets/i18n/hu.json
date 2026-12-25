@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Oldal előnézeti képek bővítmény",
   "plugin.core": "mag",
   "plugin.gui.notes_panel.name": "Jegyzetpanel",
-  "plugin.gui.notes_panel.desc": "Jegyzetek és kiemelések szerkesztőpanelje"
+  "plugin.gui.notes_panel.desc": "Jegyzetek és kiemelések szerkesztőpanelje",
+  "plugin.translate.desc": "Kijelölt szöveg fordítása és fordítási előzmények"
 }

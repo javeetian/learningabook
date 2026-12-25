@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Sivun pikkukuvat -liitännäinen",
   "plugin.core": "ydin",
   "plugin.gui.notes_panel.name": "Muistiinpanopaneeli",
-  "plugin.gui.notes_panel.desc": "Muistiinpanojen ja korostusten muokkauspaneeli"
+  "plugin.gui.notes_panel.desc": "Muistiinpanojen ja korostusten muokkauspaneeli",
+  "plugin.translate.desc": "Valitun tekstin käännös ja käännöshistoria"
 }

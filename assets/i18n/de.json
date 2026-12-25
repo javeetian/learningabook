@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Seitenvorschaubild-Plugin",
   "plugin.core": "Kern",
   "plugin.gui.notes_panel.name": "Notizbereich",
-  "plugin.gui.notes_panel.desc": "Bearbeitungsbereich für Notizen und Hervorhebungen"
+  "plugin.gui.notes_panel.desc": "Bearbeitungsbereich für Notizen und Hervorhebungen",
+  "plugin.translate.desc": "Übersetzung ausgewählter Texte und Übersetzungsverlauf"
 }

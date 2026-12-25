@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin thumbnail halaman",
   "plugin.core": "inti",
   "plugin.gui.notes_panel.name": "Panel catatan",
-  "plugin.gui.notes_panel.desc": "Panel edit catatan dan sorotan"
+  "plugin.gui.notes_panel.desc": "Panel edit catatan dan sorotan",
+  "plugin.translate.desc": "Terjemahan teks terpilih dan riwayat terjemahan"
 }

@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Додатак за сличице страница",
   "plugin.core": "језгро",
   "plugin.gui.notes_panel.name": "Панел белешки",
-  "plugin.gui.notes_panel.desc": "Панел за уређивање белешки и истицања"
+  "plugin.gui.notes_panel.desc": "Панел за уређивање белешки и истицања",
+  "plugin.translate.desc": "Превод изабраног текста и историја превода"
 }

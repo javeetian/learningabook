@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin de vignettes de pages",
   "plugin.core": "cœur",
   "plugin.gui.notes_panel.name": "Panneau de notes",
-  "plugin.gui.notes_panel.desc": "Panneau d'édition des notes et surlignages"
+  "plugin.gui.notes_panel.desc": "Panneau d'édition des notes et surlignages",
+  "plugin.translate.desc": "Traduction du texte sélectionné et historique des traductions"
 }

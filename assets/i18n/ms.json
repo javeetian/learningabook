@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin lakaran kecil halaman",
   "plugin.core": "teras",
   "plugin.gui.notes_panel.name": "Panel nota",
-  "plugin.gui.notes_panel.desc": "Panel suntingan nota dan sorotan"
+  "plugin.gui.notes_panel.desc": "Panel suntingan nota dan sorotan",
+  "plugin.translate.desc": "Terjemahan teks terpilih dan sejarah terjemahan"
 }

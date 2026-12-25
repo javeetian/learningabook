@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Плагин миниатюр страниц",
   "plugin.core": "ядро",
   "plugin.gui.notes_panel.name": "Панель заметок",
-  "plugin.gui.notes_panel.desc": "Панель редактирования заметок и выделений"
+  "plugin.gui.notes_panel.desc": "Панель редактирования заметок и выделений",
+  "plugin.translate.desc": "Перевод выделенного текста и история переводов"
 }

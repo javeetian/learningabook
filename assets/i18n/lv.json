@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Lapu sīktēlu spraudnis",
   "plugin.core": "kodols",
   "plugin.gui.notes_panel.name": "Piezīmju panelis",
-  "plugin.gui.notes_panel.desc": "Piezīmju un izcēlumu rediģēšanas panelis"
+  "plugin.gui.notes_panel.desc": "Piezīmju un izcēlumu rediģēšanas panelis",
+  "plugin.translate.desc": "Atlasītā teksta tulkošana un tulkojumu vēsture"
 }

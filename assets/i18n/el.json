@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Πρόσθετο μικρογραφιών σελίδων",
   "plugin.core": "βασικό",
   "plugin.gui.notes_panel.name": "Πάνελ σημειώσεων",
-  "plugin.gui.notes_panel.desc": "Πάνελ επεξεργασίας σημειώσεων και επισημάνσεων"
+  "plugin.gui.notes_panel.desc": "Πάνελ επεξεργασίας σημειώσεων και επισημάνσεων",
+  "plugin.translate.desc": "Μετάφραση επιλεγμένου κειμένου και ιστορικό μεταφράσεων"
 }

@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "पृष्ठ थंबनेल प्लगइन",
   "plugin.core": "मुख्य",
   "plugin.gui.notes_panel.name": "नोट पैनल",
-  "plugin.gui.notes_panel.desc": "नोट्स और हाइलाइट संपादन पैनल"
+  "plugin.gui.notes_panel.desc": "नोट्स और हाइलाइट संपादन पैनल",
+  "plugin.translate.desc": "चयनित पाठ अनुवाद और अनुवाद इतिहास"
 }

@@ -224,7 +224,7 @@ let sidebar_widget (ctx : gui_context) : Bogue.Layout.t option =
            ~hmargin:0 ~vmargin:2 ~align:Draw.Min rows)
 
 let shortcuts (_ctx : gui_context) : shortcut_item list = []
-let selection_menu_sections (_ctx : gui_context) : Bogue.Layout.t list = []
+let selection_menu_sections (_ctx : gui_context) : (int * Bogue.Layout.t) list = []
 let right_sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
 
 let menu_items (_ctx : gui_context) : menu_item list =

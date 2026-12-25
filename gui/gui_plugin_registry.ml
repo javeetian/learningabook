@@ -361,20 +361,30 @@ let resolved_shortcuts (t : t) : resolved_shortcut_item list =
         end
       ) t.plugins
 
-(** 收集已启用插件贡献的阅读区右键菜单布局片段 *)
-let resolved_selection_menu_sections (t : t) : Bogue.Layout.t list =
+(** 收集已启用插件贡献的阅读区右键菜单片段，按槽位排序 *)
+let resolved_selection_menu_sections (t : t) : (int * Bogue.Layout.t) list =
   match t.ctx with
   | None -> []
   | Some ctx ->
-      List.concat_map (fun r ->
-        if not !(r.enabled) then []
-        else begin
-          let module P = (val r.plugin : GUI_PLUGIN) in
-          try P.selection_menu_sections ctx with exn ->
-            log_error P.name "selection_menu_sections" exn;
-            []
-        end
-      ) t.plugins
+      let collected =
+        List.concat_map (fun r ->
+          if not !(r.enabled) then []
+          else begin
+            let module P = (val r.plugin : GUI_PLUGIN) in
+            try
+              P.selection_menu_sections ctx
+              |> List.map (fun (order, layout) -> (order, r.order, layout))
+            with exn ->
+              log_error P.name "selection_menu_sections" exn;
+              []
+          end
+        ) t.plugins
+      in
+      collected
+      |> List.sort (fun (o1, p1, _) (o2, p2, _) ->
+           let c = compare o1 o2 in
+           if c <> 0 then c else compare p1 p2)
+      |> List.map (fun (order, _, layout) -> (order, layout))
 
 (** 插件间请求：按注册顺序转发，第一个返回 [Some _] 的结果生效 *)
 let request (t : t) (req : string) : string option =

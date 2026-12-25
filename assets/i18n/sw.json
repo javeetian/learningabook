@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Programu jalizi ya vijipicha vya kurasa",
   "plugin.core": "msingi",
   "plugin.gui.notes_panel.name": "Paneli ya maelezo",
-  "plugin.gui.notes_panel.desc": "Paneli ya kuhariri maelezo na msisitizo"
+  "plugin.gui.notes_panel.desc": "Paneli ya kuhariri maelezo na msisitizo",
+  "plugin.translate.desc": "Tafsiri ya maandishi yaliyochaguliwa na historia ya tafsiri"
 }

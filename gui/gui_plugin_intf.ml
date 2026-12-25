@@ -97,7 +97,8 @@ module type GUI_PLUGIN = sig
   val menu_items : gui_context -> menu_item list
   val toolbar_items : gui_context -> toolbar_item list
   val shortcuts : gui_context -> shortcut_item list
-  val selection_menu_sections : gui_context -> Bogue.Layout.t list
+  (* 右键菜单片段：(排序槽位, 布局)，数值越小越靠前 *) 
+  val selection_menu_sections : gui_context -> (int * Bogue.Layout.t) list
   val sidebar_widget : gui_context -> Bogue.Layout.t option
   val right_sidebar_widget : gui_context -> Bogue.Layout.t option
 
@@ -122,7 +123,7 @@ module Defaults = struct
   let menu_items (_ctx : gui_context) : menu_item list = []
   let toolbar_items (_ctx : gui_context) : toolbar_item list = []
   let shortcuts (_ctx : gui_context) : shortcut_item list = []
-  let selection_menu_sections (_ctx : gui_context) : Bogue.Layout.t list = []
+  let selection_menu_sections (_ctx : gui_context) : (int * Bogue.Layout.t) list = []
   let sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
   let right_sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
   let handle_request (_ctx : gui_context) (_req : string) : string option = None

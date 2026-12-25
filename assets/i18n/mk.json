@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Додаток за минијатури на страници",
   "plugin.core": "јадро",
   "plugin.gui.notes_panel.name": "Панел за белешки",
-  "plugin.gui.notes_panel.desc": "Панел за уредување белешки и обележувања"
+  "plugin.gui.notes_panel.desc": "Панел за уредување белешки и обележувања",
+  "plugin.translate.desc": "Превод на избраниот текст и историја на преводи"
 }

@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "Plugin de miniaturas de páginas",
   "plugin.core": "núcleo",
   "plugin.gui.notes_panel.name": "Painel de notas",
-  "plugin.gui.notes_panel.desc": "Painel de edição de notas e realces"
+  "plugin.gui.notes_panel.desc": "Painel de edição de notas e realces",
+  "plugin.translate.desc": "Tradução de texto selecionado e histórico de traduções"
 }

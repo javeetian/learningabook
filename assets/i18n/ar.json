@@ -345,5 +345,6 @@
   "plugin.kernel.thumbnails.desc": "إضافة صور الصفحات المصغرة",
   "plugin.core": "أساسي",
   "plugin.gui.notes_panel.name": "لوحة الملاحظات",
-  "plugin.gui.notes_panel.desc": "لوحة تحرير الملاحظات والتظليل"
+  "plugin.gui.notes_panel.desc": "لوحة تحرير الملاحظات والتظليل",
+  "plugin.translate.desc": "ترجمة النص المحدد وسجل الترجمة"
 }
