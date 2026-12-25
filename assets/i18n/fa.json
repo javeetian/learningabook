@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "افزونه اصلی کتاب‌خوانی",
   "plugin.kernel.notes.desc": "افزونه یادداشت‌ها و برجسته‌سازی",
   "plugin.kernel.search.desc": "افزونه جستجوی تمام‌متن",
-  "plugin.kernel.thumbnails.desc": "افزونه تصاویر بندانگشتی صفحه"
+  "plugin.kernel.thumbnails.desc": "افزونه تصاویر بندانگشتی صفحه",
+  "plugin.core": "هسته",
+  "plugin.gui.notes_panel.name": "پنل یادداشت‌ها",
+  "plugin.gui.notes_panel.desc": "پنل ویرایش یادداشت‌ها و برجسته‌سازی"
 }

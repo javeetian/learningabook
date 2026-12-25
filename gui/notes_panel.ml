@@ -818,10 +818,19 @@ let build_notes_panel () : Bogue.Layout.t =
 let refresh_notes_panel () =
   match !notes_room with
   | Some old_panel ->
-      let new_panel = build_notes_panel () in
+      let enabled =
+        try
+          Gui_plugin_registry.is_enabled Gui_plugin_registry.default "NotesPanel"
+        with _ -> true
+      in
+      let new_panel =
+        if enabled then build_notes_panel ()
+        else
+          Bogue.Layout.empty ~w:(max 120 !notes_width_ref)
+            ~h:(max 240 !notes_panel_height) ()
+      in
       let _ = Bogue.Layout.replace_room ~by:new_panel old_panel in
       notes_room := Some new_panel;
-      (* 替换后新房间按默认尺寸创建，立即按当前窗口重新定位 *)
       h_relayout ()
   | None -> ()
 

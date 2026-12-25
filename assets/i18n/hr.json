@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Osnovni dodatak za čitanje knjiga",
   "plugin.kernel.notes.desc": "Dodatak za bilješke i isticanja",
   "plugin.kernel.search.desc": "Dodatak za pretraživanje cijelog teksta",
-  "plugin.kernel.thumbnails.desc": "Dodatak za sličice stranica"
+  "plugin.kernel.thumbnails.desc": "Dodatak za sličice stranica",
+  "plugin.core": "jezgra",
+  "plugin.gui.notes_panel.name": "Ploča bilješki",
+  "plugin.gui.notes_panel.desc": "Ploča za uređivanje bilješki i isticanja"
 }

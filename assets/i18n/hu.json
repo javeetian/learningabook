@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Könyvolvasó alapprogrambővítmény",
   "plugin.kernel.notes.desc": "Jegyzetek és kiemelések bővítmény",
   "plugin.kernel.search.desc": "Teljes szöveges keresés bővítmény",
-  "plugin.kernel.thumbnails.desc": "Oldal előnézeti képek bővítmény"
+  "plugin.kernel.thumbnails.desc": "Oldal előnézeti képek bővítmény",
+  "plugin.core": "mag",
+  "plugin.gui.notes_panel.name": "Jegyzetpanel",
+  "plugin.gui.notes_panel.desc": "Jegyzetek és kiemelések szerkesztőpanelje"
 }

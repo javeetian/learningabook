@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Kerneplugin til boglæsning",
   "plugin.kernel.notes.desc": "Plugin til noter og fremhævninger",
   "plugin.kernel.search.desc": "Plugin til fuldtekstsøgning",
-  "plugin.kernel.thumbnails.desc": "Plugin til sideminiaturer"
+  "plugin.kernel.thumbnails.desc": "Plugin til sideminiaturer",
+  "plugin.core": "kerne",
+  "plugin.gui.notes_panel.name": "Notepanel",
+  "plugin.gui.notes_panel.desc": "Redigeringspanel til noter og fremhævninger"
 }

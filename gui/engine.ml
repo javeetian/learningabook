@@ -930,7 +930,32 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     List.map (fun (l : line) ->
       let line_y = !y in
       y := !y + l.height;
-      (l, line_y)) page.lines
+      let (vtext, vmap) =
+        if l.parts = [] && Locale.has_rtl_text l.text then begin
+          let cps = Locale.rtl_utf8_decode l.text in
+          let base_rtl = Locale.rtl_first_strong_rtl cps in
+          let (vtext, map) =
+            Locale.rtl_visualize_with_map ~base_rtl l.text
+          in
+          (vtext, Some map)
+        end else (l.text, None)
+      in
+      (l, line_y, vtext, vmap)) page.lines
+  in
+  (* Map a logical byte offset in the source line to an x coordinate using the
+     visual text and the logical->visual byte mapping for RTL lines. *)
+  let line_x_of_offset (l : line) (vtext : string) (vmap : int array option)
+      (off : int) : int =
+    match vmap with
+    | None -> margin + text_w (String.sub l.text 0 off)
+    | Some map ->
+        let voff =
+          if off < 0 then 0
+          else if off < Array.length map then map.(off)
+          else String.length vtext
+        in
+        let voff = max 0 (min (String.length vtext) voff) in
+        margin + text_w (String.sub vtext 0 voff)
   in
   (* 选区/闪烁范围显示在文字上方（见下方缓存后的 marks 图层） *)
   let draw_marks renderer (marks : (int * int * (int * int * int)) list) =
@@ -941,15 +966,16 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
       else
         ignore (Tsdl.Sdl.set_render_draw_blend_mode renderer Tsdl.Sdl.Blend.mode_blend);
       List.iter (fun (start_off, end_off, (cr, cg, cb)) ->
-        List.iter (fun (l, line_y) ->
+        List.iter (fun (l, line_y, vtext, vmap) ->
           let a = max start_off l.start_off in
           let b = min end_off l.end_off in
           if b > a then begin
             let la = clamp_utf8_boundary l.text (a - l.start_off) in
             let lb = clamp_utf8_boundary l.text (b - l.start_off) in
             if lb > la then begin
-              let x_a = margin + text_w (String.sub l.text 0 la) in
-              let x_b = margin + text_w (String.sub l.text 0 lb) in
+              let xa0 = line_x_of_offset l vtext vmap la in
+              let xb0 = line_x_of_offset l vtext vmap lb in
+              let x_a = min xa0 xb0 and x_b = max xa0 xb0 in
               if x_b > x_a then begin
                 let alpha = if light_bg then 255 else 90 in
                 ignore (Tsdl.Sdl.set_render_draw_color renderer cr cg cb alpha);
@@ -1049,7 +1075,7 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     ignore (Tsdl.Sdl.set_render_draw_color renderer br bg bb 255);
     ignore (Tsdl.Sdl.render_clear renderer);
     draw_cover renderer;
-    List.iter (fun (l, line_y) ->
+    List.iter (fun (l, line_y, vtext, _vmap) ->
       match l.image with
       | Some path ->
           (* 插图块：按排版缩放后的宽高居中绘制 *)
@@ -1102,7 +1128,7 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
                   cx := !cx + iw
             ) l.parts
           end else
-            draw_text_spaced renderer margin line_y l.text
+            draw_text_spaced renderer margin line_y vtext
     ) geoms
   in
   Bogue.Sdl_area.add c.area ~name:"page_content" draw_page_content;
@@ -1115,15 +1141,16 @@ let render_page ?(y0 = 0) ?(x0 = 10) ?(char_spacing = 0)
     let light_bg = br + bg + bb > 380 in
     let iter_annotation (ann : text_annotation)
         (f : line -> int -> int -> int -> unit) =
-      List.iter (fun (l, line_y) ->
+      List.iter (fun (l, line_y, vtext, vmap) ->
         let a = max ann.ta_start l.start_off in
         let b = min ann.ta_end l.end_off in
         if b > a then begin
           let la = clamp_utf8_boundary l.text (a - l.start_off) in
           let lb = clamp_utf8_boundary l.text (b - l.start_off) in
           if lb > la then begin
-            let x_a = margin + text_w (String.sub l.text 0 la) in
-            let x_b = margin + text_w (String.sub l.text 0 lb) in
+            let xa0 = line_x_of_offset l vtext vmap la in
+            let xb0 = line_x_of_offset l vtext vmap lb in
+            let x_a = min xa0 xb0 and x_b = max xa0 xb0 in
             if x_b > x_a then f l line_y x_a x_b
           end
         end

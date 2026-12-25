@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Základný plugin na čítanie kníh",
   "plugin.kernel.notes.desc": "Plugin na poznámky a zvýraznenia",
   "plugin.kernel.search.desc": "Plugin na fulltextové vyhľadávanie",
-  "plugin.kernel.thumbnails.desc": "Plugin na náhľady stránok"
+  "plugin.kernel.thumbnails.desc": "Plugin na náhľady stránok",
+  "plugin.core": "jadro",
+  "plugin.gui.notes_panel.name": "Panel poznámok",
+  "plugin.gui.notes_panel.desc": "Panel na úpravu poznámok a zvýraznení"
 }

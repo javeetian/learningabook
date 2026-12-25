@@ -31,6 +31,7 @@ let session = {
 let name = "ReadingProgress"
 let version = "1.0.0"
 let description = "Reading progress and session statistics"
+let name_key = None
 let description_key = Some "plugin.reading_progress.desc"
 
 (** 按 UTF-8 码点统计字符数 *)
@@ -221,6 +222,10 @@ let sidebar_widget (ctx : gui_context) : Bogue.Layout.t option =
       Some
         (Layout.tower ~name:"reading_progress_plugin_sidebar" ~sep:4
            ~hmargin:0 ~vmargin:2 ~align:Draw.Min rows)
+
+let shortcuts (_ctx : gui_context) : shortcut_item list = []
+let selection_menu_sections (_ctx : gui_context) : Bogue.Layout.t list = []
+let right_sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
 
 let menu_items (_ctx : gui_context) : menu_item list =
   [ { mi_id = "reading-progress";

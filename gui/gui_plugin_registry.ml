@@ -32,6 +32,15 @@ type resolved_toolbar_item = {
   rti_action : unit -> unit;
 }
 
+type resolved_shortcut_item = {
+  rsi_id : string;
+  rsi_key : Tsdl.Sdl.keycode;
+  rsi_ctrl : bool;
+  rsi_shift : bool;
+  rsi_plugin : string;
+  rsi_action : unit -> unit;
+}
+
 let create () = {
   plugins = [];
   ctx = None;
@@ -109,12 +118,14 @@ let list_plugins (t : t) : (string * string * string * bool) list =
     (P.name, P.version, P.description, !(r.enabled))
   ) t.plugins
 
-(** 已注册插件详情：(name, version, description, description_key, enabled) *)
+(** Registered plugin details:
+    (name, version, description, name_key, description_key, enabled) *)
 let list_plugins_detailed (t : t) :
-    (string * string * string * string option * bool) list =
+    (string * string * string * string option * string option * bool) list =
   List.map (fun r ->
     let module P = (val r.plugin : GUI_PLUGIN) in
-    (P.name, P.version, P.description, P.description_key, !(r.enabled))
+    (P.name, P.version, P.description, P.name_key, P.description_key,
+     !(r.enabled))
   ) t.plugins
 
 let iter_enabled (t : t) (f : (module GUI_PLUGIN) -> gui_context -> unit) : unit =
@@ -279,6 +290,89 @@ let resolved_sidebar_widgets (t : t) : (string * Bogue.Layout.t) list =
           with exn ->
             log_error P.name "sidebar_widget" exn;
             None
+        end
+      ) t.plugins
+
+(** Resolve the first enabled plugin's right sidebar widget. *)
+let resolved_right_sidebar_widget (t : t) : Bogue.Layout.t option =
+  match t.ctx with
+  | None -> None
+  | Some ctx ->
+      let rec loop = function
+        | [] -> None
+        | r :: rest ->
+            if not !(r.enabled) then loop rest
+            else begin
+              let module P = (val r.plugin : GUI_PLUGIN) in
+              match
+                (try P.right_sidebar_widget ctx with exn ->
+                   log_error P.name "right_sidebar_widget" exn;
+                   None)
+              with
+              | Some _ as widget -> widget
+              | None -> loop rest
+            end
+      in
+      loop t.plugins
+
+(** 收集已启用插件贡献的快捷键 *)
+let resolved_shortcuts (t : t) : resolved_shortcut_item list =
+  match t.ctx with
+  | None -> []
+  | Some ctx ->
+      List.concat_map (fun r ->
+        if not !(r.enabled) then []
+        else begin
+          let module P = (val r.plugin : GUI_PLUGIN) in
+          try
+            P.shortcuts ctx
+            |> List.filter_map (fun (si : shortcut_item) ->
+                 let visible =
+                   match si.si_visible with
+                   | None -> true
+                   | Some f ->
+                       (try f ctx with exn ->
+                          log_error P.name "si_visible" exn; false)
+                 in
+                 if not visible then None
+                 else
+                   Some {
+                     rsi_id = P.name ^ ":" ^ si.si_id;
+                     rsi_key = si.si_key;
+                     rsi_ctrl = si.si_ctrl;
+                     rsi_shift = si.si_shift;
+                     rsi_plugin = P.name;
+                     rsi_action = (fun () ->
+                       if not (is_enabled t P.name) then ()
+                       else
+                         let enabled =
+                           match si.si_enabled with
+                           | None -> true
+                           | Some f ->
+                               (try f ctx with exn ->
+                                  log_error P.name "si_enabled" exn; false)
+                         in
+                         if enabled then
+                           safe P.name "si_action" (fun () -> si.si_action ctx));
+                   })
+          with exn ->
+            log_error P.name "shortcuts" exn;
+            []
+        end
+      ) t.plugins
+
+(** 收集已启用插件贡献的阅读区右键菜单布局片段 *)
+let resolved_selection_menu_sections (t : t) : Bogue.Layout.t list =
+  match t.ctx with
+  | None -> []
+  | Some ctx ->
+      List.concat_map (fun r ->
+        if not !(r.enabled) then []
+        else begin
+          let module P = (val r.plugin : GUI_PLUGIN) in
+          try P.selection_menu_sections ctx with exn ->
+            log_error P.name "selection_menu_sections" exn;
+            []
         end
       ) t.plugins
 

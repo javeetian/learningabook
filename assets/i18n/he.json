@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "תוסף קריאת ספרים מרכזי",
   "plugin.kernel.notes.desc": "תוסף הערות והדגשות",
   "plugin.kernel.search.desc": "תוסף חיפוש טקסט מלא",
-  "plugin.kernel.thumbnails.desc": "תוסף תמונות ממוזערות של עמודים"
+  "plugin.kernel.thumbnails.desc": "תוסף תמונות ממוזערות של עמודים",
+  "plugin.core": "ליבה",
+  "plugin.gui.notes_panel.name": "חלונית הערות",
+  "plugin.gui.notes_panel.desc": "חלונית עריכת הערות והדגשות"
 }

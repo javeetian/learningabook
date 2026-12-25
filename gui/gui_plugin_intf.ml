@@ -63,11 +63,23 @@ type toolbar_item = {
   ti_action : gui_context -> unit;
 }
 
+(** 插件快捷键贡献项；插件被禁用时动作不会执行 *)
+type shortcut_item = {
+  si_id : string;
+  si_key : Tsdl.Sdl.keycode;
+  si_ctrl : bool;
+  si_shift : bool;
+  si_visible : (gui_context -> bool) option;
+  si_enabled : (gui_context -> bool) option;
+  si_action : gui_context -> unit;
+}
+
 (** GUI 插件模块签名。可使用 [Defaults] 提供生命周期/贡献点的默认空实现后覆写需要项。 *)
 module type GUI_PLUGIN = sig
   include Plugin_intf.PLUGIN_INFO
 
-  (* 可选：插件说明的 i18n 键；为 None 时使用 description *)
+  (* Optional i18n keys for display name / description; None falls back to raw values *)
+  val name_key : string option
   val description_key : string option
 
   (* ── 生命周期钩子 ── *)
@@ -84,7 +96,10 @@ module type GUI_PLUGIN = sig
   (* ── UI 贡献点 ── *)
   val menu_items : gui_context -> menu_item list
   val toolbar_items : gui_context -> toolbar_item list
+  val shortcuts : gui_context -> shortcut_item list
+  val selection_menu_sections : gui_context -> Bogue.Layout.t list
   val sidebar_widget : gui_context -> Bogue.Layout.t option
+  val right_sidebar_widget : gui_context -> Bogue.Layout.t option
 
   (* ── 插件间请求（由 Gui_plugin_registry.request 转发） ── *)
   val handle_request : gui_context -> string -> string option
@@ -92,6 +107,7 @@ end
 
 (** 默认实现：只需要覆写实际使用的钩子/贡献点。 *)
 module Defaults = struct
+  let name_key : string option = None
   let description_key : string option = None
   let on_gui_load (_ctx : gui_context) = ()
   let on_gui_unload () = ()
@@ -105,6 +121,9 @@ module Defaults = struct
   let on_app_close (_ctx : gui_context) = ()
   let menu_items (_ctx : gui_context) : menu_item list = []
   let toolbar_items (_ctx : gui_context) : toolbar_item list = []
+  let shortcuts (_ctx : gui_context) : shortcut_item list = []
+  let selection_menu_sections (_ctx : gui_context) : Bogue.Layout.t list = []
   let sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
+  let right_sidebar_widget (_ctx : gui_context) : Bogue.Layout.t option = None
   let handle_request (_ctx : gui_context) (_req : string) : string option = None
 end

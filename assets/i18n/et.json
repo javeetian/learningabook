@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Põhiline raamatulugemise lisandmoodul",
   "plugin.kernel.notes.desc": "Märkmete ja esiletõstmiste lisandmoodul",
   "plugin.kernel.search.desc": "Täistekstiotsingu lisandmoodul",
-  "plugin.kernel.thumbnails.desc": "Lehekülgede pisipiltide lisandmoodul"
+  "plugin.kernel.thumbnails.desc": "Lehekülgede pisipiltide lisandmoodul",
+  "plugin.core": "tuum",
+  "plugin.gui.notes_panel.name": "Märkmete paneel",
+  "plugin.gui.notes_panel.desc": "Märkmete ja esiletõstmiste redigeerimispaneel"
 }

@@ -374,6 +374,15 @@ module Gui_plugin_test_a = struct
         ti_action = (fun _ -> incr toolbar_action) } ]
   let sidebar_widget (_ctx : Gui_plugin_intf.gui_context) =
     Some (Bogue.Layout.resident ~w:80 ~h:20 (Bogue.Widget.label "Sidebar"))
+  let shortcut_action = ref 0
+  let shortcuts (_ctx : Gui_plugin_intf.gui_context) =
+    [ { Gui_plugin_intf.si_id = "test-shortcut";
+        si_key = Tsdl.Sdl.K.g;
+        si_ctrl = true;
+        si_shift = false;
+        si_visible = Some (fun _ -> true);
+        si_enabled = Some (fun _ -> true);
+        si_action = (fun _ -> incr shortcut_action) } ]
   let handle_request (_ctx : Gui_plugin_intf.gui_context) req =
     if req = "ping" then Some "pong-a" else None
 end
@@ -437,11 +446,23 @@ let test_gui_plugin_registry () =
   eq_int "gui toolbar count" (List.length toolbar) 1;
   let detailed = Gui_plugin_registry.list_plugins_detailed reg in
   (match detailed with
-   | (_, _, _, desc_key, _) :: _ ->
+   | (_, _, _, _, desc_key, _) :: _ ->
        check "gui plugin description key" (desc_key = Some "test.gui.desc")
    | [] -> check "gui plugin detailed nonempty" false);
+  Locale.set_lang "en";
+  check "locale has_key true" (Locale.has_key "menu.open");
+  check "locale has_key false" (not (Locale.has_key "no.such.key.xyz"));
   eq_int "gui sidebar widget count"
     (List.length (Gui_plugin_registry.resolved_sidebar_widgets reg)) 1;
+  let sc_list = Gui_plugin_registry.resolved_shortcuts reg in
+  eq_int "gui shortcut count" (List.length sc_list) 1;
+  (match sc_list with
+   | sc :: _ ->
+       check "gui shortcut key" (sc.Gui_plugin_registry.rsi_key = Tsdl.Sdl.K.g);
+       check "gui shortcut ctrl" sc.Gui_plugin_registry.rsi_ctrl;
+       sc.Gui_plugin_registry.rsi_action ();
+       eq_int "gui shortcut action" !Gui_plugin_test_a.shortcut_action 1
+   | [] -> check "gui shortcut single item" false);
   (match toolbar with
    | ti :: _ ->
        check "gui toolbar active" ti.Gui_plugin_registry.rti_active;
@@ -474,6 +495,8 @@ let test_gui_plugin_registry () =
     (List.length (Gui_plugin_registry.resolved_menu_items reg)) 1;
   eq_int "gui sidebar without disabled plugin"
     (List.length (Gui_plugin_registry.resolved_sidebar_widgets reg)) 0;
+  eq_int "gui shortcuts without disabled plugin"
+    (List.length (Gui_plugin_registry.resolved_shortcuts reg)) 0;
   check "gui request skips disabled plugin"
     (Gui_plugin_registry.request reg "ping" = Some "pong-b");
   Gui_plugin_registry.set_enabled reg "GuiPluginTestA" true;
@@ -654,6 +677,12 @@ let test_locale_languages () =
   check "locale arabic display contains presentation forms"
     (List.exists (fun cp -> cp >= 0xFE70 && cp <= 0xFEFF)
        (Locale.rtl_utf8_decode (Locale.display_text "العربية")));
+  let ar_vis = Locale.rtl_visualize ~base_rtl:true "العربية PDF 5" in
+  let mapped_vis, vis_map = Locale.rtl_visualize_with_map ~base_rtl:true "العربية PDF 5" in
+  check "locale visual map matches text" (ar_vis = mapped_vis);
+  check "locale visual map boundaries"
+    (Array.length vis_map = String.length "العربية PDF 5" + 1
+     && vis_map.(0) = String.length mapped_vis);
   Locale.set_lang "en";
   check "locale legacy zh alias" (Locale.lang_from_string "zh" = "zh-CN");
   check "locale zh-tw alias" (Locale.lang_from_string "zh_TW" = "zh-TW");

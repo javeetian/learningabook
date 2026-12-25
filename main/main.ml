@@ -181,9 +181,7 @@ let () =
   (match mode with
    | `Static ->
        Reader.set_db db;
-       Notes.set_db db;
        Kernel.register kernel (module Reader);
-       Kernel.register kernel (module Notes);
    | `Dynamic ->
        Dynamic_loader.set_kernel kernel;
        let plugin_dir = Filename.concat data_dir "plugins" in
@@ -205,6 +203,8 @@ let () =
     (module Reading_progress_plugin);
   Gui_plugin_registry.register Gui_plugin_registry.default
     (module Document_tools_plugin);
+  Gui_plugin_registry.register Gui_plugin_registry.default
+    (module Notes_panel_plugin);
   (* 内置插件：阅读进度与本次会话统计（插件菜单 + 工具栏入口 + 插件间请求）。
      新增第三方 GUI 插件可仿照：
      Gui_plugin_registry.register Gui_plugin_registry.default (module My_gui_plugin); *)

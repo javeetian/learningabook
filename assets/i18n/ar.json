@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "إضافة القراءة الأساسية",
   "plugin.kernel.notes.desc": "إضافة الملاحظات والتظليل",
   "plugin.kernel.search.desc": "إضافة البحث النصي الكامل",
-  "plugin.kernel.thumbnails.desc": "إضافة صور الصفحات المصغرة"
+  "plugin.kernel.thumbnails.desc": "إضافة صور الصفحات المصغرة",
+  "plugin.core": "أساسي",
+  "plugin.gui.notes_panel.name": "لوحة الملاحظات",
+  "plugin.gui.notes_panel.desc": "لوحة تحرير الملاحظات والتظليل"
 }

@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "মূল বই পড়ার প্লাগইন",
   "plugin.kernel.notes.desc": "নোট ও হাইলাইট প্লাগইন",
   "plugin.kernel.search.desc": "পূর্ণ-পাঠ অনুসন্ধান প্লাগইন",
-  "plugin.kernel.thumbnails.desc": "পৃষ্ঠা থাম্বনেইল প্লাগইন"
+  "plugin.kernel.thumbnails.desc": "পৃষ্ঠা থাম্বনেইল প্লাগইন",
+  "plugin.core": "মূল",
+  "plugin.gui.notes_panel.name": "নোট প্যানেল",
+  "plugin.gui.notes_panel.desc": "নোট ও হাইলাইট সম্পাদনা প্যানেল"
 }

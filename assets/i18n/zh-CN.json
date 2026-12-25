@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "核心阅读插件",
   "plugin.kernel.notes.desc": "笔记与高亮插件",
   "plugin.kernel.search.desc": "全文搜索插件",
-  "plugin.kernel.thumbnails.desc": "页面缩略图插件"
+  "plugin.kernel.thumbnails.desc": "页面缩略图插件",
+  "plugin.core": "核心",
+  "plugin.gui.notes_panel.name": "笔记面板",
+  "plugin.gui.notes_panel.desc": "笔记与高亮编辑面板"
 }

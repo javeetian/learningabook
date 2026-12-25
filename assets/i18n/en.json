@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Core book reading plugin",
   "plugin.kernel.notes.desc": "Notes and highlights plugin",
   "plugin.kernel.search.desc": "Full-text search plugin",
-  "plugin.kernel.thumbnails.desc": "Page thumbnails plugin"
+  "plugin.kernel.thumbnails.desc": "Page thumbnails plugin",
+  "plugin.core": "core",
+  "plugin.gui.notes_panel.name": "Notes Panel",
+  "plugin.gui.notes_panel.desc": "Notes and highlights editing panel"
 }

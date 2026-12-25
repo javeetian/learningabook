@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Pagrindinis knygų skaitymo papildinys",
   "plugin.kernel.notes.desc": "Pastabų ir paryškinimų papildinys",
   "plugin.kernel.search.desc": "Viso teksto paieškos papildinys",
-  "plugin.kernel.thumbnails.desc": "Puslapių miniatiūrų papildinys"
+  "plugin.kernel.thumbnails.desc": "Puslapių miniatiūrų papildinys",
+  "plugin.core": "branduolys",
+  "plugin.gui.notes_panel.name": "Pastabų skydelis",
+  "plugin.gui.notes_panel.desc": "Pastabų ir paryškinimų redagavimo skydelis"
 }

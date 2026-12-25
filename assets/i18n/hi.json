@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "मुख्य पुस्तक पढ़ने प्लगइन",
   "plugin.kernel.notes.desc": "नोट्स और हाइलाइट प्लगइन",
   "plugin.kernel.search.desc": "पूर्ण-पाठ खोज प्लगइन",
-  "plugin.kernel.thumbnails.desc": "पृष्ठ थंबनेल प्लगइन"
+  "plugin.kernel.thumbnails.desc": "पृष्ठ थंबनेल प्लगइन",
+  "plugin.core": "मुख्य",
+  "plugin.gui.notes_panel.name": "नोट पैनल",
+  "plugin.gui.notes_panel.desc": "नोट्स और हाइलाइट संपादन पैनल"
 }

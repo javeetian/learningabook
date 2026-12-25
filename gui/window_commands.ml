@@ -419,6 +419,9 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
       | None -> "");
     go_to_page = (fun page -> go_page_abs page);
     refresh_ui = (fun () ->
+      (if not (notes_ui_enabled ()) && state.right_visible then
+         (try !toggle_sidebar_ref `Right with _ -> ()));
+      (try reset_selection_menu () with _ -> ());
       (try h_refresh_page_highlights () with _ -> ());
       (try h_refresh_page_notes () with _ -> ());
       (try render_cur () with _ -> ());
@@ -563,7 +566,8 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
     on_toggle_menubar = (fun () -> !toggle_menubar_ref ());
     on_toggle_fullscreen = (fun () -> !toggle_fullscreen_ref ());
     on_toggle_toc = (fun () -> !toggle_sidebar_ref `Left);
-    on_toggle_notes = (fun () -> !toggle_sidebar_ref `Right);
+    on_toggle_notes = (fun () ->
+        if notes_ui_enabled () then !toggle_sidebar_ref `Right);
     on_toggle_toolbar = (fun () -> !toggle_toolbar_ref ());
     on_toggle_statusbar = (fun () -> !toggle_statusbar_ref ());
     on_toggle_tabs = (fun () -> !toggle_tabs_ref ());
@@ -571,6 +575,8 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
     on_toggle_zen = (fun () -> !toggle_zen_ref ());
     is_zen = (fun () -> !zen_mode_ref);
     on_show_search = (fun () -> open_search ());
+    is_search_enabled = (fun () -> plugin_enabled "Search");
+    is_notes_enabled = (fun () -> notes_ui_enabled ());
     on_search_next = (fun () -> search_next ());
     on_search_prev = (fun () -> search_prev ());
     on_close_search = (fun () -> close_search ());

@@ -235,7 +235,7 @@ let ensure_fixed_texts_loaded () : unit =
     | None -> ()
 
 let refresh_page_highlights () =
-  if not (plugin_enabled "Notes") then begin
+  if not (notes_ui_enabled ()) then begin
     all_highlights_ref := [];
     page_highlights := []
   end else
@@ -313,7 +313,7 @@ let refresh_annotations () : unit =
 
 (** 刷新当前页笔记缓存；旧笔记按当前排版回填锚点 *)
 let refresh_page_notes () =
-  if not (plugin_enabled "Notes") then begin
+  if not (notes_ui_enabled ()) then begin
     all_notes_ref := [];
     page_notes := []
   end else begin

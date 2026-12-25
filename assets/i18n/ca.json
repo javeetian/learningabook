@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Connector principal de lectura de llibres",
   "plugin.kernel.notes.desc": "Connector de notes i ressaltats",
   "plugin.kernel.search.desc": "Connector de cerca de text complet",
-  "plugin.kernel.thumbnails.desc": "Connector de miniatures de pàgines"
+  "plugin.kernel.thumbnails.desc": "Connector de miniatures de pàgines",
+  "plugin.core": "nucli",
+  "plugin.gui.notes_panel.name": "Panell de notes",
+  "plugin.gui.notes_panel.desc": "Panell d'edició de notes i ressaltats"
 }

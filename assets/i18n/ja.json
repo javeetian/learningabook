@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "書籍閲覧コアプラグイン",
   "plugin.kernel.notes.desc": "ノートとハイライトプラグイン",
   "plugin.kernel.search.desc": "全文検索プラグイン",
-  "plugin.kernel.thumbnails.desc": "ページサムネイルプラグイン"
+  "plugin.kernel.thumbnails.desc": "ページサムネイルプラグイン",
+  "plugin.core": "コア",
+  "plugin.gui.notes_panel.name": "ノートパネル",
+  "plugin.gui.notes_panel.desc": "ノートとハイライトの編集パネル"
 }

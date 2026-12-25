@@ -394,6 +394,8 @@ type menu_callbacks = {
   on_toggle_zen : unit -> unit;
   is_zen : unit -> bool;
   on_show_search : unit -> unit;
+  is_search_enabled : unit -> bool;
+  is_notes_enabled : unit -> bool;
   on_search_next : unit -> unit;
   on_search_prev : unit -> unit;
   on_close_search : unit -> unit;
@@ -596,6 +598,40 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
             | _ -> e
           else e
         ) entries_list
+  in
+  let entries =
+    if callbacks.is_search_enabled () then entries
+    else
+      let search_label = Menu.Text (Locale.tr "menu.search_menu") in
+      List.filter (fun (e : Menu.entry) -> e.Menu.label <> search_label) entries
+  in
+  let entries =
+    if callbacks.is_notes_enabled () then entries
+    else
+      let needle = Locale.tr "menu.view_notes" in
+      let nlen = String.length needle in
+      let contains_sub hay =
+        let hlen = String.length hay in
+        let rec loop i =
+          if i + nlen > hlen then false
+          else if String.sub hay i nlen = needle then true
+          else loop (i + 1)
+        in
+        loop 0
+      in
+      let keep (s : Menu.entry) =
+        match s.Menu.label with
+        | Menu.Text t -> not (contains_sub t)
+        | _ -> true
+      in
+      let view_label = Menu.Text (Locale.tr "menu.view") in
+      List.map (fun (e : Menu.entry) ->
+        if e.Menu.label = view_label then
+          match e.Menu.content with
+          | Menu.Tower subs ->
+              { e with Menu.content = Menu.Tower (List.filter keep subs) }
+          | _ -> e
+        else e) entries
   in
   let entries =
     entries

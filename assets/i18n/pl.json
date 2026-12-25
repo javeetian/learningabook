@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Główna wtyczka czytnika",
   "plugin.kernel.notes.desc": "Wtyczka notatek i wyróżnień",
   "plugin.kernel.search.desc": "Wtyczka wyszukiwania pełnotekstowego",
-  "plugin.kernel.thumbnails.desc": "Wtyczka miniatur stron"
+  "plugin.kernel.thumbnails.desc": "Wtyczka miniatur stron",
+  "plugin.core": "rdzeń",
+  "plugin.gui.notes_panel.name": "Panel notatek",
+  "plugin.gui.notes_panel.desc": "Panel edycji notatek i wyróżnień"
 }

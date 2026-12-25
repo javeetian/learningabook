@@ -103,7 +103,7 @@ let build ~(layout : Layout.t) =
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f8 (fun _ ->
       !toggle_sidebar_ref `Left) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f9 (fun _ ->
-      !toggle_sidebar_ref `Right) in
+      if notes_ui_enabled () then !toggle_sidebar_ref `Right) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f10 (fun _ ->
       !toggle_menubar_ref ()) in
   let shortcuts = Main.shortcuts_add shortcuts Tsdl.Sdl.K.f11 (fun _ ->
@@ -121,4 +121,16 @@ let build ~(layout : Layout.t) =
       close_modal ();
       if !search_active_ref && not (Note_editor.any_active ()) then
         close_search ()) in
+  let shortcuts =
+    List.fold_left (fun acc (r : Gui_plugin_registry.resolved_shortcut_item) ->
+      let action _ = r.Gui_plugin_registry.rsi_action () in
+      match r.Gui_plugin_registry.rsi_ctrl, r.Gui_plugin_registry.rsi_shift with
+      | true, true -> Main.shortcuts_add_ctrl_shift acc r.rsi_key action
+      | true, false -> Main.shortcuts_add_ctrl acc r.rsi_key action
+      | false, true ->
+          Main.shortcuts_add acc ~keymod:Tsdl.Sdl.Kmod.shift r.rsi_key action
+      | false, false -> Main.shortcuts_add acc r.rsi_key action
+    ) shortcuts
+      (Gui_plugin_registry.resolved_shortcuts Gui_plugin_registry.default)
+  in
   shortcuts

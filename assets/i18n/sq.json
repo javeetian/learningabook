@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Shtojca bazë e leximit të librave",
   "plugin.kernel.notes.desc": "Shtojca e shënimeve dhe theksimeve",
   "plugin.kernel.search.desc": "Shtojca e kërkimit në tekst të plotë",
-  "plugin.kernel.thumbnails.desc": "Shtojca e miniaturatve të faqeve"
+  "plugin.kernel.thumbnails.desc": "Shtojca e miniaturatve të faqeve",
+  "plugin.core": "bazë",
+  "plugin.gui.notes_panel.name": "Paneli i shënimeve",
+  "plugin.gui.notes_panel.desc": "Paneli i redaktimit të shënimeve dhe theksimeve"
 }

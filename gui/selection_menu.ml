@@ -243,90 +243,24 @@ let build_selection_menu (root : Bogue.Layout.t) : Bogue.Layout.t * Bogue.Layout
   let item text action =
     Layout.resident ~w:menu_w ~h:30
       (Widget.button ~kind:Button.Trigger text ~action) in
-  let highlight_btn =
-    Widget.button ~kind:Button.Trigger (Locale.tr "menu.highlight")
-      ~action:(fun _ -> on_selection_menu_highlight ()) in
-  let note_btn =
-    Widget.button ~kind:Button.Trigger (Locale.tr "menu.new_note")
-      ~action:(fun _ -> on_selection_menu_note ()) in
-  selection_menu_highlight_btn := Some highlight_btn;
-  selection_menu_note_btn := Some note_btn;
-  let swatch color =
-    let rgb =
-      match parse_hex_color color with Some c -> c | None -> (255, 224, 102)
-    in
-    let border_line =
-      Style.mk_line ~color:(Draw.opaque (110, 110, 110)) ~width:1 ()
-    in
-    let style =
-      Style.create
-        ~background:(Style.Solid (Draw.opaque rgb))
-        ~border:(Style.mk_border border_line) ()
-    in
-    let box = Widget.box ~w:22 ~h:22 ~style () in
-    Widget.on_click ~click:(fun _ -> on_selection_menu_color color) box;
-    Layout.resident ~w:22 ~h:22 box
-  in
-  let palette_btn =
-    let default_rgb = custom_highlight_rgb () in
-    let (hover, press, border, fg) = palette_button_palette default_rgb in
-    let label =
-      Label.create ~size:12 ~align:Draw.Center ~fg:(Draw.opaque fg) "..."
-    in
-    let btn =
-      Widget.button ~kind:Button.Trigger ~label
-        ~bg_off:(Style.opaque_bg default_rgb)
-        ~bg_on:(Style.opaque_bg press)
-        ~bg_over:(Some (Style.opaque_bg hover))
-        ~border_color:(Draw.opaque border)
-        ~action:(fun _ -> on_selection_menu_palette_click ())
-        "..."
-    in
-    selection_menu_palette_btn := Some btn;
-    Layout.resident ~w:22 ~h:22 btn
-  in
-  let color_row =
-    Layout.flat ~sep:4 ~hmargin:4 ~vmargin:2 ~align:Draw.Center
-      (List.map swatch highlight_palette @ [palette_btn])
-  in
-  let style_button key style =
-    let text = Locale.tr key in
-    let btn = Widget.button ~kind:Button.Trigger text
-        ~action:(fun _ -> on_selection_menu_style style) in
-    Layout.resident ~w:68 ~h:26 btn
-  in
-  let style_row =
-    Layout.flat ~sep:4 ~hmargin:4 ~vmargin:2 ~align:Draw.Center [
-      style_button "menu.style_highlight" "highlight";
-      style_button "menu.style_underline" "underline";
-      style_button "menu.style_strikethrough" "strikethrough";
-    ]
-  in
-  let divider =
-    Layout.resident ~w:menu_w ~h:1
-      (Widget.box ~w:menu_w ~h:1
-         ~style:(Style.of_bg
-                   (Style.opaque_bg (rgb_mix (r, g, b) (255, 255, 255) 0.15)))
-         ())
+  let plugin_sections =
+    try
+      Gui_plugin_registry.resolved_selection_menu_sections
+        Gui_plugin_registry.default
+    with _ -> []
   in
   let popup = Layout.tower ~name:"selection_menu" ~sep:2 ~margins:6
-      ~background:(Layout.opaque_bg (r, g, b)) [
+      ~background:(Layout.opaque_bg (r, g, b)) (
         item (Locale.tr "menu.copy")
-          (fun _ -> on_selection_menu_copy ());
-        Layout.resident ~w:menu_w ~h:30 highlight_btn;
-        Layout.resident ~w:menu_w ~h:30 note_btn;
-        divider;
-        color_row;
-        style_row;
-        divider;
-        item (Locale.tr "menu.translate")
-          (fun _ ->
-            let range = !menu_range_ref in
-            close_selection_menu ();
-            match range with
-            | Some range -> !start_translation_ref range
-            | None -> ());
-      ] in
+          (fun _ -> on_selection_menu_copy ())
+        :: plugin_sections
+        @ [ item (Locale.tr "menu.translate")
+              (fun _ ->
+                let range = !menu_range_ref in
+                close_selection_menu ();
+                match range with
+                | Some range -> !start_translation_ref range
+                | None -> ()) ]) in
   let screen = Popup.attach root popup in
   Layout.disable_resize popup;
   (* 点击菜单外任意区域（由全屏透明遮罩接收）自动关闭菜单；

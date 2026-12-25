@@ -372,6 +372,130 @@ let rtl_visualize ~(base_rtl : bool) (s : string) : string =
     rtl_utf8_encode out
   end
 
+let has_rtl_text (s : string) : bool =
+  rtl_contains_rtl (rtl_utf8_decode s)
+
+(** Visualize mixed text and also return a mapping from each logical byte
+    offset in the source string to a visual byte offset in the rendered string. *)
+let rtl_visualize_with_map ~(base_rtl : bool) (s : string)
+    : string * int array =
+  let n = String.length s in
+  let cps = rtl_utf8_decode s in
+  if not (rtl_contains_rtl cps) then
+    (s, Array.init (n + 1) (fun i -> i))
+  else begin
+    let cp_arr = Array.of_list cps in
+    let count = Array.length cp_arr in
+    let offsets = Array.make (count + 1) n in
+    let pos = ref 0 in
+    for i = 0 to count - 1 do
+      offsets.(i) <- !pos;
+      let cp = cp_arr.(i) in
+      let len =
+        if cp < 0x80 then 1
+        else if cp < 0x800 then 2
+        else if cp < 0x10000 then 3
+        else 4
+      in
+      pos := min n (!pos + len)
+    done;
+    offsets.(count) <- n;
+    let tokens = rtl_tokenize cps in
+    let cursor = ref 0 in
+    let token_pairs =
+      List.map (fun (is_rtl, chars) ->
+        let pairs =
+          List.map (fun cp ->
+            let i = !cursor in
+            incr cursor;
+            (cp, i)) chars
+        in
+        (is_rtl, pairs)
+      ) tokens
+    in
+    let token_groups =
+      List.map (fun (is_rtl, pairs) ->
+        if not is_rtl then
+          List.map (fun (cp, i) ->
+            let str = rtl_utf8_encode [ cp ] in
+            (str, offsets.(i), offsets.(i + 1), false)) pairs
+        else begin
+          let items =
+            List.fold_left (fun acc (cp, i) ->
+              if rtl_is_combining cp then
+                match acc with
+                | (b, bi, marks) :: rest ->
+                    (b, bi, marks @ [ (cp, i) ]) :: rest
+                | [] -> [ (cp, i, []) ]
+              else (cp, i, []) :: acc
+            ) [] pairs
+            |> List.rev
+          in
+          let arr = Array.of_list items in
+          let m = Array.length arr in
+          let info idx =
+            match arr.(idx) with
+            | (cp, _, _) -> rtl_arabic_info cp
+          in
+          let joins_prev idx =
+            match info idx with Some (_, jp, _, _) -> jp | None -> false
+          in
+          let joins_next idx =
+            match info idx with Some (_, _, jn, _) -> jn | None -> false
+          in
+          let shaped =
+            Array.init m (fun idx ->
+              let (cp, bi, marks) = arr.(idx) in
+              match info idx with
+              | None -> (cp, bi, marks)
+              | Some (_, jp, jn, (iso, fin, ini, med)) ->
+                  let conn_prev = idx > 0 && joins_next (idx - 1) && jp in
+                  let conn_next =
+                    idx < m - 1 && jn && joins_prev (idx + 1)
+                  in
+                  let form =
+                    match conn_prev, conn_next with
+                    | true, true -> med
+                    | true, false -> fin
+                    | false, true -> ini
+                    | false, false -> iso
+                  in
+                  (form, bi, marks))
+          in
+          Array.to_list shaped
+          |> List.rev
+          |> List.map (fun (base_cp, bi, marks) ->
+               let str = rtl_utf8_encode (base_cp :: List.map fst marks) in
+               let idxs = bi :: List.map snd marks in
+               let lo = List.fold_left min bi idxs in
+               let hi = List.fold_left max bi idxs in
+               (str, offsets.(lo), offsets.(hi + 1), true))
+        end
+      ) token_pairs
+    in
+    let token_groups =
+      if base_rtl then List.rev token_groups else token_groups
+    in
+    let groups = List.concat token_groups in
+    let buf = Buffer.create (n * 2) in
+    let map = Array.make (n + 1) (-1) in
+    List.iter (fun (str, ls, le, rev) ->
+      let vs = Buffer.length buf in
+      Buffer.add_string buf str;
+      let ve = Buffer.length buf in
+      let set idx v =
+        if idx >= 0 && idx <= n then map.(idx) <- v
+      in
+      if rev then begin set ls ve; set le vs end
+      else begin set ls vs; set le ve end
+    ) groups;
+    let last = ref 0 in
+    for i = 0 to n do
+      if map.(i) >= 0 then last := map.(i) else map.(i) <- !last
+    done;
+    (Buffer.contents buf, map)
+  end
+
 (** 按当前界面语言方向把混合文本转换为可直接 LTR 渲染的视觉顺序 *)
 let display_current (s : string) : string =
   let cps = rtl_utf8_decode s in
@@ -472,3 +596,12 @@ let tr (key : string) : string =
     if rtl_format_spec_count raw > 1 then raw
     else display_current raw
   else raw
+
+(** Check whether a key exists in the current or English table *)
+let has_key (key : string) : bool =
+  let table =
+    match Hashtbl.find_opt tables !current_lang with
+    | Some t -> t
+    | None -> en_table
+  in
+  Hashtbl.mem table key || Hashtbl.mem en_table key

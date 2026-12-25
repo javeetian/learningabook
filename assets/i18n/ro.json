@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Plugin principal de citire cărți",
   "plugin.kernel.notes.desc": "Plugin de note și evidențieri",
   "plugin.kernel.search.desc": "Plugin de căutare în text complet",
-  "plugin.kernel.thumbnails.desc": "Plugin de miniaturi ale paginilor"
+  "plugin.kernel.thumbnails.desc": "Plugin de miniaturi ale paginilor",
+  "plugin.core": "nucleu",
+  "plugin.gui.notes_panel.name": "Panou de note",
+  "plugin.gui.notes_panel.desc": "Panou de editare note și evidențieri"
 }

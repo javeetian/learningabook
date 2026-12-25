@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Основной плагин чтения",
   "plugin.kernel.notes.desc": "Плагин заметок и выделений",
   "plugin.kernel.search.desc": "Плагин полнотекстового поиска",
-  "plugin.kernel.thumbnails.desc": "Плагин миниатюр страниц"
+  "plugin.kernel.thumbnails.desc": "Плагин миниатюр страниц",
+  "plugin.core": "ядро",
+  "plugin.gui.notes_panel.name": "Панель заметок",
+  "plugin.gui.notes_panel.desc": "Панель редактирования заметок и выделений"
 }

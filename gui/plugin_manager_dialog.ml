@@ -9,22 +9,20 @@ let rec show ~(kernel : Kernel.t option) ~(db : Db.t option)
   let c = dialog_colors () in
   let w = 560 in
   let content_w = w - 40 in
+  let localize key fallback =
+    match key with
+    | Some k when Locale.has_key k -> Locale.tr k
+    | _ -> fallback
+  in
   let gui_plugins =
     Gui_plugin_registry.list_plugins_detailed Gui_plugin_registry.default
-    |> List.map (fun (name, version, desc, desc_key, enabled) ->
-         let desc =
-           match desc_key with
-           | Some key -> Locale.tr key
-           | None -> desc
-         in
-         (true, name, version, desc, enabled))
+    |> List.map (fun (name, version, desc, name_key, desc_key, enabled) ->
+         let display_name = localize name_key name in
+         let description = localize desc_key desc in
+         (true, name, display_name, version, description, enabled))
   in
-  let kernel_desc_key = function
-    | "Reader" -> Some "plugin.kernel.reader.desc"
-    | "Notes" -> Some "plugin.kernel.notes.desc"
-    | "Search" -> Some "plugin.kernel.search.desc"
-    | "Thumbnails" -> Some "plugin.kernel.thumbnails.desc"
-    | _ -> None
+  let kernel_key name suffix =
+    "plugin.kernel." ^ String.lowercase_ascii name ^ "." ^ suffix
   in
   let kernel_plugins =
     match kernel with
@@ -32,12 +30,13 @@ let rec show ~(kernel : Kernel.t option) ~(db : Db.t option)
     | Some k ->
         Kernel.list_plugins k
         |> List.map (fun (name, version, desc, enabled) ->
-             let desc =
-               match kernel_desc_key name with
-               | Some key -> Locale.tr key
-               | None -> desc
+             let name_key =
+               Some (kernel_key name "name")
              in
-             (false, name, version, desc, enabled))
+             let desc_key = Some (kernel_key name "desc") in
+             let display_name = localize name_key name in
+             let description = localize desc_key desc in
+             (false, name, display_name, version, description, enabled))
   in
   let toggle is_gui name enabled =
     let next = not enabled in
@@ -58,13 +57,13 @@ let rec show ~(kernel : Kernel.t option) ~(db : Db.t option)
     close_modal ();
     show ~kernel ~db ~on_change ()
   in
-  let make_row (is_gui, name, version, description, enabled) =
+  let make_row (is_gui, name, display_name, version, description, enabled) =
     let locked = (not is_gui) && name = "Reader" in
     let state = if enabled then "● " else "○ " in
     let title =
-      state ^ name
+      state ^ display_name
       ^ (if version = "" then "" else "  v" ^ version)
-      ^ (if locked then "  (core)" else "")
+      ^ (if locked then "  (" ^ Locale.tr "plugin.core" ^ ")" else "")
     in
     let bg = if enabled then c.dc_selected else c.dc_card in
     let hover = if enabled then c.dc_selected else c.dc_input_bg in

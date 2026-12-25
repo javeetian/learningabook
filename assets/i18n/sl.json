@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Osnovni vtičnik za branje knjig",
   "plugin.kernel.notes.desc": "Vtičnik za opombe in poudarke",
   "plugin.kernel.search.desc": "Vtičnik za iskanje po celem besedilu",
-  "plugin.kernel.thumbnails.desc": "Vtičnik za sličice strani"
+  "plugin.kernel.thumbnails.desc": "Vtičnik za sličice strani",
+  "plugin.core": "jedro",
+  "plugin.gui.notes_panel.name": "Plošča opomb",
+  "plugin.gui.notes_panel.desc": "Plošča za urejanje opomb in poudarkov"
 }

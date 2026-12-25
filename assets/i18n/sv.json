@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Kärnplugin för bokläsning",
   "plugin.kernel.notes.desc": "Plugin för anteckningar och markeringar",
   "plugin.kernel.search.desc": "Plugin för fulltextsökning",
-  "plugin.kernel.thumbnails.desc": "Plugin för sidminiatyrer"
+  "plugin.kernel.thumbnails.desc": "Plugin för sidminiatyrer",
+  "plugin.core": "kärna",
+  "plugin.gui.notes_panel.name": "Anteckningspanel",
+  "plugin.gui.notes_panel.desc": "Redigeringspanel för anteckningar och markeringar"
 }

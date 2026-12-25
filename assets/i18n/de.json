@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Kern-Leseplugin",
   "plugin.kernel.notes.desc": "Notizen- und Hervorhebungsplugin",
   "plugin.kernel.search.desc": "Volltextsuchplugin",
-  "plugin.kernel.thumbnails.desc": "Seitenvorschaubild-Plugin"
+  "plugin.kernel.thumbnails.desc": "Seitenvorschaubild-Plugin",
+  "plugin.core": "Kern",
+  "plugin.gui.notes_panel.name": "Notizbereich",
+  "plugin.gui.notes_panel.desc": "Bearbeitungsbereich für Notizen und Hervorhebungen"
 }

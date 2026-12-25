@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Κύριο πρόσθετο ανάγνωσης βιβλίων",
   "plugin.kernel.notes.desc": "Πρόσθετο σημειώσεων και επισημάνσεων",
   "plugin.kernel.search.desc": "Πρόσθετο αναζήτησης πλήρους κειμένου",
-  "plugin.kernel.thumbnails.desc": "Πρόσθετο μικρογραφιών σελίδων"
+  "plugin.kernel.thumbnails.desc": "Πρόσθετο μικρογραφιών σελίδων",
+  "plugin.core": "βασικό",
+  "plugin.gui.notes_panel.name": "Πάνελ σημειώσεων",
+  "plugin.gui.notes_panel.desc": "Πάνελ επεξεργασίας σημειώσεων και επισημάνσεων"
 }

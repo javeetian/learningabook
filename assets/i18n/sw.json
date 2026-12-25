@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Programu jalizi kuu ya kusoma vitabu",
   "plugin.kernel.notes.desc": "Programu jalizi ya maelezo na msisitizo",
   "plugin.kernel.search.desc": "Programu jalizi ya utafutaji wa maandishi kamili",
-  "plugin.kernel.thumbnails.desc": "Programu jalizi ya vijipicha vya kurasa"
+  "plugin.kernel.thumbnails.desc": "Programu jalizi ya vijipicha vya kurasa",
+  "plugin.core": "msingi",
+  "plugin.gui.notes_panel.name": "Paneli ya maelezo",
+  "plugin.gui.notes_panel.desc": "Paneli ya kuhariri maelezo na msisitizo"
 }

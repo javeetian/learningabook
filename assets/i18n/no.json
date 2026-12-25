@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Kjerneplugin for boklesing",
   "plugin.kernel.notes.desc": "Plugin for notater og uthevinger",
   "plugin.kernel.search.desc": "Plugin for fulltekstsøk",
-  "plugin.kernel.thumbnails.desc": "Plugin for sideminiatyrer"
+  "plugin.kernel.thumbnails.desc": "Plugin for sideminiatyrer",
+  "plugin.core": "kjerne",
+  "plugin.gui.notes_panel.name": "Notatpanel",
+  "plugin.gui.notes_panel.desc": "Redigeringspanel for notater og uthevinger"
 }

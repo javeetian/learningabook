@@ -1020,6 +1020,7 @@ let search_execute ?(jump_first = false) () =
     jump_to_search_result 0
 
 let search_next () =
+  if plugin_enabled "Search" then
   let n = Array.length !search_results_ref in
   if n > 0 then begin
     let idx =
@@ -1030,6 +1031,7 @@ let search_next () =
   end
 
 let search_prev () =
+  if plugin_enabled "Search" then
   let n = Array.length !search_results_ref in
   if n > 0 then begin
     let idx =
@@ -1133,6 +1135,19 @@ let build_plugin_sidebar_content ~(width : int) ~(height : int)
 
 let build_left_panel () : Bogue.Layout.t =
   let open Bogue in
+  if !search_active_ref && not (plugin_enabled "Search") then begin
+    cancel_search_timeout ();
+    incr search_generation_ref;
+    search_active_ref := false;
+    search_query_ref := "";
+    search_last_executed_ref := "";
+    search_results_ref := [||];
+    search_total_ref := 0;
+    search_current_ref := -1;
+    search_input_ref := None;
+    search_count_label_ref := None;
+    search_content_ref := None
+  end;
   let theme_mode = current_theme_mode () in
   let theme = Styles.get_theme theme_mode in
   let panel_bg =
@@ -1348,7 +1363,8 @@ let () =
 
 (** 打开搜索：切换搜索模式、展开左栏并聚焦搜索框 *)
 let open_search () =
-  if !search_active_ref then begin
+  if not (plugin_enabled "Search") then ()
+  else if !search_active_ref then begin
     !ensure_toc_visible_ref ();
     (match !search_input_ref with
      | Some inp -> (try Input_field.focus inp with _ -> ())

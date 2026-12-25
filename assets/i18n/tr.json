@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Temel okuma eklentisi",
   "plugin.kernel.notes.desc": "Not ve vurgulama eklentisi",
   "plugin.kernel.search.desc": "Tam metin arama eklentisi",
-  "plugin.kernel.thumbnails.desc": "Sayfa küçük resmi eklentisi"
+  "plugin.kernel.thumbnails.desc": "Sayfa küçük resmi eklentisi",
+  "plugin.core": "çekirdek",
+  "plugin.gui.notes_panel.name": "Not paneli",
+  "plugin.gui.notes_panel.desc": "Not ve vurgulama düzenleme paneli"
 }

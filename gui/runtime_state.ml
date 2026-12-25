@@ -204,3 +204,8 @@ let plugin_enabled (name : string) : bool =
   match !kernel_ref with
   | Some k -> Kernel.is_enabled k name
   | None -> true
+
+(** 笔记/高亮 UI 插件当前是否启用（由 GUI 插件注册表状态驱动） *)
+let notes_ui_enabled () : bool =
+  try Gui_plugin_registry.is_enabled Gui_plugin_registry.default "NotesPanel"
+  with _ -> true

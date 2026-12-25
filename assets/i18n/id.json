@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Plugin baca buku inti",
   "plugin.kernel.notes.desc": "Plugin catatan dan sorotan",
   "plugin.kernel.search.desc": "Plugin pencarian teks lengkap",
-  "plugin.kernel.thumbnails.desc": "Plugin thumbnail halaman"
+  "plugin.kernel.thumbnails.desc": "Plugin thumbnail halaman",
+  "plugin.core": "inti",
+  "plugin.gui.notes_panel.name": "Panel catatan",
+  "plugin.gui.notes_panel.desc": "Panel edit catatan dan sorotan"
 }

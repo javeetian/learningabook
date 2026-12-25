@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Galvenais grāmatu lasīšanas spraudnis",
   "plugin.kernel.notes.desc": "Piezīmju un izcēlumu spraudnis",
   "plugin.kernel.search.desc": "Pilna teksta meklēšanas spraudnis",
-  "plugin.kernel.thumbnails.desc": "Lapu sīktēlu spraudnis"
+  "plugin.kernel.thumbnails.desc": "Lapu sīktēlu spraudnis",
+  "plugin.core": "kodols",
+  "plugin.gui.notes_panel.name": "Piezīmju panelis",
+  "plugin.gui.notes_panel.desc": "Piezīmju un izcēlumu rediģēšanas panelis"
 }

@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "ปลั๊กอินการอ่านหลัก",
   "plugin.kernel.notes.desc": "ปลั๊กอินโน้ตและไฮไลต์",
   "plugin.kernel.search.desc": "ปลั๊กอินค้นหาเต็มข้อความ",
-  "plugin.kernel.thumbnails.desc": "ปลั๊กอินภาพย่อหน้า"
+  "plugin.kernel.thumbnails.desc": "ปลั๊กอินภาพย่อหน้า",
+  "plugin.core": "แกนหลัก",
+  "plugin.gui.notes_panel.name": "แผงโน้ต",
+  "plugin.gui.notes_panel.desc": "แผงแก้ไขโน้ตและไฮไลต์"
 }

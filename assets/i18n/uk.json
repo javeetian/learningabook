@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Основний плагін читання",
   "plugin.kernel.notes.desc": "Плагін нотаток і виділень",
   "plugin.kernel.search.desc": "Плагін повнотекстового пошуку",
-  "plugin.kernel.thumbnails.desc": "Плагін мініатюр сторінок"
+  "plugin.kernel.thumbnails.desc": "Плагін мініатюр сторінок",
+  "plugin.core": "ядро",
+  "plugin.gui.notes_panel.name": "Панель нотаток",
+  "plugin.gui.notes_panel.desc": "Панель редагування нотаток і виділень"
 }

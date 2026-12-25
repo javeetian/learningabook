@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "核心閱讀外掛",
   "plugin.kernel.notes.desc": "筆記與醒目提示外掛",
   "plugin.kernel.search.desc": "全文搜尋外掛",
-  "plugin.kernel.thumbnails.desc": "頁面縮圖外掛"
+  "plugin.kernel.thumbnails.desc": "頁面縮圖外掛",
+  "plugin.core": "核心",
+  "plugin.gui.notes_panel.name": "筆記面板",
+  "plugin.gui.notes_panel.desc": "筆記與醒目提示編輯面板"
 }

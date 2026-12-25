@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Plugin principal de leitura",
   "plugin.kernel.notes.desc": "Plugin de notas e realces",
   "plugin.kernel.search.desc": "Plugin de pesquisa em texto completo",
-  "plugin.kernel.thumbnails.desc": "Plugin de miniaturas de páginas"
+  "plugin.kernel.thumbnails.desc": "Plugin de miniaturas de páginas",
+  "plugin.core": "núcleo",
+  "plugin.gui.notes_panel.name": "Painel de notas",
+  "plugin.gui.notes_panel.desc": "Painel de edição de notas e realces"
 }

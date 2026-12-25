@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Prif ategyn darllen llyfrau",
   "plugin.kernel.notes.desc": "Ategyn nodiadau ac amlygiadau",
   "plugin.kernel.search.desc": "Ategyn chwilio testun llawn",
-  "plugin.kernel.thumbnails.desc": "Ategyn mân-luniau tudalennau"
+  "plugin.kernel.thumbnails.desc": "Ategyn mân-luniau tudalennau",
+  "plugin.core": "craidd",
+  "plugin.gui.notes_panel.name": "Panel nodiadau",
+  "plugin.gui.notes_panel.desc": "Panel golygu nodiadau ac amlygiadau"
 }

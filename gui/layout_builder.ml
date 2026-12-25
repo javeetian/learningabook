@@ -8,7 +8,6 @@ open Document_actions
 open Page_anchor
 open Pdf_view_ops
 open Left_panel
-open Notes_panel
 open Status_navigation
 open Tabs_controller
 
@@ -103,7 +102,16 @@ let build ~(kernel : Kernel.t) ~(state : window_state) : Bogue.Layout.t =
   in
   let right_notes =
     notes_width_ref := state.right_width;
-    let panel = build_notes_panel () in
+    let panel =
+      match
+        (try Gui_plugin_registry.resolved_right_sidebar_widget
+               Gui_plugin_registry.default
+         with _ -> None)
+      with
+      | Some p -> p
+      | None ->
+          Layout.empty ~w:(max 120 state.right_width) ~h:480 ()
+    in
     notes_room := Some panel;
     panel
   in

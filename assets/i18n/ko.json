@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "핵심 도서 읽기 플러그인",
   "plugin.kernel.notes.desc": "노트 및 하이라이트 플러그인",
   "plugin.kernel.search.desc": "전문 검색 플러그인",
-  "plugin.kernel.thumbnails.desc": "페이지 썸네일 플러그인"
+  "plugin.kernel.thumbnails.desc": "페이지 썸네일 플러그인",
+  "plugin.core": "핵심",
+  "plugin.gui.notes_panel.name": "노트 패널",
+  "plugin.gui.notes_panel.desc": "노트 및 하이라이트 편집 패널"
 }

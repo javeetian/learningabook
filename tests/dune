@@ -1,4 +1,4 @@
 (executable
  (name test_core)
  (modes exe)
- (libraries preload storage kernel gui format_pdf unix yojson))
+ (libraries preload storage kernel gui format_pdf unix yojson tsdl))

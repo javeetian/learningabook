@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Kjarnaforrit fyrir bóklestur",
   "plugin.kernel.notes.desc": "Forrit fyrir athugasemdir og áherslur",
   "plugin.kernel.search.desc": "Forrit fyrir leit í öllum texta",
-  "plugin.kernel.thumbnails.desc": "Forrit fyrir smámyndir síðna"
+  "plugin.kernel.thumbnails.desc": "Forrit fyrir smámyndir síðna",
+  "plugin.core": "kjarni",
+  "plugin.gui.notes_panel.name": "Athugasemdapallur",
+  "plugin.gui.notes_panel.desc": "Breytingapallur fyrir athugasemdir og áherslur"
 }

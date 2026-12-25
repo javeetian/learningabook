@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Plugin đọc sách chính",
   "plugin.kernel.notes.desc": "Plugin ghi chú và đánh dấu",
   "plugin.kernel.search.desc": "Plugin tìm kiếm toàn văn",
-  "plugin.kernel.thumbnails.desc": "Plugin ảnh thu nhỏ trang"
+  "plugin.kernel.thumbnails.desc": "Plugin ảnh thu nhỏ trang",
+  "plugin.core": "lõi",
+  "plugin.gui.notes_panel.name": "Bảng ghi chú",
+  "plugin.gui.notes_panel.desc": "Bảng chỉnh sửa ghi chú và đánh dấu"
 }

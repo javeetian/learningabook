@@ -342,5 +342,8 @@
   "plugin.kernel.reader.desc": "Kern-leesinprop",
   "plugin.kernel.notes.desc": "Notas- en uitliginprop",
   "plugin.kernel.search.desc": "Volledige-teks soekinprop",
-  "plugin.kernel.thumbnails.desc": "Bladsy-thumbnailinprop"
+  "plugin.kernel.thumbnails.desc": "Bladsy-thumbnailinprop",
+  "plugin.core": "kern",
+  "plugin.gui.notes_panel.name": "Notas-paneel",
+  "plugin.gui.notes_panel.desc": "Redigeerpaneel vir notas en uitligings"
 }
