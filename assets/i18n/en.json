@@ -324,5 +324,16 @@
   "welcome": "Welcome to Learning A Book\n\nOpen a book via File -> Open...",
   "default.author": "Unknown",
   "loading": "(loading...)",
-  "translate.error_deepl_lang": "DeepL does not support the selected target language. Choose another service or language."
+  "translate.error_deepl_lang": "DeepL does not support the selected target language. Choose another service or language.",
+  "plugin.reading_progress.menu": "Progress...",
+  "plugin.reading_progress.toolbar": "Progress",
+  "plugin.reading_progress.book": "Book",
+  "plugin.reading_progress.page": "Page",
+  "plugin.reading_progress.percent": "Progress",
+  "plugin.reading_progress.visited": "Pages visited this session",
+  "plugin.reading_progress.session": "Session time",
+  "plugin.reading_progress.selection": "Selected characters",
+  "plugin.reading_progress.theme": "Theme",
+  "plugin.reading_progress.language": "Language",
+  "plugin.reading_progress.no_book": "No book is open."
 }

@@ -197,7 +197,10 @@ let () =
   (* GUI 功能插件：实现 Gui_plugin_intf.GUI_PLUGIN 后在此注册到默认注册表。
      主窗口构建界面时会注入 gui_context 并调用 on_gui_load、派发书籍/翻页/主题等事件；
      插件可通过 menu_items / toolbar_items 向“工具”等菜单与工具栏添加界面入口。 *)
-  (* 示例：
+  Gui_plugin_registry.register Gui_plugin_registry.default
+    (module Reading_progress_plugin);
+  (* 内置插件：阅读进度与本次会话统计（工具菜单 + 工具栏入口 + 插件间请求）。
+     新增第三方 GUI 插件可仿照：
      Gui_plugin_registry.register Gui_plugin_registry.default (module My_gui_plugin); *)
 
   (match Db.load_setting db "theme" with

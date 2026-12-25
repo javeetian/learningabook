@@ -324,5 +324,16 @@
   "welcome": "欢迎使用 Learning A Book\n\n请通过 文件 -> 打开... 打开电子书",
   "default.author": "未知",
   "loading": "(加载中...)",
-  "translate.error_deepl_lang": "DeepL 不支持所选目标语言，请切换翻译服务或选择其他语言。"
+  "translate.error_deepl_lang": "DeepL 不支持所选目标语言，请切换翻译服务或选择其他语言。",
+  "plugin.reading_progress.menu": "阅读进度...",
+  "plugin.reading_progress.toolbar": "阅读进度",
+  "plugin.reading_progress.book": "书籍",
+  "plugin.reading_progress.page": "页码",
+  "plugin.reading_progress.percent": "进度",
+  "plugin.reading_progress.visited": "本次会话已读页数",
+  "plugin.reading_progress.session": "本次会话时长",
+  "plugin.reading_progress.selection": "选中字符数",
+  "plugin.reading_progress.theme": "主题",
+  "plugin.reading_progress.language": "语言",
+  "plugin.reading_progress.no_book": "没有打开书籍。"
 }

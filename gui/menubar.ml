@@ -636,9 +636,18 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     match plugin_entries Gui_plugin_intf.Menu_tools with
     | [] -> entries
     | tools ->
-        entries
-        @ [ { Menu.label = Menu.Text (Locale.tr "menu.tools");
-              Menu.content = Menu.Tower tools } ]
+        let tools_entry =
+          { Menu.label = Menu.Text (Locale.tr "menu.tools");
+            Menu.content = Menu.Tower tools }
+        in
+        let help_label = Menu.Text (Locale.tr "menu.help") in
+        let rec insert_before_help = function
+          | [] -> [tools_entry]
+          | (e : Menu.entry) :: rest when e.Menu.label = help_label ->
+              tools_entry :: e :: rest
+          | e :: rest -> e :: insert_before_help rest
+        in
+        insert_before_help entries
   in
   let bar = Menu.bar entries in
   (* 菜单项保持文字的自然宽度并左对齐，窗口变宽时右侧留白；

@@ -470,6 +470,116 @@ let test_gui_plugin_registry () =
   eq_int "gui plugin app close hook" !Gui_plugin_test_a.app_closes 1;
   eq_int "gui plugin shutdown unload" !Gui_plugin_test_a.unloads 2
 
+let test_builtin_gui_plugin () =
+  Locale.set_lang Locale.En;
+  let reg = Gui_plugin_registry.create () in
+  let kernel = Kernel.create () in
+  let book_ref : Plugin_intf.book_handle option ref = ref None in
+  let page_ref = ref 4 in
+  let total_ref = ref 10 in
+  let last_info = ref "" in
+  let ctx : Gui_plugin_intf.gui_context = {
+    kernel;
+    db = None;
+    current_book = (fun () -> !book_ref);
+    current_page = (fun () -> !page_ref);
+    total_pages = (fun () -> !total_ref);
+    is_fixed_layout = (fun () -> false);
+    is_pdf = (fun () -> false);
+    theme = (fun () -> `Light);
+    language = (fun () -> Locale.En);
+    current_selection = (fun () -> ("", None));
+    show_info = (fun msg -> last_info := msg);
+    show_modal = (fun ?on_close:_ _ -> ());
+    close_modal = (fun () -> ());
+    request_reader = (fun _ -> "");
+    go_to_page = (fun _ -> ());
+    refresh_ui = (fun () -> ());
+    open_book_in_new_tab = (fun _ -> ());
+    load_setting = (fun _ -> None);
+    save_setting = (fun _ _ -> ());
+  } in
+  Gui_plugin_registry.register reg (module Reading_progress_plugin);
+  Gui_plugin_registry.init reg ctx;
+  let book : Plugin_intf.book_handle = {
+    id = "progress-book"; title = "Progress Book"; author = "Tester";
+    file_path = "/tmp/progress-book.epub"; total_pages = 10;
+  } in
+  book_ref := Some book;
+  Gui_plugin_registry.dispatch_book_open reg book;
+  eq_str "builtin plugin percent after open"
+    (Option.value ~default:"" (Gui_plugin_registry.request reg "reading_progress:percent"))
+    "40";
+  eq_str "builtin plugin visited after open"
+    (Option.value ~default:"" (Gui_plugin_registry.request reg "reading_progress:visited"))
+    "1";
+  page_ref := 5;
+  Gui_plugin_registry.dispatch_page_change reg 5;
+  eq_str "builtin plugin percent after page"
+    (Option.value ~default:"" (Gui_plugin_registry.request reg "reading_progress:percent"))
+    "50";
+  eq_str "builtin plugin visited after page"
+    (Option.value ~default:"" (Gui_plugin_registry.request reg "reading_progress:visited"))
+    "2";
+  let menu = Gui_plugin_registry.resolved_menu_items reg in
+  eq_int "builtin plugin menu count" (List.length menu) 1;
+  (match menu with
+   | [item] ->
+       check "builtin plugin menu in tools"
+         (item.Gui_plugin_registry.rmi_section = Gui_plugin_intf.Menu_tools);
+       check "builtin plugin menu label localized"
+         (item.Gui_plugin_registry.rmi_label = "Progress...");
+       item.Gui_plugin_registry.rmi_action ();
+       check "builtin plugin menu info title" (contains_sub !last_info "Progress Book");
+       check "builtin plugin menu info percent" (contains_sub !last_info "50%")
+   | _ -> check "builtin plugin menu single item" false);
+  let toolbar = Gui_plugin_registry.resolved_toolbar_items reg in
+  eq_int "builtin plugin toolbar count" (List.length toolbar) 1;
+  (match toolbar with
+   | [ti] ->
+       check "builtin plugin toolbar label localized"
+         (ti.Gui_plugin_registry.rti_label = "Progress");
+       check "builtin plugin toolbar inactive mid-book"
+         (not ti.Gui_plugin_registry.rti_active);
+       last_info := "";
+       ti.Gui_plugin_registry.rti_action ();
+       check "builtin plugin toolbar info" (contains_sub !last_info "Progress Book")
+   | _ -> check "builtin plugin toolbar single item" false);
+  Gui_plugin_registry.dispatch_theme_change reg `Dark;
+  Gui_plugin_registry.dispatch_language_change reg Locale.Zh;
+  Gui_plugin_registry.dispatch_selection reg "你好" (Some (0, 6));
+  page_ref := 10;
+  Gui_plugin_registry.dispatch_page_change reg 10;
+  eq_str "builtin plugin visited after extra page"
+    (Option.value ~default:"" (Gui_plugin_registry.request reg "reading_progress:visited"))
+    "3";
+  let summary =
+    Option.value ~default:"" (Gui_plugin_registry.request reg "reading_progress:summary")
+  in
+  check "builtin plugin summary percent" (contains_sub summary "100%");
+  check "builtin plugin summary selection" (contains_sub summary "Selected characters: 2");
+  check "builtin plugin summary theme" (contains_sub summary "Dark");
+  check "builtin plugin summary language" (contains_sub summary "中文");
+  let toolbar_end = Gui_plugin_registry.resolved_toolbar_items reg in
+  (match toolbar_end with
+   | [ti] ->
+       check "builtin plugin toolbar active at 100%"
+         ti.Gui_plugin_registry.rti_active
+   | _ -> ());
+  book_ref := None;
+  page_ref := 1;
+  total_ref := 0;
+  Gui_plugin_registry.dispatch_book_close reg;
+  eq_str "builtin plugin no book summary"
+    (Option.value ~default:"" (Gui_plugin_registry.request reg "reading_progress:summary"))
+    "No book is open.";
+  eq_str "builtin plugin no book percent"
+    (Option.value ~default:"" (Gui_plugin_registry.request reg "reading_progress:percent"))
+    "0";
+  check "builtin plugin unknown request"
+    (Gui_plugin_registry.request reg "reading_progress:unknown" = None);
+  Gui_plugin_registry.shutdown reg
+
 let () =
   test_db ();
   test_translate ();
@@ -477,5 +587,6 @@ let () =
   test_pdf_lazy_text ();
   test_pdf_export ();
   test_gui_plugin_registry ();
+  test_builtin_gui_plugin ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
