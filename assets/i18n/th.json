@@ -408,5 +408,20 @@
   "classroom.lower_hand": "ลดมือ",
   "classroom.hands": "มือที่ยกขึ้น",
   "classroom.clear_hands": "ล้าง",
-  "classroom.export_record": "ส่งออกบันทึก"
+  "classroom.export_record": "ส่งออกบันทึก",
+  "classroom.poll": "โพลในห้องเรียน",
+  "classroom.start_poll": "เริ่มโพล...",
+  "classroom.end_poll": "จบโพล",
+  "classroom.poll_question": "คำถาม",
+  "classroom.poll_options": "ตัวเลือก (ตัวเลือกที่เว้นว่างจะถูกละไว้)",
+  "classroom.poll_multi": "อนุญาตให้เลือกหลายข้อ",
+  "classroom.vote": "โหวต",
+  "classroom.poll_voted": "โหวตแล้ว",
+  "classroom.poll_ended": "โพลสิ้นสุดแล้ว",
+  "classroom.poll_results": "ผลโพล",
+  "classroom.poll_select": "เลือกอย่างน้อยหนึ่งตัวเลือก",
+  "classroom.poll_invalid": "ป้อนคำถามและตัวเลือกอย่างน้อยสองข้อ",
+  "classroom.vote_failed": "ไม่สามารถส่งโหวตได้",
+  "classroom.q_match": "จับคู่แต่ละรายการกับตัวเลือกที่ถูกต้อง",
+  "classroom.q_order": "คลิกรายการตามลำดับที่ถูกต้อง"
 }

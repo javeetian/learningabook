@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Senk hånd",
   "classroom.hands": "Opprakte hender",
   "classroom.clear_hands": "Tøm",
-  "classroom.export_record": "Eksporter opptak"
+  "classroom.export_record": "Eksporter opptak",
+  "classroom.poll": "Klasseavstemning",
+  "classroom.start_poll": "Start avstemning...",
+  "classroom.end_poll": "Avslutt avstemning",
+  "classroom.poll_question": "Spørsmål",
+  "classroom.poll_options": "Alternativer (tomme alternativer ignoreres)",
+  "classroom.poll_multi": "Tillat flere valg",
+  "classroom.vote": "Stem",
+  "classroom.poll_voted": "Stemt",
+  "classroom.poll_ended": "Avstemningen er avsluttet",
+  "classroom.poll_results": "Avstemningsresultater",
+  "classroom.poll_select": "Velg minst ett alternativ",
+  "classroom.poll_invalid": "Skriv inn et spørsmål og minst to alternativer",
+  "classroom.vote_failed": "Kunne ikke sende stemme",
+  "classroom.q_match": "Koble hvert element til riktig alternativ",
+  "classroom.q_order": "Klikk på elementer i riktig rekkefølge"
 }

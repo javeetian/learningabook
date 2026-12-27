@@ -2039,30 +2039,86 @@ let test_classroom () =
        {"id":"q1","kind":"single","prompt":"1+1?","options":["1","2"],"answer":1},
        {"id":"q2","kind":"multiple","prompt":"even?","options":["2","3","4"],"answer":[0,2]},
        {"id":"q3","kind":"truefalse","prompt":"sky is blue","answer":true},
-       {"id":"q4","kind":"fill","prompt":"capital?","answer":"Paris"}]}|}
+       {"id":"q4","kind":"fill","prompt":"capital?","answer":"Paris"},
+       {"id":"q5","kind":"match","prompt":"match items","items":["a","b"],"options":["x","y","z"],"answer":[2,0]},
+       {"id":"q6","kind":"order","prompt":"order items","options":["first","second","third"],"answer":[2,0,1]},
+       {"id":"q7","kind":"numeric","prompt":"pi?","answer":3.14,"tolerance":0.01}]}|}
+  in
+  let poll =
+    { P.poll_id = "poll-1"; poll_question = "Which?";
+      poll_options = ["Option A"; "Option B"; "Option C"]; poll_multi = true }
   in
   (match P.parse_quiz_json quiz_json with
    | Error msg -> check ("classroom quiz parse: " ^ msg) false
    | Ok quiz ->
        eq_str "classroom quiz title" quiz.P.quiz_title "Test Quiz";
        eq_int "classroom quiz questions"
-         (List.length quiz.P.quiz_questions) 4;
+         (List.length quiz.P.quiz_questions) 7;
        let answers = [
          Some (P.A_single 1);
          Some (P.A_multiple [2; 0]);
          Some (P.A_truefalse true);
          Some (P.A_fill " paris ");
+         Some (P.A_match [2; 0]);
+         Some (P.A_order [2; 0; 1]);
+         Some (P.A_numeric 3.145);
        ] in
        let results, score = P.grade_quiz quiz answers in
-       eq_int "classroom quiz full score" score 4;
+       eq_int "classroom quiz full score" score 7;
        check "classroom quiz grade results"
-         (List.length results = 4 && List.for_all (fun b -> b) results);
+         (List.length results = 7 && List.for_all (fun b -> b) results);
+       (* 数值题容差边界 *)
+       (match List.nth_opt quiz.P.quiz_questions 6 with
+        | Some q7 ->
+            check "classroom numeric within tolerance"
+              (P.grade_question q7 (Some (P.A_numeric 3.145)));
+            check "classroom numeric outside tolerance"
+              (not (P.grade_question q7 (Some (P.A_numeric 3.151))))
+        | None -> check "classroom numeric question present" false);
+       (* 匹配/排序答案顺序敏感 *)
+       (match List.nth_opt quiz.P.quiz_questions 4,
+              List.nth_opt quiz.P.quiz_questions 5 with
+        | Some q5, Some q6 ->
+            check "classroom match wrong order rejected"
+              (not (P.grade_question q5 (Some (P.A_match [0; 2]))));
+            check "classroom order wrong order rejected"
+              (not (P.grade_question q6 (Some (P.A_order [0; 1; 2]))))
+        | _ -> check "classroom match/order questions present" false);
        let _, partial =
          P.grade_quiz quiz [
            Some (P.A_single 0); None; Some (P.A_truefalse false);
            Some (P.A_fill "London")]
        in
        eq_int "classroom quiz partial score" partial 0;
+       (* 新题型非法题库校验 *)
+       (match P.parse_quiz_json
+                (Yojson.Basic.from_string
+                   {|{"questions":[{"kind":"order","prompt":"bad","options":["a","b"],"answer":[0,0]}]}|})
+       with
+        | Error _ -> check "classroom order invalid answer rejected" true
+        | Ok _ -> check "classroom order invalid answer rejected" false);
+       (match P.parse_quiz_json
+                (Yojson.Basic.from_string
+                   {|{"questions":[{"kind":"match","prompt":"bad","items":["a"],"options":["x","y"],"answer":[1]}]}|})
+       with
+        | Ok _ -> check "classroom match question accepted" true
+        | Error msg -> check ("classroom match question accepted: " ^ msg) false);
+       (* 投票校验与统计 *)
+       check "classroom poll vote validation single/multi"
+         (P.normalize_poll_vote { poll with P.poll_multi = false } [0] = Some [0]
+          && P.normalize_poll_vote { poll with P.poll_multi = false } [0; 1] = None
+          && P.normalize_poll_vote poll [2; 0; 2] = Some [0; 2]
+          && P.normalize_poll_vote poll [] = None
+          && P.normalize_poll_vote poll [3] = None);
+       let poll_stat =
+         P.compute_poll_stat ~total_students:4 poll
+           [("stu-1", [0; 2]); ("stu-2", [1]); ("stu-3", [1])]
+       in
+       check "classroom poll stat counts"
+         (poll_stat.P.pst_counts = [1; 2; 1]
+          && poll_stat.P.pst_voters = 3
+          && poll_stat.P.pst_total_students = 4
+          && poll_stat.P.pst_multi = true);
        let msgs = [
          P.Hello { h_name = "Alice"; h_student_id = "stu-1";
                    h_room = rc; h_book = book };
@@ -2088,6 +2144,10 @@ let test_classroom () =
          P.Hand_raise { hr_up = true };
          P.Hands [{ P.hand_student_id = "stu-1";
                     hand_student_name = "Alice" }];
+         P.Poll_start poll;
+         P.Poll_vote { pv_poll_id = "poll-1"; pv_options = [0; 2] };
+         P.Poll_stats poll_stat;
+         P.Poll_end { pe_poll_id = "poll-1" };
          P.Error_msg "oops";
          P.Leave; P.Ping; P.Pong;
        ] in
@@ -2179,6 +2239,55 @@ let test_classroom () =
               (wait_until (fun () ->
                  (S.snapshot s1).S.snap_hands = [])
                  5.0);
+            (* 课堂投票：单选、重复投票拒绝、统计广播、结束 *)
+            let live_poll =
+              { P.poll_id = "polltest"; poll_question = "Favorite?";
+                poll_options = ["A"; "B"; "C"]; poll_multi = false }
+            in
+            S.teacher_start_poll teacher live_poll;
+            check "classroom poll started delivered"
+              (wait_until (fun () ->
+                 let ts = S.snapshot teacher in
+                 let s1s = S.snapshot s1 in
+                 let s2s = S.snapshot s2 in
+                 ts.S.snap_poll <> None && s1s.S.snap_poll <> None
+                 && s2s.S.snap_poll <> None
+                 && (match s1s.S.snap_poll_stats with
+                     | Some st ->
+                         st.P.pst_counts = [0; 0; 0]
+                         && st.P.pst_voters = 0
+                         && st.P.pst_total_students = 2
+                     | None -> false))
+                 5.0);
+            check "classroom stale poll id rejected"
+              (not (S.student_vote_poll ~poll_id:"other-poll" s1 [1]));
+            check "classroom student1 vote" (S.student_vote_poll s1 [1]);
+            check "classroom student duplicate vote rejected"
+              (not (S.student_vote_poll s1 [0]));
+            check "classroom student2 vote" (S.student_vote_poll s2 [1]);
+            check "classroom poll stats delivered"
+              (wait_until (fun () ->
+                 let ok (st : P.poll_stat option) =
+                   match st with
+                   | Some st ->
+                       st.P.pst_counts = [0; 2; 0]
+                       && st.P.pst_voters = 2
+                       && st.P.pst_total_students = 2
+                   | None -> false
+                 in
+                 ok (S.snapshot teacher).S.snap_poll_stats
+                 && ok (S.snapshot s1).S.snap_poll_stats
+                 && ok (S.snapshot s2).S.snap_poll_stats)
+                 5.0);
+            check "classroom student vote state"
+              (let sn = S.snapshot s1 in
+               sn.S.snap_poll_voted && sn.S.snap_poll_my_vote = [1]);
+            S.teacher_end_poll teacher;
+            check "classroom poll ended delivered"
+              (wait_until (fun () ->
+                 (S.snapshot s1).S.snap_poll_ended
+                 && (S.snapshot s2).S.snap_poll_ended)
+                 5.0);
             S.teacher_start_quiz teacher quiz;
             check "classroom quiz started delivered"
               (wait_until (fun () ->
@@ -2199,7 +2308,7 @@ let test_classroom () =
                  match (S.snapshot teacher).S.snap_quiz_stats with
                  | Some st ->
                      st.S.st_submissions = 2
-                     && abs_float (st.S.st_average -. 2.0) < 0.001
+                     && abs_float (st.S.st_average -. 3.5) < 0.001
                  | None -> false)
                  5.0);
             (match (S.snapshot teacher).S.snap_quiz_stats with
@@ -2211,7 +2320,7 @@ let test_classroom () =
              | None -> check "classroom quiz stats present" false);
             check "classroom student quiz local score"
               (match (S.snapshot s1).S.snap_quiz_result with
-               | Some (_, score) -> score = 4
+               | Some (_, score) -> score = 7
                | None -> false);
             (match S.save_teacher_results teacher ~data_dir:base with
              | Ok path ->
@@ -2228,7 +2337,9 @@ let test_classroom () =
                  in
                  check "classroom teacher record exported"
                    (Sys.file_exists pt
-                    && contains_sub (read pt) "hello teacher");
+                    && contains_sub (read pt) "hello teacher"
+                    && contains_sub (read pt) "Favorite?"
+                    && contains_sub (read pt) "B. B: 2");
                  check "classroom student record exported"
                    (Sys.file_exists ps
                     && contains_sub (read ps) "Room")

@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Sit hand neer",
   "classroom.hands": "Opgesteekte hande",
   "classroom.clear_hands": "Vee uit",
-  "classroom.export_record": "Voer klasverslag uit"
+  "classroom.export_record": "Voer klasverslag uit",
+  "classroom.poll": "Klaskamerpeiling",
+  "classroom.start_poll": "Begin peiling...",
+  "classroom.end_poll": "Beëindig peiling",
+  "classroom.poll_question": "Vraag",
+  "classroom.poll_options": "Opsies (leë opsies word geïgnoreer)",
+  "classroom.poll_multi": "Laat veelvoudige keuses toe",
+  "classroom.vote": "Stem",
+  "classroom.poll_voted": "Gestem",
+  "classroom.poll_ended": "Peiling geëindig",
+  "classroom.poll_results": "Peilingresultate",
+  "classroom.poll_select": "Kies ten minste een opsie",
+  "classroom.poll_invalid": "Voer 'n vraag en ten minste twee opsies in",
+  "classroom.vote_failed": "Kon nie stem indien nie",
+  "classroom.q_match": "Pas elke item by die korrekte opsie",
+  "classroom.q_order": "Klik items in die korrekte volgorde"
 }

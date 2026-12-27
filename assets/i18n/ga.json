@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Ísligh lámh",
   "classroom.hands": "Lámha ardaithe",
   "classroom.clear_hands": "Glan",
-  "classroom.export_record": "Easpórtáil taifead"
+  "classroom.export_record": "Easpórtáil taifead",
+  "classroom.poll": "Pobal ranga",
+  "classroom.start_poll": "Tosaigh pobal...",
+  "classroom.end_poll": "Críochnaigh pobal",
+  "classroom.poll_question": "Ceist",
+  "classroom.poll_options": "Roghanna (déantar neamhaird de roghanna bána)",
+  "classroom.poll_multi": "Lig do roghanna iolracha",
+  "classroom.vote": "Vóta",
+  "classroom.poll_voted": "Vótáilte",
+  "classroom.poll_ended": "Tá an pobal críochnaithe",
+  "classroom.poll_results": "Torthaí an phobail",
+  "classroom.poll_select": "Roghnaigh ar a laghad rogha amháin",
+  "classroom.poll_invalid": "Cuir ceist agus ar a laghad dhá rogha isteach",
+  "classroom.vote_failed": "Níorbh fhéidir an vóta a sheoladh",
+  "classroom.q_match": "Meaitseáil gach mír leis an rogha cheart",
+  "classroom.q_order": "Cliceáil na míreanna san ord ceart"
 }

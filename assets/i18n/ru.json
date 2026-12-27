@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Опустить руку",
   "classroom.hands": "Поднятые руки",
   "classroom.clear_hands": "Очистить",
-  "classroom.export_record": "Экспортировать запись"
+  "classroom.export_record": "Экспортировать запись",
+  "classroom.poll": "Опрос класса",
+  "classroom.start_poll": "Начать опрос...",
+  "classroom.end_poll": "Завершить опрос",
+  "classroom.poll_question": "Вопрос",
+  "classroom.poll_options": "Варианты (пустые варианты игнорируются)",
+  "classroom.poll_multi": "Разрешить несколько вариантов",
+  "classroom.vote": "Голосовать",
+  "classroom.poll_voted": "Проголосовано",
+  "classroom.poll_ended": "Опрос завершён",
+  "classroom.poll_results": "Результаты опроса",
+  "classroom.poll_select": "Выберите хотя бы один вариант",
+  "classroom.poll_invalid": "Введите вопрос и хотя бы два варианта",
+  "classroom.vote_failed": "Не удалось отправить голос",
+  "classroom.q_match": "Сопоставьте каждый элемент с правильным вариантом",
+  "classroom.q_order": "Нажимайте элементы в правильном порядке"
 }

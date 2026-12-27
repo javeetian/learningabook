@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Nolaist roku",
   "classroom.hands": "Paceltās rokas",
   "classroom.clear_hands": "Notīrīt",
-  "classroom.export_record": "Eksportēt ierakstu"
+  "classroom.export_record": "Eksportēt ierakstu",
+  "classroom.poll": "Klases aptauja",
+  "classroom.start_poll": "Sākt aptauju...",
+  "classroom.end_poll": "Beigt aptauju",
+  "classroom.poll_question": "Jautājums",
+  "classroom.poll_options": "Opcijas (tukšas opcijas tiek ignorētas)",
+  "classroom.poll_multi": "Atļaut vairākas izvēles",
+  "classroom.vote": "Balsot",
+  "classroom.poll_voted": "Nobalsojuši",
+  "classroom.poll_ended": "Aptauja ir beigusies",
+  "classroom.poll_results": "Aptaujas rezultāti",
+  "classroom.poll_select": "Izvēlieties vismaz vienu opciju",
+  "classroom.poll_invalid": "Ievadiet jautājumu un vismaz divas opcijas",
+  "classroom.vote_failed": "Neizdevās iesniegt balsi",
+  "classroom.q_match": "Saskaņojiet katru vienumu ar pareizo opciju",
+  "classroom.q_order": "Noklikšķiniet uz vienumiem pareizajā secībā"
 }

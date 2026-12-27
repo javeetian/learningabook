@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Coboară mâna",
   "classroom.hands": "Mâini ridicate",
   "classroom.clear_hands": "Șterge",
-  "classroom.export_record": "Exportă înregistrarea"
+  "classroom.export_record": "Exportă înregistrarea",
+  "classroom.poll": "Sondaj de clasă",
+  "classroom.start_poll": "Începe sondajul...",
+  "classroom.end_poll": "Termină sondajul",
+  "classroom.poll_question": "Întrebare",
+  "classroom.poll_options": "Opțiuni (opțiunile goale sunt ignorate)",
+  "classroom.poll_multi": "Permite mai multe alegeri",
+  "classroom.vote": "Votează",
+  "classroom.poll_voted": "Votat",
+  "classroom.poll_ended": "Sondajul s-a încheiat",
+  "classroom.poll_results": "Rezultatele sondajului",
+  "classroom.poll_select": "Selectează cel puțin o opțiune",
+  "classroom.poll_invalid": "Introdu o întrebare și cel puțin două opțiuni",
+  "classroom.vote_failed": "Nu s-a putut trimite votul",
+  "classroom.q_match": "Potrivește fiecare element cu opțiunea corectă",
+  "classroom.q_order": "Fă clic pe elemente în ordinea corectă"
 }

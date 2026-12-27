@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Turunkan tangan",
   "classroom.hands": "Tangan diangkat",
   "classroom.clear_hands": "Kosongkan",
-  "classroom.export_record": "Eksport rekod"
+  "classroom.export_record": "Eksport rekod",
+  "classroom.poll": "Undian Kelas",
+  "classroom.start_poll": "Mula Undian...",
+  "classroom.end_poll": "Tamat Undian",
+  "classroom.poll_question": "Soalan",
+  "classroom.poll_options": "Pilihan (pilihan kosong diabaikan)",
+  "classroom.poll_multi": "Benarkan pilihan berbilang",
+  "classroom.vote": "Undi",
+  "classroom.poll_voted": "Sudah mengundi",
+  "classroom.poll_ended": "Undian tamat",
+  "classroom.poll_results": "Keputusan Undian",
+  "classroom.poll_select": "Pilih sekurang-kurangnya satu pilihan",
+  "classroom.poll_invalid": "Masukkan soalan dan sekurang-kurangnya dua pilihan",
+  "classroom.vote_failed": "Tidak dapat menghantar undian",
+  "classroom.q_match": "Padankan setiap item dengan pilihan yang betul",
+  "classroom.q_order": "Klik item dalam susunan yang betul"
 }

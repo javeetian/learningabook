@@ -1,5 +1,5 @@
 (** 课堂模式内置 GUI 插件：模式入口、创建/加入课堂、右侧课堂页签、
-    跟随教师翻页、教师高亮浮层、课堂讨论与随堂测验。 *)
+    跟随教师翻页、教师高亮浮层、课堂讨论、课堂投票与随堂测验（含连线/排序/数值题型）。 *)
 
 open Gui_plugin_intf
 open Runtime_state
@@ -238,10 +238,10 @@ let leave_classroom () =
 
 (* ── 输入弹窗（创建 / 加入课堂） ── *)
 
-let make_input_row c ~width ~initial ~max_chars ~on_change =
+let make_input_row ?(prompt = "") c ~width ~initial ~max_chars ~on_change =
   let open Bogue in
   let inp =
-    Input_field.create ~font_size:13 ~width ~height:30 ~prompt:""
+    Input_field.create ~font_size:13 ~width ~height:30 ~prompt
       ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text
       ~prompt_rgb:c.dc_muted ~border_rgb:c.dc_input_border
       ~max_chars ~on_change initial
@@ -507,6 +507,60 @@ let pack_rows ~(max_w : int) ~(gap : int)
   in
   loop 0 [] [] items
 
+let make_choice_button ~c ~label_w ~selected ~text ~on_click =
+  let open Bogue in
+  let opt_bg = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.14 in
+  let opt_hover = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.24 in
+  let opt_on = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.34 in
+  let opt_line = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
+  let lbl =
+    Label.create ~size:12 ~align:Draw.Center
+      ~fg:(Draw.opaque c.dc_text) text
+  in
+  let tw, _ = Label.size lbl in
+  let bw = min label_w (max 60 (tw + 24)) in
+  let btn =
+    Widget.button ~kind:Button.Switch ~label:lbl ~state:selected
+      ~bg_on:(Style.opaque_bg opt_on)
+      ~bg_off:(Style.opaque_bg opt_bg)
+      ~bg_over:(Some (Style.opaque_bg opt_hover))
+      ~border_color:(Draw.opaque opt_line)
+      ~action:(fun _ -> on_click ())
+      text
+  in
+  (bw, Layout.resident ~w:bw ~h:26 btn, btn)
+
+let build_choice_grid ~c ~label_w ~options ~is_selected ~on_pick =
+  let open Bogue in
+  let widgets : (int * Widget.t) list ref = ref [] in
+  let built =
+    List.mapi (fun oi (text : string) ->
+      let bw, room, btn =
+        make_choice_button ~c ~label_w ~selected:(is_selected oi) ~text
+          ~on_click:(fun () ->
+            on_pick oi;
+            List.iter (fun (idx, w) ->
+              (try Widget.set_state w (is_selected idx) with _ -> ());
+              (try Widget.update w with _ -> ())
+            ) !widgets)
+      in
+      widgets := (oi, btn) :: !widgets;
+      (bw, room)
+    ) options
+  in
+  let rows =
+    pack_rows ~max_w:label_w ~gap:6 built
+    |> List.map (fun row ->
+         let flat =
+           Layout.flat ~name:"classroom_choice_option_row" ~sep:6
+             ~margins:0 ~align:Draw.Min row
+         in
+         Layout.disable_resize flat;
+         flat)
+  in
+  Layout.tower ~name:"classroom_choice_option_grid" ~sep:4 ~margins:0
+    ~align:Draw.Min rows
+
 let show_quiz_result_dialog (q : quiz) (results : bool list) (score : int) =
   let open Bogue in
   let c = dialog_colors () in
@@ -659,58 +713,6 @@ let show_quiz_answer_dialog (t : Classroom_session.t) (q : quiz) =
      | Some tm -> (try Timeout.cancel tm with _ -> ()); timer_ref := None
      | None -> ())
   in
-  let opt_bg = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.14 in
-  let opt_hover = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.24 in
-  let opt_on = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.34 in
-  let opt_line = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
-  let make_opt_button ~selected ~text ~on_click =
-    let lbl =
-      Label.create ~size:12 ~align:Draw.Center
-        ~fg:(Draw.opaque c.dc_text) text
-    in
-    let tw, _ = Label.size lbl in
-    let bw = min label_w (max 60 (tw + 24)) in
-    let btn =
-      Widget.button ~kind:Button.Switch ~label:lbl ~state:selected
-        ~bg_on:(Style.opaque_bg opt_on)
-        ~bg_off:(Style.opaque_bg opt_bg)
-        ~bg_over:(Some (Style.opaque_bg opt_hover))
-        ~border_color:(Draw.opaque opt_line)
-        ~action:(fun _ -> on_click ())
-        text
-    in
-    (bw, Layout.resident ~w:bw ~h:26 btn, btn)
-  in
-  let build_option_grid options ~is_selected ~on_pick =
-    let widgets : (int * Widget.t) list ref = ref [] in
-    let built =
-      List.mapi (fun oi (text : string) ->
-        let bw, room, btn =
-          make_opt_button ~selected:(is_selected oi) ~text
-            ~on_click:(fun () ->
-              on_pick oi;
-              List.iter (fun (idx, w) ->
-                (try Widget.set_state w (is_selected idx) with _ -> ());
-                (try Widget.update w with _ -> ())
-              ) !widgets)
-        in
-        widgets := (oi, btn) :: !widgets;
-        (bw, room)
-      ) options
-    in
-    let rows =
-      pack_rows ~max_w:label_w ~gap:6 built
-      |> List.map (fun row ->
-           let flat =
-             Layout.flat ~name:"classroom_quiz_option_row" ~sep:6
-               ~margins:0 ~align:Draw.Min row
-           in
-           Layout.disable_resize flat;
-           flat)
-    in
-    Layout.tower ~name:"classroom_quiz_option_grid" ~sep:4 ~margins:0
-      ~align:Draw.Min rows
-  in
   let question_rooms =
     List.concat (List.mapi (fun i (question : question) ->
       let prompt_rooms =
@@ -732,7 +734,7 @@ let show_quiz_answer_dialog (t : Classroom_session.t) (q : quiz) =
               | _ -> None
             in
             let grid =
-              build_option_grid options
+              build_choice_grid ~c ~label_w ~options
                 ~is_selected:(fun oi -> selected_idx () = Some oi)
                 ~on_pick:(fun oi -> answers.(i) <- Some (A_single oi))
             in
@@ -749,7 +751,7 @@ let show_quiz_answer_dialog (t : Classroom_session.t) (q : quiz) =
               | _ -> []
             in
             let grid =
-              build_option_grid options
+              build_choice_grid ~c ~label_w ~options
                 ~is_selected:(fun oi -> List.mem oi (selected ()))
                 ~on_pick:(fun oi ->
                   let cur = selected () in
@@ -763,7 +765,7 @@ let show_quiz_answer_dialog (t : Classroom_session.t) (q : quiz) =
             [grid]
         | Q_truefalse ->
             let grid =
-              build_option_grid ["Yes"; "No"]
+              build_choice_grid ~c ~label_w ~options:["Yes"; "No"]
                 ~is_selected:(fun oi ->
                   match answers.(i) with
                   | Some (A_truefalse b) -> (if oi = 0 then b else not b)
@@ -794,6 +796,120 @@ let show_quiz_answer_dialog (t : Classroom_session.t) (q : quiz) =
               | None -> Layout.empty ~w:label_w ~h:30 ()
             in
             [room]
+        | Q_numeric ->
+            let initial =
+              match answers.(i) with
+              | Some (A_numeric f) -> Printf.sprintf "%g" f
+              | _ -> ""
+            in
+            let inp =
+              Input_field.create ~font_size:13 ~width:label_w ~height:30
+                ~prompt:"0.0" ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text
+                ~prompt_rgb:c.dc_muted ~border_rgb:c.dc_input_border
+                ~max_chars:64
+                ~on_change:(fun inp ->
+                  let s = String.trim (Input_field.get_text inp) in
+                  if s = "" then answers.(i) <- None
+                  else
+                    match float_of_string_opt s with
+                    | Some f -> answers.(i) <- Some (A_numeric f)
+                    | None -> answers.(i) <- None)
+                initial
+            in
+            let room =
+              match Input_field.layout inp with
+              | Some r -> r
+              | None -> Layout.empty ~w:label_w ~h:30 ()
+            in
+            [room]
+        | Q_match ->
+            let items = question.q_items in
+            let n_items = List.length items in
+            let sel : int option array = Array.make n_items None in
+            let sync () =
+              if n_items > 0
+                 && Array.for_all (fun x -> x <> None) sel
+              then
+                answers.(i) <-
+                  Some (A_match
+                    (Array.to_list
+                       (Array.map
+                          (function Some x -> x | None -> -1) sel)))
+              else answers.(i) <- None
+            in
+            let hint_rooms =
+              wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
+                ~fg:c.dc_muted (Locale.tr "classroom.q_match")
+            in
+            let options =
+              List.mapi (fun oi opt ->
+                Printf.sprintf "%c. %s" (Char.chr (Char.code 'A' + oi)) opt)
+                question.q_options
+            in
+            let item_rooms =
+              List.concat (List.mapi (fun ii item ->
+                let line =
+                  wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+                    ~fg:c.dc_text
+                    (Printf.sprintf "%d. %s" (ii + 1) item)
+                in
+                let grid =
+                  build_choice_grid ~c ~label_w ~options
+                    ~is_selected:(fun oi -> sel.(ii) = Some oi)
+                    ~on_pick:(fun oi -> sel.(ii) <- Some oi; sync ())
+                in
+                line @ [grid; Layout.empty ~w:label_w ~h:4 ()]
+              ) items)
+            in
+            hint_rooms @ item_rooms
+        | Q_order ->
+            let n = List.length question.q_options in
+            let selected = ref [] in
+            let sync () =
+              if n > 0 && List.length !selected = n then
+                answers.(i) <- Some (A_order !selected)
+              else answers.(i) <- None
+            in
+            let hint_rooms =
+              wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
+                ~fg:c.dc_muted (Locale.tr "classroom.q_order")
+            in
+            let status_lbl =
+              Widget.label ~size:12 ~align:Draw.Min
+                ~fg:(Draw.opaque c.dc_muted) "-"
+            in
+            let update_status () =
+              let text =
+                if !selected = [] then "-"
+                else
+                  String.concat "  "
+                    (List.mapi (fun k oi ->
+                       Printf.sprintf "%d.%c" (k + 1)
+                         (Char.chr (Char.code 'A' + (oi mod 26))))
+                       !selected)
+              in
+              Widget.set_text status_lbl text;
+              Widget.update status_lbl
+            in
+            let options =
+              List.mapi (fun oi opt ->
+                Printf.sprintf "%c. %s" (Char.chr (Char.code 'A' + oi)) opt)
+                question.q_options
+            in
+            let grid =
+              build_choice_grid ~c ~label_w ~options
+                ~is_selected:(fun oi -> List.mem oi !selected)
+                ~on_pick:(fun oi ->
+                  let cur = !selected in
+                  if List.mem oi cur then
+                    selected := List.filter ((<>) oi) cur
+                  else if List.length cur < n then
+                    selected := cur @ [oi];
+                  update_status ();
+                  sync ())
+            in
+            let status_room = Layout.resident ~w:label_w ~h:22 status_lbl in
+            hint_rooms @ [grid; status_room]
       in
       let block =
         Layout.tower ~name:"classroom_quiz_question" ~sep:5 ~margins:0
@@ -814,8 +930,12 @@ let show_quiz_answer_dialog (t : Classroom_session.t) (q : quiz) =
     Layout.tower ~name:"classroom_quiz_answer_content" ~sep:2 ~margins:0
       ~align:Draw.Min question_rooms
   in
+  let content_h =
+    List.fold_left (fun acc r ->
+      acc + (try Layout.height r with _ -> 20) + 2) 0 question_rooms
+  in
   let content_room =
-    if nq > 3 then
+    if content_h > 380 || nq > 3 then
       Layout.make_clip ~w:content_w ~h:380 ~scrollbar:true content
     else content
   in
@@ -886,6 +1006,269 @@ let show_quiz_answer_dialog (t : Classroom_session.t) (q : quiz) =
     in
     timer_ref := Some (Timeout.add 500 tick)
   end
+
+(* ── 投票弹窗 ── *)
+
+let poll_counts_text (p : poll) (st : poll_stat) : string =
+  List.mapi (fun i _ ->
+    let count = Option.value ~default:0 (List.nth_opt st.pst_counts i) in
+    Printf.sprintf "%c:%d"
+      (Char.chr (Char.code 'A' + (i mod 26))) count)
+    p.poll_options
+  |> String.concat "  "
+
+let show_poll_dialog (t : Classroom_session.t) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 480 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let question_ref = ref "" in
+  let option_refs = Array.make 6 "" in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.start_poll"))
+  in
+  let _question_inp, question_room =
+    make_input_row c ~width:label_w ~initial:"" ~max_chars:200
+      ~on_change:(fun i -> question_ref := Input_field.get_text i)
+  in
+  let option_rooms =
+    List.init 6 (fun idx ->
+      let letter = Char.chr (Char.code 'A' + idx) in
+      let prompt = Printf.sprintf "%c." letter in
+      let _inp, room =
+        make_input_row ~prompt c ~width:label_w ~initial:"" ~max_chars:200
+          ~on_change:(fun i -> option_refs.(idx) <- Input_field.get_text i)
+      in
+      room)
+  in
+  let multi_ref = ref false in
+  let opt_bg = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.14 in
+  let opt_hover = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.24 in
+  let opt_on = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.34 in
+  let opt_line = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
+  let multi_lbl =
+    Label.create ~size:12 ~align:Draw.Center
+      ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.poll_multi")
+  in
+  let multi_btn =
+    Widget.button ~kind:Button.Switch ~label:multi_lbl ~state:false
+      ~bg_on:(Style.opaque_bg opt_on)
+      ~bg_off:(Style.opaque_bg opt_bg)
+      ~bg_over:(Some (Style.opaque_bg opt_hover))
+      ~border_color:(Draw.opaque opt_line)
+      ~action:(fun s -> multi_ref := s)
+      (Locale.tr "classroom.poll_multi")
+  in
+  let mtw, _ = Label.size multi_lbl in
+  let mbw = min label_w (max 80 (mtw + 28)) in
+  let multi_room = Layout.resident ~w:mbw ~h:26 multi_btn in
+  let error_lbl =
+    Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
+  in
+  let error_room = Layout.resident ~w:label_w ~h:18 error_lbl in
+  let set_error msg =
+    Widget.set_text error_lbl msg;
+    Widget.update error_lbl
+  in
+  let cancel_label = Locale.tr "font.cancel" in
+  let cancel_w = dialog_button_width ~min_w:88 cancel_label in
+  let cancel_btn =
+    make_dialog_button ~w:cancel_w ~h:30 ~text:cancel_label ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let start_label = Locale.tr "classroom.start_poll" in
+  let start_w = dialog_button_width ~min_w:130 start_label in
+  let start_btn =
+    make_dialog_button ~w:start_w ~h:30 ~text:start_label ~primary:true
+      ~action:(fun () ->
+        let question = String.trim !question_ref in
+        let options =
+          Array.to_list option_refs
+          |> List.map String.trim
+          |> List.filter (fun s -> s <> "")
+        in
+        if question = "" || List.length options < 2 then
+          set_error (Locale.tr "classroom.poll_invalid")
+        else begin
+          Classroom_session.teacher_start_poll t {
+            poll_id = "";
+            poll_question = question;
+            poll_options = options;
+            poll_multi = !multi_ref;
+          };
+          close_modal ();
+          refresh_ui ()
+        end)
+  in
+  let footer =
+    Layout.flat ~name:"classroom_poll_footer" ~sep:8 ~margins:0
+      (Layout.empty ~w:(max 0 (content_w - start_w - cancel_w - 8)) ~h:30 ()
+       :: [start_btn; cancel_btn])
+  in
+  let popup =
+    Layout.tower ~name:"classroom_poll_popup" ~sep:6 ~hmargin:20 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.poll_question")
+       @ [question_room]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.poll_options")
+       @ option_rooms
+       @ [multi_room; error_room; footer])
+  in
+  show_modal popup
+
+let show_poll_vote_dialog (t : Classroom_session.t) (p : poll) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 520 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let selected = ref [] in
+  let options =
+    List.mapi (fun oi opt ->
+      Printf.sprintf "%c. %s" (Char.chr (Char.code 'A' + oi)) opt)
+      p.poll_options
+  in
+  let toggle oi =
+    if p.poll_multi then begin
+      let cur = !selected in
+      selected :=
+        if List.mem oi cur then List.filter ((<>) oi) cur
+        else List.sort compare (oi :: cur)
+    end else selected := [oi]
+  in
+  let grid =
+    build_choice_grid ~c ~label_w ~options
+      ~is_selected:(fun oi -> List.mem oi !selected)
+      ~on_pick:toggle
+  in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.vote"))
+  in
+  let question_rooms =
+    wrapped_label_rooms ~w:label_w ~size:14 ~line_h:20
+      ~fg:c.dc_text p.poll_question
+  in
+  let error_lbl =
+    Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
+  in
+  let error_room = Layout.resident ~w:label_w ~h:18 error_lbl in
+  let set_error msg =
+    Widget.set_text error_lbl msg;
+    Widget.update error_lbl
+  in
+  let submit_label = Locale.tr "classroom.vote" in
+  let submit_w = dialog_button_width ~min_w:96 submit_label in
+  let submit_btn =
+    make_dialog_button ~w:submit_w ~h:30 ~text:submit_label ~primary:true
+      ~action:(fun () ->
+        if !selected = [] then
+          set_error (Locale.tr "classroom.poll_select")
+        else if Classroom_session.student_vote_poll ~poll_id:p.poll_id t
+                  !selected then begin
+          close_modal ();
+          refresh_ui ()
+        end else
+          set_error (Locale.tr "classroom.vote_failed"))
+  in
+  let cancel_label = Locale.tr "font.cancel" in
+  let cancel_w = dialog_button_width ~min_w:88 cancel_label in
+  let cancel_btn =
+    make_dialog_button ~w:cancel_w ~h:30 ~text:cancel_label ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"classroom_poll_vote_footer" ~sep:8 ~margins:0
+      (Layout.empty ~w:(max 0 (content_w - submit_w - cancel_w - 8)) ~h:30 ()
+       :: [submit_btn; cancel_btn])
+  in
+  let popup =
+    Layout.tower ~name:"classroom_poll_vote_popup" ~sep:8 ~hmargin:20
+      ~vmargin:14 ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ question_rooms @ [grid; error_room; footer])
+  in
+  show_modal popup
+
+let show_poll_results_dialog (p : poll) (st : poll_stat) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 540 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.poll_results"))
+  in
+  let question_rooms =
+    wrapped_label_rooms ~w:label_w ~size:14 ~line_h:20
+      ~fg:c.dc_text p.poll_question
+  in
+  let summary =
+    Locale.tr "classroom.poll_voted" ^ ": "
+    ^ string_of_int st.pst_voters ^ "/"
+    ^ string_of_int st.pst_total_students
+  in
+  let summary_rooms =
+    wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+      ~fg:c.dc_accent summary
+  in
+  let option_rooms =
+    List.concat (List.mapi (fun i opt ->
+      let count = Option.value ~default:0 (List.nth_opt st.pst_counts i) in
+      let pct =
+        if st.pst_voters > 0 then
+          float_of_int count *. 100.0 /. float_of_int st.pst_voters
+        else 0.0
+      in
+      let bar_len =
+        max 0 (min 20 (int_of_float (pct /. 5.0 +. 0.5)))
+      in
+      let bar = String.make bar_len '#' in
+      let label =
+        Printf.sprintf "%c. %s"
+          (Char.chr (Char.code 'A' + (i mod 26))) opt
+      in
+      let stat = Printf.sprintf "%d  (%.0f%%)  %s" count pct bar in
+      wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+        ~fg:c.dc_text label
+      @ wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
+          ~fg:c.dc_muted stat
+      @ [Layout.empty ~w:label_w ~h:4 ()]
+    ) p.poll_options)
+  in
+  let content =
+    Layout.tower ~name:"classroom_poll_results_content" ~sep:3 ~margins:0
+      ~align:Draw.Min option_rooms
+  in
+  let content_room =
+    if List.length option_rooms > 18 then
+      Layout.make_clip ~w:content_w ~h:360 ~scrollbar:true content
+    else content
+  in
+  let close_label = Locale.tr "font.close" in
+  let close_w = dialog_button_width ~min_w:96 close_label in
+  let close_btn =
+    make_dialog_button ~w:close_w ~h:30 ~text:close_label ~primary:true
+      ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"classroom_poll_results_footer" ~sep:8 ~margins:0
+      [Layout.empty ~w:(max 0 (content_w - close_w)) ~h:30 (); close_btn]
+  in
+  let popup =
+    Layout.tower ~name:"classroom_poll_results_popup" ~sep:8 ~hmargin:20
+      ~vmargin:14 ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ question_rooms @ summary_rooms @ [content_room; footer])
+  in
+  show_modal popup
 
 (* ── 右侧课堂面板 ── *)
 
@@ -1242,6 +1625,88 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                 title_rooms @ result_rooms
           end
         in
+        let poll_heading =
+          text_rooms ~size:12 ~line_h:18 ~color:accent
+            (Locale.tr "classroom.poll")
+        in
+        let poll_rooms =
+          if snap.snap_role = Classroom_session.Teacher then begin
+            let _, start_btn =
+              make_button (Locale.tr "classroom.start_poll") (fun () ->
+                show_poll_dialog t)
+            in
+            let active =
+              match snap.snap_poll with
+              | None -> []
+              | Some p ->
+                  let title = text_rooms ~color:accent p.poll_question in
+                  let stats_rooms =
+                    match snap.snap_poll_stats with
+                    | None -> []
+                    | Some st ->
+                        text_rooms
+                          (Locale.tr "classroom.poll_voted" ^ ": "
+                           ^ string_of_int st.pst_voters ^ "/"
+                           ^ string_of_int st.pst_total_students)
+                        @ text_rooms (poll_counts_text p st)
+                  in
+                  let ended_rooms =
+                    if snap.snap_poll_ended then
+                      text_rooms ~color:muted (Locale.tr "classroom.poll_ended")
+                    else []
+                  in
+                  let result_btn =
+                    match snap.snap_poll_stats with
+                    | Some st ->
+                        [snd (make_button (Locale.tr "classroom.view_stats")
+                                  (fun () ->
+                                    show_poll_results_dialog p st))]
+                    | None -> []
+                  in
+                  let end_btn =
+                    if snap.snap_poll_ended then []
+                    else
+                      [snd (make_button (Locale.tr "classroom.end_poll")
+                                (fun () ->
+                                  Classroom_session.teacher_end_poll t;
+                                  refresh_ui ()))]
+                  in
+                  title @ stats_rooms @ ended_rooms @ result_btn @ end_btn
+            in
+            start_btn :: active
+          end else begin
+            match snap.snap_poll with
+            | None -> []
+            | Some p ->
+                let title = text_rooms ~color:accent p.poll_question in
+                let status_rooms =
+                  if snap.snap_poll_ended then
+                    text_rooms ~color:muted (Locale.tr "classroom.poll_ended")
+                  else if snap.snap_poll_voted then
+                    text_rooms ~color:accent (Locale.tr "classroom.poll_voted")
+                  else
+                    [snd (make_button ~primary:true (Locale.tr "classroom.vote")
+                              (fun () -> show_poll_vote_dialog t p))]
+                in
+                let stats_rooms =
+                  match snap.snap_poll_stats with
+                  | Some st when snap.snap_poll_ended || snap.snap_poll_voted ->
+                      text_rooms
+                        (string_of_int st.pst_voters ^ "/"
+                         ^ string_of_int st.pst_total_students)
+                      @ text_rooms (poll_counts_text p st)
+                  | _ -> []
+                in
+                let result_btn =
+                  match snap.snap_poll_stats with
+                  | Some st ->
+                      [snd (make_button (Locale.tr "classroom.view_stats")
+                                (fun () -> show_poll_results_dialog p st))]
+                  | None -> []
+                in
+                title @ status_rooms @ stats_rooms @ result_btn
+          end
+        in
         let _, export_btn =
           make_button (Locale.tr "classroom.export_record") (fun () ->
             match Classroom_session.export_classroom_record t
@@ -1259,7 +1724,9 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
         @ members_rooms @ mismatch_rooms
         @ student_control_rooms @ teacher_lock_rooms @ teacher_hands_rooms
         @ chat_heading @ chat_rooms @ [chat_row]
-        @ quiz_heading @ quiz_rooms @ [export_btn; leave_btn]
+        @ quiz_heading @ quiz_rooms
+        @ poll_heading @ poll_rooms
+        @ [export_btn; leave_btn]
   in
   let content =
     Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4
@@ -1324,8 +1791,8 @@ let stop_polling () =
 (* ── GUI 插件接口 ── *)
 
 let name = "Classroom"
-let version = "1.0.0"
-let description = "Classroom mode: LAN sync, discussion and quiz"
+let version = "1.1.0"
+let description = "Classroom mode: LAN sync, discussion, poll and quiz"
 let name_key = Some "classroom.title"
 let description_key = None
 let core = false

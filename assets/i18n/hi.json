@@ -408,5 +408,20 @@
   "classroom.lower_hand": "हाथ नीचे करें",
   "classroom.hands": "उठे हुए हाथ",
   "classroom.clear_hands": "साफ़ करें",
-  "classroom.export_record": "रिकॉर्ड निर्यात करें"
+  "classroom.export_record": "रिकॉर्ड निर्यात करें",
+  "classroom.poll": "कक्षा मतदान",
+  "classroom.start_poll": "मतदान शुरू करें...",
+  "classroom.end_poll": "मतदान समाप्त करें",
+  "classroom.poll_question": "प्रश्न",
+  "classroom.poll_options": "विकल्प (खाली विकल्प अनदेखे किए जाएँगे)",
+  "classroom.poll_multi": "कई विकल्पों की अनुमति दें",
+  "classroom.vote": "मत दें",
+  "classroom.poll_voted": "मत दिया गया",
+  "classroom.poll_ended": "मतदान समाप्त हुआ",
+  "classroom.poll_results": "मतदान परिणाम",
+  "classroom.poll_select": "कम से कम एक विकल्प चुनें",
+  "classroom.poll_invalid": "एक प्रश्न और कम से कम दो विकल्प दर्ज करें",
+  "classroom.vote_failed": "मत जमा नहीं हो सका",
+  "classroom.q_match": "हर आइटम को सही विकल्प से मिलाएँ",
+  "classroom.q_order": "आइटम पर सही क्रम में क्लिक करें"
 }

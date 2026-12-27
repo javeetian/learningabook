@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Spustiť ruku",
   "classroom.hands": "Zdvihnuté ruky",
   "classroom.clear_hands": "Vymazať",
-  "classroom.export_record": "Exportovať záznam"
+  "classroom.export_record": "Exportovať záznam",
+  "classroom.poll": "Anketa v triede",
+  "classroom.start_poll": "Spustiť anketu...",
+  "classroom.end_poll": "Ukončiť anketu",
+  "classroom.poll_question": "Otázka",
+  "classroom.poll_options": "Možnosti (prázdne možnosti sa ignorujú)",
+  "classroom.poll_multi": "Povoliť viac odpovedí",
+  "classroom.vote": "Hlasovať",
+  "classroom.poll_voted": "Hlasované",
+  "classroom.poll_ended": "Anketa skončila",
+  "classroom.poll_results": "Výsledky ankety",
+  "classroom.poll_select": "Vyberte aspoň jednu možnosť",
+  "classroom.poll_invalid": "Zadajte otázku a aspoň dve možnosti",
+  "classroom.vote_failed": "Hlas sa nepodarilo odoslať",
+  "classroom.q_match": "Spárujte každú položku so správnou možnosťou",
+  "classroom.q_order": "Klikajte na položky v správnom poradí"
 }

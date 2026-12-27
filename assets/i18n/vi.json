@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Hạ tay",
   "classroom.hands": "Tay giơ lên",
   "classroom.clear_hands": "Xóa",
-  "classroom.export_record": "Xuất bản ghi"
+  "classroom.export_record": "Xuất bản ghi",
+  "classroom.poll": "Bình chọn lớp học",
+  "classroom.start_poll": "Bắt đầu bình chọn...",
+  "classroom.end_poll": "Kết thúc bình chọn",
+  "classroom.poll_question": "Câu hỏi",
+  "classroom.poll_options": "Lựa chọn (lựa chọn trống sẽ bị bỏ qua)",
+  "classroom.poll_multi": "Cho phép chọn nhiều",
+  "classroom.vote": "Bình chọn",
+  "classroom.poll_voted": "Đã bình chọn",
+  "classroom.poll_ended": "Bình chọn đã kết thúc",
+  "classroom.poll_results": "Kết quả bình chọn",
+  "classroom.poll_select": "Chọn ít nhất một lựa chọn",
+  "classroom.poll_invalid": "Nhập câu hỏi và ít nhất hai lựa chọn",
+  "classroom.vote_failed": "Không thể gửi bình chọn",
+  "classroom.q_match": "Ghép mỗi mục với lựa chọn đúng",
+  "classroom.q_order": "Nhấp vào các mục theo đúng thứ tự"
 }

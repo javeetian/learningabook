@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Lower Hand",
   "classroom.hands": "Raised Hands",
   "classroom.clear_hands": "Clear",
-  "classroom.export_record": "Export Record"
+  "classroom.export_record": "Export Record",
+  "classroom.poll": "Classroom Poll",
+  "classroom.start_poll": "Start Poll...",
+  "classroom.end_poll": "End Poll",
+  "classroom.poll_question": "Question",
+  "classroom.poll_options": "Options (blank options are ignored)",
+  "classroom.poll_multi": "Allow multiple choices",
+  "classroom.vote": "Vote",
+  "classroom.poll_voted": "Voted",
+  "classroom.poll_ended": "Poll ended",
+  "classroom.poll_results": "Poll Results",
+  "classroom.poll_select": "Select at least one option",
+  "classroom.poll_invalid": "Enter a question and at least two options",
+  "classroom.vote_failed": "Could not submit vote",
+  "classroom.q_match": "Match each item with the correct option",
+  "classroom.q_order": "Click items in the correct order"
 }

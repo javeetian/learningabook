@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Turunkan tangan",
   "classroom.hands": "Tangan terangkat",
   "classroom.clear_hands": "Hapus",
-  "classroom.export_record": "Ekspor catatan"
+  "classroom.export_record": "Ekspor catatan",
+  "classroom.poll": "Jajak Pendapat Kelas",
+  "classroom.start_poll": "Mulai Jajak Pendapat...",
+  "classroom.end_poll": "Akhiri Jajak Pendapat",
+  "classroom.poll_question": "Pertanyaan",
+  "classroom.poll_options": "Opsi (opsi kosong diabaikan)",
+  "classroom.poll_multi": "Izinkan pilihan ganda",
+  "classroom.vote": "Pilih",
+  "classroom.poll_voted": "Sudah memilih",
+  "classroom.poll_ended": "Jajak pendapat berakhir",
+  "classroom.poll_results": "Hasil Jajak Pendapat",
+  "classroom.poll_select": "Pilih setidaknya satu opsi",
+  "classroom.poll_invalid": "Masukkan pertanyaan dan setidaknya dua opsi",
+  "classroom.vote_failed": "Tidak dapat mengirim suara",
+  "classroom.q_match": "Cocokkan setiap item dengan opsi yang benar",
+  "classroom.q_order": "Klik item dalam urutan yang benar"
 }

@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Laske käsi",
   "classroom.hands": "Nostetut kädet",
   "classroom.clear_hands": "Tyhjennä",
-  "classroom.export_record": "Vie muistiinpano"
+  "classroom.export_record": "Vie muistiinpano",
+  "classroom.poll": "Luokkakysely",
+  "classroom.start_poll": "Aloita kysely...",
+  "classroom.end_poll": "Lopeta kysely",
+  "classroom.poll_question": "Kysymys",
+  "classroom.poll_options": "Vaihtoehdot (tyhjät vaihtoehdot ohitetaan)",
+  "classroom.poll_multi": "Salli useat valinnat",
+  "classroom.vote": "Äänestä",
+  "classroom.poll_voted": "Äänestetty",
+  "classroom.poll_ended": "Kysely päättyi",
+  "classroom.poll_results": "Kyselyn tulokset",
+  "classroom.poll_select": "Valitse vähintään yksi vaihtoehto",
+  "classroom.poll_invalid": "Anna kysymys ja vähintään kaksi vaihtoehtoa",
+  "classroom.vote_failed": "Äänen lähetys epäonnistui",
+  "classroom.q_match": "Yhdistä jokainen kohde oikeaan vaihtoehtoon",
+  "classroom.q_order": "Napsauta kohteita oikeassa järjestyksessä"
 }

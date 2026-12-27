@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Hand omlaag",
   "classroom.hands": "Opgestoken handen",
   "classroom.clear_hands": "Wissen",
-  "classroom.export_record": "Opname exporteren"
+  "classroom.export_record": "Opname exporteren",
+  "classroom.poll": "Klaspoll",
+  "classroom.start_poll": "Poll starten...",
+  "classroom.end_poll": "Poll beëindigen",
+  "classroom.poll_question": "Vraag",
+  "classroom.poll_options": "Opties (lege opties worden genegeerd)",
+  "classroom.poll_multi": "Meerdere keuzes toestaan",
+  "classroom.vote": "Stem",
+  "classroom.poll_voted": "Gestemd",
+  "classroom.poll_ended": "Poll beëindigd",
+  "classroom.poll_results": "Pollresultaten",
+  "classroom.poll_select": "Selecteer minstens één optie",
+  "classroom.poll_invalid": "Voer een vraag en minstens twee opties in",
+  "classroom.vote_failed": "Stem kon niet worden verzonden",
+  "classroom.q_match": "Koppel elk item aan de juiste optie",
+  "classroom.q_order": "Klik op items in de juiste volgorde"
 }

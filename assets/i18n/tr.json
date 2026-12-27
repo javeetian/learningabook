@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Eli indir",
   "classroom.hands": "Kaldırılan eller",
   "classroom.clear_hands": "Temizle",
-  "classroom.export_record": "Kaydı dışa aktar"
+  "classroom.export_record": "Kaydı dışa aktar",
+  "classroom.poll": "Sınıf Anketi",
+  "classroom.start_poll": "Anketi Başlat...",
+  "classroom.end_poll": "Anketi Bitir",
+  "classroom.poll_question": "Soru",
+  "classroom.poll_options": "Seçenekler (boş seçenekler yok sayılır)",
+  "classroom.poll_multi": "Birden fazla seçime izin ver",
+  "classroom.vote": "Oy Ver",
+  "classroom.poll_voted": "Oy Verildi",
+  "classroom.poll_ended": "Anket bitti",
+  "classroom.poll_results": "Anket Sonuçları",
+  "classroom.poll_select": "En az bir seçenek seçin",
+  "classroom.poll_invalid": "Bir soru ve en az iki seçenek girin",
+  "classroom.vote_failed": "Oy gönderilemedi",
+  "classroom.q_match": "Her öğeyi doğru seçenekle eşleştirin",
+  "classroom.q_order": "Öğelere doğru sırayla tıklayın"
 }

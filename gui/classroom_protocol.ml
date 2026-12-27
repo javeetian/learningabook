@@ -42,19 +42,48 @@ type hand = {
   hand_student_name : string;
 }
 
-type question_kind = Q_single | Q_multiple | Q_truefalse | Q_fill
+type poll = {
+  poll_id : string;
+  poll_question : string;
+  poll_options : string list;
+  poll_multi : bool;
+}
+
+type poll_stat = {
+  pst_poll_id : string;
+  pst_question : string;
+  pst_options : string list;
+  pst_counts : int list;
+  pst_voters : int;
+  pst_total_students : int;
+  pst_multi : bool;
+}
+
+type question_kind =
+  | Q_single
+  | Q_multiple
+  | Q_truefalse
+  | Q_fill
+  | Q_match
+  | Q_order
+  | Q_numeric
 
 type answer =
   | A_single of int
   | A_multiple of int list
   | A_truefalse of bool
   | A_fill of string
+  | A_match of int list
+  | A_order of int list
+  | A_numeric of float
 
 type question = {
   q_id : string;
   q_kind : question_kind;
   q_prompt : string;
   q_options : string list;
+  q_items : string list;   (* 连线题左列 / 匹配项；其他题型为空 *)
+  q_tolerance : float;     (* 数值题允许误差；0 表示精确匹配 *)
   q_answer : answer;
 }
 
@@ -118,6 +147,13 @@ type message =
   | Quiz_end of { qe_quiz_id : string }
   | Hand_raise of { hr_up : bool }
   | Hands of hand list
+  | Poll_start of poll
+  | Poll_vote of {
+      pv_poll_id : string;
+      pv_options : int list;
+    }
+  | Poll_stats of poll_stat
+  | Poll_end of { pe_poll_id : string }
   | Error_msg of string
   | Leave
   | Ping
@@ -359,6 +395,20 @@ let answer_to_json (a : answer) : Yojson.Basic.t =
   | A_multiple xs -> `List (List.map (fun i -> `Int i) xs)
   | A_truefalse b -> `Bool b
   | A_fill s -> `String s
+  | A_match xs -> `List (List.map (fun i -> `Int i) xs)
+  | A_order xs -> `List (List.map (fun i -> `Int i) xs)
+  | A_numeric f -> `Float f
+
+let int_list_of_json (j : Yojson.Basic.t) : int list =
+  match j with
+  | `List xs ->
+      List.filter_map
+        (function
+          | `Int i -> Some i
+          | `Float f -> Some (int_of_float f)
+          | _ -> None)
+        xs
+  | _ -> []
 
 let answer_of_json (kind : question_kind) (j : Yojson.Basic.t) :
     answer option =
@@ -376,6 +426,14 @@ let answer_of_json (kind : question_kind) (j : Yojson.Basic.t) :
   | Q_truefalse, `Bool b -> Some (A_truefalse b)
   | Q_fill, `String s -> Some (A_fill s)
   | Q_fill, `Int i -> Some (A_fill (string_of_int i))
+  | Q_match, `List _ -> Some (A_match (int_list_of_json j))
+  | Q_order, `List _ -> Some (A_order (int_list_of_json j))
+  | Q_numeric, `Int i -> Some (A_numeric (float_of_int i))
+  | Q_numeric, `Float f -> Some (A_numeric f)
+  | Q_numeric, `String s ->
+      (match float_of_string_opt (String.trim s) with
+       | Some f -> Some (A_numeric f)
+       | None -> None)
   | _ -> None
 
 let question_kind_of_string_opt s =
@@ -384,6 +442,9 @@ let question_kind_of_string_opt s =
   | "multiple" | "multi" | "checkbox" -> Some Q_multiple
   | "truefalse" | "true_false" | "boolean" | "judge" -> Some Q_truefalse
   | "fill" | "fillblank" | "fill_blank" | "text" -> Some Q_fill
+  | "match" | "matching" | "pair" -> Some Q_match
+  | "order" | "ordering" | "sort" | "sequence" -> Some Q_order
+  | "numeric" | "number" | "num" -> Some Q_numeric
   | _ -> None
 
 let answer_tagged_to_json (ans : answer option) : Yojson.Basic.t =
@@ -396,6 +457,9 @@ let answer_tagged_to_json (ans : answer option) : Yojson.Basic.t =
         | A_multiple xs -> "multiple", `List (List.map (fun i -> `Int i) xs)
         | A_truefalse b -> "truefalse", `Bool b
         | A_fill s -> "fill", `String s
+        | A_match xs -> "match", `List (List.map (fun i -> `Int i) xs)
+        | A_order xs -> "order", `List (List.map (fun i -> `Int i) xs)
+        | A_numeric f -> "numeric", `Float f
       in
       `Assoc [("kind", `String kind); ("value", value)]
 
@@ -413,6 +477,10 @@ let answer_tagged_of_json (j : Yojson.Basic.t) : answer option =
                       (function `Int i -> Some i | _ -> None) xs))
        | Some Q_truefalse, `Bool b -> Some (A_truefalse b)
        | Some Q_fill, `String s -> Some (A_fill s)
+       | Some Q_match, `List _ -> Some (A_match (int_list_of_json value))
+       | Some Q_order, `List _ -> Some (A_order (int_list_of_json value))
+       | Some Q_numeric, `Float f -> Some (A_numeric f)
+       | Some Q_numeric, `Int i -> Some (A_numeric (float_of_int i))
        | _ -> None)
   | _ -> None
 
@@ -421,13 +489,11 @@ let question_kind_to_string = function
   | Q_multiple -> "multiple"
   | Q_truefalse -> "truefalse"
   | Q_fill -> "fill"
+  | Q_match -> "match"
+  | Q_order -> "order"
+  | Q_numeric -> "numeric"
 
-let question_kind_of_string = function
-  | "single" | "radio" -> Some Q_single
-  | "multiple" | "multi" | "checkbox" -> Some Q_multiple
-  | "truefalse" | "true_false" | "boolean" | "judge" -> Some Q_truefalse
-  | "fill" | "fillblank" | "fill_blank" | "text" -> Some Q_fill
-  | _ -> None
+let question_kind_of_string s = question_kind_of_string_opt s
 
 let question_to_json (q : question) : Yojson.Basic.t =
   let base = [
@@ -436,11 +502,14 @@ let question_to_json (q : question) : Yojson.Basic.t =
     ("prompt", `String q.q_prompt);
     ("answer", answer_to_json q.q_answer);
   ] in
-  let options =
-    if q.q_options = [] then []
-    else [("options", `List (List.map (fun s -> `String s) q.q_options))]
+  let extra =
+    (if q.q_options = [] then []
+     else [("options", `List (List.map (fun s -> `String s) q.q_options))])
+    @ (if q.q_items = [] then []
+       else [("items", `List (List.map (fun s -> `String s) q.q_items))])
+    @ (if q.q_tolerance > 0.0 then [("tolerance", `Float q.q_tolerance)] else [])
   in
-  `Assoc (base @ options)
+  `Assoc (base @ extra)
 
 let parse_question (idx : int) (j : Yojson.Basic.t) :
     (question, string) result =
@@ -456,6 +525,11 @@ let parse_question (idx : int) (j : Yojson.Basic.t) :
         list_ "options" f
         |> List.filter_map (function `String s -> Some s | _ -> None)
       in
+      let items =
+        list_ "items" f
+        |> List.filter_map (function `String s -> Some s | _ -> None)
+      in
+      let tolerance = max 0.0 (float_ "tolerance" f 0.0) in
       (match question_kind_of_string kind_raw with
        | None -> Error ("unsupported question kind: " ^ kind_raw)
        | Some kind ->
@@ -475,6 +549,15 @@ let parse_question (idx : int) (j : Yojson.Basic.t) :
                       in
                       if vals = [] then None else Some (A_fill (List.hd vals))
                   | `String s -> Some (A_fill s)
+                  | _ -> None)
+             | Q_numeric ->
+                 (match answer_json with
+                  | `Int i -> Some (A_numeric (float_of_int i))
+                  | `Float fl -> Some (A_numeric fl)
+                  | `String s ->
+                      (match float_of_string_opt (String.trim s) with
+                       | Some fl -> Some (A_numeric fl)
+                       | None -> None)
                   | _ -> None)
              | _ -> answer_of_json kind answer_json
            in
@@ -496,13 +579,34 @@ let parse_question (idx : int) (j : Yojson.Basic.t) :
                       else Error ("multiple answer out of range: " ^ qid)
                   | Q_truefalse, A_truefalse _ -> Ok answer
                   | Q_fill, A_fill _ -> Ok answer
+                  | Q_match, A_match xs ->
+                      let n_items = List.length items in
+                      let n_opts = List.length options in
+                      if n_items = 0 || n_opts = 0 then
+                        Error ("match question missing items or options: " ^ qid)
+                      else if n_items > n_opts then
+                        Error ("match question has more items than options: " ^ qid)
+                      else if List.length xs = n_items
+                              && List.length (List.sort_uniq compare xs) = n_items
+                              && List.for_all (fun i -> i >= 0 && i < n_opts) xs
+                      then Ok answer
+                      else Error ("match answer invalid: " ^ qid)
+                  | Q_order, A_order xs ->
+                      let n = List.length options in
+                      if n < 2 then
+                        Error ("order question needs at least two items: " ^ qid)
+                      else if List.sort compare xs = List.init n (fun i -> i) then
+                        Ok answer
+                      else Error ("order answer invalid: " ^ qid)
+                  | Q_numeric, A_numeric _ -> Ok answer
                   | _ -> Error ("answer does not match question kind: " ^ qid)
                 in
                 (match valid with
                  | Error _ as e -> e
                  | Ok q_answer ->
                      Ok { q_id = qid; q_kind = kind; q_prompt = prompt;
-                          q_options = options; q_answer })))
+                          q_options = options; q_items = items;
+                          q_tolerance = tolerance; q_answer })))
   | _ -> Error "question must be a JSON object"
 
 let parse_quiz_json (json : Yojson.Basic.t) : (quiz, string) result =
@@ -577,6 +681,10 @@ let grade_question (q : question) (ans : answer option) : bool =
       List.sort_uniq compare e = List.sort_uniq compare a
   | A_truefalse e, Some (A_truefalse a) -> e = a
   | A_fill e, Some (A_fill a) -> normalize_fill e = normalize_fill a
+  | A_match e, Some (A_match a) -> e = a
+  | A_order e, Some (A_order a) -> e = a
+  | A_numeric e, Some (A_numeric a) ->
+      abs_float (e -. a) <= q.q_tolerance +. 1e-9
   | _ -> false
 
 (** 返回逐题正误列表与得分 *)
@@ -604,7 +712,7 @@ let compute_quiz_stats ~(total_students : int) (q : quiz)
         | Q_single | Q_multiple ->
             Some (Array.make (List.length question.q_options) 0)
         | Q_truefalse -> Some (Array.make 2 0)
-        | Q_fill -> None
+        | Q_fill | Q_match | Q_order | Q_numeric -> None
       in
       List.iter (fun answers ->
         let ans = List.nth_opt answers qi |> Option.join in
@@ -646,6 +754,115 @@ let compute_quiz_stats ~(total_students : int) (q : quiz)
   in
   ignore total_students;
   (question_stats, avg)
+
+(* ── 课堂投票 ── *)
+
+let json_string_list xs = `List (List.map (fun s -> `String (s : string)) xs)
+
+let poll_to_json (p : poll) : Yojson.Basic.t =
+  `Assoc [
+    ("id", `String p.poll_id);
+    ("question", `String p.poll_question);
+    ("options", json_string_list p.poll_options);
+    ("multi", `Bool p.poll_multi);
+  ]
+
+let poll_of_json (j : Yojson.Basic.t) : poll option =
+  match j with
+  | `Assoc f ->
+      let id = String.trim (str "id" f "") in
+      let question = String.trim (str "question" f "") in
+      let options =
+        list_ "options" f
+        |> List.filter_map (function
+             | `String s ->
+                 let s = String.trim s in
+                 if s = "" then None else Some s
+             | _ -> None)
+      in
+      if id = "" || question = "" || List.length options < 2 then None
+      else
+        Some {
+          poll_id = id;
+          poll_question = question;
+          poll_options = options;
+          poll_multi = bool_ "multi" f false;
+        }
+  | _ -> None
+
+let poll_stat_to_json (s : poll_stat) : Yojson.Basic.t =
+  `Assoc [
+    ("poll_id", `String s.pst_poll_id);
+    ("question", `String s.pst_question);
+    ("options", json_string_list s.pst_options);
+    ("multi", `Bool s.pst_multi);
+    ("counts", `List (List.map (fun n -> `Int n) s.pst_counts));
+    ("voters", `Int s.pst_voters);
+    ("total_students", `Int s.pst_total_students);
+  ]
+
+let poll_stat_of_json (j : Yojson.Basic.t) : poll_stat option =
+  match j with
+  | `Assoc f ->
+      let id = String.trim (str "poll_id" f "") in
+      let question = str "question" f "" in
+      let options = string_list_of_json (`List (list_ "options" f)) in
+      if id = "" || String.trim question = "" || List.length options < 2 then None
+      else
+        let raw_counts = int_list_of_json
+            (match List.assoc_opt "counts" f with
+             | Some j -> j
+             | None -> `List [])
+        in
+        let counts =
+          List.init (List.length options) (fun i ->
+            max 0 (Option.value ~default:0 (List.nth_opt raw_counts i)))
+        in
+        Some {
+          pst_poll_id = id;
+          pst_question = question;
+          pst_options = options;
+          pst_counts = counts;
+          pst_voters = max 0 (int "voters" f 0);
+          pst_total_students = max 0 (int "total_students" f 0);
+          pst_multi = bool_ "multi" f false;
+        }
+  | _ -> None
+
+(** 校验并规范化学生投票：单选恰好一项，多选至少一项且去重排序 *)
+let normalize_poll_vote (p : poll) (options : int list) : int list option =
+  let n = List.length p.poll_options in
+  if n <= 0 || List.exists (fun i -> i < 0 || i >= n) options then None
+  else
+    let valid = List.sort_uniq compare options in
+    match p.poll_multi, valid with
+    | false, [i] -> Some [i]
+    | true, _ :: _ -> Some valid
+    | _ -> None
+
+(** 根据每位已投票学生的选择计算实时统计 *)
+let compute_poll_stat ~(total_students : int) (p : poll)
+    (votes : (string * int list) list) : poll_stat =
+  let n = List.length p.poll_options in
+  let counts = Array.make n 0 in
+  let voters = ref 0 in
+  List.iter (fun (_sid, opts) ->
+    match normalize_poll_vote p opts with
+    | None -> ()
+    | Some valid ->
+        incr voters;
+        List.iter (fun i ->
+          if i >= 0 && i < n then counts.(i) <- counts.(i) + 1) valid
+  ) votes;
+  {
+    pst_poll_id = p.poll_id;
+    pst_question = p.poll_question;
+    pst_options = p.poll_options;
+    pst_counts = Array.to_list counts;
+    pst_voters = !voters;
+    pst_total_students = max 0 total_students;
+    pst_multi = p.poll_multi;
+  }
 
 (* ── 消息编解码 ── *)
 
@@ -719,6 +936,14 @@ let message_to_json (m : message) : Yojson.Basic.t =
   | Quiz_end e -> msg_base "quiz_end" [("quiz_id", `String e.qe_quiz_id)]
   | Hand_raise h -> msg_base "hand" [("up", `Bool h.hr_up)]
   | Hands hs -> msg_base "hands" [("hands", hands_to_json hs)]
+  | Poll_start p -> msg_base "poll_start" [("poll", poll_to_json p)]
+  | Poll_vote v ->
+      msg_base "poll_vote" [
+        ("poll_id", `String v.pv_poll_id);
+        ("options", `List (List.map (fun i -> `Int i) v.pv_options));
+      ]
+  | Poll_stats s -> msg_base "poll_stats" [("stats", poll_stat_to_json s)]
+  | Poll_end e -> msg_base "poll_end" [("poll_id", `String e.pe_poll_id)]
   | Error_msg msg -> msg_base "error" [("message", `String msg)]
   | Leave -> msg_base "leave" []
   | Ping -> msg_base "ping" []
@@ -841,6 +1066,30 @@ let message_of_json (j : Yojson.Basic.t) : (message, string) result =
              Ok (Hands (hands_of_json
                           (match List.assoc_opt "hands" fields with
                            | Some j -> j | None -> `List [])))
+         | "poll_start" ->
+             (match List.assoc_opt "poll" fields with
+              | Some j ->
+                  (match poll_of_json j with
+                   | Some p -> Ok (Poll_start p)
+                   | None -> Error "invalid poll payload")
+              | None -> Error "poll_start missing poll")
+         | "poll_vote" ->
+             Ok (Poll_vote {
+               pv_poll_id = str "poll_id" fields "";
+               pv_options =
+                 int_list_of_json
+                   (match List.assoc_opt "options" fields with
+                    | Some j -> j | None -> `List []);
+             })
+         | "poll_stats" ->
+             (match List.assoc_opt "stats" fields with
+              | Some j ->
+                  (match poll_stat_of_json j with
+                   | Some s -> Ok (Poll_stats s)
+                   | None -> Error "invalid poll_stats payload")
+              | None -> Error "poll_stats missing stats")
+         | "poll_end" ->
+             Ok (Poll_end { pe_poll_id = str "poll_id" fields "" })
          | "error" -> Ok (Error_msg (str "message" fields ""))
          | "leave" -> Ok Leave
          | "ping" -> Ok Ping

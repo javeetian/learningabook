@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Sänk handen",
   "classroom.hands": "Uppräckta händer",
   "classroom.clear_hands": "Rensa",
-  "classroom.export_record": "Exportera protokoll"
+  "classroom.export_record": "Exportera protokoll",
+  "classroom.poll": "Klassrumsomröstning",
+  "classroom.start_poll": "Starta omröstning...",
+  "classroom.end_poll": "Avsluta omröstning",
+  "classroom.poll_question": "Fråga",
+  "classroom.poll_options": "Alternativ (tomma alternativ ignoreras)",
+  "classroom.poll_multi": "Tillåt flera val",
+  "classroom.vote": "Rösta",
+  "classroom.poll_voted": "Röstat",
+  "classroom.poll_ended": "Omröstningen är avslutad",
+  "classroom.poll_results": "Omröstningsresultat",
+  "classroom.poll_select": "Välj minst ett alternativ",
+  "classroom.poll_invalid": "Ange en fråga och minst två alternativ",
+  "classroom.vote_failed": "Kunde inte skicka röst",
+  "classroom.q_match": "Matcha varje objekt med rätt alternativ",
+  "classroom.q_order": "Klicka på objekten i rätt ordning"
 }

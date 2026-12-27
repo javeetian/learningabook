@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Sænk hånd",
   "classroom.hands": "Hævede hænder",
   "classroom.clear_hands": "Ryd",
-  "classroom.export_record": "Eksportér optegnelse"
+  "classroom.export_record": "Eksportér optegnelse",
+  "classroom.poll": "Klasseafstemning",
+  "classroom.start_poll": "Start afstemning...",
+  "classroom.end_poll": "Afslut afstemning",
+  "classroom.poll_question": "Spørgsmål",
+  "classroom.poll_options": "Valgmuligheder (tomme valgmuligheder ignoreres)",
+  "classroom.poll_multi": "Tillad flere valg",
+  "classroom.vote": "Stem",
+  "classroom.poll_voted": "Stemt",
+  "classroom.poll_ended": "Afstemning afsluttet",
+  "classroom.poll_results": "Afstemningsresultater",
+  "classroom.poll_select": "Vælg mindst én valgmulighed",
+  "classroom.poll_invalid": "Indtast et spørgsmål og mindst to valgmuligheder",
+  "classroom.vote_failed": "Kunne ikke afgive stemme",
+  "classroom.q_match": "Match hvert element med den rigtige valgmulighed",
+  "classroom.q_order": "Klik på elementer i den rigtige rækkefølge"
 }

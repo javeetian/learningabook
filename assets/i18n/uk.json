@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Опустити руку",
   "classroom.hands": "Підняті руки",
   "classroom.clear_hands": "Очистити",
-  "classroom.export_record": "Експортувати запис"
+  "classroom.export_record": "Експортувати запис",
+  "classroom.poll": "Опитування класу",
+  "classroom.start_poll": "Почати опитування...",
+  "classroom.end_poll": "Завершити опитування",
+  "classroom.poll_question": "Питання",
+  "classroom.poll_options": "Варіанти (порожні варіанти ігноруються)",
+  "classroom.poll_multi": "Дозволити кілька варіантів",
+  "classroom.vote": "Голосувати",
+  "classroom.poll_voted": "Проголосовано",
+  "classroom.poll_ended": "Опитування завершено",
+  "classroom.poll_results": "Результати опитування",
+  "classroom.poll_select": "Виберіть принаймні один варіант",
+  "classroom.poll_invalid": "Введіть питання та принаймні два варіанти",
+  "classroom.vote_failed": "Не вдалося надіслати голос",
+  "classroom.q_match": "Зіставте кожен елемент із правильним варіантом",
+  "classroom.q_order": "Натискайте елементи в правильному порядку"
 }

@@ -408,5 +408,20 @@
   "classroom.lower_hand": "হাত নামান",
   "classroom.hands": "তোলা হাত",
   "classroom.clear_hands": "মুছুন",
-  "classroom.export_record": "রেকর্ড রপ্তানি করুন"
+  "classroom.export_record": "রেকর্ড রপ্তানি করুন",
+  "classroom.poll": "শ্রেণিকক্ষ জরিপ",
+  "classroom.start_poll": "জরিপ শুরু করুন...",
+  "classroom.end_poll": "জরিপ শেষ করুন",
+  "classroom.poll_question": "প্রশ্ন",
+  "classroom.poll_options": "অপশন (খালি অপশন উপেক্ষা করা হবে)",
+  "classroom.poll_multi": "একাধিক পছন্দের অনুমতি দিন",
+  "classroom.vote": "ভোট দিন",
+  "classroom.poll_voted": "ভোট দেওয়া হয়েছে",
+  "classroom.poll_ended": "জরিপ শেষ",
+  "classroom.poll_results": "জরিপের ফলাফল",
+  "classroom.poll_select": "অন্তত একটি অপশন নির্বাচন করুন",
+  "classroom.poll_invalid": "একটি প্রশ্ন এবং অন্তত দুটি অপশন লিখুন",
+  "classroom.vote_failed": "ভোট জমা দেওয়া যায়নি",
+  "classroom.q_match": "প্রতিটি আইটেম সঠিক অপশনের সাথে মেলান",
+  "classroom.q_order": "সঠিক ক্রমে আইটেমগুলোতে ক্লিক করুন"
 }

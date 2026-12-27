@@ -56,6 +56,11 @@ type snapshot = {
   snap_highlights : highlight list;
   snap_chat : chat_message list;
   snap_hands : hand list;
+  snap_poll : poll option;
+  snap_poll_voted : bool;
+  snap_poll_my_vote : int list;
+  snap_poll_stats : poll_stat option;
+  snap_poll_ended : bool;
   snap_quiz : quiz option;
   snap_quiz_submitted : bool;
   snap_quiz_result : (bool list * int) option;
@@ -83,6 +88,12 @@ type t = {
   mutable remote_highlights : highlight list;
   mutable chat : chat_message list;
   mutable hands : hand list;
+  mutable poll : poll option;
+  mutable poll_votes : (string * int list) list;  (* 教师端：学生 id -> 选择 *)
+  mutable poll_stats : poll_stat option;
+  mutable poll_ended : bool;
+  mutable poll_voted : bool;      (* 学生端：本次投票是否已提交 *)
+  mutable poll_my_vote : int list option;
   mutable quiz : quiz option;
   mutable quiz_submitted : bool;
   mutable quiz_answers : answer option list;
@@ -97,6 +108,7 @@ type t = {
   mutable teacher_clients : conn list;
   lock : Mutex.t;
   write_lock : Mutex.t;
+  poll_lock : Mutex.t;  (* 串行化投票状态更新与统计广播，避免并发投票导致客户端收到旧统计 *)
   id_counter : int ref;
 }
 
@@ -107,6 +119,10 @@ let max_students = 100
 let with_lock t f =
   Mutex.lock t.lock;
   Fun.protect ~finally:(fun () -> Mutex.unlock t.lock) (fun () -> f ())
+
+let with_poll_lock t f =
+  Mutex.lock t.poll_lock;
+  Fun.protect ~finally:(fun () -> Mutex.unlock t.poll_lock) (fun () -> f ())
 
 let bump_locked t = t.version <- t.version + 1
 
@@ -142,6 +158,12 @@ let snapshot (t : t) : snapshot =
       snap_highlights = t.remote_highlights;
       snap_chat = t.chat;
       snap_hands = t.hands;
+      snap_poll = t.poll;
+      snap_poll_voted = t.poll_voted;
+      snap_poll_my_vote =
+        (match t.poll_my_vote with Some xs -> xs | None -> []);
+      snap_poll_stats = t.poll_stats;
+      snap_poll_ended = t.poll_ended;
       snap_quiz = t.quiz;
       snap_quiz_submitted = t.quiz_submitted;
       snap_quiz_result = t.quiz_result;
@@ -249,19 +271,34 @@ let make_welcome_locked (t : t) : message =
 let handle_teacher_client (t : t) (conn : conn) : unit =
   let known = ref false in
   let remove_client () =
-    let removed =
+    let removed, _poll_update =
       with_lock t (fun () ->
         if List.memq conn t.teacher_clients then begin
           t.teacher_clients <- List.filter (fun c -> c != conn) t.teacher_clients;
           t.members <- List.filter (fun m -> m.m_id <> conn.cn_id) t.members;
           t.hands <- List.filter (fun h -> h.hand_student_id <> conn.cn_id) t.hands;
+          let ps =
+            match t.poll with
+            | Some p ->
+                let st =
+                  compute_poll_stat ~total_students:(List.length t.members)
+                    p t.poll_votes
+                in
+                t.poll_stats <- Some st;
+                Some st
+            | None -> None
+          in
           bump_locked t;
-          true
-        end else false)
+          (true, ps)
+        end else (false, None))
     in
     if removed then begin
       broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
-      broadcast_teacher t (Hands (with_lock t (fun () -> t.hands)))
+      broadcast_teacher t (Hands (with_lock t (fun () -> t.hands)));
+      with_poll_lock t (fun () ->
+        match with_lock t (fun () -> (t.poll, t.poll_stats)) with
+        | Some _, Some st -> broadcast_teacher t (Poll_stats st)
+        | _ -> ())
     end;
     close_conn conn
   in
@@ -333,7 +370,24 @@ let handle_teacher_client (t : t) (conn : conn) : unit =
                     qst_average = s.st_average;
                     qst_per_question = s.st_per_question;
                   })))
-           | None -> ())
+           | None -> ());
+          (* 同步当前投票状态，支持中途重连 *)
+          with_poll_lock t (fun () ->
+            let poll, poll_stats, poll_ended =
+              with_lock t (fun () -> (t.poll, t.poll_stats, t.poll_ended))
+            in
+            match poll with
+            | Some p ->
+                ignore (send_json_conn t conn (message_to_json (Poll_start p)));
+                (match poll_stats with
+                 | Some st ->
+                     ignore (send_json_conn t conn
+                       (message_to_json (Poll_stats st)))
+                 | None -> ());
+                if poll_ended then
+                  ignore (send_json_conn t conn
+                    (message_to_json (Poll_end { pe_poll_id = p.poll_id })))
+            | None -> ())
         end
     | Chat c when !known ->
         let c =
@@ -416,6 +470,34 @@ let handle_teacher_client (t : t) (conn : conn) : unit =
             t.hands)
         in
         broadcast_teacher t (Hands hands)
+    | Poll_vote v when !known ->
+        with_poll_lock t (fun () ->
+          let stat_opt, accepted =
+            with_lock t (fun () ->
+              match t.poll with
+              | Some p when p.poll_id = v.pv_poll_id && not t.poll_ended ->
+                  if List.exists (fun (sid, _) -> sid = conn.cn_id) t.poll_votes
+                  then (t.poll_stats, false)
+                  else
+                    (match normalize_poll_vote p v.pv_options with
+                     | None -> (t.poll_stats, false)
+                     | Some opts ->
+                         t.poll_votes <- t.poll_votes @ [(conn.cn_id, opts)];
+                         let st =
+                           compute_poll_stat
+                             ~total_students:(List.length t.members)
+                             p t.poll_votes
+                         in
+                         t.poll_stats <- Some st;
+                         bump_locked t;
+                         (Some st, true))
+              | _ -> (None, false))
+          in
+          match stat_opt with
+          | Some st when accepted -> broadcast_teacher t (Poll_stats st)
+          | Some st ->
+              ignore (send_json_conn t conn (message_to_json (Poll_stats st)))
+          | None -> ())
     | Hands _ -> ()
     | Ping ->
         ignore (send_json_conn t conn (message_to_json Pong))
@@ -515,6 +597,12 @@ let create_teacher ~(name : string) ~(port : int) ~(book : book_info) :
         remote_highlights = [];
         chat = [];
         hands = [];
+        poll = None;
+        poll_votes = [];
+        poll_stats = None;
+        poll_ended = false;
+        poll_voted = false;
+        poll_my_vote = None;
         quiz = None;
         quiz_submitted = false;
         quiz_answers = [];
@@ -529,6 +617,7 @@ let create_teacher ~(name : string) ~(port : int) ~(book : book_info) :
         teacher_clients = [];
         lock = Mutex.create ();
         write_lock = Mutex.create ();
+        poll_lock = Mutex.create ();
         id_counter = ref 0;
       } in
       ignore (Thread.create (fun () -> accept_loop t sock) ());
@@ -606,6 +695,23 @@ let handle_student_message (t : t) (msg : message) : unit =
       with_lock t (fun () -> t.members <- ms; bump_locked t)
   | Hands hs ->
       with_lock t (fun () -> t.hands <- hs; bump_locked t)
+  | Poll_start p ->
+      with_lock t (fun () ->
+        t.poll <- Some p;
+        t.poll_stats <- None;
+        t.poll_ended <- false;
+        t.poll_voted <- false;
+        t.poll_my_vote <- None;
+        bump_locked t)
+  | Poll_stats s ->
+      with_lock t (fun () -> t.poll_stats <- Some s; bump_locked t)
+  | Poll_end e ->
+      with_lock t (fun () ->
+        (match t.poll with
+         | Some p when p.poll_id = e.pe_poll_id -> t.poll_ended <- true
+         | None -> t.poll_ended <- true
+         | Some _ -> ());
+        bump_locked t)
   | Chat c ->
       with_lock t (fun () -> append_chat_locked t c)
   | Quiz_start q ->
@@ -768,6 +874,12 @@ let join_student ~(name : string) ~(host : string) ~(port : int)
       remote_highlights = [];
       chat = [];
       hands = [];
+      poll = None;
+      poll_votes = [];
+      poll_stats = None;
+      poll_ended = false;
+      poll_voted = false;
+      poll_my_vote = None;
       quiz = None;
       quiz_submitted = false;
       quiz_answers = [];
@@ -782,6 +894,7 @@ let join_student ~(name : string) ~(host : string) ~(port : int)
       teacher_clients = [];
       lock = Mutex.create ();
       write_lock = Mutex.create ();
+      poll_lock = Mutex.create ();
       id_counter = ref 0;
     } in
     ignore (Thread.create (fun () -> student_connect_loop t) ());
@@ -955,6 +1068,88 @@ let clear_hands (t : t) : unit =
     broadcast_teacher t (Hands [])
   end
 
+(* ── 课堂投票 ── *)
+
+let teacher_start_poll (t : t) (poll : poll) : unit =
+  if t.role = Teacher then begin
+    let question = String.trim poll.poll_question in
+    let options =
+      List.map String.trim poll.poll_options
+      |> List.filter (fun s -> s <> "")
+    in
+    if question <> "" && List.length options >= 2 then begin
+      with_poll_lock t (fun () ->
+        let p, st =
+          with_lock t (fun () ->
+            let id =
+              let raw = String.trim poll.poll_id in
+              if raw <> "" then raw else next_id t
+            in
+            let p = {
+              poll with
+              poll_id = id;
+              poll_question = question;
+              poll_options = options;
+            } in
+            let st =
+              compute_poll_stat ~total_students:(List.length t.members) p []
+            in
+            t.poll <- Some p;
+            t.poll_votes <- [];
+            t.poll_stats <- Some st;
+            t.poll_ended <- false;
+            t.poll_voted <- false;
+            t.poll_my_vote <- None;
+            bump_locked t;
+            (p, st))
+        in
+        broadcast_teacher t (Poll_start p);
+        broadcast_teacher t (Poll_stats st))
+    end
+  end
+
+let teacher_end_poll (t : t) : unit =
+  if t.role = Teacher then
+    with_poll_lock t (fun () ->
+      match
+        with_lock t (fun () ->
+          match t.poll with
+          | Some p when not t.poll_ended ->
+              t.poll_ended <- true;
+              bump_locked t;
+              Some p.poll_id
+          | _ -> None)
+      with
+      | Some id -> broadcast_teacher t (Poll_end { pe_poll_id = id })
+      | None -> ())
+
+let student_vote_poll ?(poll_id = "") (t : t) (options : int list) : bool =
+  if t.role <> Student then false
+  else
+    let info =
+      with_lock t (fun () ->
+        match t.poll with
+        | Some p
+          when not t.poll_ended && not t.poll_voted
+               && (poll_id = "" || poll_id = p.poll_id) ->
+            (match normalize_poll_vote p options with
+             | Some opts -> Some (p.poll_id, opts)
+             | None -> None)
+        | _ -> None)
+    in
+    match info with
+    | None -> false
+    | Some (poll_id, opts) ->
+        let sent =
+          send_to_student t (Poll_vote { pv_poll_id = poll_id; pv_options = opts })
+        in
+        if sent then
+          with_lock t (fun () ->
+            t.poll_voted <- true;
+            t.poll_my_vote <- Some opts;
+            bump_locked t);
+        sent
+
 (* ── 课堂记录导出 ── *)
 
 (** 导出课堂记录 Markdown 到数据目录 classroom/<room>/record-<ts>.md *)
@@ -1007,6 +1202,27 @@ let export_classroom_record (t : t) ~(data_dir : string) :
         let tm = Unix.localtime c.c_ts in
         add "- [%02d:%02d] %s: %s\n"
           tm.Unix.tm_hour tm.Unix.tm_min c.c_from c.c_text) chat;
+    add "\n## Poll\n\n";
+    (match snap.snap_poll, snap.snap_poll_stats with
+     | None, _ -> add "- (none)\n"
+     | Some p, stats ->
+         add "### %s\n\n" p.poll_question;
+         let counts =
+           match stats with Some st -> st.pst_counts | None -> []
+         in
+         List.iteri (fun i opt ->
+           let count = Option.value ~default:0 (List.nth_opt counts i) in
+           add "- %c. %s: %d\n"
+             (Char.chr (Char.code 'A' + (i mod 26))) opt count)
+           p.poll_options;
+         let voters, total =
+           match stats with
+           | Some st -> (st.pst_voters, st.pst_total_students)
+           | None -> (0, 0)
+         in
+         add "\n- Voted: %d / %d\n" voters total;
+         add "- Ended: %s\n"
+           (if snap.snap_poll_ended then "yes" else "no"));
     add "\n## Quiz\n\n";
     (match quiz with
      | None -> add "- (none)\n"
@@ -1066,6 +1282,20 @@ let save_teacher_results (t : t) ~(data_dir : string) : (string, string) result 
                    ("answers", `List (List.map answer_tagged_to_json s.sub_answers));
                    ("saved_at", `Float (Unix.gettimeofday ()));
                  ]) submissions));
+              ("poll",
+               (match snap.snap_poll, snap.snap_poll_stats with
+                | Some p, Some st ->
+                    `Assoc [
+                      ("poll", poll_to_json p);
+                      ("stats", poll_stat_to_json st);
+                      ("ended", `Bool snap.snap_poll_ended);
+                    ]
+                | Some p, None ->
+                    `Assoc [
+                      ("poll", poll_to_json p);
+                      ("ended", `Bool snap.snap_poll_ended);
+                    ]
+                | None, _ -> `Null));
               ("chat",
                `List (List.map chat_to_json chat));
             ]

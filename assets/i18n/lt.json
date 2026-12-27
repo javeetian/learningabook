@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Nuleisti ranką",
   "classroom.hands": "Pakeltos rankos",
   "classroom.clear_hands": "Išvalyti",
-  "classroom.export_record": "Eksportuoti įrašą"
+  "classroom.export_record": "Eksportuoti įrašą",
+  "classroom.poll": "Klasės apklausa",
+  "classroom.start_poll": "Pradėti apklausą...",
+  "classroom.end_poll": "Baigti apklausą",
+  "classroom.poll_question": "Klausimas",
+  "classroom.poll_options": "Parinktys (tuščios parinktys ignoruojamos)",
+  "classroom.poll_multi": "Leisti kelis pasirinkimus",
+  "classroom.vote": "Balsuoti",
+  "classroom.poll_voted": "Balsuota",
+  "classroom.poll_ended": "Apklausa baigta",
+  "classroom.poll_results": "Apklausos rezultatai",
+  "classroom.poll_select": "Pasirinkite bent vieną parinktį",
+  "classroom.poll_invalid": "Įveskite klausimą ir bent dvi parinktis",
+  "classroom.vote_failed": "Nepavyko pateikti balso",
+  "classroom.q_match": "Sulygiuokite kiekvieną elementą su teisinga parinktimi",
+  "classroom.q_order": "Spustelėkite elementus teisinga tvarka"
 }

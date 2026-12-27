@@ -408,5 +408,20 @@
   "classroom.lower_hand": "手を下ろす",
   "classroom.hands": "挙手した人",
   "classroom.clear_hands": "クリア",
-  "classroom.export_record": "記録をエクスポート"
+  "classroom.export_record": "記録をエクスポート",
+  "classroom.poll": "クラス投票",
+  "classroom.start_poll": "投票を開始...",
+  "classroom.end_poll": "投票を終了",
+  "classroom.poll_question": "質問",
+  "classroom.poll_options": "選択肢（空欄は無視されます）",
+  "classroom.poll_multi": "複数選択を許可",
+  "classroom.vote": "投票",
+  "classroom.poll_voted": "投票済み",
+  "classroom.poll_ended": "投票終了",
+  "classroom.poll_results": "投票結果",
+  "classroom.poll_select": "選択肢を1つ以上選んでください",
+  "classroom.poll_invalid": "質問と2つ以上の選択肢を入力してください",
+  "classroom.vote_failed": "投票を送信できませんでした",
+  "classroom.q_match": "各項目を正しい選択肢と組み合わせてください",
+  "classroom.q_order": "項目を正しい順にクリックしてください"
 }

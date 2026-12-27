@@ -408,5 +408,20 @@
   "classroom.lower_hand": "دست پایین آوردن",
   "classroom.hands": "دست‌های بلندشده",
   "classroom.clear_hands": "پاک کردن",
-  "classroom.export_record": "خروجی گرفتن از گزارش"
+  "classroom.export_record": "خروجی گرفتن از گزارش",
+  "classroom.poll": "نظرسنجی کلاس",
+  "classroom.start_poll": "شروع نظرسنجی...",
+  "classroom.end_poll": "پایان نظرسنجی",
+  "classroom.poll_question": "پرسش",
+  "classroom.poll_options": "گزینه‌ها (گزینه‌های خالی نادیده گرفته می‌شوند)",
+  "classroom.poll_multi": "اجازه انتخاب چندگانه",
+  "classroom.vote": "رأی دادن",
+  "classroom.poll_voted": "رأی داده شد",
+  "classroom.poll_ended": "نظرسنجی پایان یافت",
+  "classroom.poll_results": "نتایج نظرسنجی",
+  "classroom.poll_select": "دست‌کم یک گزینه انتخاب کنید",
+  "classroom.poll_invalid": "یک پرسش و دست‌کم دو گزینه وارد کنید",
+  "classroom.vote_failed": "ارسال رأی ممکن نشد",
+  "classroom.q_match": "هر مورد را با گزینه درست تطبیق دهید",
+  "classroom.q_order": "موارد را به ترتیب درست کلیک کنید"
 }

@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Ule dorën",
   "classroom.hands": "Duart e ngritura",
   "classroom.clear_hands": "Pastro",
-  "classroom.export_record": "Eksporto regjistrin"
+  "classroom.export_record": "Eksporto regjistrin",
+  "classroom.poll": "Sondazh klase",
+  "classroom.start_poll": "Fillo sondazhin...",
+  "classroom.end_poll": "Përfundo sondazhin",
+  "classroom.poll_question": "Pyetje",
+  "classroom.poll_options": "Opsione (opsionet bosh injorohen)",
+  "classroom.poll_multi": "Lejo zgjedhje të shumta",
+  "classroom.vote": "Voto",
+  "classroom.poll_voted": "Votuar",
+  "classroom.poll_ended": "Sondazhi përfundoi",
+  "classroom.poll_results": "Rezultatet e sondazhit",
+  "classroom.poll_select": "Zgjidh të paktën një opsion",
+  "classroom.poll_invalid": "Shkruaj një pyetje dhe të paktën dy opsione",
+  "classroom.vote_failed": "Vota nuk u dërgua dot",
+  "classroom.q_match": "Lidh çdo element me opsionin e saktë",
+  "classroom.q_order": "Kliko elementet në rendin e saktë"
 }

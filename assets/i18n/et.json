@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Langeta käsi",
   "classroom.hands": "Tõstetud käed",
   "classroom.clear_hands": "Tühjenda",
-  "classroom.export_record": "Ekspordi kirje"
+  "classroom.export_record": "Ekspordi kirje",
+  "classroom.poll": "Klassi küsitlus",
+  "classroom.start_poll": "Alusta küsitlust...",
+  "classroom.end_poll": "Lõpeta küsitlus",
+  "classroom.poll_question": "Küsimus",
+  "classroom.poll_options": "Valikud (tühjad valikud jäetakse vahele)",
+  "classroom.poll_multi": "Lubage mitut valikut",
+  "classroom.vote": "Hääleta",
+  "classroom.poll_voted": "Hääletatud",
+  "classroom.poll_ended": "Küsitlus lõppes",
+  "classroom.poll_results": "Küsitluse tulemused",
+  "classroom.poll_select": "Valige vähemalt üks valik",
+  "classroom.poll_invalid": "Sisestage küsimus ja vähemalt kaks valikut",
+  "classroom.vote_failed": "Häält ei saanud esitada",
+  "classroom.q_match": "Sobita iga üksus õige valikuga",
+  "classroom.q_order": "Klõpsake üksusi õiges järjekorras"
 }

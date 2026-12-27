@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Spusti roko",
   "classroom.hands": "Dvignjene roke",
   "classroom.clear_hands": "Počisti",
-  "classroom.export_record": "Izvozi zapis"
+  "classroom.export_record": "Izvozi zapis",
+  "classroom.poll": "Anketa v razredu",
+  "classroom.start_poll": "Začni anketo...",
+  "classroom.end_poll": "Končaj anketo",
+  "classroom.poll_question": "Vprašanje",
+  "classroom.poll_options": "Možnosti (prazne možnosti se prezrejo)",
+  "classroom.poll_multi": "Dovoli več izbir",
+  "classroom.vote": "Glasuj",
+  "classroom.poll_voted": "Glasovano",
+  "classroom.poll_ended": "Anketa je končana",
+  "classroom.poll_results": "Rezultati ankete",
+  "classroom.poll_select": "Izberite vsaj eno možnost",
+  "classroom.poll_invalid": "Vnesite vprašanje in vsaj dve možnosti",
+  "classroom.vote_failed": "Glasu ni bilo mogoče poslati",
+  "classroom.q_match": "Poveži vsak element s pravilno možnostjo",
+  "classroom.q_order": "Klikaj elemente v pravilnem vrstnem redu"
 }

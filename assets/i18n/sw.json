@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Shusha mkono",
   "classroom.hands": "Mikono iliyoinuliwa",
   "classroom.clear_hands": "Futa",
-  "classroom.export_record": "Hamisha rekodi"
+  "classroom.export_record": "Hamisha rekodi",
+  "classroom.poll": "Kura ya Darasa",
+  "classroom.start_poll": "Anza Kura...",
+  "classroom.end_poll": "Maliza Kura",
+  "classroom.poll_question": "Swali",
+  "classroom.poll_options": "Chaguo (chaguo tupu hazizingatiwi)",
+  "classroom.poll_multi": "Ruhusu chaguo nyingi",
+  "classroom.vote": "Piga kura",
+  "classroom.poll_voted": "Umepiga kura",
+  "classroom.poll_ended": "Kura imeisha",
+  "classroom.poll_results": "Matokeo ya Kura",
+  "classroom.poll_select": "Chagua angalau chaguo moja",
+  "classroom.poll_invalid": "Weka swali na angalau chaguo mbili",
+  "classroom.vote_failed": "Imeshindwa kutuma kura",
+  "classroom.q_match": "Oanisha kila kipengele na chaguo sahihi",
+  "classroom.q_order": "Bofya vipengele kwa mpangilio sahihi"
 }

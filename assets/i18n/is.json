@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Lækka hönd",
   "classroom.hands": "Uppréttar hendur",
   "classroom.clear_hands": "Hreinsa",
-  "classroom.export_record": "Flytja út skrá"
+  "classroom.export_record": "Flytja út skrá",
+  "classroom.poll": "Bekkarkönnun",
+  "classroom.start_poll": "Byrja könnun...",
+  "classroom.end_poll": "Ljúka könnun",
+  "classroom.poll_question": "Spurning",
+  "classroom.poll_options": "Valmöguleikar (auðir valmöguleikar eru hunsaðir)",
+  "classroom.poll_multi": "Leyfa marga valmöguleika",
+  "classroom.vote": "Kjósa",
+  "classroom.poll_voted": "Kosið",
+  "classroom.poll_ended": "Könnun lokið",
+  "classroom.poll_results": "Niðurstöður könnunar",
+  "classroom.poll_select": "Veldu að minnsta kosti einn valmöguleika",
+  "classroom.poll_invalid": "Sláðu inn spurningu og að minnsta kosti tvo valmöguleika",
+  "classroom.vote_failed": "Ekki tókst að senda atkvæði",
+  "classroom.q_match": "Púslaðu hverju atriði við rétta valmöguleika",
+  "classroom.q_order": "Smelltu á atriði í réttri röð"
 }

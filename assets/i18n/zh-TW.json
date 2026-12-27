@@ -408,5 +408,20 @@
   "classroom.lower_hand": "放下手",
   "classroom.hands": "舉手名單",
   "classroom.clear_hands": "清除",
-  "classroom.export_record": "匯出課堂記錄"
+  "classroom.export_record": "匯出課堂記錄",
+  "classroom.poll": "課堂投票",
+  "classroom.start_poll": "發起投票...",
+  "classroom.end_poll": "結束投票",
+  "classroom.poll_question": "投票問題",
+  "classroom.poll_options": "選項（留空忽略）",
+  "classroom.poll_multi": "允許多選",
+  "classroom.vote": "投票",
+  "classroom.poll_voted": "已投票",
+  "classroom.poll_ended": "投票已結束",
+  "classroom.poll_results": "投票結果",
+  "classroom.poll_select": "請至少選擇一個選項",
+  "classroom.poll_invalid": "請輸入問題和至少兩個選項",
+  "classroom.vote_failed": "投票提交失敗",
+  "classroom.q_match": "為每項選擇正確的配對項",
+  "classroom.q_order": "按正確順序依次點擊各項"
 }

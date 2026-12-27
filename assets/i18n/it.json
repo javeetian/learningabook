@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Abbassa la mano",
   "classroom.hands": "Mani alzate",
   "classroom.clear_hands": "Cancella",
-  "classroom.export_record": "Esporta registro"
+  "classroom.export_record": "Esporta registro",
+  "classroom.poll": "Sondaggio in classe",
+  "classroom.start_poll": "Avvia sondaggio...",
+  "classroom.end_poll": "Termina sondaggio",
+  "classroom.poll_question": "Domanda",
+  "classroom.poll_options": "Opzioni (le opzioni vuote vengono ignorate)",
+  "classroom.poll_multi": "Consenti più scelte",
+  "classroom.vote": "Vota",
+  "classroom.poll_voted": "Votato",
+  "classroom.poll_ended": "Sondaggio terminato",
+  "classroom.poll_results": "Risultati del sondaggio",
+  "classroom.poll_select": "Seleziona almeno un'opzione",
+  "classroom.poll_invalid": "Inserisci una domanda e almeno due opzioni",
+  "classroom.vote_failed": "Impossibile inviare il voto",
+  "classroom.q_match": "Abbina ogni elemento all'opzione corretta",
+  "classroom.q_order": "Fai clic sugli elementi nell'ordine corretto"
 }

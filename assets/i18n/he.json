@@ -408,5 +408,20 @@
   "classroom.lower_hand": "הורדת יד",
   "classroom.hands": "ידיים מורמות",
   "classroom.clear_hands": "נקה",
-  "classroom.export_record": "ייצוא רשומה"
+  "classroom.export_record": "ייצוא רשומה",
+  "classroom.poll": "סקר כיתה",
+  "classroom.start_poll": "התחל סקר...",
+  "classroom.end_poll": "סיים סקר",
+  "classroom.poll_question": "שאלה",
+  "classroom.poll_options": "אפשרויות (אפשרויות ריקות ייתעלמו)",
+  "classroom.poll_multi": "אפשר בחירה מרובה",
+  "classroom.vote": "הצבע",
+  "classroom.poll_voted": "הצבעת",
+  "classroom.poll_ended": "הסקר הסתיים",
+  "classroom.poll_results": "תוצאות הסקר",
+  "classroom.poll_select": "בחר לפחות אפשרות אחת",
+  "classroom.poll_invalid": "הזן שאלה ולפחות שתי אפשרויות",
+  "classroom.vote_failed": "לא ניתן לשלוח את ההצבעה",
+  "classroom.q_match": "התאם כל פריט לאפשרות הנכונה",
+  "classroom.q_order": "לחץ על הפריטים בסדר הנכון"
 }

@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Κατέβασε χέρι",
   "classroom.hands": "Σηκωμένα χέρια",
   "classroom.clear_hands": "Καθαρισμός",
-  "classroom.export_record": "Εξαγωγή αρχείου"
+  "classroom.export_record": "Εξαγωγή αρχείου",
+  "classroom.poll": "Ψηφοφορία τάξης",
+  "classroom.start_poll": "Έναρξη ψηφοφορίας...",
+  "classroom.end_poll": "Τέλος ψηφοφορίας",
+  "classroom.poll_question": "Ερώτηση",
+  "classroom.poll_options": "Επιλογές (οι κενές επιλογές αγνοούνται)",
+  "classroom.poll_multi": "Να επιτρέπονται πολλαπλές επιλογές",
+  "classroom.vote": "Ψηφίστε",
+  "classroom.poll_voted": "Ψηφίσατε",
+  "classroom.poll_ended": "Η ψηφοφορία έληξε",
+  "classroom.poll_results": "Αποτελέσματα ψηφοφορίας",
+  "classroom.poll_select": "Επιλέξτε τουλάχιστον μία επιλογή",
+  "classroom.poll_invalid": "Εισαγάγετε μια ερώτηση και τουλάχιστον δύο επιλογές",
+  "classroom.vote_failed": "Αποτυχία υποβολής ψήφου",
+  "classroom.q_match": "Αντιστοιχίστε κάθε στοιχείο με τη σωστή επιλογή",
+  "classroom.q_order": "Κάντε κλικ στα στοιχεία με τη σωστή σειρά"
 }

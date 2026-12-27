@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Kéz leengedése",
   "classroom.hands": "Felemelt kezek",
   "classroom.clear_hands": "Törlés",
-  "classroom.export_record": "Jegyzőkönyv exportálása"
+  "classroom.export_record": "Jegyzőkönyv exportálása",
+  "classroom.poll": "Osztálytermi szavazás",
+  "classroom.start_poll": "Szavazás indítása...",
+  "classroom.end_poll": "Szavazás befejezése",
+  "classroom.poll_question": "Kérdés",
+  "classroom.poll_options": "Opciók (az üres opciók figyelmen kívül maradnak)",
+  "classroom.poll_multi": "Több választás engedélyezése",
+  "classroom.vote": "Szavazás",
+  "classroom.poll_voted": "Szavazott",
+  "classroom.poll_ended": "A szavazás véget ért",
+  "classroom.poll_results": "Szavazás eredményei",
+  "classroom.poll_select": "Válasszon legalább egy opciót",
+  "classroom.poll_invalid": "Adjon meg egy kérdést és legalább két opciót",
+  "classroom.vote_failed": "Nem sikerült elküldeni a szavazatot",
+  "classroom.q_match": "Párosítsa az elemet a megfelelő opcióval",
+  "classroom.q_order": "Kattintson az elemekre a helyes sorrendben"
 }

@@ -408,5 +408,20 @@
   "classroom.lower_hand": "放下手",
   "classroom.hands": "举手名单",
   "classroom.clear_hands": "清除",
-  "classroom.export_record": "导出课堂记录"
+  "classroom.export_record": "导出课堂记录",
+  "classroom.poll": "课堂投票",
+  "classroom.start_poll": "发起投票...",
+  "classroom.end_poll": "结束投票",
+  "classroom.poll_question": "投票问题",
+  "classroom.poll_options": "选项（留空忽略）",
+  "classroom.poll_multi": "允许多选",
+  "classroom.vote": "投票",
+  "classroom.poll_voted": "已投票",
+  "classroom.poll_ended": "投票已结束",
+  "classroom.poll_results": "投票结果",
+  "classroom.poll_select": "请至少选择一个选项",
+  "classroom.poll_invalid": "请输入问题和至少两个选项",
+  "classroom.vote_failed": "投票提交失败",
+  "classroom.q_match": "为每项选择正确的匹配项",
+  "classroom.q_order": "按正确顺序依次点击各项"
 }

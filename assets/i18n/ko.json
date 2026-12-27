@@ -408,5 +408,20 @@
   "classroom.lower_hand": "손 내리기",
   "classroom.hands": "손든 사람",
   "classroom.clear_hands": "지우기",
-  "classroom.export_record": "기록 내보내기"
+  "classroom.export_record": "기록 내보내기",
+  "classroom.poll": "교실 투표",
+  "classroom.start_poll": "투표 시작...",
+  "classroom.end_poll": "투표 종료",
+  "classroom.poll_question": "질문",
+  "classroom.poll_options": "선택지 (빈 선택지는 무시됩니다)",
+  "classroom.poll_multi": "복수 선택 허용",
+  "classroom.vote": "투표하기",
+  "classroom.poll_voted": "투표 완료",
+  "classroom.poll_ended": "투표 종료됨",
+  "classroom.poll_results": "투표 결과",
+  "classroom.poll_select": "선택지를 하나 이상 선택하세요",
+  "classroom.poll_invalid": "질문과 선택지를 두 개 이상 입력하세요",
+  "classroom.vote_failed": "투표를 제출할 수 없습니다",
+  "classroom.q_match": "각 항목을 올바른 선택지와 연결하세요",
+  "classroom.q_order": "항목을 올바른 순서로 클릭하세요"
 }

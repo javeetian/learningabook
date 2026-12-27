@@ -408,5 +408,20 @@
   "classroom.lower_hand": "خفض اليد",
   "classroom.hands": "الأيدي المرفوعة",
   "classroom.clear_hands": "مسح",
-  "classroom.export_record": "تصدير سجل الفصل"
+  "classroom.export_record": "تصدير سجل الفصل",
+  "classroom.poll": "استطلاع الفصل",
+  "classroom.start_poll": "بدء الاستطلاع...",
+  "classroom.end_poll": "إنهاء الاستطلاع",
+  "classroom.poll_question": "السؤال",
+  "classroom.poll_options": "الخيارات (يتم تجاهل الخيارات الفارغة)",
+  "classroom.poll_multi": "السماح بخيارات متعددة",
+  "classroom.vote": "تصويت",
+  "classroom.poll_voted": "تم التصويت",
+  "classroom.poll_ended": "انتهى الاستطلاع",
+  "classroom.poll_results": "نتائج الاستطلاع",
+  "classroom.poll_select": "اختر خيارًا واحدًا على الأقل",
+  "classroom.poll_invalid": "أدخل سؤالًا وخيارين على الأقل",
+  "classroom.vote_failed": "تعذر إرسال التصويت",
+  "classroom.q_match": "طابق كل عنصر مع الخيار الصحيح",
+  "classroom.q_order": "انقر على العناصر بالترتيب الصحيح"
 }

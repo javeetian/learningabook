@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Baixa la mà",
   "classroom.hands": "Mans aixecades",
   "classroom.clear_hands": "Neteja",
-  "classroom.export_record": "Exporta el registre"
+  "classroom.export_record": "Exporta el registre",
+  "classroom.poll": "Enquesta de classe",
+  "classroom.start_poll": "Inicia l'enquesta...",
+  "classroom.end_poll": "Finalitza l'enquesta",
+  "classroom.poll_question": "Pregunta",
+  "classroom.poll_options": "Opcions (les opcions buides s'ignoren)",
+  "classroom.poll_multi": "Permet opcions múltiples",
+  "classroom.vote": "Vota",
+  "classroom.poll_voted": "Votat",
+  "classroom.poll_ended": "Enquesta finalitzada",
+  "classroom.poll_results": "Resultats de l'enquesta",
+  "classroom.poll_select": "Selecciona almenys una opció",
+  "classroom.poll_invalid": "Introdueix una pregunta i almenys dues opcions",
+  "classroom.vote_failed": "No s'ha pogut enviar el vot",
+  "classroom.q_match": "Aparella cada element amb l'opció correcta",
+  "classroom.q_order": "Fes clic als elements en l'ordre correcte"
 }

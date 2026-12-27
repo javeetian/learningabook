@@ -408,5 +408,20 @@
   "classroom.lower_hand": "Спушти рака",
   "classroom.hands": "Кренати раце",
   "classroom.clear_hands": "Исчисти",
-  "classroom.export_record": "Извези запис"
+  "classroom.export_record": "Извези запис",
+  "classroom.poll": "Анкета во училница",
+  "classroom.start_poll": "Започни анкета...",
+  "classroom.end_poll": "Заврши анкета",
+  "classroom.poll_question": "Прашање",
+  "classroom.poll_options": "Опции (празните опции се игнорираат)",
+  "classroom.poll_multi": "Дозволи повеќе избори",
+  "classroom.vote": "Гласај",
+  "classroom.poll_voted": "Гласано",
+  "classroom.poll_ended": "Анкетата заврши",
+  "classroom.poll_results": "Резултати од анкетата",
+  "classroom.poll_select": "Изберете барем една опција",
+  "classroom.poll_invalid": "Внесете прашање и барем две опции",
+  "classroom.vote_failed": "Не успеа гласањето",
+  "classroom.q_match": "Спарете ја секоја ставка со правилната опција",
+  "classroom.q_order": "Кликнете ставките по правилен редослед"
 }
