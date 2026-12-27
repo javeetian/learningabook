@@ -1,16 +1,16 @@
 # 课堂模式设计（局域网同步 + 公网中继 + 课堂互动）
 
-**状态**：阶段 1–4 已实现（2026-12-27），包括局域网 TCP 课堂、跟随翻页、教师高亮浮层、课堂讨论、随堂投票、举手、课堂记录导出、连线/排序/数值题型、AI 助手示例插件，以及**纯 OCaml WebSocket 客户端 + 公网中继服务器**（`ws://`）；公网中继支持跨网络创建/加入课堂并复用同一课堂消息协议。仍可选后续：客户端 `wss://` TLS 接入（中继服务端已支持 `--cert/--key`）。
+**状态**：阶段 1–4 已实现（2026-12-27），包括局域网 TCP 课堂、跟随翻页、教师高亮浮层、课堂讨论、随堂投票、举手、课堂记录导出、连线/排序/数值题型、AI 助手示例插件，以及**纯 OCaml WebSocket 客户端 + 公网中继服务器**（`ws://` 与基于 ocaml-tls 的 `wss://`）；公网中继支持跨网络创建/加入课堂并复用同一课堂消息协议；TLS 客户端支持系统信任库、内置 Mozilla CA bundle 兜底与自定义 CA 文件。
 
 ## 一、目标与原则
 
 1. 不依赖外网和账号：教师在应用内创建课堂，学生在同一局域网输入地址 + 房间码即可加入；
 2. 课堂模式作为内置 GUI 插件 `Classroom` 实现，可在「插件 → 内置...」中启停；
 3. 先跑通课堂主链路：模式切换 → 创建/加入 → 跟随教师翻页 → 教师高亮浮层 → 讨论 → 测验；
-4. 传输层与消息协议分离：支持局域网 **TCP + JSON Lines** 与 **WebSocket（`ws://`）公网中继** 两种传输，复用同一课堂消息协议；
+4. 传输层与消息协议分离：支持局域网 **TCP + JSON Lines** 与 **WebSocket（`ws://` / `wss://`）公网中继** 两种传输，复用同一课堂消息协议；
 5. 课堂浮层高亮只存在于内存，不写入学生本地数据库；学生个人笔记/高亮不受影响。
 
-**相关代码**：`gui/classroom_protocol.ml`、`gui/classroom_session.ml`、`gui/classroom_plugin.ml`、`gui/ws_client.ml`、`tools/classroom-relay.py`、`gui/runtime_state.ml`、`gui/window_view_controller.ml`、`gui/menubar.ml`、`gui/window_commands.ml`、`gui/annotation_model.ml`、`gui/right_sidebar.ml`、`main/main.ml`
+**相关代码**：`gui/classroom_protocol.ml`、`gui/classroom_session.ml`、`gui/classroom_plugin.ml`、`gui/ws_client.ml`、`gui/tls_support.ml`、`gui/tls_transport.ml`、`gui/http_client.ml`、`tools/classroom-relay.py`、`gui/runtime_state.ml`、`gui/window_view_controller.ml`、`gui/menubar.ml`、`gui/window_commands.ml`、`gui/annotation_model.ml`、`gui/right_sidebar.ml`、`main/main.ml`
 
 ## 二、界面与模式切换
 
@@ -45,10 +45,11 @@
 - 教师端：
   - 输入自己的显示名称；
   - 服务器地址端口：默认 `0.0.0.0:8765`（可配置），创建后显示本机可用地址与 6 位房间码；
-  - 「中继地址（可选）」填写 `ws://host:port/ws` 时改用公网中继模式（留空为局域网模式；中继地址保存在设置 `classroom_relay_url`）；
+  - 「中继地址（可选）」填写 `ws://host:port/ws` 或 `wss://host:port/ws` 时改用公网中继模式（留空为局域网模式；中继地址保存在设置 `classroom_relay_url`）；
+  - 「CA 证书文件（可选）」填入自定义 CA PEM 文件用于 `wss://` 自签/内网证书（保存到设置 `tls_ca_file`；留空使用系统信任库 + 内置 Mozilla CA bundle）；
 - 学生端：
-  - 输入显示名称、教师地址（局域网 `IP:端口`，如 `192.168.1.10:8765`；或中继 `ws://host:port/ws`）、房间码；
-  - 校验输入并开始连接；
+  - 输入显示名称、教师地址（局域网 `IP:端口`，如 `192.168.1.10:8765`；或中继 `ws://host:port/ws` / `wss://host:port/ws`）、房间码；
+  - 可选填写 CA 证书文件（`tls_ca_file`），校验输入并开始连接；
 - 连接状态与失败信息显示在右侧课堂页签（连接中/已连接/重连中/失败原因）；
 - 同一时间只存在一个课堂会话；创建/加入前若有旧会话先离开。
 
@@ -59,9 +60,10 @@
 - **局域网模式**：TCP（`Unix.socket`）局域网直连，UTF-8 JSON Lines；
   - 教师端在应用内监听端口，接受多个学生连接（上限 100），为每个连接启动读取线程；
   - 学生端后台线程连接、读取；断线后指数退避最多重试 5 次，关闭/离开时停止重连；
-- **公网中继模式**：WebSocket（`ws://`，RFC 6455），教师和学生都主动出站连接中继服务器；
-  - 客户端 `gui/ws_client.ml` 为纯 OCaml 实现（无 C/TLS 依赖）：握手（SHA-1 + Base64 校验 `Sec-WebSocket-Accept`）、客户端掩码帧、分片重组、Ping/Pong/Close、超时读取；
-  - 中继服务器 `tools/classroom-relay.py`（Python 标准库，无第三方依赖）：按房间码隔离并转发课堂 JSON 消息；支持 `--cert/--key` 开启 `wss://`（当前内置客户端仅连接 `ws://`，TLS 客户端接入为可选后续）；
+- **公网中继模式**：WebSocket（`ws://` / `wss://`，RFC 6455），教师和学生都主动出站连接中继服务器；
+  - 客户端 `gui/ws_client.ml` 为纯 OCaml 实现（`ws://` 纯 TCP；`wss://` 使用 `gui/tls_transport.ml` 的 ocaml-tls 引擎）：握手（SHA-1 + Base64 校验 `Sec-WebSocket-Accept`）、客户端掩码帧、分片重组、Ping/Pong/Close、超时读取；
+  - TLS 信任策略（`gui/tls_support.ml`）：优先系统信任库（`ca-certs`：Windows ROOT / macOS Keychain / Linux CA 文件），不可用时回退内置 Mozilla CA bundle（`assets/ca/cacert.pem`），并叠加自定义 CA（设置 `tls_ca_file` 或环境变量 `LABB_CA_FILE` / `OCAML_EXTRA_CA_CERTS`）；
+  - 中继服务器 `tools/classroom-relay.py`（Python 标准库，无第三方依赖）：按房间码隔离并转发课堂 JSON 消息；支持 `--cert/--key` 开启 `wss://`；
   - 教师端为每个中继学生维护虚拟连接（`Relay_student`），对会话其余逻辑透明；学生端把中继连接包装为 `Relay_client`，复用全部课堂消息与重连逻辑；
   - 中继只转发消息，不解析教材内容；教师离开时关闭房间并通知所有学生，学生断线时通知教师移除成员；
 - 单条消息上限 1MB，超过或非法 JSON 直接断开对应连接，不影响宿主；
@@ -130,7 +132,7 @@ python tools/classroom-relay.py --port 8766
 python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
 ```
 
-教师创建课堂时填写 `ws://中继地址:8766/ws`，把房间码发给学生；学生加入时地址填写同一个 `ws://...` URL。中继服务器只需被教师/学生网络可达，不需要教师端公网 IP 或端口映射。注意：当前内置纯 OCaml 客户端仅支持 `ws://` 明文连接，公网部署请使用可信网络/VPN，或在后续接入 TLS 客户端后使用 `wss://`。
+教师创建课堂时填写 `ws://中继地址:8766/ws` 或 `wss://中继地址:8766/ws`，把房间码发给学生；学生加入时地址填写同一个 URL。中继服务器只需被教师/学生网络可达，不需要教师端公网 IP 或端口映射。公网部署建议使用 `wss://`；自签/内网证书可在创建/加入弹窗填写「CA 证书文件」或设置环境变量 `LABB_CA_FILE`。
 
 ## 四、课堂同步行为
 
@@ -233,11 +235,14 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
   - 教师 TCP 服务端 / 学生客户端、传输类型 `Lan_tcp`/`Relay_ws`、心跳/重连、房间状态、讨论消息、投票、测验收集与保存；
   - 中继教师端通过单一 WebSocket 连接 + 虚拟学生连接（`Relay_student`）复用教师逻辑；学生端 `Relay_client` 复用学生逻辑；
   - 线程安全状态快照与版本号；不直接操作 Bogue 控件；
-- `gui/ws_client.ml`：纯 OCaml RFC 6455 WebSocket 客户端（握手/掩码/分片/Ping-Pong/Close/超时读取/URL 解析）；
+- `gui/ws_client.ml`：纯 OCaml RFC 6455 WebSocket 客户端（握手/掩码/分片/Ping-Pong/Close/超时读取/URL 解析，`ws://` 纯 TCP，`wss://` 经 `Tls_transport`）；
+- `gui/tls_support.ml`：TLS 依赖探测、Mirage_crypto_rng 初始化、系统信任库 + 内置 `assets/ca/cacert.pem` 兜底 + 自定义 CA（`tls_ca_file`/`LABB_CA_FILE`）；
+- `gui/tls_transport.ml`：非阻塞 socket + `Tls.Engine` 状态机 + `select` 超时的 TLS 客户端流；
+- `gui/http_client.ml`：纯 OCaml HTTP/1.1 客户端（http/https、GET/POST、重定向、chunked）；
 - `tools/classroom-relay.py`：公网中继服务器（纯 Python 标准库；房间路由、`relay_to`/`relay_close`、`/health`、`--pid-file`、可选 TLS `--cert`/`--key`）；
 - `gui/classroom_plugin.ml`：内置 `GUI_PLUGIN` `Classroom`
   - 注册右侧课堂页签、插件菜单项（创建/加入/离开/导入测验/开始测验/统计）；
-  - 创建/加入弹窗支持局域网地址或 `ws://` 中继地址，右侧页签显示中继地址；
+  - 创建/加入弹窗支持局域网地址或 `ws://`/`wss://` 中继地址、自定义 CA 文件，右侧页签显示中继地址；
   - 提供与页面生命周期相关回调（开书/翻页/高亮刷新）；
   - 定时轮询会话版本并刷新右侧页签/浮层；
 - `gui/runtime_state.ml`：新增 `layout_mode_ref`、`apply_layout_mode_ref`、`classroom_highlights_ref` 等共享状态；
@@ -274,9 +279,10 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
 - i18n 新增 25 个课堂键（48 种语言同步）；
 - 核心测试 `tests/test_core.ml` 新增 `test_classroom`：房间码、教材指纹、全部协议消息编解码往返、测验题库解析/判分/统计、本机回环教师 + 两名学生（加入、beacon/锁定、讨论、测验提交与统计、结果保存、结束、离开）；
 - UI 冒烟已实测：创建/加入课堂弹窗、课堂布局与右侧页签、跟随翻页（多页文本）、教师高亮浮层、课堂讨论发送/接收、学生答题弹窗（单选/判断/填空）、提交结果弹窗。
-- 阶段 4 增强：`Classroom_session` 增加举手状态（学生举手/放下、教师清空并广播成员）、课堂记录 Markdown 导出；`Classroom_plugin` 右侧页签增加举手与导出按钮；新增 5 个课堂 i18n 键（48 种语言，共 410 键）；新增 AI 助手示例外部插件（`examples/plugins/ai_assistant/`，支持 OpenAI/DeepSeek/Ollama 兼容接口、设置表单持久化到插件数据目录、通过 Python 标准库调用网络）；核心测试新增举手广播/清除与记录导出断言（总 725 项通过）。
-- 阶段 4 投票与题型：`Classroom_protocol` 新增 `poll`/`poll_stat` 类型、`poll_start`/`poll_vote`/`poll_stats`/`poll_end` 消息、投票规范化与计数；新增连线 `Q_match`（`A_match`）、排序 `Q_order`（`A_order`）、数值 `Q_numeric`（`A_numeric`，支持 `tolerance`）及对应 JSON 解析/序列化/判分；`Classroom_session` 实现教师发起/结束投票、学生投票、实时统计、重连同步、成员离开更新统计、记录与结果 JSON 导出；`Classroom_plugin` 新增教师投票创建弹窗（问题 + 6 选项 + 允许多选）、学生投票弹窗、投票结果弹窗，以及连线/排序/数值答题控件；新增 15 个 i18n 键（48 种语言，共 430 键）；核心测试扩展投票协议往返/统计、投票回环与三新题型判分（总 761 项通过）；UI 冒烟验证投票投票弹窗/结果面板与连线/排序/数值答题提交；同步更新 `docs/classroom-plan.md`。
-- 阶段 4 WebSocket / 公网中继：新增 `gui/ws_client.ml`（纯 OCaml RFC 6455 客户端：SHA-1/Base64 握手校验、客户端掩码、分片、Ping/Pong/Close、超时读取、URL 解析，`ws://`）；新增 `tools/classroom-relay.py`（纯 Python 标准库 WebSocket 中继：房间创建/加入/人数上限、教师 `relay_to`/`relay_broadcast`/`relay_close`、学生消息包装 `relay_msg`、断线 `relay_left`/`relay_closed`、`/health`、`--pid-file`、可选 TLS `--cert/--key`）；`Classroom_session` 新增 `transport`、`create_teacher_relay`、`join_student_relay`、教师中继线程与虚拟学生连接（`Relay_student`）、学生中继连接/重连（`Relay_client`）、会话关闭清理与重连不误删同 id 新成员；`Classroom_plugin` 创建/加入弹窗支持中继地址、右侧页签显示 `Relay: ws://...`、教师连接就绪后自动发布初始 beacon；新增 5 个 i18n 键（`classroom.relay_url`/`relay_hint`/`address_hint`/`relay`/`relay_invalid`，48 种语言，共 430 键）；核心测试新增 RFC 6455 accept key 向量与 `test_classroom_relay`（启动真实中继进程，回环验证教师创建/两名学生加入、beacon、双向讨论、举手、离开与进程清理，总 761 项通过）；UI 冒烟验证教师通过中继地址创建课堂（`/health` rooms 0→1→0）与学生通过 `ws://` 地址加入并显示 Connected/Relay/成员；同步更新 `docs/classroom-plan.md`。
+- 阶段 4 增强：`Classroom_session` 增加举手状态（学生举手/放下、教师清空并广播成员）、课堂记录 Markdown 导出；`Classroom_plugin` 右侧页签增加举手与导出按钮；新增 5 个课堂 i18n 键（48 种语言，共 433 键）；新增 AI 助手示例外部插件（`examples/plugins/ai_assistant/`，支持 OpenAI/DeepSeek/Ollama 兼容接口、设置表单持久化到插件数据目录、通过 Python 标准库调用网络）；核心测试新增举手广播/清除与记录导出断言（总 790 项通过）。
+- 阶段 4 投票与题型：`Classroom_protocol` 新增 `poll`/`poll_stat` 类型、`poll_start`/`poll_vote`/`poll_stats`/`poll_end` 消息、投票规范化与计数；新增连线 `Q_match`（`A_match`）、排序 `Q_order`（`A_order`）、数值 `Q_numeric`（`A_numeric`，支持 `tolerance`）及对应 JSON 解析/序列化/判分；`Classroom_session` 实现教师发起/结束投票、学生投票、实时统计、重连同步、成员离开更新统计、记录与结果 JSON 导出；`Classroom_plugin` 新增教师投票创建弹窗（问题 + 6 选项 + 允许多选）、学生投票弹窗、投票结果弹窗，以及连线/排序/数值答题控件；新增 15 个 i18n 键（48 种语言，共 433 键）；核心测试扩展投票协议往返/统计、投票回环与三新题型判分（总 790 项通过）；UI 冒烟验证投票投票弹窗/结果面板与连线/排序/数值答题提交；同步更新 `docs/classroom-plan.md`。
+- 阶段 4 WebSocket / 公网中继：新增 `gui/ws_client.ml`（纯 OCaml RFC 6455 客户端：SHA-1/Base64 握手校验、客户端掩码、分片、Ping/Pong/Close、超时读取、URL 解析，`ws://`）；新增 `tools/classroom-relay.py`（纯 Python 标准库 WebSocket 中继：房间创建/加入/人数上限、教师 `relay_to`/`relay_broadcast`/`relay_close`、学生消息包装 `relay_msg`、断线 `relay_left`/`relay_closed`、`/health`、`--pid-file`、可选 TLS `--cert/--key`）；`Classroom_session` 新增 `transport`、`create_teacher_relay`、`join_student_relay`、教师中继线程与虚拟学生连接（`Relay_student`）、学生中继连接/重连（`Relay_client`）、会话关闭清理与重连不误删同 id 新成员；`Classroom_plugin` 创建/加入弹窗支持中继地址、右侧页签显示 `Relay: ws://...`、教师连接就绪后自动发布初始 beacon；新增 5 个 i18n 键（`classroom.relay_url`/`relay_hint`/`address_hint`/`relay`/`relay_invalid`，48 种语言，共 433 键）；核心测试新增 RFC 6455 accept key 向量与 `test_classroom_relay`（启动真实中继进程，回环验证教师创建/两名学生加入、beacon、双向讨论、举手、离开与进程清理，总 790 项通过）；UI 冒烟验证教师通过中继地址创建课堂（`/health` rooms 0→1→0）与学生通过 `ws://` 地址加入并显示 Connected/Relay/成员；同步更新 `docs/classroom-plan.md`。
+- 跨平台 TLS 与 HTTP 栈：新增 `gui/tls_support.ml`（ocaml-tls / x509 / ca-certs 依赖探测、系统信任库 + 内置 `assets/ca/cacert.pem` 兜底 + 自定义 CA 设置/环境变量）与 `gui/tls_transport.ml`（非阻塞 socket + `Tls.Engine` 状态机 + `select` 超时，ClientHello/握手/读写/close_notify，不依赖 Lwt/Async）；`gui/ws_client.ml` 增加 `Plain`/`Secure` transport 支持 `wss://`（默认 443）；`gui/http_client.ml` 重写为纯 OCaml HTTP/1.1 客户端（http/https、GET/POST、请求头、Content-Length/chunked/EOF、重定向、超时、16MB 上限），`gui/translate.ml` 改用 `Http_client.post_raw`，移除 `gui/win_http_stub.c` 与 `winhttp` 链接；课堂创建/加入弹窗新增「CA 证书文件（可选）」并保存 `tls_ca_file`，新增 3 个 i18n 键（48 种语言，共 433 键）；MSI/MSIX 打包复制 `assets/ca`；核心测试新增 `test_tls_deps`、`test_http_client` 与 `test_classroom_relay_tls`（纯 OCaml 生成 CA/服务器证书，真实中继 `wss://` 教师+学生回环、HTTP/HTTPS `/health` 请求，总 790 项通过）；同步更新 `docs/tls-plan.md`、`docs/classroom-plan.md`、`docs/work.md`。
 
 ## 八、测试与验证
 
@@ -288,7 +294,8 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
   - 投票校验、单选/多选计数与统计；
   - 会话文件保存与读取；
   - 本机回环：教师会话 + 两个学生会话（`127.0.0.1` 临时端口）验证加入、room_state、beacon、chat、举手、投票发起/投票/重复投票拒绝/统计广播/结束、quiz 提交与统计、结果保存、记录导出、离开；
-  - WebSocket 中继回环（`test_classroom_relay`）：RFC 6455 accept key 向量、URL 校验、启动真实 `classroom-relay.py` 进程，教师中继创建 + 两名学生中继加入、beacon、双向聊天、举手、离开与中继进程清理。
+  - WebSocket 中继回环（`test_classroom_relay`）：RFC 6455 accept key 向量、URL 校验、启动真实 `classroom-relay.py` 进程，教师中继创建 + 两名学生中继加入、beacon、双向聊天、举手、离开与中继进程清理；
+  - TLS 回环与 HTTP 栈：`test_tls_deps`（TLS 引擎/CA 信任策略/无效自定义 CA 拒绝）、`test_http_client`（纯 OCaml HTTP POST/请求头/Content-Length/chunked/重定向/404/URL 解析）、`test_classroom_relay_tls`（纯 OCaml 生成测试 CA 与服务器证书，真实中继 `wss://` 教师+学生回环与 HTTP/HTTPS `/health` 请求，验证自定义 CA 设置）。
 - UI 冒烟：
   - 模式菜单创建课堂/加入课堂、左右栏与右侧页签自动切换/恢复；
   - 教师翻页学生跳页、暂停/恢复跟随；

@@ -2370,6 +2370,172 @@ let test_classroom () =
             Unix.sleepf 0.2));
   rm_rf base
 
+let test_http_client () =
+  let lsock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  (try Unix.setsockopt lsock Unix.SO_REUSEADDR true with _ -> ());
+  Unix.bind lsock (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen lsock 8;
+  let port =
+    match Unix.getsockname lsock with
+    | Unix.ADDR_INET (_, p) -> p
+    | _ -> 0
+  in
+  let stop = ref false in
+  let requests = ref [] in
+  let record s = requests := s :: !requests in
+  let handle fd =
+    let ic = Unix.in_channel_of_descr fd in
+    let oc = Unix.out_channel_of_descr fd in
+    (try
+       let buf = Buffer.create 256 in
+       let rec read_headers () =
+         let line = input_line ic in
+         Buffer.add_string buf line;
+         Buffer.add_char buf '\n';
+         if String.trim line = "" then () else read_headers ()
+       in
+       read_headers ();
+       let head = Buffer.contents buf in
+       let content_length =
+         let lines = String.split_on_char '\n' head in
+         List.fold_left (fun acc line ->
+           let l = String.lowercase_ascii (String.trim line) in
+           if String.length l >= 15
+              && String.sub l 0 15 = "content-length:"
+           then
+             (match int_of_string_opt
+                      (String.trim (String.sub l 15 (String.length l - 15)))
+              with
+              | Some n -> n
+              | None -> acc)
+           else acc) 0 lines
+       in
+       let body =
+         if content_length > 0 then
+           really_input_string ic content_length
+         else ""
+       in
+       record (head ^ body);
+       let req_line =
+         match String.split_on_char '\n' head with
+         | x :: _ -> String.trim x
+         | [] -> ""
+       in
+       let path =
+         match String.split_on_char ' ' req_line with
+         | _ :: p :: _ -> p
+         | _ -> "/"
+       in
+       let resp =
+         if path = "/echo" || String.length path >= 6
+                            && String.sub path 0 6 = "/echo?"
+         then
+           "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+         else if path = "/redirect" then
+           "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+         else if path = "/final" then
+           "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndone"
+         else if path = "/status404" then
+           "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found"
+         else if path = "/v1/chat/completions" then
+           let body =
+             "{\"choices\":[{\"message\":{\"content\":\"Hello\"}}]}"
+           in
+           Printf.sprintf
+             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+             (String.length body) body
+         else
+           "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+       in
+       output_string oc resp;
+       flush oc
+     with _ -> ());
+    (try close_in_noerr ic with _ -> ());
+    (try close_out_noerr oc with _ -> ())
+  in
+  let server () =
+    while not !stop do
+      let r, _, _ =
+        try Unix.select [lsock] [] [] 0.2 with _ -> ([], [], [])
+      in
+      if r <> [] then
+        try
+          let fd, _ = Unix.accept lsock in
+          handle fd
+        with _ -> ()
+    done
+  in
+  let th = Thread.create server () in
+  let base_url = Printf.sprintf "http://127.0.0.1:%d" port in
+  (match
+     Http_client.request ~method_:"POST" ~url:(base_url ^ "/echo?x=1")
+       ~headers:[("Authorization", "Bearer testtoken");
+                 ("Content-Type", "text/plain")]
+       ~body:(Some "ping=1") ~timeout_ms:5000
+   with
+   | Ok (status, body) ->
+       eq_int "http client post status" status 200;
+       eq_str "http client chunked body" body "hello world"
+   | Error msg -> check ("http client post: " ^ msg) false);
+  let reqs = !requests in
+  (match
+     List.find_opt (fun s -> contains_sub s "POST /echo?x=1 HTTP/1.1") reqs
+   with
+   | Some r ->
+       check "http client request header"
+         (contains_sub r "Authorization: Bearer testtoken");
+       check "http client request content length"
+         (contains_sub r "Content-Length: 6");
+       check "http client request body" (contains_sub r "ping=1")
+   | None -> check "http client captured request" false);
+  (match
+     Http_client.post_raw ~url:(base_url ^ "/echo?x=1")
+       ~content_type:"application/x-www-form-urlencoded"
+       ~headers:"Authorization: Bearer abc\r\n" ~body:"a=b"
+       ~timeout_ms:5000
+   with
+   | (200, body) -> check "http client post_raw" (body = "hello world")
+   | (status, body) ->
+       check
+         (Printf.sprintf "http client post_raw got %d: %s" status body)
+         false);
+  (match
+     Translate.translate
+       ~config:{ Translate.provider = "openai"; api_key = "mock-key";
+                 base_url = base_url ^ "/v1"; model = "mock-model" }
+       ~target_pref:"en" ~text:"你好" with
+   | Ok r ->
+       check "translate over http client"
+         (r.Translate.translated_text = "Hello")
+   | Error msg -> check ("translate over http client: " ^ msg) false);
+  (match
+     Http_client.request ~method_:"GET" ~url:(base_url ^ "/redirect")
+       ~headers:[] ~body:None ~timeout_ms:5000
+   with
+   | Ok (status, body) ->
+       eq_int "http client redirect status" status 200;
+       eq_str "http client redirect body" body "done";
+       check "http client redirect followed"
+         (List.exists (fun s -> contains_sub s "GET /final HTTP/1.1")
+            !requests)
+   | Error msg -> check ("http client redirect: " ^ msg) false);
+  (match Http_client.fetch ~url:(base_url ^ "/status404") ~timeout_ms:5000 with
+   | Error msg -> check "http client fetch 404 error" (contains_sub msg "HTTP 404")
+   | Ok _ -> check "http client fetch 404 error" false);
+  check "http client fetch rejects bad scheme"
+    (match Http_client.fetch ~url:"ftp://example.com/x" ~timeout_ms:1000 with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "http client url parse query"
+    (match Http_client.parse_url "https://example.com:8443/a?b=1" with
+     | Ok u ->
+         u.Http_client.pu_secure && u.Http_client.pu_port = 8443
+         && u.Http_client.pu_path = "/a?b=1"
+     | Error _ -> false);
+  stop := true;
+  (try Thread.join th with _ -> ());
+  (try Unix.close lsock with _ -> ())
+
 let test_classroom_relay () =
   let module P = Classroom_protocol in
   let module S = Classroom_session in
@@ -2466,6 +2632,16 @@ let test_classroom_relay () =
     else None
   in
   let url = Printf.sprintf "ws://127.0.0.1:%d/ws" port in
+  check "classroom relay http health fetch"
+    (match
+       Http_client.fetch
+         ~url:(Printf.sprintf "http://127.0.0.1:%d/health" port)
+         ~timeout_ms:5000
+     with
+     | Ok body -> contains_sub body "\"status\": \"ok\""
+     | Error msg ->
+         check ("classroom relay http health fetch: " ^ msg) false;
+         false);
   let book =
     { P.bi_hash = "relayhash"; bi_title = "Relay Book"; bi_author = "Author" }
   in
@@ -2765,6 +2941,18 @@ let test_classroom_relay_tls () =
       in
       let started = wait_tcp port 5.0 in
       check "classroom tls relay process started" started;
+      check "classroom tls https health fetch"
+        (if not started then false
+         else
+           match
+             Http_client.fetch
+               ~url:(Printf.sprintf "https://localhost:%d/health" port)
+               ~timeout_ms:5000
+           with
+           | Ok body -> contains_sub body "\"status\": \"ok\""
+           | Error msg ->
+               check ("classroom tls https health fetch: " ^ msg) false;
+               false);
       let url = Printf.sprintf "wss://localhost:%d/ws" port in
       let book =
         { P.bi_hash = "tlshash"; bi_title = "TLS Book"; bi_author = "Author" }
@@ -2978,6 +3166,7 @@ let () =
   test_external_plugins ();
   test_native_plugins ();
   test_tls_deps ();
+  test_http_client ();
   test_classroom ();
   test_classroom_relay ();
   test_classroom_relay_tls ();

@@ -6,9 +6,10 @@
     - OpenAI 兼容的 Chat Completions 接口（自定义 Base URL、模型与 API key，
       可用于 OpenAI / DeepSeek / 本地 Ollama 等兼容服务） *)
 
-external http_post : string -> string -> string -> string -> int -> int * string
-  = "caml_http_post"
 external system_locale_name : unit -> string = "caml_system_language"
+
+let http_post url content_type headers body timeout_ms =
+  Http_client.post_raw ~url ~content_type ~headers ~body ~timeout_ms
 
 type provider_config = {
   provider : string;  (* "google" | "deepl" | "openai" *)

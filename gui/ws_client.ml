@@ -263,8 +263,8 @@ let connect_socket ~(host : string) ~(port : int) ~(timeout : float) :
                   | Unix.Unix_error (err, _, _) ->
                       Unix.close sock;
                       raise (Unix.Unix_error (err, "connect", "")));
-                 let _, writable, _ = Unix.select [] [sock] [] timeout in
-                 if writable = [] then begin
+                 let _, writable, except = Unix.select [] [sock] [sock] timeout in
+                 if writable = [] && except = [] then begin
                    (try Unix.close sock with _ -> ());
                    Error "connection timed out"
                  end else begin

@@ -5,5 +5,5 @@
              tls x509 ca-certs domain-name ptime.clock.os mirage-crypto-rng.unix)
   (foreign_stubs
     (language c)
-    (names win_dark_title sdl_drop_stub win_print_stub win_http_stub win_drives_stub win_job_stub))
-  (c_library_flags -lgdi32 -lcomdlg32 -lwinhttp))
+    (names win_dark_title sdl_drop_stub win_print_stub win_drives_stub win_job_stub))
+  (c_library_flags -lgdi32 -lcomdlg32))
