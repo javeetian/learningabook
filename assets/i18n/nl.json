@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Ingebouwd",
   "file_open.drives": "Schijven",
   "plugin.external": "Extern",
-  "plugin.uninstall": "Verwijderen"
+  "plugin.uninstall": "Verwijderen",
+  "plugin.install": "Lokaal plug-in installeren",
+  "plugin.install_empty": "Geen overeenkomende plug-inpakketten",
+  "plugin.install_hint": "Klik op een .zip-plug-inpakket om te installeren of op een map om te openen",
+  "plugin.install_success": "Plug-in geïnstalleerd:",
+  "plugin.install_error": "Plug-in installeren mislukt:"
 }

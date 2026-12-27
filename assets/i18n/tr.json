@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Yerleşik",
   "file_open.drives": "Sürücüler",
   "plugin.external": "Harici",
-  "plugin.uninstall": "Kaldır"
+  "plugin.uninstall": "Kaldır",
+  "plugin.install": "Yerel eklentiyi yükle",
+  "plugin.install_empty": "Eşleşen eklenti paketi yok",
+  "plugin.install_hint": "Yüklemek için .zip eklenti paketine, girmek için klasöre tıklayın",
+  "plugin.install_success": "Eklenti yüklendi:",
+  "plugin.install_error": "Eklenti yüklenemedi:"
 }

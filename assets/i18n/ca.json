@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Integrat",
   "file_open.drives": "Unitats",
   "plugin.external": "Extern",
-  "plugin.uninstall": "Desinstal·la"
+  "plugin.uninstall": "Desinstal·la",
+  "plugin.install": "Instal·la complement local",
+  "plugin.install_empty": "No hi ha paquets de complement coincidents",
+  "plugin.install_hint": "Feu clic en un paquet .zip per instal·lar-lo o en una carpeta per entrar-hi",
+  "plugin.install_success": "Complement instal·lat:",
+  "plugin.install_error": "No s'ha pogut instal·lar el complement:"
 }

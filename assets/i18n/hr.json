@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Ugrađeni",
   "file_open.drives": "Pogoni",
   "plugin.external": "Vanjski",
-  "plugin.uninstall": "Deinstaliraj"
+  "plugin.uninstall": "Deinstaliraj",
+  "plugin.install": "Instaliraj lokalni dodatak",
+  "plugin.install_empty": "Nema odgovarajućih paketa dodataka",
+  "plugin.install_hint": "Kliknite .zip paket dodatka za instalaciju ili mapu za ulazak",
+  "plugin.install_success": "Dodatak je instaliran:",
+  "plugin.install_error": "Instalacija dodatka nije uspjela:"
 }

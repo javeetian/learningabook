@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "درون‌ساخت",
   "file_open.drives": "درایوها",
   "plugin.external": "خارجی",
-  "plugin.uninstall": "حذف نصب"
+  "plugin.uninstall": "حذف نصب",
+  "plugin.install": "نصب افزونه محلی",
+  "plugin.install_empty": "بسته افزونه مطابقی وجود ندارد",
+  "plugin.install_hint": "برای نصب روی بسته .zip افزونه و برای ورود روی پوشه کلیک کنید",
+  "plugin.install_success": "افزونه نصب شد:",
+  "plugin.install_error": "نصب افزونه ناموفق بود:"
 }

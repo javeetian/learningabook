@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Intégré",
   "file_open.drives": "Lecteurs",
   "plugin.external": "Externe",
-  "plugin.uninstall": "Désinstaller"
+  "plugin.uninstall": "Désinstaller",
+  "plugin.install": "Installer un plugin local",
+  "plugin.install_empty": "Aucun paquet de plugin correspondant",
+  "plugin.install_hint": "Cliquez sur un paquet .zip pour l'installer, sur un dossier pour y entrer",
+  "plugin.install_success": "Plugin installé :",
+  "plugin.install_error": "Échec de l'installation du plugin :"
 }

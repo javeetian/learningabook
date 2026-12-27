@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "ในตัว",
   "file_open.drives": "ไดรฟ์",
   "plugin.external": "ภายนอก",
-  "plugin.uninstall": "ถอนการติดตั้ง"
+  "plugin.uninstall": "ถอนการติดตั้ง",
+  "plugin.install": "ติดตั้งปลั๊กอินภายในเครื่อง",
+  "plugin.install_empty": "ไม่มีแพ็กเกจปลั๊กอินที่ตรงกัน",
+  "plugin.install_hint": "คลิกแพ็กเกจปลั๊กอิน .zip เพื่อติดตั้ง คลิกโฟลเดอร์เพื่อเข้า",
+  "plugin.install_success": "ติดตั้งปลั๊กอินแล้ว:",
+  "plugin.install_error": "ติดตั้งปลั๊กอินไม่สำเร็จ:"
 }

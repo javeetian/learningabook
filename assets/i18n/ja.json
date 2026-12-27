@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "組み込み",
   "file_open.drives": "ドライブ",
   "plugin.external": "外部",
-  "plugin.uninstall": "アンインストール"
+  "plugin.uninstall": "アンインストール",
+  "plugin.install": "ローカルプラグインをインストール",
+  "plugin.install_empty": "一致するプラグインパッケージがありません",
+  "plugin.install_hint": ".zip プラグインパッケージをクリックしてインストール、フォルダをクリックして移動",
+  "plugin.install_success": "プラグインをインストールしました：",
+  "plugin.install_error": "プラグインのインストールに失敗しました："
 }

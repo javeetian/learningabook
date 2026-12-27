@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Ενσωματωμένα",
   "file_open.drives": "Δίσκοι",
   "plugin.external": "Εξωτερικά",
-  "plugin.uninstall": "Απεγκατάσταση"
+  "plugin.uninstall": "Απεγκατάσταση",
+  "plugin.install": "Εγκατάσταση τοπικού πρόσθετου",
+  "plugin.install_empty": "Δεν βρέθηκαν αντίστοιχα πακέτα πρόσθετων",
+  "plugin.install_hint": "Κάντε κλικ σε πακέτο πρόσθετου .zip για εγκατάσταση ή σε φάκελο για είσοδο",
+  "plugin.install_success": "Το πρόσθετο εγκαταστάθηκε:",
+  "plugin.install_error": "Αποτυχία εγκατάστασης πρόσθετου:"
 }

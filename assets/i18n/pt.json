@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Integrado",
   "file_open.drives": "Unidades",
   "plugin.external": "Externo",
-  "plugin.uninstall": "Desinstalar"
+  "plugin.uninstall": "Desinstalar",
+  "plugin.install": "Instalar plugin local",
+  "plugin.install_empty": "Nenhum pacote de plugin correspondente",
+  "plugin.install_hint": "Clique em um pacote .zip para instalar ou em uma pasta para entrar",
+  "plugin.install_success": "Plugin instalado:",
+  "plugin.install_error": "Falha ao instalar o plugin:"
 }

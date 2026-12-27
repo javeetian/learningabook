@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "內建",
   "file_open.drives": "磁碟",
   "plugin.external": "外部",
-  "plugin.uninstall": "解除安裝"
+  "plugin.uninstall": "解除安裝",
+  "plugin.install": "安裝本機外掛",
+  "plugin.install_empty": "沒有符合的外掛套件",
+  "plugin.install_hint": "按一下 .zip 外掛套件安裝，按一下資料夾進入目錄",
+  "plugin.install_success": "外掛已安裝：",
+  "plugin.install_error": "外掛安裝失敗："
 }

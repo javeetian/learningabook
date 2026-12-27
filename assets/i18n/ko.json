@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "내장",
   "file_open.drives": "드라이브",
   "plugin.external": "외부",
-  "plugin.uninstall": "제거"
+  "plugin.uninstall": "제거",
+  "plugin.install": "로컬 플러그인 설치",
+  "plugin.install_empty": "일치하는 플러그인 패키지가 없습니다",
+  "plugin.install_hint": ".zip 플러그인 패키지를 클릭하여 설치, 폴더를 클릭하여 이동",
+  "plugin.install_success": "플러그인 설치 완료:",
+  "plugin.install_error": "플러그인 설치 실패:"
 }

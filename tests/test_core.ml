@@ -1022,6 +1022,12 @@ let test_external_plugins () =
     in
     loop ()
   in
+  check "sha256 test vector abc"
+    (Sha256.digest_string_hex "abc"
+     = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  check "sha256 test vector empty"
+    (Sha256.digest_string_hex ""
+     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   rm_rf base;
   let pdir = Filename.concat base "plugins/exttest" in
   mkdir_p pdir;
@@ -1207,6 +1213,95 @@ for line in sys.stdin:
   check "external uninstall removes files" (not (Sys.file_exists pdir));
   eq_int "external list empty after uninstall"
     (List.length (External_plugins.list_plugins ())) 0;
+  (* sha256 manifest validation & zip installation *)
+  (match
+     External_plugins.parse_manifest
+       (`Assoc [
+          ("id", `String "badsha");
+          ("api_version", `Int 1);
+          ("entrypoint", `String "x");
+          ("sha256", `String "not-a-hash");
+        ])
+   with
+   | Error msg -> check "external manifest rejects bad sha256"
+       (contains_sub msg "sha256")
+   | Ok _ -> check "external manifest rejects bad sha256" false);
+  let make_zip ~src ~dst =
+    try
+      let z = Zip.open_out dst in
+      let rec walk dir prefix =
+        Array.iter (fun name ->
+          let full = Filename.concat dir name in
+          if Sys.is_directory full then walk full (prefix ^ name ^ "/")
+          else
+            Zip.add_entry (read_text full) z (prefix ^ name)
+        ) (Sys.readdir dir)
+      in
+      walk src "";
+      Zip.close_out z;
+      true
+    with _ -> false
+  in
+  let make_src dir pid sha =
+    mkdir_p dir;
+    write_file (Filename.concat dir "manifest.json")
+      (Yojson.Basic.to_string
+         (`Assoc [
+           ("id", `String pid);
+           ("name", `String "Zip Test");
+           ("version", `String "1.0.0");
+           ("description", `String "Zip test plugin");
+           ("api_version", `Int 1);
+           ("runtime", `String "process");
+           ("entrypoint", `String python_exe);
+           ("args", `List [`String "${plugin_dir}/plugin.py"]);
+           ("sha256", `String sha);
+         ]));
+    write_file (Filename.concat dir "plugin.py")
+      {ext|import sys, json
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except Exception:
+        continue
+    if msg.get("type") == "init":
+        sys.stdout.write(json.dumps({"type": "register"}) + "\n")
+        sys.stdout.flush()
+    elif msg.get("type") == "shutdown":
+        break
+|ext}
+  in
+  let py_sha = Sha256.digest_file_hex python_exe in
+  let good_src = Filename.concat base "zip_src_good" in
+  let good_zip = Filename.concat base "ziptest.zip" in
+  make_src good_src "ziptest" py_sha;
+  check "external make zip" (make_zip ~src:good_src ~dst:good_zip);
+  (match External_plugins.install_zip good_zip with
+   | Ok (pid, name) ->
+       eq_str "external install zip id" pid "ziptest";
+       eq_str "external install zip name" name "Zip Test"
+   | Error msg -> check ("external install zip ok: " ^ msg) false);
+  check "external install zip files present"
+    (Sys.file_exists
+       (Filename.concat base "plugins/ziptest/plugin.py"));
+  check "external install zip listed"
+    (List.exists (fun (p : External_plugins.plugin_summary) ->
+         p.External_plugins.s_id = "ziptest")
+       (External_plugins.list_plugins ()));
+  ignore (External_plugins.uninstall "ziptest");
+  let bad_src = Filename.concat base "zip_src_bad" in
+  let bad_zip = Filename.concat base "zipbad.zip" in
+  make_src bad_src "zipbad" (String.make 64 '0');
+  check "external make bad zip" (make_zip ~src:bad_src ~dst:bad_zip);
+  (match External_plugins.install_zip bad_zip with
+   | Error msg ->
+       check "external install rejects sha256 mismatch"
+         (contains_sub msg "sha256 mismatch")
+   | Ok _ -> check "external install rejects sha256 mismatch" false);
+  check "external failed install not listed"
+    (not (List.exists (fun (p : External_plugins.plugin_summary) ->
+          p.External_plugins.s_id = "zipbad")
+        (External_plugins.list_plugins ())));
   let bad_dir = Filename.concat base "plugins/badext" in
   mkdir_p bad_dir;
   write_file (Filename.concat bad_dir "manifest.json")

@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Tích hợp",
   "file_open.drives": "Ổ đĩa",
   "plugin.external": "Bên ngoài",
-  "plugin.uninstall": "Gỡ cài đặt"
+  "plugin.uninstall": "Gỡ cài đặt",
+  "plugin.install": "Cài đặt plugin cục bộ",
+  "plugin.install_empty": "Không có gói plugin phù hợp",
+  "plugin.install_hint": "Nhấp vào gói plugin .zip để cài đặt, nhấp vào thư mục để vào",
+  "plugin.install_success": "Đã cài đặt plugin:",
+  "plugin.install_error": "Cài đặt plugin thất bại:"
 }

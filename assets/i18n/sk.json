@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Vstavané",
   "file_open.drives": "Disky",
   "plugin.external": "Externé",
-  "plugin.uninstall": "Odinštalovať"
+  "plugin.uninstall": "Odinštalovať",
+  "plugin.install": "Nainštalovať lokálny plugin",
+  "plugin.install_empty": "Žiadne zodpovedajúce balíčky pluginov",
+  "plugin.install_hint": "Kliknutím na balíček .zip pluginu ho nainštalujte, kliknutím na priečinok doň vstúpte",
+  "plugin.install_success": "Plugin bol nainštalovaný:",
+  "plugin.install_error": "Inštalácia pluginu zlyhala:"
 }

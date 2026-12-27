@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "מובנה",
   "file_open.drives": "כוננים",
   "plugin.external": "חיצוני",
-  "plugin.uninstall": "הסר התקנה"
+  "plugin.uninstall": "הסר התקנה",
+  "plugin.install": "התקן תוסף מקומי",
+  "plugin.install_empty": "אין חבילות תוסף תואמות",
+  "plugin.install_hint": "לחץ על חבילת תוסף .zip להתקנה או על תיקייה לכניסה",
+  "plugin.install_success": "התוסף הותקן:",
+  "plugin.install_error": "התקנת התוסף נכשלה:"
 }

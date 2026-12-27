@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Vestavěné",
   "file_open.drives": "Disky",
   "plugin.external": "Externí",
-  "plugin.uninstall": "Odinstalovat"
+  "plugin.uninstall": "Odinstalovat",
+  "plugin.install": "Nainstalovat místní plugin",
+  "plugin.install_empty": "Žádné odpovídající balíčky pluginů",
+  "plugin.install_hint": "Kliknutím na balíček pluginu .zip jej nainstalujte, kliknutím na složku do ní vstupte",
+  "plugin.install_success": "Plugin nainstalován:",
+  "plugin.install_error": "Instalace pluginu selhala:"
 }

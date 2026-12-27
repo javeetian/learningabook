@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Inbyggda",
   "file_open.drives": "Enheter",
   "plugin.external": "Externa",
-  "plugin.uninstall": "Avinstallera"
+  "plugin.uninstall": "Avinstallera",
+  "plugin.install": "Installera lokalt tillägg",
+  "plugin.install_empty": "Inga matchande tilläggspaket",
+  "plugin.install_hint": "Klicka på ett .zip-tilläggspaket för att installera eller på en mapp för att öppna",
+  "plugin.install_success": "Tillägget installerades:",
+  "plugin.install_error": "Det gick inte att installera tillägget:"
 }

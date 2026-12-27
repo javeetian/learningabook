@@ -59,6 +59,11 @@ let looks_like_notes_file name =
   in
   ends_with ".md" || ends_with ".markdown" || ends_with ".txt"
 
+let looks_like_zip name =
+  let lower = String.lowercase_ascii name in
+  let n = String.length lower in
+  n >= 4 && String.sub lower (n - 4) 4 = ".zip"
+
 let active_dialog : Layout.t option ref = ref None
 
 let make_button ~w ~h ~text ~bg ~hover ~press ~fg ~border ~action =
@@ -500,3 +505,10 @@ let open_notes_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `
   open_dialog ~theme ~initial_dir
     ~title_key:"file_import_notes.title" ~empty_key:"file_import_notes.empty"
     ~hint_key:"file_import_notes.hint" ~accept:looks_like_notes_file ~on_open ()
+
+let open_plugin_zip_dialog
+    ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    ~(initial_dir : string) ~(on_open : string -> unit) () : unit =
+  open_dialog ~theme ~initial_dir
+    ~title_key:"plugin.install" ~empty_key:"plugin.install_empty"
+    ~hint_key:"plugin.install_hint" ~accept:looks_like_zip ~on_open ()

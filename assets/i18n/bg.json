@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Вградени",
   "file_open.drives": "Дискове",
   "plugin.external": "Външни",
-  "plugin.uninstall": "Деинсталиране"
+  "plugin.uninstall": "Деинсталиране",
+  "plugin.install": "Инсталиране на локален плъгин",
+  "plugin.install_empty": "Няма съвпадащи пакети с плъгини",
+  "plugin.install_hint": "Щракнете върху .zip пакет с плъгин за инсталиране или върху папка за вход",
+  "plugin.install_success": "Плъгинът е инсталиран:",
+  "plugin.install_error": "Инсталирането на плъгина е неуспешно:"
 }

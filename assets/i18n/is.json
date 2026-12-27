@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Innebygðir",
   "file_open.drives": "Drif",
   "plugin.external": "Ytri",
-  "plugin.uninstall": "Fjarlægja"
+  "plugin.uninstall": "Fjarlægja",
+  "plugin.install": "Settu upp staðbundna viðbót",
+  "plugin.install_empty": "Engir samsvarandi viðbótarpakkar",
+  "plugin.install_hint": "Smelltu á .zip-viðbótarpakka til að setja upp eða á möppu til að fara inn",
+  "plugin.install_success": "Viðbótin var sett upp:",
+  "plugin.install_error": "Uppsetning viðbótar mistókst:"
 }

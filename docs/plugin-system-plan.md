@@ -1,7 +1,7 @@
 # 插件系统设计（外部插件协议 v1）
 
-**状态**：阶段 1 MVP 已实施；阶段 2 的插件自带 i18n 资源与声明式侧栏/右侧栏面板已实施（2026-12-27）
-**相关代码**：`gui/external_plugins.ml`、`gui/external_plugins_plugin.ml`、`gui/gui_plugin_registry.ml`、`gui/plugin_manager_dialog.ml`、`main/main.ml`、`examples/plugins/selection_stats/`
+**状态**：阶段 1 MVP、阶段 2 插件 i18n 与声明式左右侧栏面板、SHA256 入口校验、插件打包工具与本地 zip 安装已完成（2026-12-27）
+**相关代码**：`gui/external_plugins.ml`、`gui/external_plugins_plugin.ml`、`gui/sha256.ml`、`gui/gui_plugin_registry.ml`、`gui/plugin_manager_dialog.ml`、`gui/file_dialog.ml`、`main/main.ml`、`tools/pack-plugin.py`、`examples/plugins/selection_stats/`
 
 ## 一、目标和原则
 
@@ -56,7 +56,8 @@
   "runtime": "process",
   "entrypoint": "plugin.exe",
   "args": [],
-  "permissions": ["reader.selection", "ui.menu", "ui.dialog", "network"]
+  "permissions": ["reader.selection", "ui.menu", "ui.dialog", "network"],
+  "sha256": "可选：entrypoint 本地文件的 SHA-256（64 位小写 hex）"
 }
 ```
 
@@ -69,9 +70,23 @@
 - `runtime`：当前只支持 `"process"`；保留未来 `"ocaml-cmxs"` 等值；
 - `entrypoint`：相对路径时优先在插件目录下解析（如 `plugin.exe`、`plugin.py`），否则按命令名交给系统查找；
 - `args`：可选参数数组；支持 `${plugin_dir}` 占位符替换为插件绝对目录；
-- `permissions`：权限声明（目前只保存/展示，后续 enforcement）。
+- `permissions`：权限声明（目前只保存/展示，后续 enforcement）；
+- `sha256`：可选；填写时必须是 64 位十六进制 SHA-256，宿主启动插件前校验 entrypoint 本地文件的 SHA-256，不匹配则拒绝启动并显示错误（打包工具会自动计算并写入）。
 
 启动环境变量：`LABB_PLUGIN_ID`、`LABB_PLUGIN_DIR`、`LABB_API_VERSION`。
+
+### 本地打包与安装
+
+- 打包工具 `tools/pack-plugin.py <plugin_dir> [--output dist/<id>-<version>.zip] [--write-manifest]`：
+  - 校验 manifest 基础字段；
+  - 若 entrypoint 是插件目录内本地文件，自动计算 SHA-256 写入 zip 内 manifest（可选同步源文件）；
+  - 跳过 `plugin.log`、`__pycache__`、`dist`、`.git`、`*.pyc` 等生成文件；
+  - 输出可安装的 zip 插件包。
+- 应用内安装：「插件 → 内置... → 安装本地插件...」选择 `.zip`：
+  - 使用 camlzip 安全解压（拒绝绝对路径、盘符和 `..` 路径穿越，单文件上限 50MB）；
+  - 校验 manifest 与 `sha256`；
+  - 停止旧版本、替换 `plugins/<id>/` 目录、重新扫描插件并重启启用插件；
+  - 成功/失败通过信息弹窗提示。
 
 ## 三、进程协议（v1）
 
@@ -263,22 +278,25 @@
 - 示例插件 `examples/plugins/selection_stats/`（Python 3，插件自带 `i18n/en.json` 与 `i18n/zh-CN.json`，中英文切换）；
 - 插件自带 i18n 资源加载：`i18n/<lang>.json`；贡献项/面板/弹窗支持 `*_key` 字段，宿主按当前语言解析并 RTL 可视化；`init`/`language_change` 向插件下发合并词表；
 - 声明式侧栏与右侧栏页签：`left_sidebar` 面板显示在左栏「插件」页签；`right_sidebar_tabs` 与既有右侧栏提供者（NotesPanel）并列显示页签；面板项支持 heading / text / kv / button，按钮点击通过 `invoke` 回调插件；
-- 核心测试：manifest 校验、i18n 解析、贡献注册、左侧/右侧面板贡献、invoke 指令回调、禁用/启用、卸载、非法 manifest 错误展示（当前 571 项通过）。
+- SHA-256 入口校验：`gui/sha256.ml` 纯 OCaml 实现；manifest `sha256` 在启动与 zip 安装时校验；
+- 本地插件安装：`External_plugins.install_zip` 安全解压、校验、替换目录、重新扫描并重启启用插件；插件管理弹窗增加「安装本地插件...」按钮（复用文件对话框，筛选 `.zip`）；
+- 打包工具 `tools/pack-plugin.py`；
+- 核心测试：manifest 校验、i18n 解析、贡献注册、左侧/右侧面板贡献、invoke 指令回调、禁用/启用、卸载、非法 manifest 错误展示、SHA-256 测试向量、sha256 不匹配拒绝、zip 安装/卸载（当前 582 项通过）。
 
 ## 六、尚未实现（后续阶段）
 
 1. **更丰富的声明式 UI**：输入框、多选、表格、进度、图片、自定义布局 DSL；
-2. **权限与安全**：权限提示/授权、SHA256 校验、包签名、进程超时/ watchdog/强制结束、目录沙箱；
-3. **插件市场**：`index.json`、搜索、下载、SHA256 校验、版本更新、卸载、本地 zip 安装；
-4. **插件开发工具**：`tools/pack-plugin.py`、SDK 模板、插件脚手架；
+2. **权限与安全增强**：权限提示/授权、包签名、进程超时/ watchdog/强制结束、目录沙箱（SHA-256 入口校验已实现）；
+3. **插件市场**：`index.json`、搜索、下载、SHA256 校验、版本更新、卸载、本地 zip 安装（本地 zip 安装已实现，市场尚未）；
+4. **插件开发工具**：SDK 模板、插件脚手架（基础打包工具已实现）；
 5. **可选原生 OCaml 插件**：稳定 `Plugin_sdk` 门面 + `.cmxs` + ABI 校验，仅面向受信任插件；
 6. **插件进程强制回收与日志查看**：优雅退出超时后的 kill 与插件管理里打开插件目录/日志。
 
 ## 七、实施路线
 
 1. **阶段 1（已完成）**：manifest + 扫描 + 进程协议 + 贡献桥接 + 声明式弹窗 + 插件管理外部区 + 示例；
-2. **阶段 2（部分完成）**：插件 i18n 资源、声明式侧栏/右侧栏面板、面板按钮已实现；剩余更丰富声明式 UI 与权限提示/授权；
-3. **阶段 3**：插件打包工具 + 本地 zip 安装 + SHA256/签名 + 插件市场索引与下载/更新/卸载；
+2. **阶段 2（大部分完成）**：插件 i18n 资源、声明式侧栏/右侧栏面板、面板按钮、SHA256 入口校验已实现；剩余更丰富声明式 UI 与权限提示/授权；
+3. **阶段 3（部分完成）**：打包工具、本地 zip 安装、SHA256 入口校验已实现；剩余包签名、插件市场索引/下载/更新/卸载；
 4. **阶段 4**：可选原生 OCaml `.cmxs` SDK（受信任深度插件）与热重载；
 5. **阶段 5**：插件市场 UI、评分/分类/更新检查（可选）。
 

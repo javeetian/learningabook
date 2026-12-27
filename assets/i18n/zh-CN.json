@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "内置",
   "file_open.drives": "磁盘",
   "plugin.external": "外部",
-  "plugin.uninstall": "卸载"
+  "plugin.uninstall": "卸载",
+  "plugin.install": "安装本地插件",
+  "plugin.install_empty": "没有匹配的插件包",
+  "plugin.install_hint": "单击 .zip 插件包安装，单击文件夹进入目录",
+  "plugin.install_success": "插件已安装：",
+  "plugin.install_error": "插件安装失败："
 }

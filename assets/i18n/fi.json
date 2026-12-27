@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Sisäänrakennetut",
   "file_open.drives": "Asemat",
   "plugin.external": "Ulkoiset",
-  "plugin.uninstall": "Poista asennus"
+  "plugin.uninstall": "Poista asennus",
+  "plugin.install": "Asenna paikallinen liitännäinen",
+  "plugin.install_empty": "Ei vastaavia liitännäispaketteja",
+  "plugin.install_hint": "Napsauta .zip-liitännäispakettia asentaaksesi tai kansiota siirtyäksesi",
+  "plugin.install_success": "Liitännäinen asennettiin:",
+  "plugin.install_error": "Liitännäisen asennus epäonnistui:"
 }

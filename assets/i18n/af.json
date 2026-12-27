@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Ingebou",
   "file_open.drives": "Skywe",
   "plugin.external": "Ekstern",
-  "plugin.uninstall": "Verwyder"
+  "plugin.uninstall": "Verwyder",
+  "plugin.install": "Installeer plaaslike inprop",
+  "plugin.install_empty": "Geen ooreenstemmende inproppakkette nie",
+  "plugin.install_hint": "Klik op 'n .zip-inproppakket om te installeer of op 'n vouer om in te gaan",
+  "plugin.install_success": "Inprop geïnstalleer:",
+  "plugin.install_error": "Inprop-installasie het misluk:"
 }

@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Integrate",
   "file_open.drives": "Unități",
   "plugin.external": "Extern",
-  "plugin.uninstall": "Dezinstalează"
+  "plugin.uninstall": "Dezinstalează",
+  "plugin.install": "Instalează pluginul local",
+  "plugin.install_empty": "Nu există pachete de pluginuri potrivite",
+  "plugin.install_hint": "Faceți clic pe un pachet .zip pentru instalare sau pe un folder pentru a intra",
+  "plugin.install_success": "Pluginul a fost instalat:",
+  "plugin.install_error": "Instalarea pluginului a eșuat:"
 }

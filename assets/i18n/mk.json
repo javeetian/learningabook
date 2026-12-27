@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Вградени",
   "file_open.drives": "Дискови",
   "plugin.external": "Надворешни",
-  "plugin.uninstall": "Деинсталирај"
+  "plugin.uninstall": "Деинсталирај",
+  "plugin.install": "Инсталирај локален додаток",
+  "plugin.install_empty": "Нема соодветни пакети со додатоци",
+  "plugin.install_hint": "Кликнете на .zip пакет со додаток за инсталација или на папка за влез",
+  "plugin.install_success": "Додатокот е инсталиран:",
+  "plugin.install_error": "Инсталацијата на додатокот не успеа:"
 }

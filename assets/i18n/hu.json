@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Beépített",
   "file_open.drives": "Meghajtók",
   "plugin.external": "Külső",
-  "plugin.uninstall": "Eltávolítás"
+  "plugin.uninstall": "Eltávolítás",
+  "plugin.install": "Helyi bővítmény telepítése",
+  "plugin.install_empty": "Nincs megfelelő bővítménycsomag",
+  "plugin.install_hint": "Kattintson egy .zip bővítménycsomagra a telepítéshez, vagy egy mappára a belépéshez",
+  "plugin.install_success": "A bővítmény telepítve:",
+  "plugin.install_error": "A bővítmény telepítése sikertelen:"
 }

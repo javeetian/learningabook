@@ -36,6 +36,7 @@ type manifest = {
   m_entrypoint : string;
   m_args : string list;
   m_permissions : string list;
+  m_sha256 : string option;
 }
 
 type menu_contribution = {
@@ -277,6 +278,19 @@ let parse_manifest (json : Yojson.Basic.t) : (manifest, string) result =
         min_app_version !host_version_ref;
     let args = string_list_field "args" fields in
     let permissions = string_list_field "permissions" fields in
+    let sha256 =
+      match List.assoc_opt "sha256" fields with
+      | None -> None
+      | Some (`String s) ->
+          let h = String.lowercase_ascii (String.trim s) in
+          let is_hex c =
+            (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+          in
+          if String.length h <> 64 || not (String.for_all is_hex h) then
+            fail_manifest "invalid sha256 field (expected 64 hex characters)";
+          Some h
+      | Some _ -> fail_manifest "sha256 field must be a string"
+    in
     Ok {
       m_id = id;
       m_name = name;
@@ -289,6 +303,7 @@ let parse_manifest (json : Yojson.Basic.t) : (manifest, string) result =
       m_entrypoint = entrypoint;
       m_args = args;
       m_permissions = permissions;
+      m_sha256 = sha256;
     }
   with Manifest_error msg -> Error msg
 
@@ -423,6 +438,11 @@ let read_file (path : string) : string =
   Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
     let n = in_channel_length ic in
     really_input_string ic n)
+
+let write_file (path : string) (content : string) : unit =
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
+    output_string oc content)
 
 let rec mkdir_p (dir : string) =
   if Sys.file_exists dir then
@@ -664,6 +684,18 @@ let resolve_entry (dir : string) (entrypoint : string) : string =
 let spawn_plugin (st : plugin_state) (m : manifest) : bool =
   try
     let exe = resolve_entry st.ps_dir m.m_entrypoint in
+    (match m.m_sha256 with
+     | None -> ()
+     | Some expected ->
+         if not (Sys.file_exists exe) then
+           failwith
+             ("sha256 verification failed: entrypoint not found: " ^ exe);
+         let actual = Sha256.digest_file_hex exe in
+         if actual <> expected then
+           failwith
+             (Printf.sprintf
+                "entrypoint sha256 mismatch: expected %s, got %s"
+                expected actual));
     let args =
       List.map (fun a -> replace_all ~needle:"${plugin_dir}" ~repl:st.ps_dir a)
         m.m_args
@@ -974,6 +1006,156 @@ let uninstall (id : string) : bool =
         (try !refresh_ui_ref () with _ -> ())
       end;
       ok
+
+let rec remove_dir_retry (dir : string) (attempts : int) : bool =
+  if remove_dir_rec dir then true
+  else if attempts > 0 then begin
+    (* Windows 上子进程退出/释放 plugin.log 需要极短时间 *)
+    Unix.sleepf 0.05;
+    remove_dir_retry dir (attempts - 1)
+  end else false
+
+let extract_plugin_zip (zip_path : string) (dest : string) :
+    (unit, string) result =
+  try
+    let z = Zip.open_in zip_path in
+    Fun.protect ~finally:(fun () -> (try Zip.close_in z with _ -> ())) (fun () ->
+      let err = ref None in
+      List.iter (fun (e : Zip.entry) ->
+        if !err = None then begin
+          let name =
+            String.map (fun c -> if c = '\\' then '/' else c) e.Zip.filename
+          in
+          let parts = String.split_on_char '/' name in
+          let has_drive_colon =
+            String.length name >= 2 && name.[1] = ':'
+          in
+          let bad =
+            name = "" || name.[0] = '/' || has_drive_colon
+            || List.exists (fun seg -> seg = ".." || seg = ".") parts
+          in
+          if bad then
+            err := Some ("unsafe path in plugin zip: " ^ e.Zip.filename)
+          else if not e.Zip.is_directory then begin
+            let rel_parts = List.filter (fun s -> s <> "") parts in
+            if rel_parts <> [] then begin
+              let target =
+                List.fold_left Filename.concat dest rel_parts
+              in
+              mkdir_p (Filename.dirname target);
+              let data = Zip.read_entry z e in
+              if String.length data > 50 * 1024 * 1024 then
+                err := Some ("plugin file too large: " ^ name)
+              else
+                write_file target data
+            end
+          end
+        end) (Zip.entries z);
+      match !err with
+      | Some msg -> Error msg
+      | None -> Ok ())
+  with exn -> Error ("cannot extract plugin zip: " ^ Printexc.to_string exn)
+
+(** 重新扫描插件目录并保留已有插件的启用状态；GUI 就绪时重启动启用中的插件 *)
+let rescan_plugins () : unit =
+  let prev_enabled =
+    Hashtbl.fold (fun id st acc -> (id, st.ps_enabled) :: acc) plugins []
+  in
+  Hashtbl.iter (fun _ st -> stop_plugin st) plugins;
+  match !data_dir_ref with
+  | None -> ()
+  | Some data_dir ->
+      let hv = !host_version_ref in
+      scan_plugins ~data_dir ~host_version:hv;
+      List.iter (fun (id, en) ->
+        match Hashtbl.find_opt plugins id with
+        | Some st -> st.ps_enabled <- en
+        | None -> ()) prev_enabled;
+      if !gui_ready_ref then start_enabled_plugins ();
+      (try !refresh_ui_ref () with _ -> ())
+
+(** 从 zip 安装外部插件包：安全解压 → 校验 manifest/sha256 → 移动至 plugins/<id> → 重新扫描 *)
+let install_zip (zip_path : string) : (string * string, string) result =
+  let root = plugin_root () in
+  let temp =
+    Filename.concat root
+      (Printf.sprintf ".__install_%d_%d" (Unix.getpid ())
+         (int_of_float (Unix.gettimeofday () *. 1000.0)))
+  in
+  try
+    mkdir_p root;
+    if Sys.file_exists temp then ignore (remove_dir_rec temp);
+    Unix.mkdir temp 0o755;
+    match extract_plugin_zip zip_path temp with
+    | Error msg ->
+        ignore (remove_dir_rec temp);
+        Error msg
+    | Ok () ->
+        let manifest_path = Filename.concat temp manifest_filename in
+        if not (Sys.file_exists manifest_path) then begin
+          ignore (remove_dir_rec temp);
+          Error "manifest.json not found in plugin package"
+        end else begin
+          let parsed =
+            try
+              parse_manifest (Yojson.Basic.from_file manifest_path)
+            with exn ->
+              Error ("cannot parse manifest.json: " ^ Printexc.to_string exn)
+          in
+          match parsed with
+          | Error msg ->
+              ignore (remove_dir_rec temp);
+              Error msg
+          | Ok m ->
+              let hash_check =
+                match m.m_sha256 with
+                | None -> Ok ()
+                | Some expected ->
+                    let ep = resolve_entry temp m.m_entrypoint in
+                    if not (Sys.file_exists ep) then
+                      Error ("cannot verify sha256: entrypoint not found: " ^ ep)
+                    else
+                      let actual = Sha256.digest_file_hex ep in
+                      if actual = expected then Ok ()
+                      else
+                        Error
+                          (Printf.sprintf
+                             "entrypoint sha256 mismatch: expected %s, got %s"
+                             expected actual)
+              in
+              match hash_check with
+              | Error msg ->
+                  ignore (remove_dir_rec temp);
+                  Error msg
+              | Ok () ->
+                  let target = Filename.concat root m.m_id in
+                  (match Hashtbl.find_opt plugins m.m_id with
+                   | Some st -> stop_plugin st
+                   | None -> ());
+                  let removed_old =
+                    if not (Sys.file_exists target) then true
+                    else remove_dir_retry target 20
+                  in
+                  if not removed_old then begin
+                    ignore (remove_dir_rec temp);
+                    Error ("cannot remove existing plugin directory: " ^ target)
+                  end else begin
+                    let moved =
+                      try Unix.rename temp target; true
+                      with _ -> false
+                    in
+                    if not moved then begin
+                      ignore (remove_dir_rec temp);
+                      Error "cannot move installed plugin into plugins directory"
+                    end else begin
+                      rescan_plugins ();
+                      Ok (m.m_id, m.m_name)
+                    end
+                  end
+        end
+  with exn ->
+      (try ignore (remove_dir_rec temp) with _ -> ());
+      Error (Printexc.to_string exn)
 
 let display_name_of (id : string) : string =
   match Hashtbl.find_opt plugins id with

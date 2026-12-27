@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Įmontuoti",
   "file_open.drives": "Diskai",
   "plugin.external": "Išoriniai",
-  "plugin.uninstall": "Pašalinti"
+  "plugin.uninstall": "Pašalinti",
+  "plugin.install": "Įdiegti vietinį papildinį",
+  "plugin.install_empty": "Nėra atitinkančių papildinių paketų",
+  "plugin.install_hint": "Spustelėkite .zip papildinio paketą, kad įdiegtumėte, arba aplanką, kad įeitumėte",
+  "plugin.install_success": "Papildinys įdiegtas:",
+  "plugin.install_error": "Nepavyko įdiegti papildinio:"
 }

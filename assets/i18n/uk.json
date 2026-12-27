@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Вбудовані",
   "file_open.drives": "Диски",
   "plugin.external": "Зовнішні",
-  "plugin.uninstall": "Видалити"
+  "plugin.uninstall": "Видалити",
+  "plugin.install": "Встановити локальний плагін",
+  "plugin.install_empty": "Немає відповідних пакетів плагінів",
+  "plugin.install_hint": "Натисніть пакет .zip для встановлення або папку для переходу",
+  "plugin.install_success": "Плагін встановлено:",
+  "plugin.install_error": "Помилка встановлення плагіна:"
 }

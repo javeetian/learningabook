@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Mewnol",
   "file_open.drives": "Gyrwyr",
   "plugin.external": "Allanol",
-  "plugin.uninstall": "Dadosod"
+  "plugin.uninstall": "Dadosod",
+  "plugin.install": "Gosod ategyn lleol",
+  "plugin.install_empty": "Dim pecynnau ategion cyfatebol",
+  "plugin.install_hint": "Cliciwch ar becyn ategyn .zip i'w osod neu ar ffolder i fynd i mewn",
+  "plugin.install_success": "Gosodwyd yr ategyn:",
+  "plugin.install_error": "Methodd gosod yr ategyn:"
 }

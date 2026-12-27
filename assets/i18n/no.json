@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Innebygde",
   "file_open.drives": "Stasjoner",
   "plugin.external": "Eksterne",
-  "plugin.uninstall": "Avinstaller"
+  "plugin.uninstall": "Avinstaller",
+  "plugin.install": "Installer lokalt programtillegg",
+  "plugin.install_empty": "Ingen samsvarende utvidelsespakke",
+  "plugin.install_hint": "Klikk på en .zip-utvidelsespakke for å installere eller en mappe for å åpne",
+  "plugin.install_success": "Utvidelsen ble installert:",
+  "plugin.install_error": "Installering av utvidelsen mislyktes:"
 }

@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Sisseehitatud",
   "file_open.drives": "Draivid",
   "plugin.external": "Väline",
-  "plugin.uninstall": "Desinstalli"
+  "plugin.uninstall": "Desinstalli",
+  "plugin.install": "Installi kohalik lisandmoodul",
+  "plugin.install_empty": "Sobivaid lisandmooduli pakette pole",
+  "plugin.install_hint": "Klõpsake installimiseks .zip lisandmooduli paketil või kausta sisenemiseks kaustal",
+  "plugin.install_success": "Lisandmoodul installitud:",
+  "plugin.install_error": "Lisandmooduli installimine ebaõnnestus:"
 }

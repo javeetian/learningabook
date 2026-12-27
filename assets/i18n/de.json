@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Integriert",
   "file_open.drives": "Laufwerke",
   "plugin.external": "Extern",
-  "plugin.uninstall": "Deinstallieren"
+  "plugin.uninstall": "Deinstallieren",
+  "plugin.install": "Lokales Plugin installieren",
+  "plugin.install_empty": "Keine passenden Plugin-Pakete",
+  "plugin.install_hint": "Klicken Sie auf ein .zip-Plugin-Paket zum Installieren, auf einen Ordner zum Öffnen",
+  "plugin.install_success": "Plugin installiert:",
+  "plugin.install_error": "Plugin-Installation fehlgeschlagen:"
 }

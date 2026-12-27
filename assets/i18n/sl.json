@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Vgrajeni",
   "file_open.drives": "Pogoni",
   "plugin.external": "Zunanji",
-  "plugin.uninstall": "Odstrani"
+  "plugin.uninstall": "Odstrani",
+  "plugin.install": "Namesti lokalni vtičnik",
+  "plugin.install_empty": "Ni ujemajočih se paketov vtičnikov",
+  "plugin.install_hint": "Kliknite paket .zip za namestitev ali mapo za vstop",
+  "plugin.install_success": "Vtičnik je nameščen:",
+  "plugin.install_error": "Namestitev vtičnika ni uspela:"
 }

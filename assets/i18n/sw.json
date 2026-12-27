@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Iliyojengwa ndani",
   "file_open.drives": "Hifadhi",
   "plugin.external": "Nje",
-  "plugin.uninstall": "Ondoa"
+  "plugin.uninstall": "Ondoa",
+  "plugin.install": "Sakinisha programu jalizi ya ndani",
+  "plugin.install_empty": "Hakuna vifurushi vya programu jalizi vinavyolingana",
+  "plugin.install_hint": "Bofya kifurushi cha .zip ili kusakinisha, au folda kuingia",
+  "plugin.install_success": "Programu jalizi imesakinishwa:",
+  "plugin.install_error": "Usakinishaji wa programu jalizi umeshindikana:"
 }

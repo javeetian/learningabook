@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Wbudowane",
   "file_open.drives": "Dyski",
   "plugin.external": "Zewnętrzne",
-  "plugin.uninstall": "Odinstaluj"
+  "plugin.uninstall": "Odinstaluj",
+  "plugin.install": "Zainstaluj lokalną wtyczkę",
+  "plugin.install_empty": "Brak pasujących pakietów wtyczek",
+  "plugin.install_hint": "Kliknij pakiet .zip, aby zainstalować, lub folder, aby wejść",
+  "plugin.install_success": "Wtyczka zainstalowana:",
+  "plugin.install_error": "Nie udało się zainstalować wtyczki:"
 }

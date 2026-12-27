@@ -17,4 +17,12 @@
 3. 打开「插件 → 内置...」应能看到 `Selection Stats` 外部插件，可启用/禁用或卸载。
 4. 在「插件」菜单或阅读区右键菜单中触发示例插件。
 
+## 打包与本地安装
+
+```bash
+python tools/pack-plugin.py examples/plugins/selection_stats --output dist/selection_stats.zip
+```
+
+然后在应用「插件 → 内置... → 安装本地插件...」中选择该 zip 即可安装；插件管理弹窗的「外部」分区可启停/卸载。若 entrypoint 是插件目录内的本地可执行文件，打包工具会自动计算 SHA-256 写入包内 manifest，宿主启动/安装时会校验。
+
 插件进程通过 stdin/stdout 每行一个 JSON 对象与宿主通信；`stdout` 不能输出非协议文本，调试信息请写 `stderr`（宿主会把插件的 stderr 记录到插件目录下 `plugin.log`）。

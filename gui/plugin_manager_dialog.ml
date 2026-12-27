@@ -223,13 +223,38 @@ let rec show ~(kernel : Kernel.t option)
       (Widget.label ~size:17 ~align:Draw.Min
          ~fg:(Draw.opaque c.dc_text) (Locale.tr "sidebar.plugins"))
   in
+  let install_btn =
+    let text = Locale.tr "plugin.install" ^ "..." in
+    let w = dialog_button_width ~min_w:120 text in
+    make_dialog_button ~w ~h:30 ~text ~primary:false
+      ~action:(fun () ->
+        File_dialog.open_plugin_zip_dialog
+          ~theme:(Ui_theme.current_theme_mode ())
+          ~initial_dir:(External_plugins.plugin_root ())
+          ~on_open:(fun zip_path ->
+            let msg =
+              match External_plugins.install_zip zip_path with
+              | Ok (pid, name) ->
+                  (try on_change () with _ -> ());
+                  Locale.tr "plugin.install_success" ^ " " ^ name
+                  ^ " (" ^ pid ^ ")"
+              | Error err ->
+                  Locale.tr "plugin.install_error" ^ " " ^ err
+            in
+            show_info_dialog msg)
+          ())
+  in
+  let close_label = Locale.tr "font.close" in
+  let close_w = dialog_button_width ~min_w:96 close_label in
+  let install_w = dialog_button_width ~min_w:120 (Locale.tr "plugin.install" ^ "...") in
   let close_btn =
-    make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "font.close")
+    make_dialog_button ~w:close_w ~h:30 ~text:close_label
       ~primary:false ~action:(fun () -> close_modal ())
   in
   let footer =
     Layout.flat ~name:"plugin_manager_footer" ~sep:8 ~margins:0 [
-      Layout.empty ~w:(content_w - 96) ~h:30 ();
+      install_btn;
+      Layout.empty ~w:(max 0 (content_w - install_w - 8 - close_w)) ~h:30 ();
       close_btn;
     ]
   in

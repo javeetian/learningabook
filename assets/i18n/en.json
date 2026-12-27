@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Built-in",
   "file_open.drives": "Drives",
   "plugin.external": "External",
-  "plugin.uninstall": "Uninstall"
+  "plugin.uninstall": "Uninstall",
+  "plugin.install": "Install Local Plugin",
+  "plugin.install_empty": "No matching plugin packages",
+  "plugin.install_hint": "Click a .zip plugin package to install; click a folder to enter",
+  "plugin.install_success": "Plugin installed:",
+  "plugin.install_error": "Plugin installation failed:"
 }

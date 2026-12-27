@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "I integruar",
   "file_open.drives": "Njësi",
   "plugin.external": "I jashtëm",
-  "plugin.uninstall": "Çinstalo"
+  "plugin.uninstall": "Çinstalo",
+  "plugin.install": "Instalo shtojcën lokale",
+  "plugin.install_empty": "Nuk ka paketa shtojcash që përputhen",
+  "plugin.install_hint": "Klikoni një paketë shtojce .zip për ta instaluar ose një dosje për të hyrë",
+  "plugin.install_success": "Shtojca u instalua:",
+  "plugin.install_error": "Instalimi i shtojcës dështoi:"
 }

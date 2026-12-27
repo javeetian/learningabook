@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Insuite",
   "file_open.drives": "Tiomántáin",
   "plugin.external": "Seachtrach",
-  "plugin.uninstall": "Díshuiteáil"
+  "plugin.uninstall": "Díshuiteáil",
+  "plugin.install": "Suiteáil breiseán áitiúil",
+  "plugin.install_empty": "Níl aon phacáistí breiseáin mheaitseálacha",
+  "plugin.install_hint": "Cliceáil ar phacáiste breiseáin .zip chun é a shuiteáil nó ar fhillteán chun dul isteach",
+  "plugin.install_success": "Suiteáladh an breiseán:",
+  "plugin.install_error": "Theip ar shuiteáil an bhreiseáin:"
 }

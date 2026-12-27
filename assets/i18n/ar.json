@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "مدمج",
   "file_open.drives": "محركات الأقراص",
   "plugin.external": "خارجي",
-  "plugin.uninstall": "إلغاء التثبيت"
+  "plugin.uninstall": "إلغاء التثبيت",
+  "plugin.install": "تثبيت إضافة محلية",
+  "plugin.install_empty": "لا توجد حزم إضافات مطابقة",
+  "plugin.install_hint": "انقر على حزمة إضافة .zip للتثبيت أو على مجلد للدخول",
+  "plugin.install_success": "تم تثبيت الإضافة:",
+  "plugin.install_error": "فشل تثبيت الإضافة:"
 }

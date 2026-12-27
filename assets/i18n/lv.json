@@ -352,5 +352,10 @@
   "menu.builtin_plugins": "Iebūvētie",
   "file_open.drives": "Diski",
   "plugin.external": "Ārējie",
-  "plugin.uninstall": "Atinstalēt"
+  "plugin.uninstall": "Atinstalēt",
+  "plugin.install": "Instalēt vietējo spraudni",
+  "plugin.install_empty": "Nav atbilstošu spraudņu pakotņu",
+  "plugin.install_hint": "Noklikšķiniet uz .zip spraudņa pakotnes, lai instalētu, vai uz mapes, lai ieietu",
+  "plugin.install_success": "Spraudnis instalēts:",
+  "plugin.install_error": "Spraudņa instalēšana neizdevās:"
 }
