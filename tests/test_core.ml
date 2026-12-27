@@ -2462,8 +2462,16 @@ let test_classroom_relay () =
     { P.hl_chapter = 1; hl_start = 5; hl_end = 15;
       hl_color = "#FFE066"; hl_style = "highlight"; hl_text = "relay" }
   in
-  check "classroom relay rejects wss without tls"
-    (match S.join_student_relay ~name:"X" ~url:"wss://127.0.0.1:1/ws"
+  check "classroom ws url parse ws/wss defaults"
+    (match Ws_client.parse_url "ws://relay.example.com/ws",
+           Ws_client.parse_url "wss://relay.example.com/chat" with
+     | Ok a, Ok b ->
+         a.Ws_client.pu_port = 80 && not a.Ws_client.pu_secure
+         && b.Ws_client.pu_port = 443 && b.Ws_client.pu_secure
+         && b.Ws_client.pu_path = "/chat"
+     | _ -> false);
+  check "classroom relay rejects bad url"
+    (match S.join_student_relay ~name:"X" ~url:"http://127.0.0.1:1/ws"
              ~room:"ABCDEF" ~book with
      | Error _ -> true
      | Ok _ -> false);

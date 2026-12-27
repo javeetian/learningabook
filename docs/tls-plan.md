@@ -19,7 +19,10 @@
    - `gui/dune` 引入依赖库，新增 `gui/tls_support.ml`（RNG 初始化、系统信任库探测、TLS 客户端配置与 ClientHello 探测）
    - 核心测试新增 `test_tls_deps`
    - macOS / Linux 复用同一套 dune 配置，无平台专用代码；`ca-certs` 原生支持三平台信任库，待各平台 CI 实机验证
-2. **Transport 抽象与 `wss://` 接入（待完成）**
+2. **Transport 抽象与 `wss://` 接入（已完成）**
+   - `gui/ws_client.ml`：`conn.transport` 区分 `Plain`（TCP）与 `Secure`（`Tls_transport.t`）；`parse_url` 支持 `wss://`（默认端口 443）并记录 `pu_secure`；读写、握手、关闭均通过 transport 抽象
+   - 新增 `gui/tls_transport.ml`：在非阻塞 socket 上直接驱动 `Tls.Engine` 状态机（ClientHello/握手/`handle_tls`/`send_application_data`/`send_close_notify`），显式 `Unix.select` 超时，不引入 Lwt/Async；证书校验使用 `ca-certs` 系统信任库与 SNI/主机名
+   - 现有 `ws://` 路径保持兼容，核心测试新增 ws/wss URL 解析断言
 3. **TLS 回环测试（待完成）**
 4. **CA 信任策略与自定义 CA 设置（待完成）**
 5. **HTTP/TLS 栈统一与文档收尾（待完成）**

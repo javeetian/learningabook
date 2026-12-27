@@ -1,9 +1,14 @@
-(** 纯 OCaml RFC 6455 WebSocket 客户端（ws://），用于课堂公网中继。
-    实现握手（SHA-1/Base64 校验 Sec-WebSocket-Accept）、客户端掩码帧、
-    分片重组、Ping/Pong/Close 以及带超时的消息读取。 *)
+(** 纯 OCaml RFC 6455 WebSocket 客户端（ws:// 与基于 ocaml-tls 的 wss://），
+    用于课堂公网中继。实现握手（SHA-1/Base64 校验 Sec-WebSocket-Accept）、
+    客户端掩码帧、分片重组、Ping/Pong/Close 以及带超时的消息读取。 *)
+
+type transport =
+  | Plain of Unix.file_descr
+  | Secure of Tls_transport.t
 
 type conn = {
   sock : Unix.file_descr;
+  transport : transport;
   mutable closed : bool;
   mutable read_buf : string;
   mutable frag : (int * Buffer.t) option;
@@ -22,6 +27,7 @@ type parsed_url = {
   pu_host : string;
   pu_port : int;
   pu_path : string;
+  pu_secure : bool;
 }
 
 type io_error =
@@ -193,11 +199,8 @@ let parse_url (url : string) : (parsed_url, string) result =
     else (None, None)
   in
   match rest, secure with
-  | None, _ -> Error "WebSocket URL must start with ws://"
-  | Some _, Some true ->
-      Error
-        "wss:// is not supported by the built-in WebSocket client; use ws://"
-  | Some rest, _ ->
+  | None, _ -> Error "WebSocket URL must start with ws:// or wss://"
+  | Some rest, Some secure ->
       let authority, path =
         match String.index_opt rest '/' with
         | Some i ->
@@ -206,6 +209,7 @@ let parse_url (url : string) : (parsed_url, string) result =
       in
       if authority = "" then Error "WebSocket URL missing host"
       else
+        let default_port = if secure then "443" else "80" in
         let host, port =
           match String.rindex_opt authority ':' with
           | Some i when i > 0 && authority.[0] <> '[' ->
@@ -215,14 +219,20 @@ let parse_url (url : string) : (parsed_url, string) result =
                   (String.length authority - i - 1)
               in
               (h, p)
-          | _ -> (authority, "80")
+          | _ -> (authority, default_port)
         in
         if host = "" then Error "WebSocket URL missing host"
         else
-          match int_of_string_opt port with
-          | Some p when p > 0 && p <= 65535 ->
-              Ok { pu_host = host; pu_port = p; pu_path = path }
-          | _ -> Error "WebSocket URL has invalid port"
+          (match int_of_string_opt port with
+           | Some p when p > 0 && p <= 65535 ->
+               Ok {
+                 pu_host = host;
+                 pu_port = p;
+                 pu_path = path;
+                 pu_secure = secure;
+               }
+           | _ -> Error "WebSocket URL has invalid port")
+  | Some _, None -> Error "WebSocket URL must start with ws:// or wss://"
 
 let connect_socket ~(host : string) ~(port : int) ~(timeout : float) :
     (Unix.file_descr, string) result =
@@ -298,32 +308,52 @@ let wait_readable sock deadline =
       in
       loop ()
 
+let rec read_some_transport (conn : conn) (deadline : float option) :
+    (string, io_error) result =
+  match conn.transport with
+  | Plain sock ->
+      if not (wait_readable sock deadline) then Error Io_timeout
+      else
+        let tmp = Bytes.create 65536 in
+        (match
+           try Ok (Unix.recv sock tmp 0 65536 [])
+           with
+           | Unix.Unix_error (Unix.EINTR, _, _) -> Ok (-1)
+           | Unix.Unix_error
+               ((Unix.EWOULDBLOCK | Unix.EAGAIN), _, _) ->
+               Ok (-2)
+           | Unix.Unix_error
+               ((Unix.ECONNRESET | Unix.ECONNABORTED | Unix.ENOTCONN
+                 | Unix.EBADF), _, _) ->
+               Error Io_closed
+           | Unix.Unix_error (err, _, _) ->
+               Error (Io_error (Unix.error_message err))
+           | exn -> Error (Io_error (Printexc.to_string exn))
+         with
+         | Error _ as e -> e
+         | Ok (-1) -> read_some_transport conn deadline
+         | Ok (-2) ->
+             (try Unix.sleepf 0.002 with _ -> ());
+             read_some_transport conn deadline
+         | Ok 0 -> Error Io_closed
+         | Ok got -> Ok (Bytes.sub_string tmp 0 got))
+  | Secure tls ->
+      (match Tls_transport.read_some tls ~deadline with
+       | Ok chunk -> Ok chunk
+       | Error Tls_transport.Timeout -> Error Io_timeout
+       | Error Tls_transport.Closed -> Error Io_closed
+       | Error (Tls_transport.Failure msg) -> Error (Io_error msg))
+
 let ensure_bytes (conn : conn) (n : int) (deadline : float option) :
     (unit, io_error) result =
   let rec loop () =
     if String.length conn.read_buf >= n then Ok ()
     else if is_closed conn then Error Io_closed
-    else if not (wait_readable conn.sock deadline) then Error Io_timeout
     else
-      let tmp = Bytes.create 65536 in
-      match
-        try Ok (Unix.recv conn.sock tmp 0 65536 [])
-        with
-        | Unix.Unix_error
-            ((Unix.EINTR | Unix.EWOULDBLOCK | Unix.EAGAIN), _, _) ->
-            Ok (-1)
-        | Unix.Unix_error
-            ((Unix.ECONNRESET | Unix.ECONNABORTED | Unix.ENOTCONN | Unix.EBADF), _, _) ->
-            Error Io_closed
-        | Unix.Unix_error (err, _, _) -> Error (Io_error (Unix.error_message err))
-        | exn -> Error (Io_error (Printexc.to_string exn))
-      with
+      match read_some_transport conn deadline with
       | Error _ as e -> e
-      | Ok (-1) -> loop ()
-      | Ok 0 -> Error Io_closed
-      | Ok got ->
-          conn.read_buf <-
-            conn.read_buf ^ Bytes.sub_string tmp 0 got;
+      | Ok chunk ->
+          conn.read_buf <- conn.read_buf ^ chunk;
           loop ()
   in
   loop ()
@@ -332,7 +362,7 @@ let drop_bytes (conn : conn) (n : int) : unit =
   conn.read_buf <-
     String.sub conn.read_buf n (String.length conn.read_buf - n)
 
-let write_all (sock : Unix.file_descr) (data : string) : bool =
+let write_all_socket (sock : Unix.file_descr) (data : string) : bool =
   let len = String.length data in
   let rec loop off =
     if off >= len then true
@@ -346,10 +376,19 @@ let write_all (sock : Unix.file_descr) (data : string) : bool =
       with
       | Error () -> false
       | Ok (-1) -> loop off
-      | Ok n when n <= 0 -> false
+      | Ok 0 -> false
       | Ok n -> loop (off + n)
   in
   loop 0
+
+let transport_write_all (conn : conn) (data : string) : bool =
+  match conn.transport with
+  | Plain sock -> write_all_socket sock data
+  | Secure tls ->
+      let deadline = Some (Unix.gettimeofday () +. 10.0) in
+      (match Tls_transport.write tls data ~deadline with
+       | Ok () -> true
+       | Error _ -> false)
 
 let send_frame (conn : conn) (opcode : int) (payload : string) : bool =
   if is_closed conn then false
@@ -390,7 +429,7 @@ let send_frame (conn : conn) (opcode : int) (payload : string) : bool =
             Buffer.add_char header
               (Char.chr (Char.code payload.[i] lxor m))
           done;
-          write_all conn.sock (Buffer.contents header)
+          transport_write_all conn (Buffer.contents header)
       with _ -> false
     in
     Mutex.unlock conn.send_mutex;
@@ -555,8 +594,24 @@ let connect ~(url : string) ?(timeout : float = 10.0) () :
       (match connect_socket ~host:u.pu_host ~port:u.pu_port ~timeout:connect_timeout with
        | Error _ as e -> e
        | Ok sock ->
+           let transport_res =
+             if u.pu_secure then
+               match
+                 Tls_transport.connect ~sock ~host:u.pu_host ~timeout
+               with
+               | Ok tls -> Ok (Secure tls)
+               | Error msg -> Error msg
+             else Ok (Plain sock)
+           in
+           match transport_res with
+           | Error msg ->
+               (try Unix.shutdown sock Unix.SHUTDOWN_ALL with _ -> ());
+               (try Unix.close sock with _ -> ());
+               Error msg
+           | Ok transport ->
            let conn = {
              sock;
+             transport;
              closed = false;
              read_buf = "";
              frag = None;
@@ -565,6 +620,9 @@ let connect ~(url : string) ?(timeout : float = 10.0) () :
              rand = Random.State.make_self_init ();
            } in
            let fail msg =
+             (match transport with
+              | Secure tls -> (try Tls_transport.close tls with _ -> ())
+              | Plain _ -> ());
              (try Unix.shutdown sock Unix.SHUTDOWN_ALL with _ -> ());
              (try Unix.close sock with _ -> ());
              Error msg
@@ -576,8 +634,9 @@ let connect ~(url : string) ?(timeout : float = 10.0) () :
                  (Char.chr (Random.State.int conn.rand 256))
              done;
              let key = base64_encode (Bytes.unsafe_to_string key_bytes) in
+             let default_port = if u.pu_secure then 443 else 80 in
              let host_hdr =
-               if u.pu_port = 80 then u.pu_host
+               if u.pu_port = default_port then u.pu_host
                else Printf.sprintf "%s:%d" u.pu_host u.pu_port
              in
              let request =
@@ -585,7 +644,7 @@ let connect ~(url : string) ?(timeout : float = 10.0) () :
                  "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: LearningABook/1.2\r\n\r\n"
                  u.pu_path host_hdr key
              in
-             if not (write_all sock request) then
+             if not (transport_write_all conn request) then
                fail "cannot send WebSocket handshake"
              else begin
                let deadline = Unix.gettimeofday () +. timeout in
@@ -639,6 +698,9 @@ let close (conn : conn) : unit =
   if not already then conn.closed <- true;
   Mutex.unlock conn.close_mutex;
   if not already then begin
+    (match conn.transport with
+     | Secure tls -> (try Tls_transport.close tls with _ -> ())
+     | Plain _ -> ());
     (try Unix.shutdown conn.sock Unix.SHUTDOWN_ALL with _ -> ());
     (try Unix.close conn.sock with _ -> ())
   end

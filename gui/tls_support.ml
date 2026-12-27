@@ -27,12 +27,17 @@ let config_for_host ~(host : string) ~(authenticator : X509.Authenticator.t) :
             | Error (`Msg m) -> Error m))
 
 (** 操作系统信任库探测（ca-certs：Windows ROOT / macOS Keychain / Linux CA 文件）。 *)
-let system_trust_available () : (unit, string) result =
+let system_authenticator () : (X509.Authenticator.t, string) result =
   try
     match Ca_certs.authenticator () with
-    | Ok _ -> Ok ()
+    | Ok auth -> Ok auth
     | Error (`Msg m) -> Error m
   with exn -> Error (Printexc.to_string exn)
+
+let system_trust_available () : (unit, string) result =
+  match system_authenticator () with
+  | Ok _ -> Ok ()
+  | Error msg -> Error msg
 
 (** 隔离验证：RNG 初始化、系统信任库、TLS 配置与 ClientHello 生成。 *)
 let probe () : (string, string) result =
