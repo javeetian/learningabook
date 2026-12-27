@@ -1,7 +1,5 @@
 (** 外部插件市场：索引获取/解析、插件包下载与 SHA-256 校验。 *)
 
-external http_get : string -> string -> int -> int * string = "caml_http_get"
-
 let setting_key = "plugin_market_url"
 
 type entry = {
@@ -48,17 +46,9 @@ let read_all path =
 let fetch_text ~(url : string) ~(timeout_ms : int) : (string, string) result =
   let url = String.trim url in
   if url = "" then Error "market URL is empty"
-  else if starts_with ~prefix:"http://" (String.lowercase_ascii url)
-       || starts_with ~prefix:"https://" (String.lowercase_ascii url) then begin
-    let status, body = http_get url "" timeout_ms in
-    if status = 200 then Ok body
-    else if status = 0 then
-      let msg = String.trim body in
-      Error (if msg = "" then "network request failed" else msg)
-    else
-      Error (Printf.sprintf "HTTP %d: %s" status
-               (truncate_chars (String.trim body) 160))
-  end else begin
+  else if Http_client.is_http_url url then
+    Http_client.fetch ~url ~timeout_ms
+  else begin
     let path =
       if starts_with ~prefix:"file://" (String.lowercase_ascii url) then
         String.sub url 7 (String.length url - 7)

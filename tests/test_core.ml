@@ -1431,6 +1431,120 @@ for line in sys.stdin:
       (`Assoc [("kind", `String "button"); ("label", `String "X")]) with
    | None -> check "panel button without action skipped" true
    | Some _ -> check "panel button without action skipped" false);
+  (* 布局 DSL、交互式表格与远程图片字段 *)
+  let spacer_json =
+    `Assoc [("kind", `String "spacer"); ("size", `Int 12)]
+  in
+  let card_json =
+    `Assoc [
+      ("kind", `String "card"); ("title", `String "Card");
+      ("padding", `Int 4); ("items", `List [spacer_json]);
+    ]
+  in
+  let left_json =
+    `Assoc [
+      ("kind", `String "text"); ("text", `String "Left");
+      ("flex", `Float 2.0); ("align", `String "Center");
+    ]
+  in
+  let row_json =
+    `Assoc [
+      ("kind", `String "row"); ("gap", `Int 6);
+      ("items", `List [left_json; card_json]);
+    ]
+  in
+  (match External_plugins.parse_panel_item row_json with
+   | Some row ->
+       check "panel row dsl fields"
+         (row.External_plugins.pi_kind = "row"
+          && row.External_plugins.pi_gap = 6
+          && List.length row.External_plugins.pi_children = 2);
+       (match row.External_plugins.pi_children with
+        | [left_item; card] ->
+            check "panel row child flex/align"
+              (abs_float (left_item.External_plugins.pi_flex -. 2.0) < 0.001
+               && left_item.External_plugins.pi_align = "center");
+            check "panel card fields"
+              (card.External_plugins.pi_kind = "card"
+               && card.External_plugins.pi_label = "Card"
+               && card.External_plugins.pi_padding = 4);
+            (match card.External_plugins.pi_children with
+             | [spacer] ->
+                 check "panel spacer size"
+                   (spacer.External_plugins.pi_kind = "spacer"
+                    && spacer.External_plugins.pi_size = 12)
+             | _ -> check "panel card child spacer" false)
+        | _ -> check "panel row children" false)
+   | None -> check "panel row dsl parsed" false);
+  (match External_plugins.parse_panel_item
+      (`Assoc [
+         ("kind", `String "table");
+         ("id", `String "tbl");
+         ("sortable", `Bool true);
+         ("sort_column", `Int 1);
+         ("sort_desc", `Bool true);
+         ("sort_action", `String "sort_tbl");
+         ("action", `String "row_tbl");
+         ("columns", `List [`String "A"; `String "B"]);
+         ("rows", `List [`List [`String "x"; `String "y"]])]) with
+   | Some tbl ->
+       check "panel interactive table fields"
+         (tbl.External_plugins.pi_id = "tbl"
+          && tbl.External_plugins.pi_sortable
+          && tbl.External_plugins.pi_sort_column = 1
+          && tbl.External_plugins.pi_sort_desc
+          && tbl.External_plugins.pi_sort_action = "sort_tbl"
+          && tbl.External_plugins.pi_action = "row_tbl")
+   | None -> check "panel interactive table parsed" false);
+  (match External_plugins.parse_panel_item
+      (`Assoc [
+         ("kind", `String "image");
+         ("url", `String "https://example.com/a.png");
+         ("animated", `Bool true)]) with
+   | Some it ->
+       check "panel remote image fields"
+         (it.External_plugins.pi_url = "https://example.com/a.png"
+          && it.External_plugins.pi_animated)
+   | None -> check "panel remote image parsed" false);
+  (match External_plugins.parse_panel_item
+      (`Assoc [("kind", `String "progress"); ("percent", `Int 30);
+               ("animated", `Bool true)]) with
+   | Some it -> check "panel progress animated" it.External_plugins.pi_animated
+   | None -> check "panel progress animated parsed" false);
+  (* 多选控件解析 *)
+  (match External_plugins.parse_dialog_controls [
+       ("controls", `List [
+         `Assoc [
+           ("kind", `String "multiselect");
+           ("id", `String "tags");
+           ("label", `String "Tags");
+           ("values", `List [`String "a"; `String "bad"; `String "a"]);
+           ("options", `List [
+             `String "a";
+             `Assoc [("value", `String "b"); ("label", `String "B")]])];
+       ])
+     ] with
+   | [Dialog_multiselect ms] ->
+       check "dialog multiselect fields"
+         (ms.dms_id = "tags" && ms.dms_label = "Tags"
+          && ms.dms_values = ["a"]
+          && List.length ms.dms_options = 2)
+   | _ -> check "dialog multiselect parse" false);
+  check "remote image cache path deterministic"
+    (External_plugins.image_cache_path "https://example.com/a.png"
+     = External_plugins.image_cache_path "https://example.com/a.png");
+  check "remote image cache path differs by url"
+    (External_plugins.image_cache_path "https://example.com/a.png"
+     <> External_plugins.image_cache_path "https://example.com/b.png");
+  check "valid http url checks"
+    (External_plugins.valid_http_url "https://example.com/a.png"
+     && External_plugins.valid_http_url "http://127.0.0.1:8080/a.png"
+     && not (External_plugins.valid_http_url "ftp://example.com/a.png")
+     && not (External_plugins.valid_http_url "https://example.com/a b.png"));
+  check "looks_like_image detection"
+    (External_plugins.looks_like_image "\137PNG\r\n\026\nrest"
+     && not (External_plugins.looks_like_image "<html></html>")
+     && External_plugins.looks_like_image "<svg xmlns=\"x\"></svg>");
   (* 日志末尾读取 *)
   let log_file = Filename.concat base "tail.log" in
   write_file log_file "l1\r\nl2\nl3\nl4\n";

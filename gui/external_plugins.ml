@@ -80,7 +80,9 @@ type table_cell = {
 }
 
 type panel_item = {
-  pi_kind : string;      (* heading / text / kv / button / progress / table / image / separator *)
+  pi_kind : string;      (* heading / text / kv / button / progress / table / image /
+                            separator / spacer / row / column / card *)
+  pi_id : string;
   pi_text : string;
   pi_text_key : string option;
   pi_label : string;
@@ -89,11 +91,23 @@ type panel_item = {
   pi_value_key : string option;
   pi_action : string;
   pi_percent : float;    (* progress 0..100 *)
+  pi_animated : bool;    (* progress 平滑动画 *)
   pi_columns : table_column list;
   pi_rows : table_cell list list;
+  pi_sortable : bool;    (* table 表头可点击排序（通过 invoke 通知插件） *)
+  pi_sort_column : int;  (* 当前排序列表头（-1 无），用于显示 ▲/▼ *)
+  pi_sort_desc : bool;
+  pi_sort_action : string;
   pi_path : string;      (* image 相对插件目录路径 *)
+  pi_url : string;       (* image 网络地址 http/https *)
   pi_width : int;        (* image 可选宽高，<=0 表示自适应 *)
   pi_height : int;
+  pi_children : panel_item list;  (* row / column / card 子项 *)
+  pi_flex : float;       (* row 子项宽度权重 *)
+  pi_gap : int;          (* 容器间距，-1 表示使用默认 *)
+  pi_padding : int;      (* card 内边距 *)
+  pi_size : int;         (* spacer 高度 *)
+  pi_align : string;     (* left / center / right *)
 }
 
 (* 声明式弹窗表单控件 *)
@@ -127,10 +141,19 @@ type dialog_select_spec = {
   dsel_options : dialog_select_option list;
 }
 
+type dialog_multiselect_spec = {
+  dms_id : string;
+  dms_label : string;
+  dms_label_key : string option;
+  dms_values : string list;
+  dms_options : dialog_select_option list;
+}
+
 type dialog_control =
   | Dialog_input of dialog_input_spec
   | Dialog_checkbox of dialog_checkbox_spec
   | Dialog_select of dialog_select_spec
+  | Dialog_multiselect of dialog_multiselect_spec
 
 type panel = {
   pn_id : string;
@@ -425,13 +448,29 @@ let parse_percent_field (fields : (string * Yojson.Basic.t) list) : float =
   | Some x -> max 0.0 (min 100.0 x)
   | None -> 0.0
 
-let parse_panel_item (json : Yojson.Basic.t) : panel_item option =
+let rec parse_panel_item (json : Yojson.Basic.t) : panel_item option =
   match json with
   | `Assoc f ->
-      let kind = str_field "kind" f "text" in
+      let kind = String.lowercase_ascii (String.trim (str_field "kind" f "text")) in
       let action = str_field "action" f "" in
       if kind = "button" && action = "" then None
       else
+        let int_of_json_opt k default =
+          match List.assoc_opt k f with
+          | Some (`Int i) -> i
+          | Some (`Float x) -> int_of_float x
+          | Some (`String s) ->
+              Option.value ~default (int_of_string_opt (String.trim s))
+          | _ -> default
+        in
+        let float_of_json_opt k default =
+          match List.assoc_opt k f with
+          | Some (`Int i) -> float_of_int i
+          | Some (`Float x) -> x
+          | Some (`String s) ->
+              Option.value ~default (float_of_string_opt (String.trim s))
+          | _ -> default
+        in
         let columns =
           list_field "columns" f |> List.filter_map parse_table_column
         in
@@ -446,33 +485,71 @@ let parse_panel_item (json : Yojson.Basic.t) : panel_item option =
           let p = str_field "path" f "" in
           if p <> "" then p else str_field "src" f ""
         in
-        let width =
-          match List.assoc_opt "width" f with
-          | Some (`Int i) -> i
-          | Some (`Float x) -> int_of_float x
-          | _ -> 0
+        let label =
+          let l = str_field "label" f "" in
+          if l <> "" then l else str_field "title" f ""
         in
-        let height =
-          match List.assoc_opt "height" f with
+        let label_key =
+          match opt_string_field "label_key" f with
+          | Some k -> Some k
+          | None -> opt_string_field "title_key" f
+        in
+        let children =
+          list_field "items" f |> List.filter_map parse_panel_item
+        in
+        let padding =
+          match List.assoc_opt "padding" f with
           | Some (`Int i) -> i
           | Some (`Float x) -> int_of_float x
-          | _ -> 0
+          | _ -> 10
+        in
+        let gap =
+          match List.assoc_opt "gap" f with
+          | Some (`Int i) -> i
+          | Some (`Float x) -> int_of_float x
+          | _ -> -1
+        in
+        let size =
+          match List.assoc_opt "size" f with
+          | Some (`Int i) -> i
+          | Some (`Float x) -> int_of_float x
+          | _ ->
+              (match List.assoc_opt "height" f with
+               | Some (`Int i) -> i
+               | _ -> 8)
+        in
+        let sort_action =
+          let s = str_field "sort_action" f "" in
+          if s <> "" then s else action
         in
         Some {
           pi_kind = kind;
+          pi_id = str_field "id" f "";
           pi_text = str_field "text" f "";
           pi_text_key = opt_string_field "text_key" f;
-          pi_label = str_field "label" f "";
-          pi_label_key = opt_string_field "label_key" f;
+          pi_label = label;
+          pi_label_key = label_key;
           pi_value = str_field "value" f "";
           pi_value_key = opt_string_field "value_key" f;
           pi_action = action;
           pi_percent = parse_percent_field f;
+          pi_animated = bool_field "animated" f false;
           pi_columns = columns;
           pi_rows = rows;
+          pi_sortable = bool_field "sortable" f false;
+          pi_sort_column = int_of_json_opt "sort_column" (-1);
+          pi_sort_desc = bool_field "sort_desc" f false;
+          pi_sort_action = sort_action;
           pi_path = path;
-          pi_width = width;
-          pi_height = height;
+          pi_url = String.trim (str_field "url" f "");
+          pi_width = int_of_json_opt "width" 0;
+          pi_height = int_of_json_opt "height" 0;
+          pi_children = children;
+          pi_flex = max 0.01 (float_of_json_opt "flex" 1.0);
+          pi_gap = gap;
+          pi_padding = max 0 padding;
+          pi_size = max 1 size;
+          pi_align = String.lowercase_ascii (String.trim (str_field "align" f "left"));
         }
   | _ -> None
 
@@ -552,11 +629,47 @@ let parse_dialog_control (json : Yojson.Basic.t) : dialog_control option =
              dsel_value = value;
              dsel_options = options;
            })
+       | "multiselect" | "multi_select" | "multi-select" | "checkboxes" ->
+           let id = String.trim (str_field "id" f "") in
+           let options =
+             list_field "options" f |> List.filter_map parse_select_option
+           in
+           let raw_values =
+             let read j =
+               match j with
+               | `List xs ->
+                   List.filter_map
+                     (function `String s -> Some s | _ -> None) xs
+               | `String s -> [s]
+               | _ -> []
+             in
+             match List.assoc_opt "values" f with
+             | Some j -> read j
+             | None ->
+                 (match List.assoc_opt "value" f with
+                  | Some j -> read j
+                  | None -> [])
+           in
+           let seen = Hashtbl.create 8 in
+           let values =
+             raw_values
+             |> List.filter (fun s ->
+                  List.exists (fun o -> o.dso_value = s) options
+                  && not (Hashtbl.mem seen s)
+                  && (Hashtbl.add seen s (); true))
+           in
+           Some (Dialog_multiselect {
+             dms_id = (if id = "" then "multiselect" else id);
+             dms_label = str_field "label" f "";
+             dms_label_key = opt_string_field "label_key" f;
+             dms_values = values;
+             dms_options = options;
+           })
        | _ -> Some (Dialog_input (parse_dialog_input f)))
   | _ -> None
 
 (** 解析 show_dialog 的表单控件：兼容旧的单个 input 对象，同时支持
-    controls 数组（kind = input / checkbox / select）。控件按声明顺序排列。 *)
+    controls 数组（kind = input / checkbox / select / multiselect）。控件按声明顺序排列。 *)
 let parse_dialog_controls (fields : (string * Yojson.Basic.t) list) :
     dialog_control list =
   let legacy =
@@ -1096,7 +1209,10 @@ let handle_plugin_line (st : plugin_state) (line : string) : unit =
              | Some (`List xs) -> xs
              | _ -> []
            in
-           (try !execute_commands_ref st.ps_id commands with _ -> ())
+           (try !execute_commands_ref st.ps_id commands
+            with exn ->
+              Printf.eprintf "[Plugins] command error: %s\n%!"
+                (Printexc.to_string exn))
        | _ -> ())
   | Some _ -> ()
 
@@ -1519,3 +1635,120 @@ let read_log_tail ?(max_lines = 200) ?(max_bytes = 262144) (path : string) :
       in
       String.concat "\n" tail)
   with _ -> ""
+
+(* ── 权限与远程图片缓存 ── *)
+
+(** 空权限列表视为旧版无限制插件；声明了权限的插件只拥有列出的能力 *)
+let manifest_has_permission (m : manifest) (perm : string) : bool =
+  m.m_permissions = [] || List.mem perm m.m_permissions
+
+let plugin_has_permission (id : string) (perm : string) : bool =
+  match Hashtbl.find_opt plugins id with
+  | Some st ->
+      (match st.ps_manifest with
+       | Some m -> manifest_has_permission m perm
+       | None -> false)
+  | None -> false
+
+let valid_http_url (url : string) : bool =
+  let url = String.trim url in
+  if String.length url = 0 || String.length url > 2048 then false
+  else if not (Http_client.is_http_url url) then false
+  else begin
+    let ok = ref true in
+    String.iter (fun c ->
+      let code = Char.code c in
+      if code <= 32 || code = 127 then ok := false) url;
+    !ok
+  end
+
+let image_cache_dir () : string =
+  let base =
+    match !data_dir_ref with
+    | Some d -> d
+    | None -> "."
+  in
+  Filename.concat (Filename.concat base "cache") "plugin_images"
+
+let image_cache_path (url : string) : string =
+  let key = Sha256.digest_string_hex (String.trim url) in
+  Filename.concat (image_cache_dir ()) (key ^ ".img")
+
+let write_file_atomic (path : string) (content : string) : unit =
+  mkdir_p (Filename.dirname path);
+  let tmp =
+    Printf.sprintf "%s.tmp.%d.%d" path (Unix.getpid ())
+      (int_of_float (Unix.gettimeofday () *. 1000.0))
+  in
+  try
+    write_file tmp content;
+    (try Unix.rename tmp path
+     with _ ->
+       (try Sys.remove path with _ -> ());
+       Unix.rename tmp path)
+  with exn ->
+    (try Sys.remove tmp with _ -> ());
+    raise exn
+
+let looks_like_image (data : string) : bool =
+  let len = String.length data in
+  let starts s =
+    let sl = String.length s in
+    len >= sl && String.sub data 0 sl = s
+  in
+  (len >= 8 && String.sub data 0 8 = "\137PNG\r\n\026\n")
+  || (len >= 3 && String.sub data 0 3 = "\255\216\255")
+  || (len >= 6 && (starts "GIF87a" || starts "GIF89a"))
+  || (len >= 2 && starts "BM")
+  || (len >= 12 && starts "RIFF"
+      && String.sub data 8 4 = "WEBP")
+  || (let head = String.lowercase_ascii
+          (String.sub data 0 (min 256 len)) in
+      let contains sub =
+        let sl = String.length sub in
+        let rec loop i =
+          if i + sl > String.length head then false
+          else if String.sub head i sl = sub then true
+          else loop (i + 1)
+        in
+        loop 0
+      in
+      contains "<svg")
+
+let notify_ui_ref : (unit -> unit) ref = ref (fun () -> ())
+let remote_image_mutex = Mutex.create ()
+let remote_image_inflight : (string, unit) Hashtbl.t = Hashtbl.create 8
+let remote_image_max_bytes = 8 * 1024 * 1024
+
+(** 后台下载远程图片到缓存目录；已缓存或正在下载时直接返回。
+    只允许 http/https 且需要插件声明 network 权限（由调用方检查）。 *)
+let fetch_remote_image ?(timeout_ms = 15000) (url : string) : unit =
+  let url = String.trim url in
+  if not (valid_http_url url) then ()
+  else
+    let dest = image_cache_path url in
+    if Sys.file_exists dest then ()
+    else begin
+      let should_start =
+        Mutex.lock remote_image_mutex;
+        let already = Hashtbl.mem remote_image_inflight url in
+        if not already then Hashtbl.add remote_image_inflight url ();
+        Mutex.unlock remote_image_mutex;
+        not already
+      in
+      if should_start then
+        ignore (Thread.create (fun () ->
+          (try
+             match Http_client.fetch ~url ~timeout_ms with
+             | Ok data
+               when String.length data > 0
+                    && String.length data <= remote_image_max_bytes
+                    && looks_like_image data ->
+                 write_file_atomic dest data;
+                 (try !notify_ui_ref () with _ -> ())
+             | _ -> ()
+           with _ -> ());
+          Mutex.lock remote_image_mutex;
+          Hashtbl.remove remote_image_inflight url;
+          Mutex.unlock remote_image_mutex) ())
+    end

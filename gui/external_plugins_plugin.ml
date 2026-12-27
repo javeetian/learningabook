@@ -109,6 +109,13 @@ let json_list_field k fields =
 let invoke_action (ctx : gui_context) (plugin_id : string) (id : string) =
   External_plugins.invoke plugin_id id (make_context ctx)
 
+let invoke_action_extra (ctx : gui_context) (plugin_id : string) (id : string)
+    (extra_fields : (string * Yojson.Basic.t) list) =
+  let base =
+    match make_context ctx with `Assoc fields -> fields | _ -> []
+  in
+  External_plugins.invoke plugin_id id (`Assoc (base @ extra_fields))
+
 let resolve_text (plugin_id : string) (key : string option) (fallback : string) :
     string =
   match key with
@@ -243,221 +250,422 @@ let fit_image_dims ~(max_w : int) ~(max_h : int) ~(ow : int) ~(oh : int)
 let build_panel_layout (ctx : gui_context) (plugin_id : string)
     (panel : panel) ~(width : int) : Bogue.Layout.t =
   let open Bogue in
-  let bg, fg, accent, _muted = panel_colors ctx in
+  let bg, fg, accent, muted = panel_colors ctx in
   let content_w = max 80 (width - 16) in
   let btn_bg = Ui_colors.rgb_mix accent bg 0.16 in
   let btn_hover = Ui_colors.rgb_mix accent bg 0.28 in
   let btn_press = Ui_colors.rgb_mix accent bg 0.38 in
   let btn_line = Ui_colors.rgb_mix accent bg 0.45 in
+  let line_color = Ui_colors.rgb_mix bg fg 0.75 in
+  let card_bg = Ui_colors.rgb_mix accent bg 0.06 in
+  let align_of_string = function
+    | "center" -> Draw.Center
+    | "right" | "end" -> Draw.Max
+    | _ -> Draw.Min
+  in
+  let aligned_rooms ~(align : Draw.align) ~(w : int) ~(size : int)
+      ~(line_h : int) ~(color : int * int * int) (text : string) :
+      Layout.t list =
+    let max_units = max 16 (w / 8) in
+    let wrapped = Ui_fallback_text.wrap_cjk ~max_units text in
+    let lines =
+      String.split_on_char '\n' wrapped |> List.filter (fun l -> l <> "")
+    in
+    List.map (fun line ->
+      Layout.resident ~w ~h:line_h
+        (Widget.label ~size ~align ~fg:(Draw.opaque color) line)
+    ) lines
+  in
+  let make_small_button ?(size = 11) ?(border = btn_line) ~w ~h ~label_text
+      ~color ~bg_off_color action =
+    let lbl =
+      Label.create ~size ~align:Draw.Center ~fg:(Draw.opaque color) label_text
+    in
+    let btn =
+      Widget.button ~kind:Button.Trigger ~label:lbl
+        ~bg_on:(Style.opaque_bg btn_press)
+        ~bg_off:(Style.opaque_bg bg_off_color)
+        ~bg_over:(Some (Style.opaque_bg btn_hover))
+        ~border_color:(Draw.opaque border)
+        ~action label_text
+    in
+    Layout.resident ~w ~h btn
+  in
+  let rec render_items ~(width : int) (items : panel_item list) :
+      Layout.t list =
+    List.concat_map (render_item ~width) items
+  and render_item ~(width : int) (item : panel_item) : Layout.t list =
+    let align = align_of_string item.pi_align in
+    match String.lowercase_ascii (String.trim item.pi_kind) with
+    | "heading" ->
+        let text =
+          resolve_text plugin_id item.pi_text_key item.pi_text
+        in
+        if String.trim text = "" then []
+        else
+          aligned_rooms ~align ~w:width ~size:13 ~line_h:20 ~color:accent text
+    | "kv" ->
+        let label =
+          resolve_text plugin_id item.pi_label_key item.pi_label
+        in
+        let value =
+          resolve_text plugin_id item.pi_value_key item.pi_value
+        in
+        let text =
+          if label = "" then value
+          else if value = "" then label
+          else label ^ ": " ^ value
+        in
+        if String.trim text = "" then []
+        else
+          aligned_rooms ~align ~w:width ~size:12 ~line_h:18 ~color:fg text
+    | "button" ->
+        let label =
+          resolve_text plugin_id item.pi_label_key item.pi_label
+        in
+        if String.trim label = "" || item.pi_action = "" then []
+        else
+          let label =
+            truncate_to_width ~size:12 ~max_w:(max 20 (width - 24)) label
+          in
+          let lbl =
+            Label.create ~size:12 ~align:Draw.Center
+              ~fg:(Draw.opaque accent) label
+          in
+          let tw, _ = Label.size lbl in
+          let bw = min width (max 76 (tw + 24)) in
+          let btn =
+            Widget.button ~kind:Button.Trigger ~label:lbl
+              ~bg_on:(Style.opaque_bg btn_press)
+              ~bg_off:(Style.opaque_bg btn_bg)
+              ~bg_over:(Some (Style.opaque_bg btn_hover))
+              ~border_color:(Draw.opaque btn_line)
+              ~action:(fun _ ->
+                invoke_action ctx plugin_id item.pi_action)
+              label
+          in
+          [Layout.resident ~w:bw ~h:26 btn]
+    | "progress" ->
+        let label =
+          resolve_text plugin_id item.pi_label_key item.pi_label
+        in
+        let pct = Printf.sprintf "%.0f%%" item.pi_percent in
+        let caption =
+          if String.trim label = "" then pct else label ^ "  " ^ pct
+        in
+        let caption_rooms =
+          aligned_rooms ~align ~w:width ~size:12 ~line_h:18 ~color:fg caption
+        in
+        let clamped = max 0.0 (min 100.0 item.pi_percent) in
+        let fill_target =
+          max 0 (min width
+            (int_of_float
+               (float_of_int width *. clamped /. 100.0 +. 0.5)))
+        in
+        let track_bg = Layout.opaque_bg (Ui_colors.rgb_mix bg fg 0.82) in
+        let fill_bg = Layout.opaque_bg accent in
+        if fill_target = 0 && not item.pi_animated then
+          caption_rooms
+          @ [Layout.empty ~w:width ~h:10 ~background:track_bg ()]
+        else if item.pi_animated then begin
+          let fill_room =
+            Layout.empty ~w:(if fill_target > 0 then 0 else 0) ~h:10
+              ~background:fill_bg ()
+          in
+          let rest_room =
+            Layout.empty ~w:width ~h:10 ~background:track_bg ()
+          in
+          let bar =
+            Layout.flat ~name:("external_progress_" ^ panel.pn_id)
+              ~sep:0 ~margins:0 [fill_room; rest_room]
+          in
+          if fill_target > 0 then begin
+            let avar = Avar.fromto ~duration:600 0 fill_target in
+            Layout.animate_w fill_room avar;
+            Layout.animate_w rest_room
+              (Avar.apply (fun fw -> max 0 (width - fw)) avar)
+          end;
+          caption_rooms @ [bar]
+        end else begin
+          let rest = width - fill_target in
+          let parts =
+            [Layout.empty ~w:fill_target ~h:10 ~background:fill_bg ()]
+            @ (if rest > 0 then
+                 [Layout.empty ~w:rest ~h:10 ~background:track_bg ()]
+               else [])
+          in
+          let bar =
+            Layout.flat ~name:("external_progress_" ^ panel.pn_id)
+              ~sep:0 ~margins:0 parts
+          in
+          Layout.disable_resize bar;
+          caption_rooms @ [bar]
+        end
+    | "table" ->
+        let cols = item.pi_columns in
+        if cols = [] then []
+        else begin
+          let headers =
+            List.map (fun c ->
+              resolve_text plugin_id c.tc_label_key c.tc_label) cols
+          in
+          let ncols = List.length cols in
+          let gap = 8 in
+          let col_w = max 24 ((width - gap * (ncols - 1)) / ncols) in
+          let col_widths =
+            let last = max 24 (width - (ncols - 1) * (col_w + gap)) in
+            List.init ncols (fun i -> if i = ncols - 1 then last else col_w)
+          in
+          let header_texts =
+            List.mapi (fun i h ->
+              if item.pi_sortable && item.pi_sort_column = i then
+                h ^ (if item.pi_sort_desc then " ▼" else " ▲")
+              else h) headers
+          in
+          let header_rooms =
+            List.mapi (fun i (w, text) ->
+              let display =
+                truncate_to_width ~size:11 ~max_w:(max 8 (w - 8)) text
+              in
+              if item.pi_sortable && item.pi_sort_action <> "" then
+                make_small_button ~size:11 ~border:line_color ~w ~h:20
+                  ~label_text:(if String.trim display = "" then " " else display)
+                  ~color:accent ~bg_off_color:bg
+                  (fun _ ->
+                    invoke_action_extra ctx plugin_id item.pi_sort_action [
+                      ("table", `Assoc [
+                        ("id", `String item.pi_id);
+                        ("action", `String "sort");
+                        ("column", `Int i);
+                        ("current_column", `Int item.pi_sort_column);
+                        ("current_desc", `Bool item.pi_sort_desc);
+                      ])
+                    ])
+              else if String.trim display = "" then
+                Layout.empty ~w ~h:20 ()
+              else
+                Layout.resident ~w ~h:20
+                  (Widget.label ~size:11 ~align:Draw.Min
+                     ~fg:(Draw.opaque accent) display)
+            ) (List.combine col_widths header_texts)
+          in
+          let header =
+            Layout.flat ~name:("external_table_header_" ^ panel.pn_id)
+              ~sep:gap ~margins:0 ~align:Draw.Min header_rooms
+          in
+          Layout.disable_resize header;
+          let line_room =
+            Layout.empty ~w:width ~h:1
+              ~background:(Layout.opaque_bg line_color) ()
+          in
+          let row_rooms =
+            List.mapi (fun row_idx (row : table_cell list) ->
+              let texts =
+                List.init ncols (fun i ->
+                  match List.nth_opt row i with
+                  | Some cell ->
+                      resolve_text plugin_id cell.tcell_key cell.tcell_text
+                  | None -> "")
+              in
+              let cells =
+                List.mapi (fun col_idx (w, text) ->
+                  let display =
+                    truncate_to_width ~size:11 ~max_w:(max 8 (w - 6)) text
+                  in
+                  if item.pi_action <> "" then
+                    let label_text =
+                      if String.trim display = "" then " " else display
+                    in
+                    let cells_json =
+                      `List (List.map (fun t -> `String t) texts)
+                    in
+                    make_small_button ~size:11 ~border:line_color ~w ~h:20
+                      ~label_text ~color:fg ~bg_off_color:bg
+                      (fun _ ->
+                        invoke_action_extra ctx plugin_id item.pi_action [
+                          ("table", `Assoc [
+                            ("id", `String item.pi_id);
+                            ("action", `String "row");
+                            ("row_index", `Int row_idx);
+                            ("column", `Int col_idx);
+                            ("cells", cells_json);
+                          ])
+                        ])
+                  else if String.trim display = "" then
+                    Layout.empty ~w ~h:20 ()
+                  else
+                    Layout.resident ~w ~h:20
+                      (Widget.label ~size:11 ~align:Draw.Min
+                         ~fg:(Draw.opaque fg) display)
+                ) (List.combine col_widths texts)
+              in
+              let r =
+                Layout.flat ~name:("external_table_row_" ^ panel.pn_id)
+                  ~sep:gap ~margins:0 ~align:Draw.Min cells
+              in
+              Layout.disable_resize r;
+              r
+            ) item.pi_rows
+          in
+          header :: line_room :: row_rooms
+        end
+    | "image" ->
+        let caption =
+          resolve_text plugin_id item.pi_label_key item.pi_label
+        in
+        let caption_rooms =
+          if String.trim caption = "" then []
+          else
+            aligned_rooms ~align ~w:width ~size:12 ~line_h:18 ~color:fg
+              caption
+        in
+        let fallback_rooms =
+          caption_rooms
+          @ [Layout.resident ~w:width ~h:18
+               (Widget.label ~size:11 ~align:Draw.Min
+                  ~fg:(Draw.opaque muted) "[image]")]
+        in
+        let render_from path =
+          match Engine.load_image_size path with
+          | Some (ow, oh) ->
+              (try
+                 let dw, dh =
+                   fit_image_dims ~max_w:width ~max_h:280
+                     ~ow ~oh ~w_req:item.pi_width ~h_req:item.pi_height
+                 in
+                 let img = Widget.image ~w:dw ~h:dh path in
+                 caption_rooms @ [Layout.resident ~w:dw ~h:dh img]
+               with _ -> fallback_rooms)
+          | None -> fallback_rooms
+        in
+        if String.trim item.pi_url <> "" then begin
+          let url = String.trim item.pi_url in
+          if not (External_plugins.plugin_has_permission plugin_id "network")
+          then
+            caption_rooms
+            @ [Layout.resident ~w:width ~h:18
+                 (Widget.label ~size:11 ~align:Draw.Min
+                    ~fg:(Draw.opaque muted)
+                    "[image: network permission required]")]
+          else if not (External_plugins.valid_http_url url) then
+            fallback_rooms
+          else
+            let cache = External_plugins.image_cache_path url in
+            if Sys.file_exists cache then render_from cache
+            else begin
+              External_plugins.fetch_remote_image url;
+              caption_rooms
+              @ [Layout.resident ~w:width ~h:18
+                   (Widget.label ~size:11 ~align:Draw.Min
+                      ~fg:(Draw.opaque muted) "[image: loading...]")]
+            end
+        end else
+          (match resolve_plugin_asset plugin_id item.pi_path with
+           | Some path when Sys.file_exists path -> render_from path
+           | _ -> caption_rooms)
+    | "separator" | "divider" ->
+        [Layout.empty ~w:width ~h:1
+           ~background:(Layout.opaque_bg (Ui_colors.rgb_mix bg fg 0.8)) ()]
+    | "spacer" ->
+        [Layout.empty ~w:width ~h:item.pi_size ()]
+    | "row" ->
+        let children = item.pi_children in
+        if children = [] then []
+        else begin
+          let gap = if item.pi_gap >= 0 then item.pi_gap else 8 in
+          let n = List.length children in
+          let avail = max 20 (width - gap * max 0 (n - 1)) in
+          let weights =
+            List.map (fun (c : panel_item) ->
+              if c.pi_flex > 0.0 then c.pi_flex else 1.0) children
+          in
+          let total = List.fold_left (+.) 0.0 weights in
+          let total = if total <= 0.0 then float_of_int n else total in
+          let raw_widths =
+            List.map (fun w ->
+              max 16 (int_of_float (float_of_int avail *. w /. total))
+            ) weights
+          in
+          let sum_raw = List.fold_left (+) 0 raw_widths in
+          let widths =
+            let rec adjust rem = function
+              | [] -> []
+              | [w] -> [max 16 (w + rem)]
+              | w :: rest -> w :: adjust rem rest
+            in
+            adjust (avail - sum_raw) raw_widths
+          in
+          let cells =
+            List.map2 (fun cw child ->
+              let rooms = render_item ~width:cw child in
+              let rooms =
+                if rooms = [] then [Layout.empty ~w:cw ~h:1 ()] else rooms
+              in
+              match rooms with
+              | [single] -> single
+              | _ ->
+                  Layout.tower ~name:"external_row_cell" ~sep:4 ~margins:0
+                    ~align:Draw.Min rooms
+            ) widths children
+          in
+          let row =
+            Layout.flat ~name:"external_row" ~sep:gap ~margins:0
+              ~align:Draw.Min cells
+          in
+          Layout.disable_resize row;
+          [row]
+        end
+    | "column" | "group" ->
+        let children = item.pi_children in
+        if children = [] then []
+        else
+          let gap = if item.pi_gap >= 0 then item.pi_gap else 4 in
+          let rooms = render_items ~width children in
+          if rooms = [] then []
+          else
+            [Layout.tower ~name:"external_column" ~sep:gap ~margins:0
+               ~align:Draw.Min rooms]
+    | "card" | "section" ->
+        let pad = item.pi_padding in
+        let inner_w = max 40 (width - 2 * pad) in
+        let title =
+          resolve_text plugin_id item.pi_label_key item.pi_label
+        in
+        let title_rooms =
+          if String.trim title = "" then []
+          else
+            aligned_rooms ~align:Draw.Min ~w:inner_w ~size:12 ~line_h:18
+              ~color:accent title
+        in
+        let child_rooms = render_items ~width:inner_w item.pi_children in
+        let rooms = title_rooms @ child_rooms in
+        if rooms = [] then []
+        else
+          let card =
+            Layout.tower ~name:"external_card" ~sep:4
+              ~hmargin:pad ~vmargin:pad ~align:Draw.Min
+              ~background:(Layout.opaque_bg card_bg) rooms
+          in
+          Layout.disable_resize card;
+          [card]
+    | _ ->
+        let text =
+          resolve_text plugin_id item.pi_text_key item.pi_text
+        in
+        if String.trim text = "" then []
+        else
+          aligned_rooms ~align ~w:width ~size:12 ~line_h:18 ~color:fg text
+  in
   let title_text =
     resolve_text plugin_id panel.pn_title_key panel.pn_title
   in
   let title_rooms =
     if String.trim title_text = "" then []
     else
-      wrapped_label_rooms ~w:content_w ~size:13 ~line_h:20
-        ~fg:accent title_text
+      aligned_rooms ~align:Draw.Min ~w:content_w ~size:13 ~line_h:20
+        ~color:accent title_text
   in
-  let item_rooms =
-    List.concat_map (fun (item : panel_item) ->
-      match String.lowercase_ascii item.pi_kind with
-      | "heading" ->
-          let text =
-            resolve_text plugin_id item.pi_text_key item.pi_text
-          in
-          if String.trim text = "" then []
-          else
-            wrapped_label_rooms ~w:content_w ~size:13 ~line_h:20
-              ~fg:accent text
-      | "kv" ->
-          let label =
-            resolve_text plugin_id item.pi_label_key item.pi_label
-          in
-          let value =
-            resolve_text plugin_id item.pi_value_key item.pi_value
-          in
-          let text =
-            if label = "" then value
-            else if value = "" then label
-            else label ^ ": " ^ value
-          in
-          if String.trim text = "" then []
-          else
-            wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
-              ~fg:fg text
-      | "button" ->
-          let label =
-            resolve_text plugin_id item.pi_label_key item.pi_label
-          in
-          if String.trim label = "" || item.pi_action = "" then []
-          else
-            let lbl =
-              Label.create ~size:12 ~align:Draw.Center
-                ~fg:(Draw.opaque accent) label
-            in
-            let tw, _ = Label.size lbl in
-            let bw = min content_w (max 76 (tw + 24)) in
-            let btn =
-              Widget.button ~kind:Button.Trigger ~label:lbl
-                ~bg_on:(Style.opaque_bg btn_press)
-                ~bg_off:(Style.opaque_bg btn_bg)
-                ~bg_over:(Some (Style.opaque_bg btn_hover))
-                ~border_color:(Draw.opaque btn_line)
-                ~action:(fun _ ->
-                  invoke_action ctx plugin_id item.pi_action)
-                label
-            in
-            [Layout.resident ~w:bw ~h:26 btn]
-      | "progress" ->
-          let label =
-            resolve_text plugin_id item.pi_label_key item.pi_label
-          in
-          let pct = Printf.sprintf "%.0f%%" item.pi_percent in
-          let caption =
-            if String.trim label = "" then pct else label ^ "  " ^ pct
-          in
-          let caption_rooms =
-            wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
-              ~fg:fg caption
-          in
-          let clamped = max 0.0 (min 100.0 item.pi_percent) in
-          let fill_w =
-            max 0 (min content_w
-              (int_of_float
-                 (float_of_int content_w *. clamped /. 100.0 +. 0.5)))
-          in
-          let rest = content_w - fill_w in
-          let track_bg = Layout.opaque_bg (Ui_colors.rgb_mix bg fg 0.82) in
-          let fill_bg = Layout.opaque_bg accent in
-          let parts =
-            (if fill_w > 0 then
-               [Layout.empty ~w:fill_w ~h:10 ~background:fill_bg ()]
-             else [])
-            @ (if rest > 0 then
-                 [Layout.empty ~w:rest ~h:10 ~background:track_bg ()]
-               else [])
-          in
-          if parts = [] then caption_rooms
-          else
-            let bar =
-              Layout.flat ~name:("external_progress_" ^ panel.pn_id)
-                ~sep:0 ~margins:0 parts
-            in
-            Layout.disable_resize bar;
-            caption_rooms @ [bar]
-      | "table" ->
-          let cols = item.pi_columns in
-          if cols = [] then []
-          else begin
-            let headers =
-              List.map (fun c ->
-                resolve_text plugin_id c.tc_label_key c.tc_label) cols
-            in
-            let ncols = List.length cols in
-            let gap = 8 in
-            let col_w = max 24 ((content_w - gap * (ncols - 1)) / ncols) in
-            let col_widths =
-              let last =
-                max 24 (content_w - (ncols - 1) * (col_w + gap))
-              in
-              List.init ncols (fun i -> if i = ncols - 1 then last else col_w)
-            in
-            let cell_room ~color ~size ~w text =
-              if String.trim text = "" then Layout.empty ~w ~h:18 ()
-              else
-                let text =
-                  truncate_to_width ~size ~max_w:(w - 4) text
-                in
-                Layout.resident ~w ~h:18
-                  (Widget.label ~size ~align:Draw.Min
-                     ~fg:(Draw.opaque color) text)
-            in
-            let header_rooms =
-              List.map2
-                (fun w text ->
-                   cell_room ~color:accent ~size:11 ~w text)
-                col_widths headers
-            in
-            let header =
-              Layout.flat ~name:("external_table_header_" ^ panel.pn_id)
-                ~sep:gap ~margins:0 ~align:Draw.Min header_rooms
-            in
-            Layout.disable_resize header;
-            let line_room =
-              Layout.empty ~w:content_w ~h:1
-                ~background:(Layout.opaque_bg (Ui_colors.rgb_mix bg fg 0.75)) ()
-            in
-            let row_rooms =
-              List.map (fun (row : table_cell list) ->
-                let texts =
-                  List.init ncols (fun i ->
-                    match List.nth_opt row i with
-                    | Some cell ->
-                        resolve_text plugin_id cell.tcell_key
-                          cell.tcell_text
-                    | None -> "")
-                in
-                let cells =
-                  List.map2
-                    (fun w text ->
-                       cell_room ~color:fg ~size:11 ~w text)
-                    col_widths texts
-                in
-                let r =
-                  Layout.flat ~name:("external_table_row_" ^ panel.pn_id)
-                    ~sep:gap ~margins:0 ~align:Draw.Min cells
-                in
-                Layout.disable_resize r;
-                r
-              ) item.pi_rows
-            in
-            header :: line_room :: row_rooms
-          end
-      | "image" ->
-          let caption =
-            resolve_text plugin_id item.pi_label_key item.pi_label
-          in
-          let caption_rooms =
-            if String.trim caption = "" then []
-            else
-              wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
-                ~fg:fg caption
-          in
-          (match resolve_plugin_asset plugin_id item.pi_path with
-           | Some path when Sys.file_exists path ->
-               (match Engine.load_image_size path with
-                | Some (ow, oh) ->
-                    (try
-                       let dw, dh =
-                         fit_image_dims ~max_w:content_w ~max_h:280
-                           ~ow ~oh ~w_req:item.pi_width ~h_req:item.pi_height
-                       in
-                       let img = Widget.image ~w:dw ~h:dh path in
-                       caption_rooms @ [Layout.resident ~w:dw ~h:dh img]
-                     with _ ->
-                       caption_rooms
-                       @ [Layout.resident ~w:content_w ~h:18
-                            (Widget.label ~size:11 ~align:Draw.Min
-                               ~fg:(Draw.opaque _muted) "[image]")])
-                | None ->
-                    caption_rooms
-                    @ [Layout.resident ~w:content_w ~h:18
-                         (Widget.label ~size:11 ~align:Draw.Min
-                            ~fg:(Draw.opaque _muted) "[image]")])
-           | _ -> caption_rooms)
-      | "separator" | "divider" ->
-          [Layout.empty ~w:content_w ~h:1
-             ~background:(Layout.opaque_bg (Ui_colors.rgb_mix bg fg 0.8)) ()]
-      | _ ->
-          let text =
-            resolve_text plugin_id item.pi_text_key item.pi_text
-          in
-          if String.trim text = "" then []
-          else
-            wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
-              ~fg:fg text
-    ) panel.pn_items
-  in
+  let item_rooms = render_items ~width:content_w panel.pn_items in
   let rooms = title_rooms @ item_rooms in
   let rooms =
     if rooms = [] then [Layout.empty ~w:content_w ~h:1 ()] else rooms
@@ -494,7 +702,70 @@ let show_external_dialog (plugin_id : string)
   let controls = External_plugins.parse_dialog_controls fields in
   let input_refs : (string * Input_field.t) list ref = ref [] in
   let checkbox_refs : (string * Widget.t) list ref = ref [] in
-  let select_refs : (string * string ref) list ref = ref [] in
+  let select_refs : (string * string list ref) list ref = ref [] in
+  let multiselect_refs : (string * string list ref) list ref = ref [] in
+  let build_option_grid (options : dialog_select_option list)
+      ~(selected_ref : string list ref) ~(multi : bool) : Layout.t =
+    let option_widgets : (string * Widget.t) list ref = ref [] in
+    let opt_btn_bg = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.14 in
+    let opt_btn_hover = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.24 in
+    let opt_btn_on = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.34 in
+    let opt_line = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
+    let built =
+      List.map (fun (opt : dialog_select_option) ->
+        let text =
+          resolve_text plugin_id opt.dso_label_key opt.dso_label
+        in
+        let text =
+          if String.trim text = "" then opt.dso_value else text
+        in
+        let lbl =
+          Label.create ~size:12 ~align:Draw.Center
+            ~fg:(Draw.opaque c.dc_text) text
+        in
+        let tw, _ = Label.size lbl in
+        let bw = min label_w (max 56 (tw + 24)) in
+        let btn =
+          Widget.button ~kind:Button.Switch ~label:lbl
+            ~state:(List.mem opt.dso_value !selected_ref)
+            ~bg_on:(Style.opaque_bg opt_btn_on)
+            ~bg_off:(Style.opaque_bg opt_btn_bg)
+            ~bg_over:(Some (Style.opaque_bg opt_btn_hover))
+            ~border_color:(Draw.opaque opt_line)
+            ~action:(fun _ ->
+              if multi then begin
+                if List.mem opt.dso_value !selected_ref then
+                  selected_ref :=
+                    List.filter (fun s -> s <> opt.dso_value) !selected_ref
+                else
+                  selected_ref := !selected_ref @ [opt.dso_value]
+              end else
+                selected_ref := [opt.dso_value];
+              List.iter (fun (fv, w) ->
+                (try
+                   Widget.set_state w (List.mem fv !selected_ref)
+                 with _ -> ());
+                (try Widget.update w with _ -> ())
+              ) !option_widgets)
+            text
+        in
+        option_widgets := (opt.dso_value, btn) :: !option_widgets;
+        (bw, Layout.resident ~w:bw ~h:26 btn)
+      ) options
+    in
+    let rows =
+      pack_items_into_rows ~max_w:label_w ~gap:6 built
+      |> List.map (fun row ->
+           let flat =
+             Layout.flat ~name:"external_dialog_select_row"
+               ~sep:6 ~margins:0 ~align:Draw.Min row
+           in
+           Layout.disable_resize flat;
+           flat)
+    in
+    Layout.tower ~name:"external_dialog_select"
+      ~sep:4 ~margins:0 ~align:Draw.Min rows
+  in
   let control_rooms =
     List.concat_map (fun control ->
       match control with
@@ -565,65 +836,34 @@ let show_external_dialog (plugin_id : string)
               wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
                 ~fg:c.dc_text label
           in
-          let options = spec.dsel_options in
-          if options = [] then label_rooms
+          if spec.dsel_options = [] then label_rooms
           else begin
-            let selected = ref spec.dsel_value in
-            let option_widgets : (string * Widget.t) list ref = ref [] in
-            let opt_btn_bg = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.14 in
-            let opt_btn_hover = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.24 in
-            let opt_btn_on = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.34 in
-            let opt_line = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
-            let built =
-              List.map (fun (opt : dialog_select_option) ->
-                let text =
-                  resolve_text plugin_id opt.dso_label_key opt.dso_label
-                in
-                let text =
-                  if String.trim text = "" then opt.dso_value else text
-                in
-                let lbl =
-                  Label.create ~size:12 ~align:Draw.Center
-                    ~fg:(Draw.opaque c.dc_text) text
-                in
-                let tw, _ = Label.size lbl in
-                let bw = min label_w (max 56 (tw + 24)) in
-                let btn =
-                  Widget.button ~kind:Button.Switch ~label:lbl
-                    ~state:(opt.dso_value = spec.dsel_value)
-                    ~bg_on:(Style.opaque_bg opt_btn_on)
-                    ~bg_off:(Style.opaque_bg opt_btn_bg)
-                    ~bg_over:(Some (Style.opaque_bg opt_btn_hover))
-                    ~border_color:(Draw.opaque opt_line)
-                    ~action:(fun _ ->
-                      selected := opt.dso_value;
-                      List.iter (fun (fv, w) ->
-                        (try
-                           Widget.set_state w (fv = opt.dso_value)
-                         with _ -> ());
-                        (try Widget.update w with _ -> ())
-                      ) !option_widgets)
-                    text
-                in
-                option_widgets := (opt.dso_value, btn) :: !option_widgets;
-                (bw, Layout.resident ~w:bw ~h:26 btn)
-              ) options
-            in
-            let rows =
-              pack_items_into_rows ~max_w:label_w ~gap:6 built
-              |> List.map (fun row ->
-                   let flat =
-                     Layout.flat ~name:"external_dialog_select_row"
-                       ~sep:6 ~margins:0 ~align:Draw.Min row
-                   in
-                   Layout.disable_resize flat;
-                   flat)
-            in
+            let selected = ref [spec.dsel_value] in
             let grid =
-              Layout.tower ~name:"external_dialog_select"
-                ~sep:4 ~margins:0 ~align:Draw.Min rows
+              build_option_grid spec.dsel_options
+                ~selected_ref:selected ~multi:false
             in
             select_refs := (spec.dsel_id, selected) :: !select_refs;
+            label_rooms @ [grid]
+          end
+      | Dialog_multiselect spec ->
+          let label =
+            resolve_text plugin_id spec.dms_label_key spec.dms_label
+          in
+          let label_rooms =
+            if String.trim label = "" then []
+            else
+              wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+                ~fg:c.dc_text label
+          in
+          if spec.dms_options = [] then label_rooms
+          else begin
+            let selected = ref spec.dms_values in
+            let grid =
+              build_option_grid spec.dms_options
+                ~selected_ref:selected ~multi:true
+            in
+            multiselect_refs := (spec.dms_id, selected) :: !multiselect_refs;
             label_rooms @ [grid]
           end
     ) controls
@@ -644,8 +884,12 @@ let show_external_dialog (plugin_id : string)
     List.iter (fun (id, cb) ->
       let st = try Widget.get_state cb with _ -> false in
       add id (`Bool st)) (List.rev !checkbox_refs);
-    List.iter (fun (id, selected) -> add id (`String !selected))
-      (List.rev !select_refs);
+    List.iter (fun (id, selected) ->
+      let v = match !selected with s :: _ -> s | [] -> "" in
+      add id (`String v)) (List.rev !select_refs);
+    List.iter (fun (id, selected) ->
+      add id (`List (List.map (fun s -> `String s) !selected)))
+      (List.rev !multiselect_refs);
     `Assoc (List.rev !entries)
   in
   let raw_buttons =
@@ -774,6 +1018,11 @@ let on_gui_load (ctx : gui_context) =
     ~theme:(theme_to_string (ctx.theme ()));
   External_plugins.refresh_ui_ref := (fun () ->
     try ctx.refresh_ui () with _ -> ());
+  External_plugins.notify_ui_ref := (fun () ->
+    try
+      Bogue.Sync.push (fun () ->
+        try !External_plugins.refresh_ui_ref () with _ -> ())
+    with _ -> ());
   External_plugins.execute_commands_ref := (fun plugin_id cmds ->
     handle_commands ctx plugin_id cmds);
   External_plugins.start_enabled_plugins ();
@@ -782,6 +1031,7 @@ let on_gui_load (ctx : gui_context) =
 let on_gui_unload () =
   stop_polling ();
   External_plugins.shutdown ();
+  External_plugins.notify_ui_ref := (fun () -> ());
   External_plugins.refresh_ui_ref := (fun () -> ());
   External_plugins.execute_commands_ref := (fun _ _ -> ())
 
