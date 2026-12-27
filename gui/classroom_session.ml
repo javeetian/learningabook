@@ -20,14 +20,24 @@ type submission = {
   sub_total : int;
 }
 
+type conn_kind =
+  | Tcp_conn of {
+      tcp_sock : Unix.file_descr;
+      tcp_ic : in_channel;
+      tcp_oc : out_channel;
+    }
+  | Relay_student of { relay_id : string }  (* 教师端：中继连接对应的虚拟学生连接 *)
+  | Relay_client of Ws_client.conn          (* 学生端：到中继的 WebSocket 连接 *)
+
 type conn = {
   mutable cn_id : string;
   mutable cn_name : string;
-  cn_sock : Unix.file_descr;
-  cn_ic : in_channel;
-  cn_oc : out_channel;
+  mutable cn_known : bool;
   mutable cn_closed : bool;
+  cn_kind : conn_kind;
 }
+
+type transport = Lan_tcp | Relay_ws
 
 type stats_record = {
   st_quiz_id : string;
@@ -44,6 +54,8 @@ type snapshot = {
   snap_room : string;
   snap_host : string;
   snap_port : int;
+  snap_transport : transport;
+  snap_relay_url : string;
   snap_status : status;
   snap_error : string option;
   snap_members : member list;
@@ -76,6 +88,9 @@ type t = {
   mutable room_code : string;
   mutable host : string;
   mutable port : int;
+  mutable transport : transport;
+  mutable relay_url : string;
+  mutable relay_ws : Ws_client.conn option;
   mutable status : status;
   mutable error : string option;
   mutable members : member list;
@@ -146,6 +161,8 @@ let snapshot (t : t) : snapshot =
       snap_room = t.room_code;
       snap_host = t.host;
       snap_port = t.port;
+      snap_transport = t.transport;
+      snap_relay_url = t.relay_url;
       snap_status = t.status;
       snap_error = t.error;
       snap_members = t.members;
@@ -182,28 +199,66 @@ let is_connected (t : t) =
 let send_json_conn (t : t) (conn : conn) (json : Yojson.Basic.t) : bool =
   if conn.cn_closed then false
   else begin
-    Mutex.lock t.write_lock;
-    let ok =
-      try
-        if conn.cn_closed then false
-        else begin
-          output_string conn.cn_oc (Yojson.Basic.to_string json);
-          output_char conn.cn_oc '\n';
-          flush conn.cn_oc;
-          true
-        end
-      with _ -> false
-    in
-    Mutex.unlock t.write_lock;
-    ok
+    match conn.cn_kind with
+    | Tcp_conn { tcp_oc; _ } ->
+        Mutex.lock t.write_lock;
+        let ok =
+          try
+            if conn.cn_closed then false
+            else begin
+              output_string tcp_oc (Yojson.Basic.to_string json);
+              output_char tcp_oc '\n';
+              flush tcp_oc;
+              true
+            end
+          with _ -> false
+        in
+        Mutex.unlock t.write_lock;
+        ok
+    | Relay_client ws ->
+        Mutex.lock t.write_lock;
+        let ok =
+          try
+            if conn.cn_closed then false
+            else Ws_client.send_text ws (Yojson.Basic.to_string json)
+          with _ -> false
+        in
+        Mutex.unlock t.write_lock;
+        ok
+    | Relay_student { relay_id } ->
+        let ws_opt = with_lock t (fun () -> t.relay_ws) in
+        (match ws_opt with
+         | None -> false
+         | Some ws ->
+             let envelope =
+               `Assoc [
+                 ("type", `String "relay_to");
+                 ("to", `String relay_id);
+                 ("payload", json);
+               ]
+             in
+             Mutex.lock t.write_lock;
+             let ok =
+               try
+                 Ws_client.send_text ws
+                   (Yojson.Basic.to_string envelope)
+               with _ -> false
+             in
+             Mutex.unlock t.write_lock;
+             ok)
   end
 
 let close_conn (conn : conn) : unit =
   if not conn.cn_closed then begin
     conn.cn_closed <- true;
-    (try Unix.shutdown conn.cn_sock Unix.SHUTDOWN_ALL with _ -> ());
-    (try close_in_noerr conn.cn_ic with _ -> ());
-    (try close_out_noerr conn.cn_oc with _ -> ())
+    match conn.cn_kind with
+    | Tcp_conn { tcp_sock; tcp_ic; tcp_oc } ->
+        (try Unix.shutdown tcp_sock Unix.SHUTDOWN_ALL with _ -> ());
+        (try close_in_noerr tcp_ic with _ -> ());
+        (try close_out_noerr tcp_oc with _ -> ())
+    | Relay_student _ -> ()
+    | Relay_client ws ->
+        (try Ws_client.close ws with _ -> ())
   end
 
 let read_line_limited (ic : in_channel) (max_len : int) :
@@ -268,265 +323,271 @@ let make_welcome_locked (t : t) : message =
     w_highlights = t.remote_highlights;
   }
 
-let handle_teacher_client (t : t) (conn : conn) : unit =
-  let known = ref false in
-  let remove_client () =
-    let removed, _poll_update =
-      with_lock t (fun () ->
-        if List.memq conn t.teacher_clients then begin
-          t.teacher_clients <- List.filter (fun c -> c != conn) t.teacher_clients;
-          t.members <- List.filter (fun m -> m.m_id <> conn.cn_id) t.members;
-          t.hands <- List.filter (fun h -> h.hand_student_id <> conn.cn_id) t.hands;
-          let ps =
-            match t.poll with
-            | Some p ->
-                let st =
-                  compute_poll_stat ~total_students:(List.length t.members)
-                    p t.poll_votes
-                in
-                t.poll_stats <- Some st;
-                Some st
-            | None -> None
+let remove_teacher_client (t : t) (conn : conn) : unit =
+  let removed, was_known =
+    with_lock t (fun () ->
+      let was_known = conn.cn_known in
+      if List.memq conn t.teacher_clients then begin
+        t.teacher_clients <- List.filter (fun c -> c != conn) t.teacher_clients;
+        if was_known then begin
+          (* 同一学生重连时新连接可能已复用成员，避免旧连接退出误删新成员 *)
+          let still_present =
+            List.exists
+              (fun c -> c.cn_known && c.cn_id = conn.cn_id)
+              t.teacher_clients
           in
-          bump_locked t;
-          (true, ps)
-        end else (false, None))
-    in
-    if removed then begin
-      broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
-      broadcast_teacher t (Hands (with_lock t (fun () -> t.hands)));
-      with_poll_lock t (fun () ->
-        match with_lock t (fun () -> (t.poll, t.poll_stats)) with
-        | Some _, Some st -> broadcast_teacher t (Poll_stats st)
-        | _ -> ())
-    end;
-    close_conn conn
+          if not still_present then begin
+            t.members <- List.filter (fun m -> m.m_id <> conn.cn_id) t.members;
+            t.hands <-
+              List.filter (fun h -> h.hand_student_id <> conn.cn_id) t.hands
+          end;
+          (match t.poll with
+           | Some p ->
+               let st =
+                 compute_poll_stat ~total_students:(List.length t.members)
+                   p t.poll_votes
+               in
+               t.poll_stats <- Some st
+           | None -> ());
+          bump_locked t
+        end;
+        (true, was_known)
+      end else (false, false))
   in
-  let handle_message (msg : message) =
-    match msg with
-    | Hello h ->
-        if h.h_room <> with_lock t (fun () -> t.room_code) then begin
+  if removed && was_known then begin
+    broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
+    broadcast_teacher t (Hands (with_lock t (fun () -> t.hands)));
+    with_poll_lock t (fun () ->
+      match with_lock t (fun () -> (t.poll, t.poll_stats)) with
+      | Some _, Some st -> broadcast_teacher t (Poll_stats st)
+      | _ -> ())
+  end;
+  close_conn conn
+
+let handle_teacher_message (t : t) (conn : conn) (msg : message) : unit =
+  match msg with
+  | Hello h ->
+      if h.h_room <> with_lock t (fun () -> t.room_code) then begin
+        ignore (send_json_conn t conn
+          (message_to_json (Error_msg "invalid room code")));
+        raise Exit
+      end;
+      if not conn.cn_known then begin
+        let room_full = with_lock t (fun () -> List.length t.members >= max_students) in
+        if room_full then begin
           ignore (send_json_conn t conn
-            (message_to_json (Error_msg "invalid room code")));
+            (message_to_json (Error_msg "classroom is full")));
           raise Exit
         end;
-        if not !known then begin
-          let room_full = with_lock t (fun () -> List.length t.members >= max_students) in
-          if room_full then begin
-            ignore (send_json_conn t conn
-              (message_to_json (Error_msg "classroom is full")));
-            raise Exit
-          end;
-          let desired_id =
-            let id = String.trim h.h_student_id in
-            if id = "" then
-              Printf.sprintf "stu-%d-%d" (Unix.getpid ())
-                (Random.int 1000000)
-            else id
+        let desired_id =
+          let id = String.trim h.h_student_id in
+          if id = "" then
+            Printf.sprintf "stu-%d-%d" (Unix.getpid ())
+              (Random.int 1000000)
+          else id
+        in
+        conn.cn_known <- true;
+        conn.cn_name <- h.h_name;
+        with_lock t (fun () ->
+          let existing =
+            List.find_opt (fun m -> m.m_id = desired_id) t.members
           in
-          known := true;
-          conn.cn_name <- h.h_name;
-          with_lock t (fun () ->
-            let existing =
-              List.find_opt (fun m -> m.m_id = desired_id) t.members
-            in
-            (match existing with
-             | Some m ->
-                 conn.cn_id <- m.m_id;
-                 conn.cn_name <- m.m_name
-             | None ->
-                 let used =
-                   List.exists (fun m -> m.m_id = desired_id) t.members
-                 in
-                 let id =
-                   if used then
-                     Printf.sprintf "%s-%d" desired_id (Random.int 100000)
-                   else desired_id
-                 in
-                 conn.cn_id <- id;
-                 t.members <-
-                   t.members @ [member_of_conn conn h.h_book]
-            );
-            bump_locked t);
-          ignore (send_json_conn t conn (message_to_json (make_welcome_locked t)));
-          ignore (send_json_conn t conn
-            (message_to_json (Hands (with_lock t (fun () -> t.hands)))));
-          (* 发送当前测验状态与最近讨论 *)
-          let quiz, chat_list = with_lock t (fun () -> (t.quiz, t.chat)) in
-          (match quiz with
-           | Some q -> ignore (send_json_conn t conn (message_to_json (Quiz_start q)))
-           | None -> ());
-          List.iter (fun c ->
-            ignore (send_json_conn t conn (message_to_json (Chat c)))) chat_list;
-          broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
-          let stats = with_lock t (fun () -> t.quiz_stats) in
-          (match stats with
-           | Some s ->
-               ignore (send_json_conn t conn
-                 (message_to_json (Quiz_stats {
-                    qst_quiz_id = s.st_quiz_id;
-                    qst_total_students = s.st_total_students;
-                    qst_submissions = s.st_submissions;
-                    qst_average = s.st_average;
-                    qst_per_question = s.st_per_question;
-                  })))
-           | None -> ());
-          (* 同步当前投票状态，支持中途重连 *)
-          with_poll_lock t (fun () ->
-            let poll, poll_stats, poll_ended =
-              with_lock t (fun () -> (t.poll, t.poll_stats, t.poll_ended))
-            in
-            match poll with
-            | Some p ->
-                ignore (send_json_conn t conn (message_to_json (Poll_start p)));
-                (match poll_stats with
-                 | Some st ->
-                     ignore (send_json_conn t conn
-                       (message_to_json (Poll_stats st)))
-                 | None -> ());
-                if poll_ended then
-                  ignore (send_json_conn t conn
-                    (message_to_json (Poll_end { pe_poll_id = p.poll_id })))
-            | None -> ())
-        end
-    | Chat c when !known ->
-        let c =
-          { c with
-            c_from = conn.cn_name;
-            c_role = "student";
-            c_page = with_lock t (fun () -> t.teacher_page);
-          }
-        in
-        let target_chat =
-          with_lock t (fun () ->
-            t.chat <- (t.chat @ [c]);
-            while List.length t.chat > max_chat_messages do
-              t.chat <- List.tl t.chat
-            done;
-            bump_locked t);
-          with_lock t (fun () -> t.chat)
-        in
-        ignore target_chat;
-        broadcast_teacher t (Chat c)
-    | Quiz_answer a when !known ->
-        let accepted =
-          with_lock t (fun () ->
-            match t.quiz with
-            | Some quiz when quiz.quiz_id = a.qa_quiz_id ->
-                if List.exists (fun s -> s.sub_student_id = conn.cn_id)
-                     t.submissions then false
-                else begin
-                  let _, score = grade_quiz quiz a.qa_answers in
-                  let sub = {
-                    sub_student_id = conn.cn_id;
-                    sub_student_name = conn.cn_name;
-                    sub_answers = a.qa_answers;
-                    sub_score = score;
-                    sub_total = List.length quiz.quiz_questions;
-                  } in
-                  t.submissions <- t.submissions @ [sub];
-                  let qstats, avg =
-                    compute_quiz_stats ~total_students:(List.length t.members)
-                      quiz
-                      (List.map (fun s -> s.sub_answers) t.submissions)
-                  in
-                  t.quiz_stats <- Some {
-                    st_quiz_id = quiz.quiz_id;
-                    st_total_students = List.length t.members;
-                    st_submissions = List.length t.submissions;
-                    st_average = avg;
-                    st_per_question = qstats;
-                  };
-                  bump_locked t;
-                  true
-                end
-            | _ -> false)
-        in
-        if accepted then begin
-          match with_lock t (fun () -> t.quiz_stats) with
-          | Some s ->
-              broadcast_teacher t (Quiz_stats {
-                qst_quiz_id = s.st_quiz_id;
-                qst_total_students = s.st_total_students;
-                qst_submissions = s.st_submissions;
-                qst_average = s.st_average;
-                qst_per_question = s.st_per_question;
-              })
-          | None -> ()
-        end
-    | Hand_raise h when !known ->
-        let hands =
-          with_lock t (fun () ->
-            let others =
-              List.filter
-                (fun (x : hand) -> x.hand_student_id <> conn.cn_id) t.hands
-            in
-            t.hands <-
-              (if h.hr_up then
-                 others @ [{ hand_student_id = conn.cn_id;
-                             hand_student_name = conn.cn_name }]
-               else others);
-            bump_locked t;
-            t.hands)
-        in
-        broadcast_teacher t (Hands hands)
-    | Poll_vote v when !known ->
+          (match existing with
+           | Some m ->
+               conn.cn_id <- m.m_id;
+               conn.cn_name <- m.m_name
+           | None ->
+               let used =
+                 List.exists (fun m -> m.m_id = desired_id) t.members
+               in
+               let id =
+                 if used then
+                   Printf.sprintf "%s-%d" desired_id (Random.int 100000)
+                 else desired_id
+               in
+               conn.cn_id <- id;
+               t.members <-
+                 t.members @ [member_of_conn conn h.h_book]
+          );
+          bump_locked t);
+        ignore (send_json_conn t conn (message_to_json (make_welcome_locked t)));
+        ignore (send_json_conn t conn
+          (message_to_json (Hands (with_lock t (fun () -> t.hands)))));
+        (* 发送当前测验状态与最近讨论 *)
+        let quiz, chat_list = with_lock t (fun () -> (t.quiz, t.chat)) in
+        (match quiz with
+         | Some q -> ignore (send_json_conn t conn (message_to_json (Quiz_start q)))
+         | None -> ());
+        List.iter (fun c ->
+          ignore (send_json_conn t conn (message_to_json (Chat c)))) chat_list;
+        broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
+        let stats = with_lock t (fun () -> t.quiz_stats) in
+        (match stats with
+         | Some s ->
+             ignore (send_json_conn t conn
+               (message_to_json (Quiz_stats {
+                  qst_quiz_id = s.st_quiz_id;
+                  qst_total_students = s.st_total_students;
+                  qst_submissions = s.st_submissions;
+                  qst_average = s.st_average;
+                  qst_per_question = s.st_per_question;
+                })))
+         | None -> ());
+        (* 同步当前投票状态，支持中途重连 *)
         with_poll_lock t (fun () ->
-          let stat_opt, accepted =
-            with_lock t (fun () ->
-              match t.poll with
-              | Some p when p.poll_id = v.pv_poll_id && not t.poll_ended ->
-                  if List.exists (fun (sid, _) -> sid = conn.cn_id) t.poll_votes
-                  then (t.poll_stats, false)
-                  else
-                    (match normalize_poll_vote p v.pv_options with
-                     | None -> (t.poll_stats, false)
-                     | Some opts ->
-                         t.poll_votes <- t.poll_votes @ [(conn.cn_id, opts)];
-                         let st =
-                           compute_poll_stat
-                             ~total_students:(List.length t.members)
-                             p t.poll_votes
-                         in
-                         t.poll_stats <- Some st;
-                         bump_locked t;
-                         (Some st, true))
-              | _ -> (None, false))
+          let poll, poll_stats, poll_ended =
+            with_lock t (fun () -> (t.poll, t.poll_stats, t.poll_ended))
           in
-          match stat_opt with
-          | Some st when accepted -> broadcast_teacher t (Poll_stats st)
-          | Some st ->
-              ignore (send_json_conn t conn (message_to_json (Poll_stats st)))
+          match poll with
+          | Some p ->
+              ignore (send_json_conn t conn (message_to_json (Poll_start p)));
+              (match poll_stats with
+               | Some st ->
+                   ignore (send_json_conn t conn
+                     (message_to_json (Poll_stats st)))
+               | None -> ());
+              if poll_ended then
+                ignore (send_json_conn t conn
+                  (message_to_json (Poll_end { pe_poll_id = p.poll_id })))
           | None -> ())
-    | Hands _ -> ()
-    | Ping ->
-        ignore (send_json_conn t conn (message_to_json Pong))
-    | Leave ->
-        raise Exit
-    | _ -> ()
-  in
-  (try
-     let rec loop () =
-       match read_line_limited conn.cn_ic max_line_bytes with
-       | Error _ -> ()
-       | Ok None -> ()
-       | Ok (Some line) ->
-           let line = String.trim line in
-           if line <> "" then begin
-             match Yojson.Basic.from_string line with
-             | json ->
-                 (match message_of_json json with
-                  | Ok msg -> handle_message msg
-                  | Error _ -> ());
-                 loop ()
-             | exception _ -> ()
-           end else loop ()
-     in
-     loop ()
-   with Exit -> ()
-      | _ -> ());
-  if !known then remove_client ()
-  else close_conn conn
+      end
+  | Chat c when conn.cn_known ->
+      let c =
+        { c with
+          c_from = conn.cn_name;
+          c_role = "student";
+          c_page = with_lock t (fun () -> t.teacher_page);
+        }
+      in
+      with_lock t (fun () ->
+        t.chat <- (t.chat @ [c]);
+        while List.length t.chat > max_chat_messages do
+          t.chat <- List.tl t.chat
+        done;
+        bump_locked t);
+      broadcast_teacher t (Chat c)
+  | Quiz_answer a when conn.cn_known ->
+      let accepted =
+        with_lock t (fun () ->
+          match t.quiz with
+          | Some quiz when quiz.quiz_id = a.qa_quiz_id ->
+              if List.exists (fun s -> s.sub_student_id = conn.cn_id)
+                   t.submissions then false
+              else begin
+                let _, score = grade_quiz quiz a.qa_answers in
+                let sub = {
+                  sub_student_id = conn.cn_id;
+                  sub_student_name = conn.cn_name;
+                  sub_answers = a.qa_answers;
+                  sub_score = score;
+                  sub_total = List.length quiz.quiz_questions;
+                } in
+                t.submissions <- t.submissions @ [sub];
+                let qstats, avg =
+                  compute_quiz_stats ~total_students:(List.length t.members)
+                    quiz
+                    (List.map (fun s -> s.sub_answers) t.submissions)
+                in
+                t.quiz_stats <- Some {
+                  st_quiz_id = quiz.quiz_id;
+                  st_total_students = List.length t.members;
+                  st_submissions = List.length t.submissions;
+                  st_average = avg;
+                  st_per_question = qstats;
+                };
+                bump_locked t;
+                true
+              end
+          | _ -> false)
+      in
+      if accepted then begin
+        match with_lock t (fun () -> t.quiz_stats) with
+        | Some s ->
+            broadcast_teacher t (Quiz_stats {
+              qst_quiz_id = s.st_quiz_id;
+              qst_total_students = s.st_total_students;
+              qst_submissions = s.st_submissions;
+              qst_average = s.st_average;
+              qst_per_question = s.st_per_question;
+            })
+        | None -> ()
+      end
+  | Hand_raise h when conn.cn_known ->
+      let hands =
+        with_lock t (fun () ->
+          let others =
+            List.filter
+              (fun (x : hand) -> x.hand_student_id <> conn.cn_id) t.hands
+          in
+          t.hands <-
+            (if h.hr_up then
+               others @ [{ hand_student_id = conn.cn_id;
+                           hand_student_name = conn.cn_name }]
+             else others);
+          bump_locked t;
+          t.hands)
+      in
+      broadcast_teacher t (Hands hands)
+  | Poll_vote v when conn.cn_known ->
+      with_poll_lock t (fun () ->
+        let stat_opt, accepted =
+          with_lock t (fun () ->
+            match t.poll with
+            | Some p when p.poll_id = v.pv_poll_id && not t.poll_ended ->
+                if List.exists (fun (sid, _) -> sid = conn.cn_id) t.poll_votes
+                then (t.poll_stats, false)
+                else
+                  (match normalize_poll_vote p v.pv_options with
+                   | None -> (t.poll_stats, false)
+                   | Some opts ->
+                       t.poll_votes <- t.poll_votes @ [(conn.cn_id, opts)];
+                       let st =
+                         compute_poll_stat
+                           ~total_students:(List.length t.members)
+                           p t.poll_votes
+                       in
+                       t.poll_stats <- Some st;
+                       bump_locked t;
+                       (Some st, true))
+            | _ -> (None, false))
+        in
+        match stat_opt with
+        | Some st when accepted -> broadcast_teacher t (Poll_stats st)
+        | Some st ->
+            ignore (send_json_conn t conn (message_to_json (Poll_stats st)))
+        | None -> ())
+  | Hands _ -> ()
+  | Ping ->
+      ignore (send_json_conn t conn (message_to_json Pong))
+  | Leave ->
+      raise Exit
+  | _ -> ()
+
+let handle_teacher_client (t : t) (conn : conn) : unit =
+  match conn.cn_kind with
+  | Tcp_conn { tcp_ic; _ } ->
+      (try
+         let rec loop () =
+           match read_line_limited tcp_ic max_line_bytes with
+           | Error _ -> ()
+           | Ok None -> ()
+           | Ok (Some line) ->
+               let line = String.trim line in
+               if line <> "" then begin
+                 match Yojson.Basic.from_string line with
+                 | json ->
+                     (match message_of_json json with
+                      | Ok msg -> handle_teacher_message t conn msg
+                      | Error _ -> ());
+                     loop ()
+                 | exception _ -> ()
+               end else loop ()
+         in
+         loop ()
+       with Exit -> ()
+          | _ -> ());
+      remove_teacher_client t conn
+  | _ -> ()
 
 let rec accept_loop (t : t) (server_sock : Unix.file_descr) : unit =
   if not (with_lock t (fun () -> t.stop)) then begin
@@ -547,10 +608,9 @@ let rec accept_loop (t : t) (server_sock : Unix.file_descr) : unit =
         let conn = {
           cn_id = "";
           cn_name = "";
-          cn_sock = sock;
-          cn_ic = ic;
-          cn_oc = oc;
+          cn_known = false;
           cn_closed = false;
+          cn_kind = Tcp_conn { tcp_sock = sock; tcp_ic = ic; tcp_oc = oc };
         } in
         (try
            with_lock t (fun () ->
@@ -585,6 +645,9 @@ let create_teacher ~(name : string) ~(port : int) ~(book : book_info) :
         room_code = generate_room_code ();
         host = "0.0.0.0";
         port;
+        transport = Lan_tcp;
+        relay_url = "";
+        relay_ws = None;
         status = Connected;
         error = None;
         members = [];
@@ -754,26 +817,29 @@ let handle_student_message (t : t) (msg : message) : unit =
   | _ -> ()
 
 let student_read_loop (t : t) (conn : conn) : unit =
-  try
-    let rec loop () =
-      if with_lock t (fun () -> t.stop) || conn.cn_closed then ()
-      else
-        match read_line_limited conn.cn_ic max_line_bytes with
-        | Error _ -> ()
-        | Ok None -> ()
-        | Ok (Some line) ->
-            let line = String.trim line in
-            if line <> "" then begin
-              (try
-                 match message_of_json (Yojson.Basic.from_string line) with
-                 | Ok msg -> handle_student_message t msg
-                 | Error _ -> ()
-               with _ -> ());
-              loop ()
-            end else loop ()
-    in
-    loop ()
-  with _ -> ()
+  match conn.cn_kind with
+  | Tcp_conn { tcp_ic; _ } ->
+      (try
+         let rec loop () =
+           if with_lock t (fun () -> t.stop) || conn.cn_closed then ()
+           else
+             match read_line_limited tcp_ic max_line_bytes with
+             | Error _ -> ()
+             | Ok None -> ()
+             | Ok (Some line) ->
+                 let line = String.trim line in
+                 if line <> "" then begin
+                   (try
+                      match message_of_json (Yojson.Basic.from_string line) with
+                      | Ok msg -> handle_student_message t msg
+                      | Error _ -> ()
+                    with _ -> ());
+                   loop ()
+                 end else loop ()
+         in
+         loop ()
+       with _ -> ())
+  | _ -> ()
 
 let student_connect_loop (t : t) : unit =
   let max_retries = 5 in
@@ -807,10 +873,9 @@ let student_connect_loop (t : t) : unit =
           let conn = {
             cn_id = my_id;
             cn_name = name;
-            cn_sock = sock;
-            cn_ic = ic;
-            cn_oc = oc;
+            cn_known = true;
             cn_closed = false;
+            cn_kind = Tcp_conn { tcp_sock = sock; tcp_ic = ic; tcp_oc = oc };
           } in
           with_lock t (fun () ->
             t.student_conn <- Some conn;
@@ -862,6 +927,9 @@ let join_student ~(name : string) ~(host : string) ~(port : int)
       room_code = room;
       host;
       port;
+      transport = Lan_tcp;
+      relay_url = "";
+      relay_ws = None;
       status = Connecting;
       error = None;
       members = [];
@@ -901,10 +969,461 @@ let join_student ~(name : string) ~(host : string) ~(port : int)
     Ok t
   end
 
+(* ── 公网中继（WebSocket ws://） ── *)
+
+let relay_json_type (fields : (string * Yojson.Basic.t) list) : string =
+  match List.assoc_opt "type" fields with
+  | Some (`String s) -> s
+  | _ -> ""
+
+let relay_field_string fields key default =
+  match List.assoc_opt key fields with
+  | Some (`String s) -> s
+  | _ -> default
+
+let send_ws_locked (t : t) (ws : Ws_client.conn) (json : Yojson.Basic.t) : bool =
+  Mutex.lock t.write_lock;
+  let ok =
+    try Ws_client.send_text ws (Yojson.Basic.to_string json)
+    with _ -> false
+  in
+  Mutex.unlock t.write_lock;
+  ok
+
+let wait_for_relay_ok (ws : Ws_client.conn) (timeout : float) :
+    (unit, string) result =
+  let deadline = Unix.gettimeofday () +. timeout in
+  let rec loop () =
+    let left = deadline -. Unix.gettimeofday () in
+    if left <= 0.0 then Error "relay handshake timed out"
+    else
+      match Ws_client.recv_text ~timeout:left ws with
+      | Ws_client.Message text ->
+          (try
+             match Yojson.Basic.from_string text with
+             | `Assoc fields ->
+                 (match relay_json_type fields with
+                  | "relay_ok" -> Ok ()
+                  | "relay_error" ->
+                      Error (relay_field_string fields "message"
+                               "relay rejected the room")
+                  | _ -> loop ())
+             | _ -> loop ()
+           with _ -> loop ())
+      | Ws_client.Timeout -> Error "relay handshake timed out"
+      | Ws_client.Closed -> Error "relay closed during handshake"
+      | Ws_client.Ws_error msg -> Error msg
+  in
+  loop ()
+
+let find_relay_student (t : t) (relay_id : string) : conn option =
+  with_lock t (fun () ->
+    List.find_opt (fun c ->
+      match c.cn_kind with
+      | Relay_student { relay_id = rid } -> rid = relay_id
+      | _ -> false) t.teacher_clients)
+
+let find_or_create_relay_student (t : t) (relay_id : string) : conn =
+  match find_relay_student t relay_id with
+  | Some c -> c
+  | None ->
+      with_lock t (fun () ->
+        match List.find_opt (fun c ->
+          match c.cn_kind with
+          | Relay_student { relay_id = rid } -> rid = relay_id
+          | _ -> false) t.teacher_clients with
+        | Some c -> c
+        | None ->
+            let c = {
+              cn_id = "";
+              cn_name = "";
+              cn_known = false;
+              cn_closed = false;
+              cn_kind = Relay_student { relay_id };
+            } in
+            t.teacher_clients <- t.teacher_clients @ [c];
+            bump_locked t;
+            c)
+
+let handle_teacher_relay_message (t : t) (ws : Ws_client.conn)
+    (json : Yojson.Basic.t) : unit =
+  match json with
+  | `Assoc fields ->
+      (match relay_json_type fields with
+       | "relay_joined" ->
+           (match List.assoc_opt "from" fields with
+            | Some (`String id) when id <> "" ->
+                ignore (find_or_create_relay_student t id)
+            | _ -> ())
+       | "relay_msg" ->
+           (match List.assoc_opt "from" fields,
+                  List.assoc_opt "payload" fields with
+            | Some (`String relay_id), Some payload when relay_id <> "" ->
+                let conn = find_or_create_relay_student t relay_id in
+                (match message_of_json payload with
+                 | Ok msg ->
+                     (try handle_teacher_message t conn msg
+                      with
+                      | Exit ->
+                          ignore (send_ws_locked t ws (`Assoc [
+                            ("type", `String "relay_close");
+                            ("to", `String relay_id);
+                            ("reason", `String "closed");
+                          ]));
+                          remove_teacher_client t conn
+                      | _ -> ())
+                 | Error _ -> ())
+            | _ -> ())
+       | "relay_left" ->
+           (match List.assoc_opt "from" fields with
+            | Some (`String relay_id) when relay_id <> "" ->
+                (match find_relay_student t relay_id with
+                 | Some conn -> remove_teacher_client t conn
+                 | None -> ())
+            | _ -> ())
+       | _ -> ())
+  | _ -> ()
+
+let cleanup_after_relay_disconnect (t : t) : unit =
+  let conns =
+    with_lock t (fun () ->
+      let cs = t.teacher_clients in
+      t.teacher_clients <- [];
+      t.members <- [];
+      t.hands <- [];
+      (match t.poll with
+       | Some p ->
+           let st = compute_poll_stat ~total_students:0 p t.poll_votes in
+           t.poll_stats <- Some st
+       | None -> ());
+      t.relay_ws <- None;
+      cs)
+  in
+  List.iter close_conn conns
+
+let set_relay_failed (t : t) (msg : string) : unit =
+  if not (with_lock t (fun () -> t.stop)) then
+    with_lock t (fun () ->
+      t.status <- Failed msg;
+      t.error <- Some msg;
+      bump_locked t)
+
+let teacher_relay_loop (t : t) : unit =
+  let url, room, name =
+    with_lock t (fun () -> (t.relay_url, t.room_code, t.my_name))
+  in
+  match Ws_client.connect ~url ~timeout:5.0 () with
+  | Error msg -> set_relay_failed t msg
+  | Ok ws ->
+      let join_ok =
+        send_ws_locked t ws (`Assoc [
+          ("type", `String "relay_join");
+          ("role", `String "teacher");
+          ("room", `String room);
+          ("name", `String name);
+        ])
+      in
+      let joined =
+        if join_ok then wait_for_relay_ok ws 5.0
+        else Error "cannot send relay join"
+      in
+      (match joined with
+       | Error msg ->
+           (try Ws_client.close ws with _ -> ());
+           set_relay_failed t msg
+       | Ok () ->
+           if with_lock t (fun () -> t.stop) then
+             (try Ws_client.close ws with _ -> ())
+           else begin
+             with_lock t (fun () ->
+               t.relay_ws <- Some ws;
+               t.status <- Connected;
+               t.error <- None;
+               bump_locked t);
+             let rec read_loop () =
+               if with_lock t (fun () -> t.stop) then ()
+               else
+                 match Ws_client.recv_text ~timeout:0.5 ws with
+                 | Ws_client.Message text ->
+                     (try
+                        handle_teacher_relay_message t ws
+                          (Yojson.Basic.from_string text)
+                      with _ -> ());
+                     read_loop ()
+                 | Ws_client.Timeout -> read_loop ()
+                 | Ws_client.Closed -> ()
+                 | Ws_client.Ws_error _ -> ()
+             in
+             read_loop ();
+             (try Ws_client.close ws with _ -> ());
+             let was_stop = with_lock t (fun () -> t.stop) in
+             cleanup_after_relay_disconnect t;
+             if not was_stop then
+               set_relay_failed t "relay connection closed"
+           end)
+
+let create_teacher_relay ~(name : string) ~(relay_url : string)
+    ~(book : book_info) : (t, string) result =
+  let name = String.trim name in
+  let relay_url = String.trim relay_url in
+  if name = "" then Error "name is empty"
+  else
+    match Ws_client.parse_url relay_url with
+    | Error msg -> Error msg
+    | Ok (u : Ws_client.parsed_url) ->
+        let t = {
+          role = Teacher;
+          my_name = name;
+          my_id = "teacher";
+          room_code = generate_room_code ();
+          host = u.pu_host;
+          port = u.pu_port;
+          transport = Relay_ws;
+          relay_url;
+          relay_ws = None;
+          status = Connecting;
+          error = None;
+          members = [];
+          teacher_name = name;
+          book;
+          teacher_page = 1;
+          teacher_total_pages = 0;
+          locked = false;
+          follow = true;
+          remote_highlights = [];
+          chat = [];
+          hands = [];
+          poll = None;
+          poll_votes = [];
+          poll_stats = None;
+          poll_ended = false;
+          poll_voted = false;
+          poll_my_vote = None;
+          quiz = None;
+          quiz_submitted = false;
+          quiz_answers = [];
+          quiz_result = None;
+          quiz_stats = None;
+          quiz_ended = false;
+          submissions = [];
+          version = 1;
+          stop = false;
+          server_sock = None;
+          student_conn = None;
+          teacher_clients = [];
+          lock = Mutex.create ();
+          write_lock = Mutex.create ();
+          poll_lock = Mutex.create ();
+          id_counter = ref 0;
+        } in
+        ignore (Thread.create (fun () -> teacher_relay_loop t) ());
+        Ok t
+
+let student_relay_read_loop (t : t) (conn : conn) (ws : Ws_client.conn) : unit =
+  let rec loop () =
+    if with_lock t (fun () -> t.stop) || conn.cn_closed then ()
+    else
+      match Ws_client.recv_text ~timeout:0.5 ws with
+      | Ws_client.Message text ->
+          let keep_going =
+            try
+              match Yojson.Basic.from_string text with
+              | `Assoc fields ->
+                  let mtype = relay_json_type fields in
+                  if mtype = "relay_closed" then begin
+                    let msg =
+                      relay_field_string fields "message"
+                        "relay room closed"
+                    in
+                    handle_student_message t (Error_msg msg);
+                    false
+                  end else if mtype = "relay_error" then begin
+                    let msg =
+                      relay_field_string fields "message" "relay error"
+                    in
+                    handle_student_message t (Error_msg msg);
+                    false
+                  end else begin
+                    (match message_of_json (`Assoc fields) with
+                     | Ok msg -> handle_student_message t msg
+                     | Error _ -> ());
+                    true
+                  end
+              | _ -> true
+            with _ -> true
+          in
+          if keep_going then loop ()
+      | Ws_client.Timeout -> loop ()
+      | Ws_client.Closed -> ()
+      | Ws_client.Ws_error _ -> ()
+  in
+  loop ()
+
+let student_relay_connect_loop (t : t) : unit =
+  let max_retries = 5 in
+  let set_failed msg =
+    with_lock t (fun () ->
+      t.status <- Failed msg;
+      t.error <- Some msg;
+      bump_locked t)
+  in
+  let fatal_join_error msg =
+    msg = "invalid room code" || msg = "room not found"
+    || msg = "classroom is full" || msg = "invalid role"
+    || msg = "room already exists"
+  in
+  let rec attempt attempts =
+    if with_lock t (fun () -> t.stop) then ()
+    else begin
+      with_lock t (fun () ->
+        t.status <- (if attempts = 0 then Connecting else Reconnecting);
+        bump_locked t);
+      let url, room, name, book, my_id =
+        with_lock t (fun () ->
+          (t.relay_url, t.room_code, t.my_name, t.book, t.my_id))
+      in
+      match Ws_client.connect ~url ~timeout:3.0 () with
+      | Error msg ->
+          if attempts + 1 >= max_retries then set_failed msg
+          else begin
+            let delay = min 8.0 (0.5 *. (2.0 ** float_of_int attempts)) in
+            (try Unix.sleepf delay with _ -> ());
+            attempt (attempts + 1)
+          end
+      | Ok ws ->
+          let join_ok =
+            send_ws_locked t ws (`Assoc [
+              ("type", `String "relay_join");
+              ("role", `String "student");
+              ("room", `String room);
+              ("name", `String name);
+            ])
+          in
+          let joined =
+            if join_ok then wait_for_relay_ok ws 5.0
+            else Error "cannot send relay join"
+          in
+          (match joined with
+           | Error msg ->
+               (try Ws_client.close ws with _ -> ());
+               if fatal_join_error msg || attempts + 1 >= max_retries then
+                 set_failed msg
+               else begin
+                 let delay = min 8.0 (0.5 *. (2.0 ** float_of_int attempts)) in
+                 (try Unix.sleepf delay with _ -> ());
+                 attempt (attempts + 1)
+               end
+           | Ok () ->
+               let conn = {
+                 cn_id = my_id;
+                 cn_name = name;
+                 cn_known = true;
+                 cn_closed = false;
+                 cn_kind = Relay_client ws;
+               } in
+               with_lock t (fun () ->
+                 t.student_conn <- Some conn;
+                 t.status <- Connected;
+                 t.error <- None;
+                 bump_locked t);
+               ignore (send_json_conn t conn (message_to_json (Hello {
+                 h_name = name;
+                 h_student_id = my_id;
+                 h_room = room;
+                 h_book = book;
+               })));
+               student_relay_read_loop t conn ws;
+               close_conn conn;
+               with_lock t (fun () ->
+                 (match t.student_conn with
+                  | Some c when c == conn -> t.student_conn <- None
+                  | _ -> ());
+                 if not t.stop then begin
+                   t.status <- Reconnecting;
+                   bump_locked t
+                 end);
+               if not (with_lock t (fun () -> t.stop)) then begin
+                 let delay =
+                   min 8.0 (0.5 *. (2.0 ** float_of_int (min 3 attempts)))
+                 in
+                 (try Unix.sleepf delay with _ -> ());
+                 if attempts + 1 >= max_retries then
+                   set_failed "relay connection lost"
+                 else attempt (attempts + 1)
+               end)
+    end
+  in
+  attempt 0
+
+let join_student_relay ~(name : string) ~(url : string) ~(room : string)
+    ~(book : book_info) : (t, string) result =
+  let name = String.trim name in
+  let url = String.trim url in
+  let room = normalize_room_code room in
+  if name = "" then Error "name is empty"
+  else
+    match Ws_client.parse_url url with
+    | Error msg -> Error msg
+    | Ok (u : Ws_client.parsed_url) ->
+        if not (room_code_valid room) then Error "invalid room code"
+        else begin
+          let my_id =
+            Printf.sprintf "stu-%d-%d" (Unix.getpid ())
+              (Random.int 1000000)
+          in
+          let t = {
+            role = Student;
+            my_name = name;
+            my_id;
+            room_code = room;
+            host = u.pu_host;
+            port = u.pu_port;
+            transport = Relay_ws;
+            relay_url = url;
+            relay_ws = None;
+            status = Connecting;
+            error = None;
+            members = [];
+            teacher_name = "";
+            book;
+            teacher_page = 1;
+            teacher_total_pages = 0;
+            locked = false;
+            follow = true;
+            remote_highlights = [];
+            chat = [];
+            hands = [];
+            poll = None;
+            poll_votes = [];
+            poll_stats = None;
+            poll_ended = false;
+            poll_voted = false;
+            poll_my_vote = None;
+            quiz = None;
+            quiz_submitted = false;
+            quiz_answers = [];
+            quiz_result = None;
+            quiz_stats = None;
+            quiz_ended = false;
+            submissions = [];
+            version = 1;
+            stop = false;
+            server_sock = None;
+            student_conn = None;
+            teacher_clients = [];
+            lock = Mutex.create ();
+            write_lock = Mutex.create ();
+            poll_lock = Mutex.create ();
+            id_counter = ref 0;
+          } in
+          ignore (Thread.create (fun () -> student_relay_connect_loop t) ());
+          Ok t
+        end
+
 (* ── 公共操作 ── *)
 
 let close_session (t : t) : unit =
-  let server_sock, student_conn, teacher_clients =
+  let server_sock, student_conn, teacher_clients, relay_ws =
     with_lock t (fun () ->
       t.stop <- true;
       t.status <- Disconnected;
@@ -915,14 +1434,19 @@ let close_session (t : t) : unit =
       t.student_conn <- None;
       let tc = t.teacher_clients in
       t.teacher_clients <- [];
-      (ss, sc, tc))
+      let rw = t.relay_ws in
+      t.relay_ws <- None;
+      (ss, sc, tc, rw))
   in
   (match server_sock with
    | Some s -> (try Unix.shutdown s Unix.SHUTDOWN_ALL with _ -> ());
        (try Unix.close s with _ -> ())
    | None -> ());
   (match student_conn with Some c -> close_conn c | None -> ());
-  List.iter close_conn teacher_clients
+  List.iter close_conn teacher_clients;
+  (match relay_ws with
+   | Some ws -> (try Ws_client.close ws with _ -> ())
+   | None -> ())
 
 let leave_session (t : t) : unit =
   (match t.role with

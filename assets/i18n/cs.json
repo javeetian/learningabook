@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Zadejte otázku a alespoň dvě možnosti",
   "classroom.vote_failed": "Hlas se nepodařilo odeslat",
   "classroom.q_match": "Spárujte každou položku se správnou možností",
-  "classroom.q_order": "Klikejte na položky ve správném pořadí"
+  "classroom.q_order": "Klikejte na položky ve správném pořadí",
+  "classroom.relay_url": "URL relé (volitelné)",
+  "classroom.relay_hint": "Prázdné pro režim LAN; příklad veřejného relé: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Veřejné relé: ws://host:port/ws",
+  "classroom.relay": "Relé",
+  "classroom.relay_invalid": "Neplatná URL relé (použijte ws://host:port/path)"
 }

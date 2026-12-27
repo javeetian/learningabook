@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Masukkan pertanyaan dan setidaknya dua opsi",
   "classroom.vote_failed": "Tidak dapat mengirim suara",
   "classroom.q_match": "Cocokkan setiap item dengan opsi yang benar",
-  "classroom.q_order": "Klik item dalam urutan yang benar"
+  "classroom.q_order": "Klik item dalam urutan yang benar",
+  "classroom.relay_url": "URL Relai (opsional)",
+  "classroom.relay_hint": "Kosongkan untuk mode LAN; contoh relai publik: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Relai publik: ws://host:port/ws",
+  "classroom.relay": "Relai",
+  "classroom.relay_invalid": "URL relai tidak valid (gunakan ws://host:port/path)"
 }

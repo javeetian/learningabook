@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Унесите питање и барем две опције",
   "classroom.vote_failed": "Глас није могао бити послат",
   "classroom.q_match": "Упарите сваку ставку са исправном опцијом",
-  "classroom.q_order": "Кликните ставке у исправном редоследу"
+  "classroom.q_order": "Кликните ставке у исправном редоследу",
+  "classroom.relay_url": "URL релеја (опционално)",
+  "classroom.relay_hint": "Оставите празно за LAN режим; пример јавног релеја: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Јавни релеј: ws://host:port/ws",
+  "classroom.relay": "Релеј",
+  "classroom.relay_invalid": "Неважећи URL релеја (користите ws://host:port/path)"
 }

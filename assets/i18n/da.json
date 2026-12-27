@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Indtast et spørgsmål og mindst to valgmuligheder",
   "classroom.vote_failed": "Kunne ikke afgive stemme",
   "classroom.q_match": "Match hvert element med den rigtige valgmulighed",
-  "classroom.q_order": "Klik på elementer i den rigtige rækkefølge"
+  "classroom.q_order": "Klik på elementer i den rigtige rækkefølge",
+  "classroom.relay_url": "Relay-URL (valgfri)",
+  "classroom.relay_hint": "Lad stå tom for LAN-tilstand; eksempel på offentlig relay: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Offentlig relay: ws://host:port/ws",
+  "classroom.relay": "Relay",
+  "classroom.relay_invalid": "Ugyldig relay-URL (brug ws://host:port/path)"
 }

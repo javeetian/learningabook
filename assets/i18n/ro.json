@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Introdu o întrebare și cel puțin două opțiuni",
   "classroom.vote_failed": "Nu s-a putut trimite votul",
   "classroom.q_match": "Potrivește fiecare element cu opțiunea corectă",
-  "classroom.q_order": "Fă clic pe elemente în ordinea corectă"
+  "classroom.q_order": "Fă clic pe elemente în ordinea corectă",
+  "classroom.relay_url": "URL releu (opțional)",
+  "classroom.relay_hint": "Lăsați gol pentru modul LAN; exemplu de releu public: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Releu public: ws://host:port/ws",
+  "classroom.relay": "Releu",
+  "classroom.relay_invalid": "URL de releu invalid (folosiți ws://host:port/path)"
 }

@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Въведете въпрос и поне две опции",
   "classroom.vote_failed": "Неуспешно гласуване",
   "classroom.q_match": "Свържете всеки елемент с правилната опция",
-  "classroom.q_order": "Щракнете елементите в правилния ред"
+  "classroom.q_order": "Щракнете елементите в правилния ред",
+  "classroom.relay_url": "URL на ретранслатора (по избор)",
+  "classroom.relay_hint": "Оставете празно за LAN режим; пример за публичен ретранслатор: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Публичен ретранслатор: ws://host:port/ws",
+  "classroom.relay": "Ретранслатор",
+  "classroom.relay_invalid": "Невалиден URL на ретранслатора (използвайте ws://host:port/path)"
 }

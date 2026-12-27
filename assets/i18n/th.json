@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "ป้อนคำถามและตัวเลือกอย่างน้อยสองข้อ",
   "classroom.vote_failed": "ไม่สามารถส่งโหวตได้",
   "classroom.q_match": "จับคู่แต่ละรายการกับตัวเลือกที่ถูกต้อง",
-  "classroom.q_order": "คลิกรายการตามลำดับที่ถูกต้อง"
+  "classroom.q_order": "คลิกรายการตามลำดับที่ถูกต้อง",
+  "classroom.relay_url": "URL รีเลย์ (ไม่บังคับ)",
+  "classroom.relay_hint": "เว้นว่างสำหรับโหมด LAN ตัวอย่างรีเลย์สาธารณะ: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · รีเลย์สาธารณะ: ws://host:port/ws",
+  "classroom.relay": "รีเลย์",
+  "classroom.relay_invalid": "URL รีเลย์ไม่ถูกต้อง (ใช้ ws://host:port/path)"
 }

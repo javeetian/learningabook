@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Adjon meg egy kérdést és legalább két opciót",
   "classroom.vote_failed": "Nem sikerült elküldeni a szavazatot",
   "classroom.q_match": "Párosítsa az elemet a megfelelő opcióval",
-  "classroom.q_order": "Kattintson az elemekre a helyes sorrendben"
+  "classroom.q_order": "Kattintson az elemekre a helyes sorrendben",
+  "classroom.relay_url": "Relé URL (opcionális)",
+  "classroom.relay_hint": "Hagyja üresen LAN módhoz; nyilvános relé példa: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Nyilvános relé: ws://host:port/ws",
+  "classroom.relay": "Relé",
+  "classroom.relay_invalid": "Érvénytelen relé URL (használja: ws://host:port/path)"
 }

@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Bir soru ve en az iki seçenek girin",
   "classroom.vote_failed": "Oy gönderilemedi",
   "classroom.q_match": "Her öğeyi doğru seçenekle eşleştirin",
-  "classroom.q_order": "Öğelere doğru sırayla tıklayın"
+  "classroom.q_order": "Öğelere doğru sırayla tıklayın",
+  "classroom.relay_url": "Röle URL'si (isteğe bağlı)",
+  "classroom.relay_hint": "LAN modu için boş bırakın; genel röle örneği: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Genel röle: ws://host:port/ws",
+  "classroom.relay": "Röle",
+  "classroom.relay_invalid": "Geçersiz röle URL'si (ws://host:port/path kullanın)"
 }

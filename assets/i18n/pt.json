@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Digite uma pergunta e pelo menos duas opções",
   "classroom.vote_failed": "Não foi possível enviar o voto",
   "classroom.q_match": "Combine cada item com a opção correta",
-  "classroom.q_order": "Clique nos itens na ordem correta"
+  "classroom.q_order": "Clique nos itens na ordem correta",
+  "classroom.relay_url": "URL do relay (opcional)",
+  "classroom.relay_hint": "Deixe em branco para o modo LAN; exemplo de relay público: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:porta · Relay público: ws://host:port/ws",
+  "classroom.relay": "Relay",
+  "classroom.relay_invalid": "URL do relay inválida (use ws://host:port/path)"
 }

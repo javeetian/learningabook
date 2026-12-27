@@ -118,14 +118,16 @@ let publish_teacher_now (ctx : gui_context) (t : Classroom_session.t)
     let book = current_book_info ctx in
     let highlights = current_page_highlights () in
     let snap = Classroom_session.snapshot t in
-    let sigv =
-      Printf.sprintf "%d|%d|%s|%b|%s" page total book.bi_hash
-        snap.snap_locked (highlights_sig highlights)
-    in
-    if force || sigv <> !teacher_pub_sig_ref then begin
-      teacher_pub_sig_ref := sigv;
-      Classroom_session.publish_beacon t ~page
-        ~total_pages:total ~book ~highlights
+    if snap.snap_status = Classroom_session.Connected then begin
+      let sigv =
+        Printf.sprintf "%d|%d|%s|%b|%s" page total book.bi_hash
+          snap.snap_locked (highlights_sig highlights)
+      in
+      if force || sigv <> !teacher_pub_sig_ref then begin
+        teacher_pub_sig_ref := sigv;
+        Classroom_session.publish_beacon t ~page
+          ~total_pages:total ~book ~highlights
+      end
     end
   end
 
@@ -180,25 +182,38 @@ let close_old_session () =
    | None -> ());
   session_ref := None
 
+let install_session (_ctx : gui_context) (t : Classroom_session.t) : unit =
+  close_old_session ();
+  session_ref := Some t;
+  chat_draft_ref := "";
+  teacher_quiz_ref := None;
+  last_version_ref := -1;
+  last_quiz_dialog_id := None;
+  teacher_pub_sig_ref := "";
+  last_remote_sig_ref := "";
+  follow_jump_ref := false;
+  (try !apply_layout_mode_ref Classroom with _ -> ());
+  (try !select_right_tab_ref "Classroom:classroom" with _ -> ());
+  refresh_ui ()
+
 let start_teacher_session (ctx : gui_context) ~(name : string) ~(port : int) :
     (unit, string) result =
   let book = current_book_info ctx in
   match Classroom_session.create_teacher ~name ~port ~book with
   | Error msg -> Error msg
   | Ok t ->
-      close_old_session ();
-      session_ref := Some t;
-      chat_draft_ref := "";
-      teacher_quiz_ref := None;
-      last_version_ref := -1;
-      last_quiz_dialog_id := None;
-      teacher_pub_sig_ref := "";
-      last_remote_sig_ref := "";
-      follow_jump_ref := false;
-      (try !apply_layout_mode_ref Classroom with _ -> ());
-      (try !select_right_tab_ref "Classroom:classroom" with _ -> ());
+      install_session ctx t;
       publish_teacher_now ctx t ~force:true;
-      refresh_ui ();
+      Ok ()
+
+let start_teacher_relay_session (ctx : gui_context) ~(name : string)
+    ~(relay_url : string) : (unit, string) result =
+  let book = current_book_info ctx in
+  match Classroom_session.create_teacher_relay ~name ~relay_url ~book with
+  | Error msg -> Error msg
+  | Ok t ->
+      install_session ctx t;
+      publish_teacher_now ctx t ~force:true;
       Ok ()
 
 let start_student_session (ctx : gui_context) ~(name : string)
@@ -207,18 +222,16 @@ let start_student_session (ctx : gui_context) ~(name : string)
   match Classroom_session.join_student ~name ~host ~port ~room ~book with
   | Error msg -> Error msg
   | Ok t ->
-      close_old_session ();
-      session_ref := Some t;
-      chat_draft_ref := "";
-      teacher_quiz_ref := None;
-      last_version_ref := -1;
-      last_quiz_dialog_id := None;
-      teacher_pub_sig_ref := "";
-      last_remote_sig_ref := "";
-      follow_jump_ref := false;
-      (try !apply_layout_mode_ref Classroom with _ -> ());
-      (try !select_right_tab_ref "Classroom:classroom" with _ -> ());
-      refresh_ui ();
+      install_session ctx t;
+      Ok ()
+
+let start_student_relay_session (ctx : gui_context) ~(name : string)
+    ~(url : string) ~(room : string) : (unit, string) result =
+  let book = current_book_info ctx in
+  match Classroom_session.join_student_relay ~name ~url ~room ~book with
+  | Error msg -> Error msg
+  | Ok t ->
+      install_session ctx t;
       Ok ()
 
 let leave_classroom () =
@@ -265,8 +278,12 @@ let show_create_dialog () =
   let label_w = content_w - 24 in
   let name_default = Option.value ~default:"" (load_setting "classroom_name") in
   let port_default = Option.value ~default:"8765" (load_setting "classroom_port") in
+  let relay_default =
+    Option.value ~default:"" (load_setting "classroom_relay_url")
+  in
   let name_ref = ref name_default in
   let port_ref = ref port_default in
+  let relay_ref = ref relay_default in
   let title =
     Layout.resident ~w:label_w ~h:26
       (Widget.label ~size:17 ~align:Draw.Min
@@ -279,6 +296,15 @@ let show_create_dialog () =
   let _port_inp, port_room =
     make_input_row c ~width:label_w ~initial:port_default ~max_chars:6
       ~on_change:(fun i -> port_ref := Input_field.get_text i)
+  in
+  let _relay_inp, relay_room =
+    make_input_row c ~width:label_w ~initial:relay_default ~max_chars:240
+      ~on_change:(fun i -> relay_ref := Input_field.get_text i)
+  in
+  let relay_hint_rooms =
+    wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
+      ~fg:(Ui_colors.rgb_mix c.dc_text c.dc_card 0.55)
+      (Locale.tr "classroom.relay_hint")
   in
   let error_lbl =
     Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
@@ -300,6 +326,7 @@ let show_create_dialog () =
     make_dialog_button ~w:create_w ~h:30 ~text:create_label ~primary:true
       ~action:(fun () ->
         let name = String.trim !name_ref in
+        let relay_url = String.trim !relay_ref in
         let port_opt =
           int_of_string_opt (String.trim !port_ref)
         in
@@ -307,6 +334,14 @@ let show_create_dialog () =
         | None -> ()
         | Some ctx ->
             if name = "" then set_error (Locale.tr "classroom.name")
+            else if relay_url <> "" then
+              (match start_teacher_relay_session ctx ~name ~relay_url with
+               | Ok () ->
+                   save_setting "classroom_name" name;
+                   save_setting "classroom_relay_url" relay_url;
+                   close_modal ()
+               | Error _ ->
+                   set_error (Locale.tr "classroom.relay_invalid"))
             else
               (match port_opt with
                | None -> set_error (Locale.tr "classroom.port")
@@ -317,6 +352,7 @@ let show_create_dialog () =
                     | Ok () ->
                         save_setting "classroom_name" name;
                         save_setting "classroom_port" (string_of_int p);
+                        save_setting "classroom_relay_url" "";
                         close_modal ()
                     | Error msg -> set_error msg)))
   in
@@ -332,7 +368,11 @@ let show_create_dialog () =
        @ label_rooms c ~w:label_w (Locale.tr "classroom.name")
        @ [name_room]
        @ label_rooms c ~w:label_w (Locale.tr "classroom.port")
-       @ [port_room; error_room; footer])
+       @ [port_room]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.relay_url")
+       @ [relay_room]
+       @ relay_hint_rooms
+       @ [error_room; footer])
   in
   show_modal popup;
   Sync.push (fun () -> (try Input_field.focus name_inp with _ -> ()))
@@ -351,6 +391,24 @@ let parse_host_port (s : string) : (string * int, string) result =
         match int_of_string_opt port_s with
         | Some p when p > 0 && p <= 65535 -> Ok (host, p)
         | _ -> Error "address"
+
+type join_target =
+  | Join_lan of string * int
+  | Join_relay of string
+
+let parse_join_target (s : string) : (join_target, string) result =
+  let s = String.trim s in
+  let lower = String.lowercase_ascii s in
+  let has_prefix p =
+    String.length lower >= String.length p
+    && String.sub lower 0 (String.length p) = p
+  in
+  if has_prefix "ws://" || has_prefix "wss://" then
+    Ok (Join_relay s)
+  else
+    match parse_host_port s with
+    | Ok (host, port) -> Ok (Join_lan (host, port))
+    | Error _ -> Error "address"
 
 let show_join_dialog () =
   let open Bogue in
@@ -383,6 +441,11 @@ let show_join_dialog () =
     make_input_row c ~width:label_w ~initial:room_default ~max_chars:12
       ~on_change:(fun i -> room_ref := Input_field.get_text i)
   in
+  let address_hint_rooms =
+    wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
+      ~fg:(Ui_colors.rgb_mix c.dc_text c.dc_card 0.55)
+      (Locale.tr "classroom.address_hint")
+  in
   let error_lbl =
     Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
   in
@@ -409,18 +472,26 @@ let show_join_dialog () =
         | Some ctx ->
             if name = "" then set_error (Locale.tr "classroom.name")
             else
-              (match parse_host_port !addr_ref with
+              (match parse_join_target !addr_ref with
                | Error _ -> set_error (Locale.tr "classroom.address")
-               | Ok (host, port) ->
+               | Ok target ->
                    if not (room_code_valid room) then
                      set_error (Locale.tr "classroom.room_code")
                    else
-                     (match start_student_session ctx ~name ~host
-                              ~port ~room with
+                     let started =
+                       match target with
+                       | Join_lan (host, port) ->
+                           start_student_session ctx ~name ~host
+                             ~port ~room
+                       | Join_relay url ->
+                           start_student_relay_session ctx ~name
+                             ~url ~room
+                     in
+                     (match started with
                       | Ok () ->
                           save_setting "classroom_name" name;
                           save_setting "classroom_address"
-                            !addr_ref;
+                            (String.trim !addr_ref);
                           close_modal ()
                       | Error msg -> set_error msg)))
   in
@@ -437,6 +508,7 @@ let show_join_dialog () =
        @ [name_room]
        @ label_rooms c ~w:label_w (Locale.tr "classroom.address")
        @ [addr_room]
+       @ address_hint_rooms
        @ label_rooms c ~w:label_w (Locale.tr "classroom.room_code")
        @ [room_room; error_room; footer])
   in
@@ -1352,12 +1424,21 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
         in
         let identity_rooms =
           if snap.snap_role = Classroom_session.Teacher then
-            text_rooms
-              (Locale.tr "classroom.address" ^ ": "
-               ^ local_addresses ~port:snap.snap_port)
+            if snap.snap_transport = Classroom_session.Relay_ws then
+              text_rooms
+                (Locale.tr "classroom.relay" ^ ": " ^ snap.snap_relay_url)
+            else
+              text_rooms
+                (Locale.tr "classroom.address" ^ ": "
+                 ^ local_addresses ~port:snap.snap_port)
           else
             text_rooms
               (snap.snap_teacher ^ " · " ^ snap.snap_name)
+            @ (if snap.snap_transport = Classroom_session.Relay_ws then
+                 text_rooms ~color:muted
+                   (Locale.tr "classroom.relay" ^ ": "
+                    ^ snap.snap_relay_url)
+               else [])
         in
         let book_rooms =
           if String.trim snap.snap_book.bi_title = "" then []
@@ -1791,8 +1872,8 @@ let stop_polling () =
 (* ── GUI 插件接口 ── *)
 
 let name = "Classroom"
-let version = "1.1.0"
-let description = "Classroom mode: LAN sync, discussion, poll and quiz"
+let version = "1.2.0"
+let description = "Classroom mode: LAN sync, public relay, discussion, poll and quiz"
 let name_key = Some "classroom.title"
 let description_key = None
 let core = false

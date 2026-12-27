@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "הזן שאלה ולפחות שתי אפשרויות",
   "classroom.vote_failed": "לא ניתן לשלוח את ההצבעה",
   "classroom.q_match": "התאם כל פריט לאפשרות הנכונה",
-  "classroom.q_order": "לחץ על הפריטים בסדר הנכון"
+  "classroom.q_order": "לחץ על הפריטים בסדר הנכון",
+  "classroom.relay_url": "כתובת URL של ממסר (אופציונלי)",
+  "classroom.relay_hint": "השאר ריק למצב LAN; דוגמה לממסר ציבורי: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · ממסר ציבורי: ws://host:port/ws",
+  "classroom.relay": "ממסר",
+  "classroom.relay_invalid": "כתובת URL של ממסר שגויה (השתמש ב-ws://host:port/path)"
 }

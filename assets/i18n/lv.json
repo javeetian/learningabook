@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Ievadiet jautājumu un vismaz divas opcijas",
   "classroom.vote_failed": "Neizdevās iesniegt balsi",
   "classroom.q_match": "Saskaņojiet katru vienumu ar pareizo opciju",
-  "classroom.q_order": "Noklikšķiniet uz vienumiem pareizajā secībā"
+  "classroom.q_order": "Noklikšķiniet uz vienumiem pareizajā secībā",
+  "classroom.relay_url": "Retranslācijas URL (neobligāts)",
+  "classroom.relay_hint": "Atstājiet tukšu LAN režīmam; publiskā retranslatora piemērs: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Publiskais retranslators: ws://host:port/ws",
+  "classroom.relay": "Retranslators",
+  "classroom.relay_invalid": "Nederīgs retranslatora URL (izmantojiet ws://host:port/path)"
 }

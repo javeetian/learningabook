@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "یک پرسش و دست‌کم دو گزینه وارد کنید",
   "classroom.vote_failed": "ارسال رأی ممکن نشد",
   "classroom.q_match": "هر مورد را با گزینه درست تطبیق دهید",
-  "classroom.q_order": "موارد را به ترتیب درست کلیک کنید"
+  "classroom.q_order": "موارد را به ترتیب درست کلیک کنید",
+  "classroom.relay_url": "نشانی URL رله (اختیاری)",
+  "classroom.relay_hint": "برای حالت LAN خالی بگذارید؛ نمونه رله عمومی: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · رله عمومی: ws://host:port/ws",
+  "classroom.relay": "رله",
+  "classroom.relay_invalid": "نشانی URL رله نامعتبر است (از ws://host:port/path استفاده کنید)"
 }

@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "একটি প্রশ্ন এবং অন্তত দুটি অপশন লিখুন",
   "classroom.vote_failed": "ভোট জমা দেওয়া যায়নি",
   "classroom.q_match": "প্রতিটি আইটেম সঠিক অপশনের সাথে মেলান",
-  "classroom.q_order": "সঠিক ক্রমে আইটেমগুলোতে ক্লিক করুন"
+  "classroom.q_order": "সঠিক ক্রমে আইটেমগুলোতে ক্লিক করুন",
+  "classroom.relay_url": "রিলে URL (ঐচ্ছিক)",
+  "classroom.relay_hint": "LAN মোডের জন্য খালি রাখুন; পাবলিক রিলের উদাহরণ: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · পাবলিক রিলে: ws://host:port/ws",
+  "classroom.relay": "রিলে",
+  "classroom.relay_invalid": "অবৈধ রিলে URL (ws://host:port/path ব্যবহার করুন)"
 }

@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Εισαγάγετε μια ερώτηση και τουλάχιστον δύο επιλογές",
   "classroom.vote_failed": "Αποτυχία υποβολής ψήφου",
   "classroom.q_match": "Αντιστοιχίστε κάθε στοιχείο με τη σωστή επιλογή",
-  "classroom.q_order": "Κάντε κλικ στα στοιχεία με τη σωστή σειρά"
+  "classroom.q_order": "Κάντε κλικ στα στοιχεία με τη σωστή σειρά",
+  "classroom.relay_url": "URL αναμετάδοσης (προαιρετικό)",
+  "classroom.relay_hint": "Αφήστε κενό για λειτουργία LAN· παράδειγμα δημόσιου αναμεταδότη: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Δημόσιος αναμεταδότης: ws://host:port/ws",
+  "classroom.relay": "Αναμεταδότης",
+  "classroom.relay_invalid": "Μη έγκυρο URL αναμεταδότη (χρησιμοποιήστε ws://host:port/path)"
 }

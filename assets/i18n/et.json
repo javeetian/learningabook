@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Sisestage küsimus ja vähemalt kaks valikut",
   "classroom.vote_failed": "Häält ei saanud esitada",
   "classroom.q_match": "Sobita iga üksus õige valikuga",
-  "classroom.q_order": "Klõpsake üksusi õiges järjekorras"
+  "classroom.q_order": "Klõpsake üksusi õiges järjekorras",
+  "classroom.relay_url": "Vahendusserveri URL (valikuline)",
+  "classroom.relay_hint": "Jäta tühjaks LAN-režiimi jaoks; avaliku vahendusserveri näide: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Avalik vahendusserver: ws://host:port/ws",
+  "classroom.relay": "Vahendusserver",
+  "classroom.relay_invalid": "Vigane vahendusserveri URL (kasutage ws://host:port/path)"
 }

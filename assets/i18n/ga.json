@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Cuir ceist agus ar a laghad dhá rogha isteach",
   "classroom.vote_failed": "Níorbh fhéidir an vóta a sheoladh",
   "classroom.q_match": "Meaitseáil gach mír leis an rogha cheart",
-  "classroom.q_order": "Cliceáil na míreanna san ord ceart"
+  "classroom.q_order": "Cliceáil na míreanna san ord ceart",
+  "classroom.relay_url": "URL sealaíochta (roghnach)",
+  "classroom.relay_hint": "Fág folamh le haghaidh mód LAN; sampla de shealaíocht phoiblí: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Sealaíocht phoiblí: ws://host:port/ws",
+  "classroom.relay": "Sealaíocht",
+  "classroom.relay_invalid": "URL sealaíochta neamhbhailí (úsáid ws://host:port/path)"
 }

@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Voer 'n vraag en ten minste twee opsies in",
   "classroom.vote_failed": "Kon nie stem indien nie",
   "classroom.q_match": "Pas elke item by die korrekte opsie",
-  "classroom.q_order": "Klik items in die korrekte volgorde"
+  "classroom.q_order": "Klik items in die korrekte volgorde",
+  "classroom.relay_url": "Herleier-URL (opsioneel)",
+  "classroom.relay_hint": "Laat leeg vir LAN-modus; voorbeeld van openbare herleier: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Openbare herleier: ws://host:port/ws",
+  "classroom.relay": "Herleier",
+  "classroom.relay_invalid": "Ongeldige herleier-URL (gebruik ws://host:port/path)"
 }

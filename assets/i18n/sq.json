@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Shkruaj një pyetje dhe të paktën dy opsione",
   "classroom.vote_failed": "Vota nuk u dërgua dot",
   "classroom.q_match": "Lidh çdo element me opsionin e saktë",
-  "classroom.q_order": "Kliko elementet në rendin e saktë"
+  "classroom.q_order": "Kliko elementet në rendin e saktë",
+  "classroom.relay_url": "URL e releut (opsionale)",
+  "classroom.relay_hint": "Lëreni bosh për modalitetin LAN; shembull i releut publik: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Rele publik: ws://host:port/ws",
+  "classroom.relay": "Rele",
+  "classroom.relay_invalid": "URL releu e pavlefshme (përdorni ws://host:port/path)"
 }

@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Weka swali na angalau chaguo mbili",
   "classroom.vote_failed": "Imeshindwa kutuma kura",
   "classroom.q_match": "Oanisha kila kipengele na chaguo sahihi",
-  "classroom.q_order": "Bofya vipengele kwa mpangilio sahihi"
+  "classroom.q_order": "Bofya vipengele kwa mpangilio sahihi",
+  "classroom.relay_url": "URL ya Relaye (si lazima)",
+  "classroom.relay_hint": "Acha wazi kwa hali ya LAN; mfano wa relaye ya umma: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Relaye ya umma: ws://host:port/ws",
+  "classroom.relay": "Relaye",
+  "classroom.relay_invalid": "URL ya relaye si sahihi (tumia ws://host:port/path)"
 }

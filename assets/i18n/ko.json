@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "질문과 선택지를 두 개 이상 입력하세요",
   "classroom.vote_failed": "투표를 제출할 수 없습니다",
   "classroom.q_match": "각 항목을 올바른 선택지와 연결하세요",
-  "classroom.q_order": "항목을 올바른 순서로 클릭하세요"
+  "classroom.q_order": "항목을 올바른 순서로 클릭하세요",
+  "classroom.relay_url": "릴레이 URL (선택 사항)",
+  "classroom.relay_hint": "LAN 모드에서는 비워 두세요. 공개 릴레이 예: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:포트 · 공개 릴레이: ws://host:port/ws",
+  "classroom.relay": "릴레이",
+  "classroom.relay_invalid": "릴레이 URL이 잘못되었습니다 (ws://host:port/path 사용)"
 }

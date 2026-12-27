@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Introdueix una pregunta i almenys dues opcions",
   "classroom.vote_failed": "No s'ha pogut enviar el vot",
   "classroom.q_match": "Aparella cada element amb l'opció correcta",
-  "classroom.q_order": "Fes clic als elements en l'ordre correcte"
+  "classroom.q_order": "Fes clic als elements en l'ordre correcte",
+  "classroom.relay_url": "URL del repetidor (opcional)",
+  "classroom.relay_hint": "Deixa-ho buit per al mode LAN; exemple de repetidor públic: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Repetidor públic: ws://host:port/ws",
+  "classroom.relay": "Repetidor",
+  "classroom.relay_invalid": "URL del repetidor no vàlida (fes servir ws://host:port/path)"
 }

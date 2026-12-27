@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Wpisz pytanie i co najmniej dwie opcje",
   "classroom.vote_failed": "Nie udało się wysłać głosu",
   "classroom.q_match": "Dopasuj każdy element do właściwej opcji",
-  "classroom.q_order": "Klikaj elementy we właściwej kolejności"
+  "classroom.q_order": "Klikaj elementy we właściwej kolejności",
+  "classroom.relay_url": "URL przekaźnika (opcjonalnie)",
+  "classroom.relay_hint": "Pozostaw puste dla trybu LAN; przykład publicznego przekaźnika: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Publiczny przekaźnik: ws://host:port/ws",
+  "classroom.relay": "Przekaźnik",
+  "classroom.relay_invalid": "Nieprawidłowy URL przekaźnika (użyj ws://host:port/path)"
 }

@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "请输入问题和至少两个选项",
   "classroom.vote_failed": "投票提交失败",
   "classroom.q_match": "为每项选择正确的匹配项",
-  "classroom.q_order": "按正确顺序依次点击各项"
+  "classroom.q_order": "按正确顺序依次点击各项",
+  "classroom.relay_url": "中继地址（可选）",
+  "classroom.relay_hint": "留空使用局域网模式；公网中继示例：ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "局域网：IP:端口 · 公网中继：ws://主机:端口/ws",
+  "classroom.relay": "中继",
+  "classroom.relay_invalid": "中继地址无效（请使用 ws://主机:端口/路径）"
 }

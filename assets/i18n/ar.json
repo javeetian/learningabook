@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "أدخل سؤالًا وخيارين على الأقل",
   "classroom.vote_failed": "تعذر إرسال التصويت",
   "classroom.q_match": "طابق كل عنصر مع الخيار الصحيح",
-  "classroom.q_order": "انقر على العناصر بالترتيب الصحيح"
+  "classroom.q_order": "انقر على العناصر بالترتيب الصحيح",
+  "classroom.relay_url": "عنوان URL للمرحّل (اختياري)",
+  "classroom.relay_hint": "اتركه فارغًا لوضع الشبكة المحلية؛ مثال للمرحّل العام: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "الشبكة المحلية: IP:port · المرحّل العام: ws://host:port/ws",
+  "classroom.relay": "المرحّل",
+  "classroom.relay_invalid": "عنوان URL للمرحّل غير صالح (استخدم ws://host:port/path)"
 }

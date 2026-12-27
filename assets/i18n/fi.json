@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Anna kysymys ja vähintään kaksi vaihtoehtoa",
   "classroom.vote_failed": "Äänen lähetys epäonnistui",
   "classroom.q_match": "Yhdistä jokainen kohde oikeaan vaihtoehtoon",
-  "classroom.q_order": "Napsauta kohteita oikeassa järjestyksessä"
+  "classroom.q_order": "Napsauta kohteita oikeassa järjestyksessä",
+  "classroom.relay_url": "Välityspalvelimen URL (valinnainen)",
+  "classroom.relay_hint": "Jätä tyhjäksi lähiverkkotilaa varten; esimerkki julkisesta välittäjästä: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Julkinen välittäjä: ws://host:port/ws",
+  "classroom.relay": "Välittäjä",
+  "classroom.relay_invalid": "Virheellinen välittäjän URL (käytä muotoa ws://host:port/path)"
 }

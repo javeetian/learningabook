@@ -2354,6 +2354,209 @@ let test_classroom () =
             Unix.sleepf 0.2));
   rm_rf base
 
+let test_classroom_relay () =
+  let module P = Classroom_protocol in
+  let module S = Classroom_session in
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "lab_classroom_relay_test_%d" (Unix.getpid ()))
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then begin
+      if Sys.is_directory p then begin
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        (try Unix.rmdir p with _ -> ())
+      end else (try Sys.remove p with _ -> ())
+    end
+  in
+  let read_text p =
+    let ic = open_in_bin p in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      really_input_string ic (in_channel_length ic))
+  in
+  let wait_until pred timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      if pred () then true
+      else if Unix.gettimeofday () >= deadline then false
+      else (Unix.sleepf 0.05; loop ())
+    in
+    loop ()
+  in
+  let free_port () =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    let port =
+      match Unix.getsockname s with
+      | Unix.ADDR_INET (_, p) -> p
+      | _ -> 0
+    in
+    Unix.close s;
+    port
+  in
+  let wait_tcp port timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      if Unix.gettimeofday () >= deadline then false
+      else
+        let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+        let ok =
+          try
+            Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+            true
+          with _ -> false
+        in
+        (try Unix.close s with _ -> ());
+        if ok then true else (Unix.sleepf 0.05; loop ())
+    in
+    loop ()
+  in
+  rm_rf base;
+  (try Unix.mkdir base 0o755 with _ -> ());
+  (* RFC 6455 握手 accept key 向量 *)
+  eq_str "classroom ws accept key rfc vector"
+    (Ws_client.websocket_accept_key "dGhlIHNhbXBsZSBub25jZQ==")
+    "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+  let python_probe = Filename.concat base "python_exe.txt" in
+  ignore (Sys.command
+    (Printf.sprintf
+       "python -c \"import sys; print(sys.executable)\" > \"%s\" 2>nul"
+       python_probe));
+  let python_exe =
+    if Sys.file_exists python_probe then
+      let s = String.trim (read_text python_probe) in
+      if s = "" then "python" else s
+    else "python"
+  in
+  let port = free_port () in
+  let log_path = Filename.concat base "relay.log" in
+  let pid_path = Filename.concat base "relay.pid" in
+  let log_fd =
+    Unix.openfile log_path [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC] 0o644
+  in
+  let argv =
+    [| python_exe; "tools/classroom-relay.py";
+       "--host"; "127.0.0.1"; "--port"; string_of_int port;
+       "--pid-file"; pid_path; "--quiet" |]
+  in
+  let pid =
+    Unix.create_process python_exe argv Unix.stdin log_fd log_fd
+  in
+  Unix.close log_fd;
+  check "classroom relay process started" (wait_tcp port 5.0);
+  let relay_pid =
+    if Sys.file_exists pid_path then
+      int_of_string_opt (String.trim (read_text pid_path))
+    else None
+  in
+  let url = Printf.sprintf "ws://127.0.0.1:%d/ws" port in
+  let book =
+    { P.bi_hash = "relayhash"; bi_title = "Relay Book"; bi_author = "Author" }
+  in
+  let hl =
+    { P.hl_chapter = 1; hl_start = 5; hl_end = 15;
+      hl_color = "#FFE066"; hl_style = "highlight"; hl_text = "relay" }
+  in
+  check "classroom relay rejects wss without tls"
+    (match S.join_student_relay ~name:"X" ~url:"wss://127.0.0.1:1/ws"
+             ~room:"ABCDEF" ~book with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "classroom relay rejects bad url"
+    (match S.create_teacher_relay ~name:"T" ~relay_url:"http://x"
+             ~book with
+     | Error _ -> true
+     | Ok _ -> false);
+  (match S.create_teacher_relay ~name:"RelayTeacher"
+           ~relay_url:url ~book with
+   | Error msg -> check ("classroom relay teacher create: " ^ msg) false
+   | Ok teacher ->
+       check "classroom relay teacher connected"
+         (wait_until (fun () ->
+            (S.snapshot teacher).S.snap_status = S.Connected) 5.0);
+       let ts = S.snapshot teacher in
+       check "classroom relay transport in snapshot"
+         (ts.S.snap_transport = S.Relay_ws && ts.S.snap_relay_url = url);
+       let room = ts.S.snap_room in
+       S.publish_beacon teacher ~page:7 ~total_pages:12 ~book ~highlights:[hl];
+       let join name =
+         match S.join_student_relay ~name ~url ~room ~book with
+         | Ok st -> st
+         | Error msg -> failwith ("relay join failed: " ^ msg)
+       in
+       let s1 = join "Alice" in
+       let s2 = join "Bob" in
+       check "classroom relay students connected"
+         (wait_until (fun () ->
+            let ts = S.snapshot teacher in
+            let s1s = S.snapshot s1 in
+            let s2s = S.snapshot s2 in
+            ts.S.snap_status = S.Connected
+            && List.length ts.S.snap_members = 2
+            && s1s.S.snap_status = S.Connected
+            && s2s.S.snap_status = S.Connected)
+            8.0);
+       check "classroom relay beacon delivered"
+         (wait_until (fun () ->
+            let s1s = S.snapshot s1 in
+            s1s.S.snap_page = 7
+            && List.length s1s.S.snap_highlights = 1)
+            5.0);
+       check "classroom relay teacher chat send"
+         (S.add_chat teacher ~page:7 "relay broadcast");
+       check "classroom relay student receives teacher chat"
+         (wait_until (fun () ->
+            List.exists (fun (c : P.chat_message) ->
+              c.P.c_text = "relay broadcast") (S.snapshot s1).S.snap_chat)
+            5.0);
+       check "classroom relay student chat send"
+         (S.add_chat s1 ~page:7 "relay hello");
+       check "classroom relay teacher receives student chat"
+         (wait_until (fun () ->
+            List.exists (fun (c : P.chat_message) ->
+              c.P.c_text = "relay hello") (S.snapshot teacher).S.snap_chat)
+            5.0);
+       check "classroom relay other student receives chat"
+         (wait_until (fun () ->
+            List.exists (fun (c : P.chat_message) ->
+              c.P.c_text = "relay hello") (S.snapshot s2).S.snap_chat)
+            5.0);
+       check "classroom relay student raises hand"
+         (S.set_hand_raised s1 true);
+       check "classroom relay hand delivered"
+         (wait_until (fun () ->
+            List.exists (fun (h : P.hand) ->
+              h.P.hand_student_name = "Alice")
+              (S.snapshot teacher).S.snap_hands)
+            5.0);
+       S.leave_session s1;
+       check "classroom relay teacher sees student leave"
+         (wait_until (fun () ->
+            List.length (S.snapshot teacher).S.snap_members = 1) 5.0);
+       S.leave_session s2;
+       S.leave_session teacher;
+       Unix.sleepf 0.3);
+  (match relay_pid with
+   | Some rpid when Sys.os_type = "Win32" ->
+       ignore (Sys.command
+         (Printf.sprintf "taskkill /F /PID %d >nul 2>nul" rpid))
+   | Some rpid -> (try Unix.kill rpid Sys.sigterm with _ -> ())
+   | None -> (try Unix.kill pid Sys.sigterm with _ -> ()));
+  let wait_deadline = Unix.gettimeofday () +. 3.0 in
+  let rec wait_child () =
+    try
+      match Unix.waitpid [Unix.WNOHANG] pid with
+      | (0, _) ->
+          if Unix.gettimeofday () < wait_deadline then begin
+            Unix.sleepf 0.05;
+            wait_child ()
+          end
+      | _ -> ()
+    with _ -> ()
+  in
+  wait_child ();
+  rm_rf base
+
 let test_plugin_market () =
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -2498,6 +2701,7 @@ let () =
   test_external_plugins ();
   test_native_plugins ();
   test_classroom ();
+  test_classroom_relay ();
   test_plugin_market ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

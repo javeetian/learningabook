@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Voer een vraag en minstens twee opties in",
   "classroom.vote_failed": "Stem kon niet worden verzonden",
   "classroom.q_match": "Koppel elk item aan de juiste optie",
-  "classroom.q_order": "Klik op items in de juiste volgorde"
+  "classroom.q_order": "Klik op items in de juiste volgorde",
+  "classroom.relay_url": "Relay-URL (optioneel)",
+  "classroom.relay_hint": "Laat leeg voor LAN-modus; voorbeeld van openbare relay: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:poort · Openbare relay: ws://host:port/ws",
+  "classroom.relay": "Relay",
+  "classroom.relay_invalid": "Ongeldige relay-URL (gebruik ws://host:port/path)"
 }

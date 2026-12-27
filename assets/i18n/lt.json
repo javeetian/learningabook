@@ -423,5 +423,10 @@
   "classroom.poll_invalid": "Įveskite klausimą ir bent dvi parinktis",
   "classroom.vote_failed": "Nepavyko pateikti balso",
   "classroom.q_match": "Sulygiuokite kiekvieną elementą su teisinga parinktimi",
-  "classroom.q_order": "Spustelėkite elementus teisinga tvarka"
+  "classroom.q_order": "Spustelėkite elementus teisinga tvarka",
+  "classroom.relay_url": "Relio URL (neprivaloma)",
+  "classroom.relay_hint": "Palikite tuščią LAN režimui; viešo relio pavyzdys: ws://relay.example.com:8766/ws",
+  "classroom.address_hint": "LAN: IP:port · Viešas relis: ws://host:port/ws",
+  "classroom.relay": "Relis",
+  "classroom.relay_invalid": "Neteisingas relio URL (naudokite ws://host:port/path)"
 }
