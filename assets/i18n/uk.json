@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Завершити тест",
   "classroom.view_stats": "Переглянути результати",
   "classroom.answer_quiz": "Відповісти на тест",
-  "classroom.submit": "Надіслати"
+  "classroom.submit": "Надіслати",
+  "classroom.raise_hand": "Підняти руку",
+  "classroom.lower_hand": "Опустити руку",
+  "classroom.hands": "Підняті руки",
+  "classroom.clear_hands": "Очистити",
+  "classroom.export_record": "Експортувати запис"
 }

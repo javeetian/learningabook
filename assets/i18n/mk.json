@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Заврши квиз",
   "classroom.view_stats": "Прикажи резултати",
   "classroom.answer_quiz": "Одговори на квиз",
-  "classroom.submit": "Поднеси"
+  "classroom.submit": "Поднеси",
+  "classroom.raise_hand": "Крени рака",
+  "classroom.lower_hand": "Спушти рака",
+  "classroom.hands": "Кренати раце",
+  "classroom.clear_hands": "Исчисти",
+  "classroom.export_record": "Извези запис"
 }

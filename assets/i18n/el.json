@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Τερματισμός κουίζ",
   "classroom.view_stats": "Προβολή αποτελεσμάτων",
   "classroom.answer_quiz": "Απάντηση κουίζ",
-  "classroom.submit": "Υποβολή"
+  "classroom.submit": "Υποβολή",
+  "classroom.raise_hand": "Σήκωσε χέρι",
+  "classroom.lower_hand": "Κατέβασε χέρι",
+  "classroom.hands": "Σηκωμένα χέρια",
+  "classroom.clear_hands": "Καθαρισμός",
+  "classroom.export_record": "Εξαγωγή αρχείου"
 }

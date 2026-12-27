@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Përfundo kuizin",
   "classroom.view_stats": "Shiko rezultatet",
   "classroom.answer_quiz": "Përgjigju kuizit",
-  "classroom.submit": "Dërgo"
+  "classroom.submit": "Dërgo",
+  "classroom.raise_hand": "Ngri dorën",
+  "classroom.lower_hand": "Ule dorën",
+  "classroom.hands": "Duart e ngritura",
+  "classroom.clear_hands": "Pastro",
+  "classroom.export_record": "Eksporto regjistrin"
 }

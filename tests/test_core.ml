@@ -2085,6 +2085,9 @@ let test_classroom () =
                             qs_option_counts = Some [0; 1] };
                         ] };
          P.Quiz_end { qe_quiz_id = "qtest" };
+         P.Hand_raise { hr_up = true };
+         P.Hands [{ P.hand_student_id = "stu-1";
+                    hand_student_name = "Alice" }];
          P.Error_msg "oops";
          P.Leave; P.Ping; P.Pong;
        ] in
@@ -2160,6 +2163,22 @@ let test_classroom () =
                      c.P.c_text = "welcome")
                    (S.snapshot s1).S.snap_chat)
                  5.0);
+            check "classroom student raise hand"
+              (S.set_hand_raised s1 true);
+            check "classroom hand visible to teacher and students"
+              (wait_until (fun () ->
+                 let has st =
+                   List.exists
+                     (fun (h : P.hand) -> h.P.hand_student_name = "Alice")
+                     (S.snapshot st).S.snap_hands
+                 in
+                 has teacher && has s2)
+                 5.0);
+            S.clear_hands teacher;
+            check "classroom clear hands"
+              (wait_until (fun () ->
+                 (S.snapshot s1).S.snap_hands = [])
+                 5.0);
             S.teacher_start_quiz teacher quiz;
             check "classroom quiz started delivered"
               (wait_until (fun () ->
@@ -2199,6 +2218,21 @@ let test_classroom () =
                  check "classroom quiz results saved" (Sys.file_exists path)
              | Error msg ->
                  check ("classroom quiz results saved: " ^ msg) false);
+            (match S.export_classroom_record teacher ~data_dir:base,
+                   S.export_classroom_record s1 ~data_dir:base with
+             | Ok pt, Ok ps ->
+                 let read p =
+                   let ic = open_in_bin p in
+                   Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+                     really_input_string ic (in_channel_length ic))
+                 in
+                 check "classroom teacher record exported"
+                   (Sys.file_exists pt
+                    && contains_sub (read pt) "hello teacher");
+                 check "classroom student record exported"
+                   (Sys.file_exists ps
+                    && contains_sub (read ps) "Room")
+             | _ -> check "classroom record export" false);
             S.teacher_end_quiz teacher;
             check "classroom quiz ended delivered"
               (wait_until (fun () ->

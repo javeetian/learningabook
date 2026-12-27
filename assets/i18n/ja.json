@@ -403,5 +403,10 @@
   "classroom.end_quiz": "クイズ終了",
   "classroom.view_stats": "結果を表示",
   "classroom.answer_quiz": "クイズに回答",
-  "classroom.submit": "提出"
+  "classroom.submit": "提出",
+  "classroom.raise_hand": "挙手",
+  "classroom.lower_hand": "手を下ろす",
+  "classroom.hands": "挙手した人",
+  "classroom.clear_hands": "クリア",
+  "classroom.export_record": "記録をエクスポート"
 }

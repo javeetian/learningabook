@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Críochnaigh an tráth na gceist",
   "classroom.view_stats": "Féach ar thorthaí",
   "classroom.answer_quiz": "Freagair an tráth na gceist",
-  "classroom.submit": "Seol isteach"
+  "classroom.submit": "Seol isteach",
+  "classroom.raise_hand": "Ardaigh lámh",
+  "classroom.lower_hand": "Ísligh lámh",
+  "classroom.hands": "Lámha ardaithe",
+  "classroom.clear_hands": "Glan",
+  "classroom.export_record": "Easpórtáil taifead"
 }

@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Diwedd y cwis",
   "classroom.view_stats": "Gweld canlyniadau",
   "classroom.answer_quiz": "Ateb y cwis",
-  "classroom.submit": "Cyflwyno"
+  "classroom.submit": "Cyflwyno",
+  "classroom.raise_hand": "Codi llaw",
+  "classroom.lower_hand": "Gostwng llaw",
+  "classroom.hands": "Dwylo wedi'u codi",
+  "classroom.clear_hands": "Clirio",
+  "classroom.export_record": "Allforio cofnod"
 }

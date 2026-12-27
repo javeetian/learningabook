@@ -403,5 +403,10 @@
   "classroom.end_quiz": "結束測驗",
   "classroom.view_stats": "檢視結果",
   "classroom.answer_quiz": "開始作答",
-  "classroom.submit": "送出"
+  "classroom.submit": "送出",
+  "classroom.raise_hand": "舉手",
+  "classroom.lower_hand": "放下手",
+  "classroom.hands": "舉手名單",
+  "classroom.clear_hands": "清除",
+  "classroom.export_record": "匯出課堂記錄"
 }

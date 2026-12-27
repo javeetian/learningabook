@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Beigt viktorīnu",
   "classroom.view_stats": "Skatīt rezultātus",
   "classroom.answer_quiz": "Atbildēt uz viktorīnu",
-  "classroom.submit": "Iesniegt"
+  "classroom.submit": "Iesniegt",
+  "classroom.raise_hand": "Pacelt roku",
+  "classroom.lower_hand": "Nolaist roku",
+  "classroom.hands": "Paceltās rokas",
+  "classroom.clear_hands": "Notīrīt",
+  "classroom.export_record": "Eksportēt ierakstu"
 }

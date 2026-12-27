@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Tamatkan kuiz",
   "classroom.view_stats": "Lihat keputusan",
   "classroom.answer_quiz": "Jawab kuiz",
-  "classroom.submit": "Hantar"
+  "classroom.submit": "Hantar",
+  "classroom.raise_hand": "Angkat tangan",
+  "classroom.lower_hand": "Turunkan tangan",
+  "classroom.hands": "Tangan diangkat",
+  "classroom.clear_hands": "Kosongkan",
+  "classroom.export_record": "Eksport rekod"
 }

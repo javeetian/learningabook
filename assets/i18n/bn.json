@@ -403,5 +403,10 @@
   "classroom.end_quiz": "কুইজ শেষ করুন",
   "classroom.view_stats": "ফলাফল দেখুন",
   "classroom.answer_quiz": "কুইজের উত্তর দিন",
-  "classroom.submit": "জমা দিন"
+  "classroom.submit": "জমা দিন",
+  "classroom.raise_hand": "হাত তুলুন",
+  "classroom.lower_hand": "হাত নামান",
+  "classroom.hands": "তোলা হাত",
+  "classroom.clear_hands": "মুছুন",
+  "classroom.export_record": "রেকর্ড রপ্তানি করুন"
 }

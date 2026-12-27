@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Lopeta tietovisa",
   "classroom.view_stats": "Näytä tulokset",
   "classroom.answer_quiz": "Vastaa tietovisaan",
-  "classroom.submit": "Lähetä"
+  "classroom.submit": "Lähetä",
+  "classroom.raise_hand": "Nosta käsi",
+  "classroom.lower_hand": "Laske käsi",
+  "classroom.hands": "Nostetut kädet",
+  "classroom.clear_hands": "Tyhjennä",
+  "classroom.export_record": "Vie muistiinpano"
 }

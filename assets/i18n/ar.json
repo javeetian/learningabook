@@ -403,5 +403,10 @@
   "classroom.end_quiz": "إنهاء الاختبار",
   "classroom.view_stats": "عرض النتائج",
   "classroom.answer_quiz": "الإجابة على الاختبار",
-  "classroom.submit": "إرسال"
+  "classroom.submit": "إرسال",
+  "classroom.raise_hand": "رفع اليد",
+  "classroom.lower_hand": "خفض اليد",
+  "classroom.hands": "الأيدي المرفوعة",
+  "classroom.clear_hands": "مسح",
+  "classroom.export_record": "تصدير سجل الفصل"
 }

@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Ukončiť kvíz",
   "classroom.view_stats": "Zobraziť výsledky",
   "classroom.answer_quiz": "Odpovedať na kvíz",
-  "classroom.submit": "Odoslať"
+  "classroom.submit": "Odoslať",
+  "classroom.raise_hand": "Zdvihnúť ruku",
+  "classroom.lower_hand": "Spustiť ruku",
+  "classroom.hands": "Zdvihnuté ruky",
+  "classroom.clear_hands": "Vymazať",
+  "classroom.export_record": "Exportovať záznam"
 }

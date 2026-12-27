@@ -403,5 +403,10 @@
   "classroom.end_quiz": "퀴즈 종료",
   "classroom.view_stats": "결과 보기",
   "classroom.answer_quiz": "퀴즈 풀기",
-  "classroom.submit": "제출"
+  "classroom.submit": "제출",
+  "classroom.raise_hand": "손들기",
+  "classroom.lower_hand": "손 내리기",
+  "classroom.hands": "손든 사람",
+  "classroom.clear_hands": "지우기",
+  "classroom.export_record": "기록 내보내기"
 }

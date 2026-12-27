@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Avsluta quiz",
   "classroom.view_stats": "Visa resultat",
   "classroom.answer_quiz": "Svara på quiz",
-  "classroom.submit": "Skicka in"
+  "classroom.submit": "Skicka in",
+  "classroom.raise_hand": "Räck upp handen",
+  "classroom.lower_hand": "Sänk handen",
+  "classroom.hands": "Uppräckta händer",
+  "classroom.clear_hands": "Rensa",
+  "classroom.export_record": "Exportera protokoll"
 }

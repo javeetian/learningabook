@@ -403,5 +403,10 @@
   "classroom.end_quiz": "סיים בוחן",
   "classroom.view_stats": "הצג תוצאות",
   "classroom.answer_quiz": "ענה על הבוחן",
-  "classroom.submit": "שלח"
+  "classroom.submit": "שלח",
+  "classroom.raise_hand": "הרמת יד",
+  "classroom.lower_hand": "הורדת יד",
+  "classroom.hands": "ידיים מורמות",
+  "classroom.clear_hands": "נקה",
+  "classroom.export_record": "ייצוא רשומה"
 }

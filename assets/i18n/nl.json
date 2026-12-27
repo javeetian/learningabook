@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Quiz beëindigen",
   "classroom.view_stats": "Resultaten bekijken",
   "classroom.answer_quiz": "Quiz beantwoorden",
-  "classroom.submit": "Verzenden"
+  "classroom.submit": "Verzenden",
+  "classroom.raise_hand": "Hand opsteken",
+  "classroom.lower_hand": "Hand omlaag",
+  "classroom.hands": "Opgestoken handen",
+  "classroom.clear_hands": "Wissen",
+  "classroom.export_record": "Opname exporteren"
 }

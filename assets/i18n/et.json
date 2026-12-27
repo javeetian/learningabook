@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Lõpeta viktoriin",
   "classroom.view_stats": "Vaata tulemusi",
   "classroom.answer_quiz": "Vasta viktoriinile",
-  "classroom.submit": "Esita"
+  "classroom.submit": "Esita",
+  "classroom.raise_hand": "Tõsta käsi",
+  "classroom.lower_hand": "Langeta käsi",
+  "classroom.hands": "Tõstetud käed",
+  "classroom.clear_hands": "Tühjenda",
+  "classroom.export_record": "Ekspordi kirje"
 }

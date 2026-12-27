@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Testi bitir",
   "classroom.view_stats": "Sonuçları görüntüle",
   "classroom.answer_quiz": "Testi yanıtla",
-  "classroom.submit": "Gönder"
+  "classroom.submit": "Gönder",
+  "classroom.raise_hand": "El kaldır",
+  "classroom.lower_hand": "Eli indir",
+  "classroom.hands": "Kaldırılan eller",
+  "classroom.clear_hands": "Temizle",
+  "classroom.export_record": "Kaydı dışa aktar"
 }

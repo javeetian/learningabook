@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Încheie chestionarul",
   "classroom.view_stats": "Vezi rezultatele",
   "classroom.answer_quiz": "Răspunde la chestionar",
-  "classroom.submit": "Trimite"
+  "classroom.submit": "Trimite",
+  "classroom.raise_hand": "Ridică mâna",
+  "classroom.lower_hand": "Coboară mâna",
+  "classroom.hands": "Mâini ridicate",
+  "classroom.clear_hands": "Șterge",
+  "classroom.export_record": "Exportă înregistrarea"
 }

@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Završi kviz",
   "classroom.view_stats": "Prikaži rezultate",
   "classroom.answer_quiz": "Odgovori na kviz",
-  "classroom.submit": "Pošalji"
+  "classroom.submit": "Pošalji",
+  "classroom.raise_hand": "Podigni ruku",
+  "classroom.lower_hand": "Spusti ruku",
+  "classroom.hands": "Podignute ruke",
+  "classroom.clear_hands": "Očisti",
+  "classroom.export_record": "Izvezi zapis"
 }

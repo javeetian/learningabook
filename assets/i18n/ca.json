@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Acaba el qüestionari",
   "classroom.view_stats": "Mostra els resultats",
   "classroom.answer_quiz": "Respon el qüestionari",
-  "classroom.submit": "Envia"
+  "classroom.submit": "Envia",
+  "classroom.raise_hand": "Aixeca la mà",
+  "classroom.lower_hand": "Baixa la mà",
+  "classroom.hands": "Mans aixecades",
+  "classroom.clear_hands": "Neteja",
+  "classroom.export_record": "Exporta el registre"
 }

@@ -1,0 +1,13 @@
+{
+  "id": "com.learningabook.ai_assistant",
+  "name": "AI Assistant",
+  "version": "1.0.0",
+  "description": "Ask an OpenAI-compatible AI assistant about selected text or a textbook question.",
+  "author": "Learning A Book",
+  "api_version": 1,
+  "min_app_version": "1.2.0.0",
+  "runtime": "process",
+  "entrypoint": "python",
+  "args": ["${plugin_dir}/plugin.py"],
+  "permissions": ["reader.selection", "ui.menu", "ui.selection_menu", "ui.dialog", "network"]
+}

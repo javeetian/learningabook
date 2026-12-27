@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Kvíz befejezése",
   "classroom.view_stats": "Eredmények megtekintése",
   "classroom.answer_quiz": "Válasz a kvízre",
-  "classroom.submit": "Beküldés"
+  "classroom.submit": "Beküldés",
+  "classroom.raise_hand": "Kézemelés",
+  "classroom.lower_hand": "Kéz leengedése",
+  "classroom.hands": "Felemelt kezek",
+  "classroom.clear_hands": "Törlés",
+  "classroom.export_record": "Jegyzőkönyv exportálása"
 }

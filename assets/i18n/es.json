@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Finalizar cuestionario",
   "classroom.view_stats": "Ver resultados",
   "classroom.answer_quiz": "Responder cuestionario",
-  "classroom.submit": "Enviar"
+  "classroom.submit": "Enviar",
+  "classroom.raise_hand": "Levantar la mano",
+  "classroom.lower_hand": "Bajar la mano",
+  "classroom.hands": "Manos levantadas",
+  "classroom.clear_hands": "Borrar",
+  "classroom.export_record": "Exportar registro"
 }

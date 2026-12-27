@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Afslut quiz",
   "classroom.view_stats": "Vis resultater",
   "classroom.answer_quiz": "Besvar quiz",
-  "classroom.submit": "Indsend"
+  "classroom.submit": "Indsend",
+  "classroom.raise_hand": "Ræk hånd op",
+  "classroom.lower_hand": "Sænk hånd",
+  "classroom.hands": "Hævede hænder",
+  "classroom.clear_hands": "Ryd",
+  "classroom.export_record": "Eksportér optegnelse"
 }

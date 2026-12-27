@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Kết thúc kiểm tra",
   "classroom.view_stats": "Xem kết quả",
   "classroom.answer_quiz": "Trả lời bài kiểm tra",
-  "classroom.submit": "Nộp"
+  "classroom.submit": "Nộp",
+  "classroom.raise_hand": "Giơ tay",
+  "classroom.lower_hand": "Hạ tay",
+  "classroom.hands": "Tay giơ lên",
+  "classroom.clear_hands": "Xóa",
+  "classroom.export_record": "Xuất bản ghi"
 }

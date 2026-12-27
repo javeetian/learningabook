@@ -37,6 +37,11 @@ type chat_message = {
   c_ts : float;
 }
 
+type hand = {
+  hand_student_id : string;
+  hand_student_name : string;
+}
+
 type question_kind = Q_single | Q_multiple | Q_truefalse | Q_fill
 
 type answer =
@@ -111,6 +116,8 @@ type message =
       qst_per_question : question_stat list;
     }
   | Quiz_end of { qe_quiz_id : string }
+  | Hand_raise of { hr_up : bool }
+  | Hands of hand list
   | Error_msg of string
   | Leave
   | Ping
@@ -313,6 +320,29 @@ let chat_of_json (j : Yojson.Basic.t) : chat_message option =
           c_ts = float_ "ts" f 0.0;
         }
   | _ -> None
+
+let hand_to_json (h : hand) : Yojson.Basic.t =
+  `Assoc [
+    ("id", `String h.hand_student_id);
+    ("name", `String h.hand_student_name);
+  ]
+
+let hand_of_json (j : Yojson.Basic.t) : hand option =
+  match j with
+  | `Assoc f ->
+      let id = str "id" f "" in
+      if id = "" then None
+      else Some { hand_student_id = id;
+                  hand_student_name = str "name" f "" }
+  | _ -> None
+
+let hands_to_json (hs : hand list) : Yojson.Basic.t =
+  `List (List.map hand_to_json hs)
+
+let hands_of_json (j : Yojson.Basic.t) : hand list =
+  match j with
+  | `List xs -> List.filter_map hand_of_json xs
+  | _ -> []
 
 (* ── 测验题库 ── *)
 
@@ -687,6 +717,8 @@ let message_to_json (m : message) : Yojson.Basic.t =
         ("per_question", `List (List.map stat_json s.qst_per_question));
       ]
   | Quiz_end e -> msg_base "quiz_end" [("quiz_id", `String e.qe_quiz_id)]
+  | Hand_raise h -> msg_base "hand" [("up", `Bool h.hr_up)]
+  | Hands hs -> msg_base "hands" [("hands", hands_to_json hs)]
   | Error_msg msg -> msg_base "error" [("message", `String msg)]
   | Leave -> msg_base "leave" []
   | Ping -> msg_base "ping" []
@@ -803,6 +835,12 @@ let message_of_json (j : Yojson.Basic.t) : (message, string) result =
              })
          | "quiz_end" ->
              Ok (Quiz_end { qe_quiz_id = str "quiz_id" fields "" })
+         | "hand" ->
+             Ok (Hand_raise { hr_up = bool_ "up" fields true })
+         | "hands" ->
+             Ok (Hands (hands_of_json
+                          (match List.assoc_opt "hands" fields with
+                           | Some j -> j | None -> `List [])))
          | "error" -> Ok (Error_msg (str "message" fields ""))
          | "leave" -> Ok Leave
          | "ping" -> Ok Ping

@@ -403,5 +403,10 @@
   "classroom.end_quiz": "क्विज़ समाप्त करें",
   "classroom.view_stats": "परिणाम देखें",
   "classroom.answer_quiz": "क्विज़ का उत्तर दें",
-  "classroom.submit": "सबमिट करें"
+  "classroom.submit": "सबमिट करें",
+  "classroom.raise_hand": "हाथ उठाएँ",
+  "classroom.lower_hand": "हाथ नीचे करें",
+  "classroom.hands": "उठे हुए हाथ",
+  "classroom.clear_hands": "साफ़ करें",
+  "classroom.export_record": "रिकॉर्ड निर्यात करें"
 }

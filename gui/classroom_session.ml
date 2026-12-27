@@ -39,6 +39,7 @@ type stats_record = {
 
 type snapshot = {
   snap_role : role;
+  snap_id : string;
   snap_name : string;
   snap_room : string;
   snap_host : string;
@@ -54,6 +55,7 @@ type snapshot = {
   snap_follow : bool;
   snap_highlights : highlight list;
   snap_chat : chat_message list;
+  snap_hands : hand list;
   snap_quiz : quiz option;
   snap_quiz_submitted : bool;
   snap_quiz_result : (bool list * int) option;
@@ -80,6 +82,7 @@ type t = {
   mutable follow : bool;
   mutable remote_highlights : highlight list;
   mutable chat : chat_message list;
+  mutable hands : hand list;
   mutable quiz : quiz option;
   mutable quiz_submitted : bool;
   mutable quiz_answers : answer option list;
@@ -122,6 +125,7 @@ let snapshot (t : t) : snapshot =
   with_lock t (fun () ->
     {
       snap_role = t.role;
+      snap_id = t.my_id;
       snap_name = t.my_name;
       snap_room = t.room_code;
       snap_host = t.host;
@@ -137,6 +141,7 @@ let snapshot (t : t) : snapshot =
       snap_follow = t.follow;
       snap_highlights = t.remote_highlights;
       snap_chat = t.chat;
+      snap_hands = t.hands;
       snap_quiz = t.quiz;
       snap_quiz_submitted = t.quiz_submitted;
       snap_quiz_result = t.quiz_result;
@@ -244,13 +249,20 @@ let make_welcome_locked (t : t) : message =
 let handle_teacher_client (t : t) (conn : conn) : unit =
   let known = ref false in
   let remove_client () =
-    with_lock t (fun () ->
-      if List.memq conn t.teacher_clients then begin
-        t.teacher_clients <- List.filter (fun c -> c != conn) t.teacher_clients;
-        t.members <- List.filter (fun m -> m.m_id <> conn.cn_id) t.members;
-        bump_locked t
-      end);
-    broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
+    let removed =
+      with_lock t (fun () ->
+        if List.memq conn t.teacher_clients then begin
+          t.teacher_clients <- List.filter (fun c -> c != conn) t.teacher_clients;
+          t.members <- List.filter (fun m -> m.m_id <> conn.cn_id) t.members;
+          t.hands <- List.filter (fun h -> h.hand_student_id <> conn.cn_id) t.hands;
+          bump_locked t;
+          true
+        end else false)
+    in
+    if removed then begin
+      broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
+      broadcast_teacher t (Hands (with_lock t (fun () -> t.hands)))
+    end;
     close_conn conn
   in
   let handle_message (msg : message) =
@@ -300,6 +312,8 @@ let handle_teacher_client (t : t) (conn : conn) : unit =
             );
             bump_locked t);
           ignore (send_json_conn t conn (message_to_json (make_welcome_locked t)));
+          ignore (send_json_conn t conn
+            (message_to_json (Hands (with_lock t (fun () -> t.hands)))));
           (* 发送当前测验状态与最近讨论 *)
           let quiz, chat_list = with_lock t (fun () -> (t.quiz, t.chat)) in
           (match quiz with
@@ -386,6 +400,23 @@ let handle_teacher_client (t : t) (conn : conn) : unit =
               })
           | None -> ()
         end
+    | Hand_raise h when !known ->
+        let hands =
+          with_lock t (fun () ->
+            let others =
+              List.filter
+                (fun (x : hand) -> x.hand_student_id <> conn.cn_id) t.hands
+            in
+            t.hands <-
+              (if h.hr_up then
+                 others @ [{ hand_student_id = conn.cn_id;
+                             hand_student_name = conn.cn_name }]
+               else others);
+            bump_locked t;
+            t.hands)
+        in
+        broadcast_teacher t (Hands hands)
+    | Hands _ -> ()
     | Ping ->
         ignore (send_json_conn t conn (message_to_json Pong))
     | Leave ->
@@ -483,6 +514,7 @@ let create_teacher ~(name : string) ~(port : int) ~(book : book_info) :
         follow = true;
         remote_highlights = [];
         chat = [];
+        hands = [];
         quiz = None;
         quiz_submitted = false;
         quiz_answers = [];
@@ -572,6 +604,8 @@ let handle_student_message (t : t) (msg : message) : unit =
         bump_locked t)
   | Participants ms ->
       with_lock t (fun () -> t.members <- ms; bump_locked t)
+  | Hands hs ->
+      with_lock t (fun () -> t.hands <- hs; bump_locked t)
   | Chat c ->
       with_lock t (fun () -> append_chat_locked t c)
   | Quiz_start q ->
@@ -733,6 +767,7 @@ let join_student ~(name : string) ~(host : string) ~(port : int)
       follow = true;
       remote_highlights = [];
       chat = [];
+      hands = [];
       quiz = None;
       quiz_submitted = false;
       quiz_answers = [];
@@ -902,14 +937,101 @@ let teacher_end_quiz (t : t) : unit =
     | None -> ()
   end
 
-(* ── 测验结果保存 ── *)
-
 let rec mkdir_p (dir : string) : unit =
   if Sys.file_exists dir then ()
   else begin
     mkdir_p (Filename.dirname dir);
     (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
   end
+
+let set_hand_raised (t : t) (up : bool) : bool =
+  if t.role = Student then
+    send_to_student t (Hand_raise { hr_up = up })
+  else false
+
+let clear_hands (t : t) : unit =
+  if t.role = Teacher then begin
+    with_lock t (fun () -> t.hands <- []; bump_locked t);
+    broadcast_teacher t (Hands [])
+  end
+
+(* ── 课堂记录导出 ── *)
+
+(** 导出课堂记录 Markdown 到数据目录 classroom/<room>/record-<ts>.md *)
+let export_classroom_record (t : t) ~(data_dir : string) :
+    (string, string) result =
+  try
+    let snap = snapshot t in
+    let quiz, submissions, chat =
+      with_lock t (fun () -> (t.quiz, t.submissions, t.chat))
+    in
+    let dir =
+      Filename.concat (Filename.concat data_dir "classroom") snap.snap_room
+    in
+    mkdir_p dir;
+    let ts = Printf.sprintf "%.0f" (Unix.gettimeofday ()) in
+    let path = Filename.concat dir ("record-" ^ ts ^ ".md") in
+    let buf = Buffer.create 2048 in
+    let add fmt =
+      Printf.ksprintf (fun s -> Buffer.add_string buf s) fmt
+    in
+    add "# Classroom Record\n\n";
+    add "- Room: %s\n" snap.snap_room;
+    add "- Role: %s\n"
+      (match snap.snap_role with Teacher -> "teacher" | Student -> "student");
+    add "- Name: %s\n" snap.snap_name;
+    if String.trim snap.snap_teacher <> "" then
+      add "- Teacher: %s\n" snap.snap_teacher;
+    if String.trim snap.snap_book.bi_title <> "" then
+      add "- Book: %s\n" snap.snap_book.bi_title;
+    add "- Page: %d / %d\n" snap.snap_page snap.snap_total_pages;
+    add "- Exported: %s\n\n"
+      (let tm = Unix.localtime (Unix.gettimeofday ()) in
+       Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d"
+         (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+         tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec);
+    add "## Participants\n\n";
+    if snap.snap_members = [] then add "- (none)\n"
+    else
+      List.iter (fun (m : member) ->
+        add "- %s\n" m.m_name) snap.snap_members;
+    add "\n## Raised Hands\n\n";
+    if snap.snap_hands = [] then add "- (none)\n"
+    else
+      List.iter (fun (h : hand) ->
+        add "- %s\n" h.hand_student_name) snap.snap_hands;
+    add "\n## Discussion\n\n";
+    if chat = [] then add "- (none)\n"
+    else
+      List.iter (fun (c : chat_message) ->
+        let tm = Unix.localtime c.c_ts in
+        add "- [%02d:%02d] %s: %s\n"
+          tm.Unix.tm_hour tm.Unix.tm_min c.c_from c.c_text) chat;
+    add "\n## Quiz\n\n";
+    (match quiz with
+     | None -> add "- (none)\n"
+     | Some q ->
+         add "### %s\n\n" q.quiz_title;
+         List.iteri (fun i (question : question) ->
+           add "%d. %s\n" (i + 1) question.q_prompt) q.quiz_questions;
+         add "\n");
+    (match quiz, snap.snap_quiz_result with
+     | Some q, Some (_, score) ->
+         add "- Score: %d / %d\n" score (List.length q.quiz_questions)
+     | _ -> ());
+    if submissions <> [] then begin
+      add "\n### Submissions\n\n";
+      List.iter (fun (s : submission) ->
+        add "- %s: %d / %d\n"
+          s.sub_student_name s.sub_score s.sub_total) submissions
+    end;
+    let oc = open_out_bin path in
+    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
+      Buffer.output_buffer oc buf);
+    Ok path
+  with exn -> Error (Printexc.to_string exn)
+
+(* ── 测验结果保存 ── *)
 
 let save_teacher_results (t : t) ~(data_dir : string) : (string, string) result =
   if t.role <> Teacher then Error "not a teacher session"

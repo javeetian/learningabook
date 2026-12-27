@@ -403,5 +403,10 @@
   "classroom.end_quiz": "结束测验",
   "classroom.view_stats": "查看结果",
   "classroom.answer_quiz": "开始答题",
-  "classroom.submit": "提交"
+  "classroom.submit": "提交",
+  "classroom.raise_hand": "举手",
+  "classroom.lower_hand": "放下手",
+  "classroom.hands": "举手名单",
+  "classroom.clear_hands": "清除",
+  "classroom.export_record": "导出课堂记录"
 }

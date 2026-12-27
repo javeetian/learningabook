@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Maliza maswali",
   "classroom.view_stats": "Tazama matokeo",
   "classroom.answer_quiz": "Jibu maswali",
-  "classroom.submit": "Wasilisha"
+  "classroom.submit": "Wasilisha",
+  "classroom.raise_hand": "Inua mkono",
+  "classroom.lower_hand": "Shusha mkono",
+  "classroom.hands": "Mikono iliyoinuliwa",
+  "classroom.clear_hands": "Futa",
+  "classroom.export_record": "Hamisha rekodi"
 }

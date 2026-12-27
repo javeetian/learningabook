@@ -403,5 +403,10 @@
   "classroom.end_quiz": "จบแบบทดสอบ",
   "classroom.view_stats": "ดูผลลัพธ์",
   "classroom.answer_quiz": "ตอบแบบทดสอบ",
-  "classroom.submit": "ส่ง"
+  "classroom.submit": "ส่ง",
+  "classroom.raise_hand": "ยกมือ",
+  "classroom.lower_hand": "ลดมือ",
+  "classroom.hands": "มือที่ยกขึ้น",
+  "classroom.clear_hands": "ล้าง",
+  "classroom.export_record": "ส่งออกบันทึก"
 }

@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Ljúka spurningakeppni",
   "classroom.view_stats": "Skoða niðurstöður",
   "classroom.answer_quiz": "Svara spurningakeppni",
-  "classroom.submit": "Senda"
+  "classroom.submit": "Senda",
+  "classroom.raise_hand": "Rétta upp hönd",
+  "classroom.lower_hand": "Lækka hönd",
+  "classroom.hands": "Uppréttar hendur",
+  "classroom.clear_hands": "Hreinsa",
+  "classroom.export_record": "Flytja út skrá"
 }

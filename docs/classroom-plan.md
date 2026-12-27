@@ -1,6 +1,6 @@
 # 课堂模式设计（局域网同步 + 课堂互动）
 
-**状态**：阶段 1–3 已实现（2026-12-27）；已跑通「创建/加入课堂 → 跟随翻页 → 教师高亮浮层 → 课堂讨论 → 随堂测验」局域网闭环；阶段 4（WebSocket/公网中继、AI 助手、更多题型）保留为可选后续增强。
+**状态**：阶段 1–3 已实现（2026-12-27），阶段 4 部分完成（举手、课堂记录导出、AI 助手示例外部插件）；已跑通「创建/加入课堂 → 跟随翻页 → 教师高亮浮层 → 课堂讨论 → 随堂测验」局域网闭环；WebSocket/公网中继、投票与更多题型保留为后续增强。
 **相关代码**：`gui/classroom_protocol.ml`、`gui/classroom_session.ml`、`gui/classroom_plugin.ml`、`gui/classroom_dialogs.ml`、`gui/runtime_state.ml`、`gui/window_view_controller.ml`、`gui/menubar.ml`、`gui/window_commands.ml`、`gui/annotation_model.ml`、`gui/right_sidebar.ml`、`main/main.ml`
 
 ## 一、目标与原则
@@ -194,9 +194,9 @@
 3. **阶段 3：课堂互动（已完成）**
    - 讨论消息发送/接收；
    - 测验 JSON 导入、发布、学生答题与倒计时、判分、教师统计、结果保存。
-4. **阶段 4（可选后续，未实现）**
-   - WebSocket / 公网中继适配（复用同一消息协议）；
-   - AI 助手插件（复用在线 API/WinHTTP）、更多题型、举手/投票、课堂记录导出。
+4. **阶段 4（部分完成）**
+   - 已完成：举手/放下手与教师清除举手（`hand`/`hands` 协议消息）、课堂记录 Markdown 导出（`Export Record` 按钮，保存到 `classroom/<room>/record-<ts>.md`）、AI 助手示例外部插件 `examples/plugins/ai_assistant/`（OpenAI 兼容接口、设置表单保存到插件私有数据目录、选中文本右键提问与「问 AI...」菜单）；
+   - 未完成：WebSocket / 公网中继适配（复用同一消息协议）、课堂投票、更多题型。
 
 ### 已实现说明（2026-12-27）
 
@@ -206,6 +206,7 @@
 - i18n 新增 25 个课堂键（48 种语言同步）；
 - 核心测试 `tests/test_core.ml` 新增 `test_classroom`：房间码、教材指纹、全部协议消息编解码往返、测验题库解析/判分/统计、本机回环教师 + 两名学生（加入、beacon/锁定、讨论、测验提交与统计、结果保存、结束、离开）；
 - UI 冒烟已实测：创建/加入课堂弹窗、课堂布局与右侧页签、跟随翻页（多页文本）、教师高亮浮层、课堂讨论发送/接收、学生答题弹窗（单选/判断/填空）、提交结果弹窗。
+- 阶段 4 增强：`Classroom_session` 增加举手状态（学生举手/放下、教师清空并广播成员）、课堂记录 Markdown 导出；`Classroom_plugin` 右侧页签增加举手与导出按钮；新增 5 个课堂 i18n 键（48 种语言，共 410 键）；新增 AI 助手示例外部插件（`examples/plugins/ai_assistant/`，支持 OpenAI/DeepSeek/Ollama 兼容接口、设置表单持久化到插件数据目录、通过 Python 标准库调用网络）；核心测试新增举手广播/清除与记录导出断言（总 725 项通过）。
 
 ## 八、测试与验证
 

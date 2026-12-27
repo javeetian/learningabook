@@ -403,5 +403,10 @@
   "classroom.end_quiz": "پایان آزمون",
   "classroom.view_stats": "مشاهده نتایج",
   "classroom.answer_quiz": "پاسخ به آزمون",
-  "classroom.submit": "ارسال"
+  "classroom.submit": "ارسال",
+  "classroom.raise_hand": "دست بلند کردن",
+  "classroom.lower_hand": "دست پایین آوردن",
+  "classroom.hands": "دست‌های بلندشده",
+  "classroom.clear_hands": "پاک کردن",
+  "classroom.export_record": "خروجی گرفتن از گزارش"
 }

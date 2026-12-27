@@ -1039,7 +1039,40 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                 [btn]
               else []
             in
-            follow_btn :: go_rooms
+            let raised =
+              List.exists
+                (fun (h : hand) -> h.hand_student_id = snap.snap_id)
+                snap.snap_hands
+            in
+            let hand_label =
+              if raised then Locale.tr "classroom.lower_hand"
+              else Locale.tr "classroom.raise_hand"
+            in
+            let _, hand_btn =
+              make_button ~primary:false hand_label (fun () ->
+                ignore (Classroom_session.set_hand_raised t (not raised));
+                refresh_ui ())
+            in
+            follow_btn :: (go_rooms @ [hand_btn])
+          end else []
+        in
+        let teacher_hands_rooms =
+          if snap.snap_role = Classroom_session.Teacher
+             && snap.snap_hands <> []
+          then begin
+            let names =
+              String.concat ", "
+                (List.map (fun (h : hand) -> h.hand_student_name)
+                   snap.snap_hands)
+            in
+            let _, clear_btn =
+              make_button (Locale.tr "classroom.clear_hands") (fun () ->
+                Classroom_session.clear_hands t;
+                refresh_ui ())
+            in
+            text_rooms ~size:12 ~line_h:18 ~color:accent
+              (Locale.tr "classroom.hands")
+            @ text_rooms names @ [clear_btn]
           end else []
         in
         let teacher_lock_rooms =
@@ -1209,15 +1242,24 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                 title_rooms @ result_rooms
           end
         in
+        let _, export_btn =
+          make_button (Locale.tr "classroom.export_record") (fun () ->
+            match Classroom_session.export_classroom_record t
+                    ~data_dir:(Engine.get_data_dir ()) with
+            | Ok path ->
+                show_info_dialog
+                  (Locale.tr "classroom.export_record" ^ ": " ^ path)
+            | Error msg -> show_info_dialog msg)
+        in
         let leave_label = Locale.tr "classroom.leave" in
         let _, leave_btn =
           make_button ~primary:false leave_label (fun () -> leave_classroom ())
         in
         status_rooms @ room_rooms @ identity_rooms @ book_rooms
         @ members_rooms @ mismatch_rooms
-        @ student_control_rooms @ teacher_lock_rooms
+        @ student_control_rooms @ teacher_lock_rooms @ teacher_hands_rooms
         @ chat_heading @ chat_rooms @ [chat_row]
-        @ quiz_heading @ quiz_rooms @ [leave_btn]
+        @ quiz_heading @ quiz_rooms @ [export_btn; leave_btn]
   in
   let content =
     Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4

@@ -403,5 +403,10 @@
   "classroom.end_quiz": "Beëindig vasvra",
   "classroom.view_stats": "Bekyk resultate",
   "classroom.answer_quiz": "Beantwoord vasvra",
-  "classroom.submit": "Dien in"
+  "classroom.submit": "Dien in",
+  "classroom.raise_hand": "Steek hand op",
+  "classroom.lower_hand": "Sit hand neer",
+  "classroom.hands": "Opgesteekte hande",
+  "classroom.clear_hands": "Vee uit",
+  "classroom.export_record": "Voer klasverslag uit"
 }
