@@ -23,6 +23,9 @@
    - `gui/ws_client.ml`：`conn.transport` 区分 `Plain`（TCP）与 `Secure`（`Tls_transport.t`）；`parse_url` 支持 `wss://`（默认端口 443）并记录 `pu_secure`；读写、握手、关闭均通过 transport 抽象
    - 新增 `gui/tls_transport.ml`：在非阻塞 socket 上直接驱动 `Tls.Engine` 状态机（ClientHello/握手/`handle_tls`/`send_application_data`/`send_close_notify`），显式 `Unix.select` 超时，不引入 Lwt/Async；证书校验使用 `ca-certs` 系统信任库与 SNI/主机名
    - 现有 `ws://` 路径保持兼容，核心测试新增 ws/wss URL 解析断言
-3. **TLS 回环测试（待完成）**
+3. **TLS 回环测试（已完成）**
+   - 核心测试新增 `test_classroom_relay_tls`：用纯 OCaml（X509 + P-256）生成测试 CA、服务器证书（SAN=DNS:localhost）与私钥，启动带 `--cert/--key` 的真实中继进程
+   - 通过 `OCAML_EXTRA_CA_CERTS` 注入测试 CA，教师与学生用 `wss://localhost:.../ws` 连接，回环验证 TLS 握手、beacon、课堂聊天、离开与进程清理
+   - 核心测试总数 770，全部通过
 4. **CA 信任策略与自定义 CA 设置（待完成）**
 5. **HTTP/TLS 栈统一与文档收尾（待完成）**

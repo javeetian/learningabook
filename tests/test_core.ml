@@ -2570,6 +2570,252 @@ let test_classroom_relay () =
   wait_child ();
   rm_rf base
 
+let test_classroom_relay_tls () =
+  let module S = Classroom_session in
+  let module P = Classroom_protocol in
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "lab_classroom_relay_tls_test_%d" (Unix.getpid ()))
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then begin
+      if Sys.is_directory p then begin
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        (try Unix.rmdir p with _ -> ())
+      end else (try Sys.remove p with _ -> ())
+    end
+  in
+  let read_text p =
+    let ic = open_in_bin p in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      really_input_string ic (in_channel_length ic))
+  in
+  let write_text p s =
+    let oc = open_out_bin p in
+    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
+      output_string oc s)
+  in
+  let wait_until pred timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      if pred () then true
+      else if Unix.gettimeofday () >= deadline then false
+      else (Unix.sleepf 0.05; loop ())
+    in
+    loop ()
+  in
+  let free_port () =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    let port =
+      match Unix.getsockname s with
+      | Unix.ADDR_INET (_, p) -> p
+      | _ -> 0
+    in
+    Unix.close s;
+    port
+  in
+  let wait_tcp port timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      if Unix.gettimeofday () >= deadline then false
+      else
+        let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+        let ok =
+          try
+            Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+            true
+          with _ -> false
+        in
+        (try Unix.close s with _ -> ());
+        if ok then true else (Unix.sleepf 0.05; loop ())
+    in
+    loop ()
+  in
+  let python_probe = Filename.concat base "python_exe.txt" in
+  rm_rf base;
+  (try Unix.mkdir base 0o755 with _ -> ());
+  ignore (Sys.command
+    (Printf.sprintf
+       "python -c \"import sys; print(sys.executable)\" > \"%s\" 2>nul"
+       python_probe));
+  let python_exe =
+    if Sys.file_exists python_probe then
+      let s = String.trim (read_text python_probe) in
+      if s = "" then "python" else s
+    else "python"
+  in
+  let cert_res =
+    try
+      Tls_support.ensure_rng ();
+      let open X509 in
+      let dn cn =
+        [ Distinguished_name.Relative_distinguished_name.singleton
+            (Distinguished_name.CN cn) ]
+      in
+      let now = Ptime_clock.now () in
+      let valid_until =
+        match Ptime.add_span now (Ptime.Span.of_int_s (86400 * 365)) with
+        | Some t -> t
+        | None -> failwith "certificate validity overflow"
+      in
+      let err_pp = Format.asprintf "%a" X509.Validation.pp_signature_error in
+      let ca_key = Private_key.generate `P256 in
+      let ca_dn = dn "LearningABook Test CA" in
+      let ca_ext =
+        Extension.(
+          empty
+          |> add Basic_constraints (true, (true, None))
+          |> add Key_usage (true, [`Key_cert_sign; `CRL_sign])
+          |> add Subject_key_id
+               (false, Public_key.id (Private_key.public ca_key)))
+      in
+      let ca_csr =
+        match Signing_request.create ca_dn ca_key with
+        | Ok csr -> csr
+        | Error (`Msg m) -> failwith ("ca csr: " ^ m)
+      in
+      let ca_cert =
+        match
+          Signing_request.sign ca_csr ~valid_from:now
+            ~valid_until ~extensions:ca_ext ca_key ca_dn
+        with
+        | Ok c -> c
+        | Error e -> failwith ("ca sign: " ^ err_pp e)
+      in
+      let server_key = Private_key.generate `P256 in
+      let server_dn = dn "localhost" in
+      let server_csr =
+        match Signing_request.create server_dn server_key with
+        | Ok csr -> csr
+        | Error (`Msg m) -> failwith ("server csr: " ^ m)
+      in
+      let server_ext =
+        Extension.(
+          empty
+          |> add Subject_alt_name
+               (false,
+                General_name.singleton General_name.DNS ["localhost"])
+          |> add Ext_key_usage (false, [`Server_auth])
+          |> add Key_usage (false, [`Digital_signature]))
+      in
+      let server_cert =
+        match
+          Signing_request.sign server_csr ~valid_from:now
+            ~valid_until ~extensions:server_ext ca_key ca_dn
+        with
+        | Ok c -> c
+        | Error e -> failwith ("server sign: " ^ err_pp e)
+      in
+      let ca_pem = Filename.concat base "ca.pem" in
+      let cert_pem = Filename.concat base "server.pem" in
+      let key_pem = Filename.concat base "server.key" in
+      write_text ca_pem (Certificate.encode_pem ca_cert);
+      write_text cert_pem (Certificate.encode_pem server_cert);
+      write_text key_pem (Private_key.encode_pem server_key);
+      Ok (ca_pem, cert_pem, key_pem)
+    with exn -> Error (Printexc.to_string exn)
+  in
+  match cert_res with
+  | Error msg -> check ("classroom tls test certs: " ^ msg) false
+  | Ok (ca_pem, cert_pem, key_pem) ->
+      let old_extra = Sys.getenv_opt "OCAML_EXTRA_CA_CERTS" in
+      Unix.putenv "OCAML_EXTRA_CA_CERTS" ca_pem;
+      let port = free_port () in
+      let log_path = Filename.concat base "relay.log" in
+      let pid_path = Filename.concat base "relay.pid" in
+      let log_fd =
+        Unix.openfile log_path [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC]
+          0o644
+      in
+      let argv =
+        [| python_exe; "tools/classroom-relay.py";
+           "--host"; "127.0.0.1"; "--port"; string_of_int port;
+           "--cert"; cert_pem; "--key"; key_pem;
+           "--pid-file"; pid_path; "--quiet" |]
+      in
+      let pid =
+        Unix.create_process python_exe argv Unix.stdin log_fd log_fd
+      in
+      Unix.close log_fd;
+      let relay_pid =
+        if wait_until (fun () -> Sys.file_exists pid_path) 3.0 then
+          int_of_string_opt (String.trim (read_text pid_path))
+        else None
+      in
+      let started = wait_tcp port 5.0 in
+      check "classroom tls relay process started" started;
+      let url = Printf.sprintf "wss://localhost:%d/ws" port in
+      let book =
+        { P.bi_hash = "tlshash"; bi_title = "TLS Book"; bi_author = "Author" }
+      in
+      if started then begin
+        match S.create_teacher_relay ~name:"TlsTeacher"
+                ~relay_url:url ~book with
+        | Error msg ->
+            check ("classroom tls teacher create: " ^ msg) false
+        | Ok teacher ->
+            check "classroom tls teacher connected"
+              (wait_until (fun () ->
+                 (S.snapshot teacher).S.snap_status = S.Connected) 10.0);
+            let ts = S.snapshot teacher in
+            let room = ts.S.snap_room in
+            S.publish_beacon teacher ~page:3 ~total_pages:9 ~book
+              ~highlights:[];
+            S.join_student_relay ~name:"TlsStudent" ~url ~room ~book
+            |> (function
+                 | Error msg ->
+                     check ("classroom tls student join: " ^ msg) false
+                 | Ok student ->
+                     check "classroom tls student connected"
+                       (wait_until (fun () ->
+                          let ss = S.snapshot student in
+                          let t2 = S.snapshot teacher in
+                          ss.S.snap_status = S.Connected
+                          && t2.S.snap_status = S.Connected
+                          && List.length t2.S.snap_members = 1) 10.0);
+                     check "classroom tls beacon delivered"
+                       (wait_until (fun () ->
+                          (S.snapshot student).S.snap_page = 3) 5.0);
+                     check "classroom tls chat send"
+                       (S.add_chat teacher ~page:3 "tls hello");
+                     check "classroom tls student receives chat"
+                       (wait_until (fun () ->
+                          List.exists (fun (c : P.chat_message) ->
+                            c.P.c_text = "tls hello")
+                            (S.snapshot student).S.snap_chat) 5.0);
+                     S.leave_session student;
+                     check "classroom tls teacher sees leave"
+                       (wait_until (fun () ->
+                          List.length (S.snapshot teacher).S.snap_members = 0)
+                          5.0));
+            S.leave_session teacher;
+            Unix.sleepf 0.3
+      end;
+      (match relay_pid with
+       | Some rpid when Sys.os_type = "Win32" ->
+           ignore (Sys.command
+             (Printf.sprintf "taskkill /F /PID %d >nul 2>nul" rpid))
+       | Some rpid -> (try Unix.kill rpid Sys.sigterm with _ -> ())
+       | None -> (try Unix.kill pid Sys.sigterm with _ -> ()));
+      let wait_deadline = Unix.gettimeofday () +. 3.0 in
+      let rec wait_child () =
+        try
+          match Unix.waitpid [Unix.WNOHANG] pid with
+          | (0, _) ->
+              if Unix.gettimeofday () < wait_deadline then begin
+                Unix.sleepf 0.05;
+                wait_child ()
+              end
+          | _ -> ()
+        with _ -> ()
+      in
+      wait_child ();
+      (match old_extra with
+       | Some v -> Unix.putenv "OCAML_EXTRA_CA_CERTS" v
+       | None -> Unix.putenv "OCAML_EXTRA_CA_CERTS" "");
+      rm_rf base
+
 let test_plugin_market () =
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -2716,6 +2962,7 @@ let () =
   test_tls_deps ();
   test_classroom ();
   test_classroom_relay ();
+  test_classroom_relay_tls ();
   test_plugin_market ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
