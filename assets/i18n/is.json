@@ -425,8 +425,11 @@
   "classroom.q_match": "Púslaðu hverju atriði við rétta valmöguleika",
   "classroom.q_order": "Smelltu á atriði í réttri röð",
   "classroom.relay_url": "Slóð endursendingar (valfrjálst)",
-  "classroom.relay_hint": "Skildu eftir tómt fyrir LAN-stillingu; dæmi um opinbera endursendingu: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Skildu eftir tómt fyrir LAN-stillingu; dæmi um opinbera endursendingu: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Opinber endursending: ws://host:port/ws",
   "classroom.relay": "Endursending",
-  "classroom.relay_invalid": "Ógild slóð endursendingar (notaðu ws://host:port/path)"
+  "classroom.relay_invalid": "Ógild slóð endursendingar (notaðu ws://host:port/path)",
+  "classroom.ca_file": "CA-vottorðaskrá (valfrjálst)",
+  "classroom.ca_file_hint": "PEM-skrá með viðbótar CA-vottorðum fyrir wss:// TLS (tómt = kerfistraustarsafn + meðfylgjandi CA-pakki)",
+  "classroom.ca_file_invalid": "Ógild CA-vottorðaskrá (verður að vera PEM með vottorðum)"
 }

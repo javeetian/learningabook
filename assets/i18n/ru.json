@@ -425,8 +425,11 @@
   "classroom.q_match": "Сопоставьте каждый элемент с правильным вариантом",
   "classroom.q_order": "Нажимайте элементы в правильном порядке",
   "classroom.relay_url": "URL ретранслятора (необязательно)",
-  "classroom.relay_hint": "Оставьте пустым для режима LAN; пример публичного ретранслятора: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Оставьте пустым для режима LAN; пример публичного ретранслятора: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:порт · Публичный ретранслятор: ws://host:port/ws",
   "classroom.relay": "Ретранслятор",
-  "classroom.relay_invalid": "Недопустимый URL ретранслятора (используйте ws://host:port/path)"
+  "classroom.relay_invalid": "Недопустимый URL ретранслятора (используйте ws://host:port/path)",
+  "classroom.ca_file": "Файл сертификата CA (необязательно)",
+  "classroom.ca_file_hint": "PEM-файл с дополнительными сертификатами CA для wss:// TLS (пусто = системное хранилище доверия + встроенный набор CA)",
+  "classroom.ca_file_invalid": "Недопустимый файл сертификата CA (должен быть PEM с сертификатами)"
 }

@@ -27,5 +27,10 @@
    - 核心测试新增 `test_classroom_relay_tls`：用纯 OCaml（X509 + P-256）生成测试 CA、服务器证书（SAN=DNS:localhost）与私钥，启动带 `--cert/--key` 的真实中继进程
    - 通过 `OCAML_EXTRA_CA_CERTS` 注入测试 CA，教师与学生用 `wss://localhost:.../ws` 连接，回环验证 TLS 握手、beacon、课堂聊天、离开与进程清理
    - 核心测试总数 770，全部通过
-4. **CA 信任策略与自定义 CA 设置（待完成）**
+4. **CA 信任策略与自定义 CA 设置（已完成）**
+   - `Tls_support` 统一 CA 信任策略：优先系统信任库（`ca-certs`：Windows ROOT / macOS Keychain / Linux CA 文件），不可用时回退内置 Mozilla CA bundle（`assets/ca/cacert.pem`），再叠加自定义 CA 文件
+   - 自定义 CA 来源：设置项 `tls_ca_file`（课堂创建/加入弹窗「CA 证书文件（可选）」）或环境变量 `LABB_CA_FILE`；`ca-certs` 自带的 `OCAML_EXTRA_CA_CERTS` / `SSL_CERT_FILE` 仍然生效
+   - 课堂创建/加入弹窗支持填写 CA 文件并在启动时恢复设置；MSI/MSIX 打包脚本复制 `assets/ca/`，MSI 新增 `CaComponent`
+   - 新增 3 个 i18n 键（`classroom.ca_file` / `ca_file_hint` / `ca_file_invalid`，48 种语言，共 433 键），中继示例提示更新为 `wss://`
+   - 核心测试扩展到 775 项：验证内置 CA bundle 可找到、自定义 CA 文件校验/生效、无效 CA 文件被拒绝，TLS 回环改用 `tls_ca_file` 等价的自定义 CA 设置
 5. **HTTP/TLS 栈统一与文档收尾（待完成）**

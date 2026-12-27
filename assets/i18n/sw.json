@@ -425,8 +425,11 @@
   "classroom.q_match": "Oanisha kila kipengele na chaguo sahihi",
   "classroom.q_order": "Bofya vipengele kwa mpangilio sahihi",
   "classroom.relay_url": "URL ya Relaye (si lazima)",
-  "classroom.relay_hint": "Acha wazi kwa hali ya LAN; mfano wa relaye ya umma: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Acha wazi kwa hali ya LAN; mfano wa relaye ya umma: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Relaye ya umma: ws://host:port/ws",
   "classroom.relay": "Relaye",
-  "classroom.relay_invalid": "URL ya relaye si sahihi (tumia ws://host:port/path)"
+  "classroom.relay_invalid": "URL ya relaye si sahihi (tumia ws://host:port/path)",
+  "classroom.ca_file": "Faili ya cheti cha CA (si lazima)",
+  "classroom.ca_file_hint": "Faili ya PEM yenye vyeti vya CA vya ziada kwa wss:// TLS (tupu = hifadhi ya uaminifu ya mfumo + kifurushi cha CA kilichoambatanishwa)",
+  "classroom.ca_file_invalid": "Faili ya cheti cha CA si sahihi (lazima iwe PEM yenye vyeti)"
 }

@@ -425,8 +425,11 @@
   "classroom.q_match": "Pas elke item by die korrekte opsie",
   "classroom.q_order": "Klik items in die korrekte volgorde",
   "classroom.relay_url": "Herleier-URL (opsioneel)",
-  "classroom.relay_hint": "Laat leeg vir LAN-modus; voorbeeld van openbare herleier: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Laat leeg vir LAN-modus; voorbeeld van openbare herleier: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Openbare herleier: ws://host:port/ws",
   "classroom.relay": "Herleier",
-  "classroom.relay_invalid": "Ongeldige herleier-URL (gebruik ws://host:port/path)"
+  "classroom.relay_invalid": "Ongeldige herleier-URL (gebruik ws://host:port/path)",
+  "classroom.ca_file": "CA-sertifikaatlêer (opsioneel)",
+  "classroom.ca_file_hint": "PEM-lêer met ekstra CA-sertifikate vir wss:// TLS (leeg = stelselvertrouenswinkel + ingeslote CA-bondel)",
+  "classroom.ca_file_invalid": "Ongeldige CA-sertifikaatlêer (moet PEM met sertifikate wees)"
 }

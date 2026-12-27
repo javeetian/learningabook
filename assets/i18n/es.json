@@ -425,8 +425,11 @@
   "classroom.q_match": "Relaciona cada elemento con la opción correcta",
   "classroom.q_order": "Haz clic en los elementos en el orden correcto",
   "classroom.relay_url": "URL del repetidor (opcional)",
-  "classroom.relay_hint": "Déjalo vacío para el modo LAN; ejemplo de repetidor público: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Déjalo vacío para el modo LAN; ejemplo de repetidor público: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:puerto · Repetidor público: ws://host:port/ws",
   "classroom.relay": "Repetidor",
-  "classroom.relay_invalid": "URL de repetidor no válida (usa ws://host:port/path)"
+  "classroom.relay_invalid": "URL de repetidor no válida (usa ws://host:port/path)",
+  "classroom.ca_file": "Archivo de certificado CA (opcional)",
+  "classroom.ca_file_hint": "Archivo PEM con certificados CA adicionales para wss:// TLS (vacío = almacén de confianza del sistema + paquete CA incluido)",
+  "classroom.ca_file_invalid": "Archivo de certificado CA no válido (debe ser PEM con certificados)"
 }

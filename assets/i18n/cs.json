@@ -425,8 +425,11 @@
   "classroom.q_match": "Spárujte každou položku se správnou možností",
   "classroom.q_order": "Klikejte na položky ve správném pořadí",
   "classroom.relay_url": "URL relé (volitelné)",
-  "classroom.relay_hint": "Prázdné pro režim LAN; příklad veřejného relé: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Prázdné pro režim LAN; příklad veřejného relé: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Veřejné relé: ws://host:port/ws",
   "classroom.relay": "Relé",
-  "classroom.relay_invalid": "Neplatná URL relé (použijte ws://host:port/path)"
+  "classroom.relay_invalid": "Neplatná URL relé (použijte ws://host:port/path)",
+  "classroom.ca_file": "Soubor CA certifikátu (volitelné)",
+  "classroom.ca_file_hint": "Soubor PEM s dalšími CA certifikáty pro wss:// TLS (prázdné = systémové úložiště + přibalený CA balíček)",
+  "classroom.ca_file_invalid": "Neplatný soubor CA certifikátu (musí být PEM s certifikáty)"
 }

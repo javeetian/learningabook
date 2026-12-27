@@ -425,8 +425,11 @@
   "classroom.q_match": "Ghép mỗi mục với lựa chọn đúng",
   "classroom.q_order": "Nhấp vào các mục theo đúng thứ tự",
   "classroom.relay_url": "URL máy chủ chuyển tiếp (tùy chọn)",
-  "classroom.relay_hint": "Để trống cho chế độ LAN; ví dụ máy chủ chuyển tiếp công cộng: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Để trống cho chế độ LAN; ví dụ máy chủ chuyển tiếp công cộng: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:cổng · Chuyển tiếp công cộng: ws://host:port/ws",
   "classroom.relay": "Chuyển tiếp",
-  "classroom.relay_invalid": "URL chuyển tiếp không hợp lệ (dùng ws://host:port/path)"
+  "classroom.relay_invalid": "URL chuyển tiếp không hợp lệ (dùng ws://host:port/path)",
+  "classroom.ca_file": "Tệp chứng chỉ CA (tùy chọn)",
+  "classroom.ca_file_hint": "Tệp PEM chứa chứng chỉ CA bổ sung cho wss:// TLS (trống = kho tin cậy hệ thống + bộ CA đi kèm)",
+  "classroom.ca_file_invalid": "Tệp chứng chỉ CA không hợp lệ (phải là PEM có chứng chỉ)"
 }

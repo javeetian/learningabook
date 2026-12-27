@@ -425,8 +425,11 @@
   "classroom.q_match": "Sulygiuokite kiekvieną elementą su teisinga parinktimi",
   "classroom.q_order": "Spustelėkite elementus teisinga tvarka",
   "classroom.relay_url": "Relio URL (neprivaloma)",
-  "classroom.relay_hint": "Palikite tuščią LAN režimui; viešo relio pavyzdys: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Palikite tuščią LAN režimui; viešo relio pavyzdys: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Viešas relis: ws://host:port/ws",
   "classroom.relay": "Relis",
-  "classroom.relay_invalid": "Neteisingas relio URL (naudokite ws://host:port/path)"
+  "classroom.relay_invalid": "Neteisingas relio URL (naudokite ws://host:port/path)",
+  "classroom.ca_file": "CA sertifikato failas (neprivaloma)",
+  "classroom.ca_file_hint": "PEM failas su papildomais CA sertifikatais, skirtas wss:// TLS (tuščia = sistemos patikėjimo saugykla + pridėtas CA paketas)",
+  "classroom.ca_file_invalid": "Neteisingas CA sertifikato failas (turi būti PEM su sertifikatais)"
 }

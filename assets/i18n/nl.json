@@ -425,8 +425,11 @@
   "classroom.q_match": "Koppel elk item aan de juiste optie",
   "classroom.q_order": "Klik op items in de juiste volgorde",
   "classroom.relay_url": "Relay-URL (optioneel)",
-  "classroom.relay_hint": "Laat leeg voor LAN-modus; voorbeeld van openbare relay: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Laat leeg voor LAN-modus; voorbeeld van openbare relay: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:poort · Openbare relay: ws://host:port/ws",
   "classroom.relay": "Relay",
-  "classroom.relay_invalid": "Ongeldige relay-URL (gebruik ws://host:port/path)"
+  "classroom.relay_invalid": "Ongeldige relay-URL (gebruik ws://host:port/path)",
+  "classroom.ca_file": "CA-certificaatbestand (optioneel)",
+  "classroom.ca_file_hint": "PEM-bestand met extra CA-certificaten voor wss:// TLS (leeg = systeemtruststore + meegeleverde CA-bundel)",
+  "classroom.ca_file_invalid": "Ongeldig CA-certificaatbestand (moet PEM met certificaten zijn)"
 }

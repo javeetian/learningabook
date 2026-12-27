@@ -425,8 +425,11 @@
   "classroom.q_match": "Dopasuj każdy element do właściwej opcji",
   "classroom.q_order": "Klikaj elementy we właściwej kolejności",
   "classroom.relay_url": "URL przekaźnika (opcjonalnie)",
-  "classroom.relay_hint": "Pozostaw puste dla trybu LAN; przykład publicznego przekaźnika: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Pozostaw puste dla trybu LAN; przykład publicznego przekaźnika: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Publiczny przekaźnik: ws://host:port/ws",
   "classroom.relay": "Przekaźnik",
-  "classroom.relay_invalid": "Nieprawidłowy URL przekaźnika (użyj ws://host:port/path)"
+  "classroom.relay_invalid": "Nieprawidłowy URL przekaźnika (użyj ws://host:port/path)",
+  "classroom.ca_file": "Plik certyfikatu CA (opcjonalnie)",
+  "classroom.ca_file_hint": "Plik PEM z dodatkowymi certyfikatami CA dla wss:// TLS (puste = systemowy magazyn zaufania + dołączony pakiet CA)",
+  "classroom.ca_file_invalid": "Nieprawidłowy plik certyfikatu CA (musi być plikiem PEM z certyfikatami)"
 }

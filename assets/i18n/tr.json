@@ -425,8 +425,11 @@
   "classroom.q_match": "Her öğeyi doğru seçenekle eşleştirin",
   "classroom.q_order": "Öğelere doğru sırayla tıklayın",
   "classroom.relay_url": "Röle URL'si (isteğe bağlı)",
-  "classroom.relay_hint": "LAN modu için boş bırakın; genel röle örneği: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "LAN modu için boş bırakın; genel röle örneği: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Genel röle: ws://host:port/ws",
   "classroom.relay": "Röle",
-  "classroom.relay_invalid": "Geçersiz röle URL'si (ws://host:port/path kullanın)"
+  "classroom.relay_invalid": "Geçersiz röle URL'si (ws://host:port/path kullanın)",
+  "classroom.ca_file": "CA sertifika dosyası (isteğe bağlı)",
+  "classroom.ca_file_hint": "wss:// TLS için ek CA sertifikaları içeren PEM dosyası (boş = sistem güven deposu + paketlenmiş CA paketi)",
+  "classroom.ca_file_invalid": "Geçersiz CA sertifika dosyası (sertifikalar içeren PEM olmalıdır)"
 }

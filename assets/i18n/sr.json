@@ -425,8 +425,11 @@
   "classroom.q_match": "Упарите сваку ставку са исправном опцијом",
   "classroom.q_order": "Кликните ставке у исправном редоследу",
   "classroom.relay_url": "URL релеја (опционално)",
-  "classroom.relay_hint": "Оставите празно за LAN режим; пример јавног релеја: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Оставите празно за LAN режим; пример јавног релеја: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Јавни релеј: ws://host:port/ws",
   "classroom.relay": "Релеј",
-  "classroom.relay_invalid": "Неважећи URL релеја (користите ws://host:port/path)"
+  "classroom.relay_invalid": "Неважећи URL релеја (користите ws://host:port/path)",
+  "classroom.ca_file": "Датотека CA сертификата (опционално)",
+  "classroom.ca_file_hint": "PEM датотека са додатним CA сертификатима за wss:// TLS (празно = системско складиште поверења + приложени CA пакет)",
+  "classroom.ca_file_invalid": "Неважећа датотека CA сертификата (мора бити PEM са сертификатима)"
 }

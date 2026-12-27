@@ -425,8 +425,11 @@
   "classroom.q_match": "প্রতিটি আইটেম সঠিক অপশনের সাথে মেলান",
   "classroom.q_order": "সঠিক ক্রমে আইটেমগুলোতে ক্লিক করুন",
   "classroom.relay_url": "রিলে URL (ঐচ্ছিক)",
-  "classroom.relay_hint": "LAN মোডের জন্য খালি রাখুন; পাবলিক রিলের উদাহরণ: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "LAN মোডের জন্য খালি রাখুন; পাবলিক রিলের উদাহরণ: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · পাবলিক রিলে: ws://host:port/ws",
   "classroom.relay": "রিলে",
-  "classroom.relay_invalid": "অবৈধ রিলে URL (ws://host:port/path ব্যবহার করুন)"
+  "classroom.relay_invalid": "অবৈধ রিলে URL (ws://host:port/path ব্যবহার করুন)",
+  "classroom.ca_file": "CA সার্টিফিকেট ফাইল (ঐচ্ছিক)",
+  "classroom.ca_file_hint": "wss:// TLS-এর জন্য অতিরিক্ত CA সার্টিফিকেটসহ PEM ফাইল (খালি = সিস্টেম ট্রাস্ট স্টোর + বান্ডল করা CA বান্ডেল)",
+  "classroom.ca_file_invalid": "অবৈধ CA সার্টিফিকেট ফাইল (সার্টিফিকেটসহ PEM হতে হবে)"
 }

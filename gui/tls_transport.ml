@@ -270,7 +270,7 @@ let connect ~(sock : Unix.file_descr) ~(host : string) ~(timeout : float) :
     (t, string) result =
   try
     Tls_support.ensure_rng ();
-    match Tls_support.system_authenticator () with
+    match Tls_support.client_authenticator () with
     | Error msg -> Error ("TLS trust store unavailable: " ^ msg)
     | Ok authenticator ->
         (match Tls_support.config_for_host ~host ~authenticator with

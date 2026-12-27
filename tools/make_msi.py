@@ -98,6 +98,7 @@ def collect_components(stage_dir):
         ("FontsComponent", "FONTSDIR", os.path.join(stage_dir, "assets", "fonts")),
         ("I18nComponent", "I18NDIR", os.path.join(stage_dir, "assets", "i18n")),
         ("IconsComponent", "ICONSDIR", os.path.join(stage_dir, "assets", "icons")),
+        ("CaComponent", "CADIR", os.path.join(stage_dir, "assets", "ca")),
     ]
     for comp_id, dir_key, path in asset_specs:
         names = sorted_files(path)
@@ -140,7 +141,7 @@ def collect_components(stage_dir):
 
     # Detect unexpected files under assets/ so nothing is silently omitted.
     assets_dir = os.path.join(stage_dir, "assets")
-    allowed_top = {"fonts", "i18n", "icons", "bogue"}
+    allowed_top = {"fonts", "i18n", "icons", "bogue", "ca"}
     if os.path.isdir(assets_dir):
         for name in os.listdir(assets_dir):
             full = os.path.join(assets_dir, name)
@@ -293,6 +294,7 @@ def build_msi(stage_dir, output_path, version, manufacturer):
             ("FONTSDIR", "ASSETSDIR", "fonts"),
             ("I18NDIR", "ASSETSDIR", "i18n"),
             ("ICONSDIR", "ASSETSDIR", "icons"),
+            ("CADIR", "ASSETSDIR", "ca"),
             ("ProgramMenuFolder", "TARGETDIR", "."),
         ]
         directories.extend(extra_dirs)

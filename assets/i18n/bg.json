@@ -425,8 +425,11 @@
   "classroom.q_match": "Свържете всеки елемент с правилната опция",
   "classroom.q_order": "Щракнете елементите в правилния ред",
   "classroom.relay_url": "URL на ретранслатора (по избор)",
-  "classroom.relay_hint": "Оставете празно за LAN режим; пример за публичен ретранслатор: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Оставете празно за LAN режим; пример за публичен ретранслатор: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Публичен ретранслатор: ws://host:port/ws",
   "classroom.relay": "Ретранслатор",
-  "classroom.relay_invalid": "Невалиден URL на ретранслатора (използвайте ws://host:port/path)"
+  "classroom.relay_invalid": "Невалиден URL на ретранслатора (използвайте ws://host:port/path)",
+  "classroom.ca_file": "Файл със CA сертификат (по избор)",
+  "classroom.ca_file_hint": "PEM файл с допълнителни CA сертификати за wss:// TLS (празно = системно хранилище + вграден CA пакет)",
+  "classroom.ca_file_invalid": "Невалиден файл със CA сертификат (трябва да е PEM със сертификати)"
 }

@@ -425,8 +425,11 @@
   "classroom.q_match": "Abbina ogni elemento all'opzione corretta",
   "classroom.q_order": "Fai clic sugli elementi nell'ordine corretto",
   "classroom.relay_url": "URL del relay (facoltativo)",
-  "classroom.relay_hint": "Lascia vuoto per la modalità LAN; esempio di relay pubblico: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Lascia vuoto per la modalità LAN; esempio di relay pubblico: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:porta · Relay pubblico: ws://host:port/ws",
   "classroom.relay": "Relay",
-  "classroom.relay_invalid": "URL del relay non valido (usa ws://host:port/path)"
+  "classroom.relay_invalid": "URL del relay non valido (usa ws://host:port/path)",
+  "classroom.ca_file": "File certificato CA (facoltativo)",
+  "classroom.ca_file_hint": "File PEM con certificati CA aggiuntivi per wss:// TLS (vuoto = archivio di fiducia del sistema + bundle CA incluso)",
+  "classroom.ca_file_invalid": "File certificato CA non valido (deve essere PEM con certificati)"
 }

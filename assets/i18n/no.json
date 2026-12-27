@@ -425,8 +425,11 @@
   "classroom.q_match": "Koble hvert element til riktig alternativ",
   "classroom.q_order": "Klikk på elementer i riktig rekkefølge",
   "classroom.relay_url": "Relay-URL (valgfritt)",
-  "classroom.relay_hint": "La stå tomt for LAN-modus; eksempel på offentlig relay: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "La stå tomt for LAN-modus; eksempel på offentlig relay: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Offentlig relay: ws://host:port/ws",
   "classroom.relay": "Relay",
-  "classroom.relay_invalid": "Ugyldig relay-URL (bruk ws://host:port/path)"
+  "classroom.relay_invalid": "Ugyldig relay-URL (bruk ws://host:port/path)",
+  "classroom.ca_file": "CA-sertifikatfil (valgfritt)",
+  "classroom.ca_file_hint": "PEM-fil med ekstra CA-sertifikater for wss:// TLS (tom = systemets tillitslager + medfølgende CA-pakke)",
+  "classroom.ca_file_invalid": "Ugyldig CA-sertifikatfil (må være PEM med sertifikater)"
 }

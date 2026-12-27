@@ -425,8 +425,11 @@
   "classroom.q_match": "各項目を正しい選択肢と組み合わせてください",
   "classroom.q_order": "項目を正しい順にクリックしてください",
   "classroom.relay_url": "リレーURL（任意）",
-  "classroom.relay_hint": "LAN モードは空欄にします。公開リレーの例：ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "LAN モードは空欄にします。公開リレーの例：wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:ポート · 公開リレー: ws://host:port/ws",
   "classroom.relay": "リレー",
-  "classroom.relay_invalid": "リレーURLが無効です（ws://host:port/path を使用してください）"
+  "classroom.relay_invalid": "リレーURLが無効です（ws://host:port/path を使用してください）",
+  "classroom.ca_file": "CA 証明書ファイル（任意）",
+  "classroom.ca_file_hint": "wss:// TLS 用の追加 CA 証明書を含む PEM ファイル（空欄 = システムの信頼ストア + 同梱 CA バンドル）",
+  "classroom.ca_file_invalid": "CA 証明書ファイルが無効です（証明書を含む PEM である必要があります）"
 }

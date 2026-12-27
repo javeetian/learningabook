@@ -425,8 +425,11 @@
   "classroom.q_match": "Yhdistä jokainen kohde oikeaan vaihtoehtoon",
   "classroom.q_order": "Napsauta kohteita oikeassa järjestyksessä",
   "classroom.relay_url": "Välityspalvelimen URL (valinnainen)",
-  "classroom.relay_hint": "Jätä tyhjäksi lähiverkkotilaa varten; esimerkki julkisesta välittäjästä: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Jätä tyhjäksi lähiverkkotilaa varten; esimerkki julkisesta välittäjästä: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Julkinen välittäjä: ws://host:port/ws",
   "classroom.relay": "Välittäjä",
-  "classroom.relay_invalid": "Virheellinen välittäjän URL (käytä muotoa ws://host:port/path)"
+  "classroom.relay_invalid": "Virheellinen välittäjän URL (käytä muotoa ws://host:port/path)",
+  "classroom.ca_file": "CA-varmenteen tiedosto (valinnainen)",
+  "classroom.ca_file_hint": "PEM-tiedosto lisä-CA-varmenteilla wss:// TLS:ää varten (tyhjä = järjestelmän luottamusvarasto + mukana tuleva CA-nippu)",
+  "classroom.ca_file_invalid": "Virheellinen CA-varmenteen tiedosto (täytyy olla PEM, jossa on varmenteita)"
 }

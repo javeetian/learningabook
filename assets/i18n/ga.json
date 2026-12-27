@@ -425,8 +425,11 @@
   "classroom.q_match": "Meaitseáil gach mír leis an rogha cheart",
   "classroom.q_order": "Cliceáil na míreanna san ord ceart",
   "classroom.relay_url": "URL sealaíochta (roghnach)",
-  "classroom.relay_hint": "Fág folamh le haghaidh mód LAN; sampla de shealaíocht phoiblí: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Fág folamh le haghaidh mód LAN; sampla de shealaíocht phoiblí: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Sealaíocht phoiblí: ws://host:port/ws",
   "classroom.relay": "Sealaíocht",
-  "classroom.relay_invalid": "URL sealaíochta neamhbhailí (úsáid ws://host:port/path)"
+  "classroom.relay_invalid": "URL sealaíochta neamhbhailí (úsáid ws://host:port/path)",
+  "classroom.ca_file": "Comhad teastais CA (roghnach)",
+  "classroom.ca_file_hint": "Comhad PEM le teastais CA breise le haghaidh wss:// TLS (folamh = stóras iontaobhais an chórais + beart CA san áireamh)",
+  "classroom.ca_file_invalid": "Comhad teastais CA neamhbhailí (caithfidh sé a bheith ina PEM le teastais)"
 }

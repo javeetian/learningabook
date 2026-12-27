@@ -425,8 +425,11 @@
   "classroom.q_match": "Padankan setiap item dengan pilihan yang betul",
   "classroom.q_order": "Klik item dalam susunan yang betul",
   "classroom.relay_url": "URL Geganti (pilihan)",
-  "classroom.relay_hint": "Biarkan kosong untuk mod LAN; contoh geganti awam: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Biarkan kosong untuk mod LAN; contoh geganti awam: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Geganti awam: ws://host:port/ws",
   "classroom.relay": "Geganti",
-  "classroom.relay_invalid": "URL geganti tidak sah (gunakan ws://host:port/path)"
+  "classroom.relay_invalid": "URL geganti tidak sah (gunakan ws://host:port/path)",
+  "classroom.ca_file": "Fail sijil CA (pilihan)",
+  "classroom.ca_file_hint": "Fail PEM dengan sijil CA tambahan untuk wss:// TLS (kosong = stor kepercayaan sistem + himpunan CA terbundel)",
+  "classroom.ca_file_invalid": "Fail sijil CA tidak sah (mesti PEM dengan sijil)"
 }

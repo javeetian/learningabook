@@ -425,8 +425,11 @@
   "classroom.q_match": "為每項選擇正確的配對項",
   "classroom.q_order": "按正確順序依次點擊各項",
   "classroom.relay_url": "中繼位址（可選）",
-  "classroom.relay_hint": "留空使用區域網路模式；公網中繼範例：ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "留空使用區域網路模式；公網中繼範例：wss://relay.example.com/ws",
   "classroom.address_hint": "區域網路：IP:連接埠 · 公網中繼：ws://主機:連接埠/ws",
   "classroom.relay": "中繼",
-  "classroom.relay_invalid": "中繼位址無效（請使用 ws://主機:連接埠/路徑）"
+  "classroom.relay_invalid": "中繼位址無效（請使用 ws://主機:連接埠/路徑）",
+  "classroom.ca_file": "CA 憑證檔案（可選）",
+  "classroom.ca_file_hint": "用於 wss:// TLS 的附加 CA 憑證 PEM 檔案（留空 = 系統信任庫 + 內建 CA 憑證包）",
+  "classroom.ca_file_invalid": "CA 憑證檔案無效（必須是包含憑證的 PEM 檔案）"
 }

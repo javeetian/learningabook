@@ -425,8 +425,11 @@
   "classroom.q_match": "จับคู่แต่ละรายการกับตัวเลือกที่ถูกต้อง",
   "classroom.q_order": "คลิกรายการตามลำดับที่ถูกต้อง",
   "classroom.relay_url": "URL รีเลย์ (ไม่บังคับ)",
-  "classroom.relay_hint": "เว้นว่างสำหรับโหมด LAN ตัวอย่างรีเลย์สาธารณะ: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "เว้นว่างสำหรับโหมด LAN ตัวอย่างรีเลย์สาธารณะ: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · รีเลย์สาธารณะ: ws://host:port/ws",
   "classroom.relay": "รีเลย์",
-  "classroom.relay_invalid": "URL รีเลย์ไม่ถูกต้อง (ใช้ ws://host:port/path)"
+  "classroom.relay_invalid": "URL รีเลย์ไม่ถูกต้อง (ใช้ ws://host:port/path)",
+  "classroom.ca_file": "ไฟล์ใบรับรอง CA (ไม่บังคับ)",
+  "classroom.ca_file_hint": "ไฟล์ PEM ที่มีใบรับรอง CA เพิ่มเติมสำหรับ wss:// TLS (เว้นว่าง = ที่เก็บความเชื่อถือของระบบ + ชุด CA ที่มาพร้อม)",
+  "classroom.ca_file_invalid": "ไฟล์ใบรับรอง CA ไม่ถูกต้อง (ต้องเป็น PEM ที่มีใบรับรอง)"
 }

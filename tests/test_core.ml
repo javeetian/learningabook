@@ -1956,7 +1956,18 @@ let test_native_plugins () =
 let test_tls_deps () =
   (match Tls_support.probe () with
    | Ok _ -> check "tls dependency probe" true
-   | Error msg -> check ("tls dependency probe: " ^ msg) false)
+   | Error msg -> check ("tls dependency probe: " ^ msg) false);
+  let missing_ca = Filename.concat (Filename.get_temp_dir_name ()) "labb_missing_ca.pem" in
+  check "tls missing ca file rejected"
+    (match Tls_support.validate_ca_file missing_ca with
+     | Error _ -> true
+     | Ok () -> false);
+  Tls_support.set_custom_ca_file (Some missing_ca);
+  check "tls invalid custom ca rejected"
+    (match Tls_support.client_authenticator () with
+     | Error _ -> true
+     | Ok _ -> false);
+  Tls_support.set_custom_ca_file None
 
 let test_classroom () =
   let module P = Classroom_protocol in
@@ -2719,8 +2730,17 @@ let test_classroom_relay_tls () =
   match cert_res with
   | Error msg -> check ("classroom tls test certs: " ^ msg) false
   | Ok (ca_pem, cert_pem, key_pem) ->
-      let old_extra = Sys.getenv_opt "OCAML_EXTRA_CA_CERTS" in
-      Unix.putenv "OCAML_EXTRA_CA_CERTS" ca_pem;
+      check "classroom tls bundled ca bundle found"
+        (Option.is_some (Tls_support.find_bundled_ca_bundle ()));
+      check "classroom tls custom ca validated"
+        (match Tls_support.validate_ca_file ca_pem with
+         | Ok () -> true
+         | Error _ -> false);
+      Tls_support.set_custom_ca_file (Some ca_pem);
+      check "classroom tls custom ca authenticator"
+        (match Tls_support.client_authenticator () with
+         | Ok _ -> true
+         | Error _ -> false);
       let port = free_port () in
       let log_path = Filename.concat base "relay.log" in
       let pid_path = Filename.concat base "relay.pid" in
@@ -2811,9 +2831,7 @@ let test_classroom_relay_tls () =
         with _ -> ()
       in
       wait_child ();
-      (match old_extra with
-       | Some v -> Unix.putenv "OCAML_EXTRA_CA_CERTS" v
-       | None -> Unix.putenv "OCAML_EXTRA_CA_CERTS" "");
+      Tls_support.set_custom_ca_file None;
       rm_rf base
 
 let test_plugin_market () =

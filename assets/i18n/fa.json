@@ -425,8 +425,11 @@
   "classroom.q_match": "هر مورد را با گزینه درست تطبیق دهید",
   "classroom.q_order": "موارد را به ترتیب درست کلیک کنید",
   "classroom.relay_url": "نشانی URL رله (اختیاری)",
-  "classroom.relay_hint": "برای حالت LAN خالی بگذارید؛ نمونه رله عمومی: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "برای حالت LAN خالی بگذارید؛ نمونه رله عمومی: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · رله عمومی: ws://host:port/ws",
   "classroom.relay": "رله",
-  "classroom.relay_invalid": "نشانی URL رله نامعتبر است (از ws://host:port/path استفاده کنید)"
+  "classroom.relay_invalid": "نشانی URL رله نامعتبر است (از ws://host:port/path استفاده کنید)",
+  "classroom.ca_file": "فایل گواهی CA (اختیاری)",
+  "classroom.ca_file_hint": "فایل PEM با گواهی‌های CA اضافی برای wss:// TLS (خالی = مخزن اعتماد سیستم + بسته CA همراه)",
+  "classroom.ca_file_invalid": "فایل گواهی CA نامعتبر است (باید PEM دارای گواهی باشد)"
 }

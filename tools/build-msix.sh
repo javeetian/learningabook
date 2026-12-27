@@ -73,7 +73,7 @@ done
 
 echo "=== Staging package contents ==="
 rm -rf "$STAGE"
-mkdir -p "$STAGE/assets/fonts" "$STAGE/assets/i18n" "$STAGE/assets/icons"
+mkdir -p "$STAGE/assets/fonts" "$STAGE/assets/i18n" "$STAGE/assets/icons" "$STAGE/assets/ca"
 
 cp "$BUILD/main.exe" "$STAGE/"
 cp "$BUILD"/*.dll "$STAGE/"
@@ -83,6 +83,7 @@ if [ ! -f "$BUILD/7z.exe" ]; then
 fi
 cp "$BUILD/7z.exe" "$STAGE/"
 cp assets/i18n/*.json "$STAGE/assets/i18n/"
+cp assets/ca/cacert.pem "$STAGE/assets/ca/"
 cp assets/icons/app.png assets/icons/app.ico assets/icons/app-titlebar.png "$STAGE/assets/icons/"
 cp -r assets/bogue "$STAGE/assets/bogue"
 cp licenses/PDFIUM_LICENSE.txt "$STAGE/PDFIUM_LICENSE.txt"

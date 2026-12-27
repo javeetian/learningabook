@@ -425,8 +425,11 @@
   "classroom.q_match": "Parwch bob eitem â'r opsiwn cywir",
   "classroom.q_order": "Cliciwch eitemau yn y drefn gywir",
   "classroom.relay_url": "URL rasglwr (dewisol)",
-  "classroom.relay_hint": "Gadewch yn wag ar gyfer modd LAN; enghraifft rasglwr cyhoeddus: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "Gadewch yn wag ar gyfer modd LAN; enghraifft rasglwr cyhoeddus: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · Rasglwr cyhoeddus: ws://host:port/ws",
   "classroom.relay": "Rasglwr",
-  "classroom.relay_invalid": "URL rasglwr annilys (defnyddiwch ws://host:port/path)"
+  "classroom.relay_invalid": "URL rasglwr annilys (defnyddiwch ws://host:port/path)",
+  "classroom.ca_file": "Ffeil tystysgrif CA (dewisol)",
+  "classroom.ca_file_hint": "Ffeil PEM gyda thystysgrifau CA ychwanegol ar gyfer wss:// TLS (gwag = storfa ymddiriedaeth y system + bwndel CA wedi'i gynnwys)",
+  "classroom.ca_file_invalid": "Ffeil tystysgrif CA annilys (rhaid iddi fod yn PEM gyda thystysgrifau)"
 }

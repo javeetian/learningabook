@@ -425,8 +425,11 @@
   "classroom.q_match": "हर आइटम को सही विकल्प से मिलाएँ",
   "classroom.q_order": "आइटम पर सही क्रम में क्लिक करें",
   "classroom.relay_url": "रिले URL (वैकल्पिक)",
-  "classroom.relay_hint": "LAN मोड के लिए खाली छोड़ें; सार्वजनिक रिले उदाहरण: ws://relay.example.com:8766/ws",
+  "classroom.relay_hint": "LAN मोड के लिए खाली छोड़ें; सार्वजनिक रिले उदाहरण: wss://relay.example.com/ws",
   "classroom.address_hint": "LAN: IP:port · सार्वजनिक रिले: ws://host:port/ws",
   "classroom.relay": "रिले",
-  "classroom.relay_invalid": "अमान्य रिले URL (ws://host:port/path का उपयोग करें)"
+  "classroom.relay_invalid": "अमान्य रिले URL (ws://host:port/path का उपयोग करें)",
+  "classroom.ca_file": "CA प्रमाणपत्र फ़ाइल (वैकल्पिक)",
+  "classroom.ca_file_hint": "wss:// TLS के लिए अतिरिक्त CA प्रमाणपत्रों वाली PEM फ़ाइल (खाली = सिस्टम ट्रस्ट स्टोर + बंडल किया गया CA बंडल)",
+  "classroom.ca_file_invalid": "अमान्य CA प्रमाणपत्र फ़ाइल (प्रमाणपत्रों वाली PEM होनी चाहिए)"
 }

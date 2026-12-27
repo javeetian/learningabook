@@ -33,6 +33,18 @@ let save_setting (k : string) (v : string) : unit =
   | Some ctx -> (try ctx.save_setting k v with _ -> ())
   | None -> ()
 
+let apply_custom_ca_setting (path : string) : (unit, string) result =
+  let p = String.trim path in
+  if p = "" then begin
+    Tls_support.set_custom_ca_file None;
+    Ok ()
+  end else
+    match Tls_support.validate_ca_file p with
+    | Error _ as e -> e
+    | Ok () ->
+        Tls_support.set_custom_ca_file (Some p);
+        Ok ()
+
 let theme_panel_colors (ctx : gui_context) =
   let theme = Styles.get_theme (ctx.theme ()) in
   let bg = theme.Styles.sidebar_bg in
@@ -281,9 +293,13 @@ let show_create_dialog () =
   let relay_default =
     Option.value ~default:"" (load_setting "classroom_relay_url")
   in
+  let ca_default =
+    Option.value ~default:"" (load_setting "tls_ca_file")
+  in
   let name_ref = ref name_default in
   let port_ref = ref port_default in
   let relay_ref = ref relay_default in
+  let ca_ref = ref ca_default in
   let title =
     Layout.resident ~w:label_w ~h:26
       (Widget.label ~size:17 ~align:Draw.Min
@@ -306,6 +322,15 @@ let show_create_dialog () =
       ~fg:(Ui_colors.rgb_mix c.dc_text c.dc_card 0.55)
       (Locale.tr "classroom.relay_hint")
   in
+  let _ca_inp, ca_room =
+    make_input_row c ~width:label_w ~initial:ca_default ~max_chars:400
+      ~on_change:(fun i -> ca_ref := Input_field.get_text i)
+  in
+  let ca_hint_rooms =
+    wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
+      ~fg:(Ui_colors.rgb_mix c.dc_text c.dc_card 0.55)
+      (Locale.tr "classroom.ca_file_hint")
+  in
   let error_lbl =
     Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
   in
@@ -327,6 +352,7 @@ let show_create_dialog () =
       ~action:(fun () ->
         let name = String.trim !name_ref in
         let relay_url = String.trim !relay_ref in
+        let ca_file = String.trim !ca_ref in
         let port_opt =
           int_of_string_opt (String.trim !port_ref)
         in
@@ -334,27 +360,34 @@ let show_create_dialog () =
         | None -> ()
         | Some ctx ->
             if name = "" then set_error (Locale.tr "classroom.name")
-            else if relay_url <> "" then
-              (match start_teacher_relay_session ctx ~name ~relay_url with
-               | Ok () ->
-                   save_setting "classroom_name" name;
-                   save_setting "classroom_relay_url" relay_url;
-                   close_modal ()
-               | Error _ ->
-                   set_error (Locale.tr "classroom.relay_invalid"))
             else
-              (match port_opt with
-               | None -> set_error (Locale.tr "classroom.port")
-               | Some p when p <= 0 || p > 65535 ->
-                   set_error (Locale.tr "classroom.port")
-               | Some p ->
-                   (match start_teacher_session ctx ~name ~port:p with
-                    | Ok () ->
-                        save_setting "classroom_name" name;
-                        save_setting "classroom_port" (string_of_int p);
-                        save_setting "classroom_relay_url" "";
-                        close_modal ()
-                    | Error msg -> set_error msg)))
+              (match apply_custom_ca_setting ca_file with
+               | Error _ ->
+                   set_error (Locale.tr "classroom.ca_file_invalid")
+               | Ok () ->
+                   if relay_url <> "" then
+                     (match start_teacher_relay_session ctx ~name ~relay_url with
+                      | Ok () ->
+                          save_setting "classroom_name" name;
+                          save_setting "classroom_relay_url" relay_url;
+                          save_setting "tls_ca_file" ca_file;
+                          close_modal ()
+                      | Error _ ->
+                          set_error (Locale.tr "classroom.relay_invalid"))
+                   else
+                     (match port_opt with
+                      | None -> set_error (Locale.tr "classroom.port")
+                      | Some p when p <= 0 || p > 65535 ->
+                          set_error (Locale.tr "classroom.port")
+                      | Some p ->
+                          (match start_teacher_session ctx ~name ~port:p with
+                           | Ok () ->
+                               save_setting "classroom_name" name;
+                               save_setting "classroom_port" (string_of_int p);
+                               save_setting "classroom_relay_url" "";
+                               save_setting "tls_ca_file" ca_file;
+                               close_modal ()
+                           | Error msg -> set_error msg))))
   in
   let footer =
     Layout.flat ~name:"classroom_create_footer" ~sep:8 ~margins:0
@@ -372,6 +405,9 @@ let show_create_dialog () =
        @ label_rooms c ~w:label_w (Locale.tr "classroom.relay_url")
        @ [relay_room]
        @ relay_hint_rooms
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.ca_file")
+       @ [ca_room]
+       @ ca_hint_rooms
        @ [error_room; footer])
   in
   show_modal popup;
@@ -421,9 +457,13 @@ let show_join_dialog () =
     Option.value ~default:"127.0.0.1:8765" (load_setting "classroom_address")
   in
   let room_default = "" in
+  let ca_default =
+    Option.value ~default:"" (load_setting "tls_ca_file")
+  in
   let name_ref = ref name_default in
   let addr_ref = ref addr_default in
   let room_ref = ref room_default in
+  let ca_ref = ref ca_default in
   let title =
     Layout.resident ~w:label_w ~h:26
       (Widget.label ~size:17 ~align:Draw.Min
@@ -446,6 +486,15 @@ let show_join_dialog () =
       ~fg:(Ui_colors.rgb_mix c.dc_text c.dc_card 0.55)
       (Locale.tr "classroom.address_hint")
   in
+  let _ca_inp, ca_room =
+    make_input_row c ~width:label_w ~initial:ca_default ~max_chars:400
+      ~on_change:(fun i -> ca_ref := Input_field.get_text i)
+  in
+  let ca_hint_rooms =
+    wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
+      ~fg:(Ui_colors.rgb_mix c.dc_text c.dc_card 0.55)
+      (Locale.tr "classroom.ca_file_hint")
+  in
   let error_lbl =
     Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
   in
@@ -467,6 +516,7 @@ let show_join_dialog () =
       ~action:(fun () ->
         let name = String.trim !name_ref in
         let room = normalize_room_code !room_ref in
+        let ca_file = String.trim !ca_ref in
         match !context_ref with
         | None -> ()
         | Some ctx ->
@@ -478,22 +528,27 @@ let show_join_dialog () =
                    if not (room_code_valid room) then
                      set_error (Locale.tr "classroom.room_code")
                    else
-                     let started =
-                       match target with
-                       | Join_lan (host, port) ->
-                           start_student_session ctx ~name ~host
-                             ~port ~room
-                       | Join_relay url ->
-                           start_student_relay_session ctx ~name
-                             ~url ~room
-                     in
-                     (match started with
+                     (match apply_custom_ca_setting ca_file with
+                      | Error _ ->
+                          set_error (Locale.tr "classroom.ca_file_invalid")
                       | Ok () ->
-                          save_setting "classroom_name" name;
-                          save_setting "classroom_address"
-                            (String.trim !addr_ref);
-                          close_modal ()
-                      | Error msg -> set_error msg)))
+                          let started =
+                            match target with
+                            | Join_lan (host, port) ->
+                                start_student_session ctx ~name ~host
+                                  ~port ~room
+                            | Join_relay url ->
+                                start_student_relay_session ctx ~name
+                                  ~url ~room
+                          in
+                          (match started with
+                           | Ok () ->
+                               save_setting "classroom_name" name;
+                               save_setting "classroom_address"
+                                 (String.trim !addr_ref);
+                               save_setting "tls_ca_file" ca_file;
+                               close_modal ()
+                           | Error msg -> set_error msg))))
   in
   let footer =
     Layout.flat ~name:"classroom_join_footer" ~sep:8 ~margins:0
@@ -510,7 +565,11 @@ let show_join_dialog () =
        @ [addr_room]
        @ address_hint_rooms
        @ label_rooms c ~w:label_w (Locale.tr "classroom.room_code")
-       @ [room_room; error_room; footer])
+       @ [room_room]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.ca_file")
+       @ [ca_room]
+       @ ca_hint_rooms
+       @ [error_room; footer])
   in
   show_modal popup;
   Sync.push (fun () -> (try Input_field.focus name_inp with _ -> ()))
@@ -1899,6 +1958,10 @@ let on_mode_reading_clicked () =
 
 let on_gui_load (ctx : gui_context) =
   context_ref := Some ctx;
+  (match load_setting "tls_ca_file" with
+   | Some p when String.trim p <> "" ->
+       Tls_support.set_custom_ca_file (Some (String.trim p))
+   | _ -> Tls_support.set_custom_ca_file None);
   start_polling ()
 
 let on_gui_unload () =
