@@ -357,5 +357,18 @@
   "plugin.install_empty": "Níl aon phacáistí breiseáin mheaitseálacha",
   "plugin.install_hint": "Cliceáil ar phacáiste breiseáin .zip chun é a shuiteáil nó ar fhillteán chun dul isteach",
   "plugin.install_success": "Suiteáladh an breiseán:",
-  "plugin.install_error": "Theip ar shuiteáil an bhreiseáin:"
+  "plugin.install_error": "Theip ar shuiteáil an bhreiseáin:",
+  "plugin.permissions": "Ceadanna",
+  "plugin.permissions_required": "Teastaíonn údarú sula gcuirtear ar siúl é",
+  "plugin.permissions_intro": "Iarrann an breiseán seo na ceadanna seo a leanas:",
+  "plugin.permissions_allow": "Ceadaigh agus cumasaigh",
+  "plugin.market": "Margadh na mbreiseán",
+  "plugin.market_refresh": "Athnuaigh",
+  "plugin.market_no_url": "Cuir isteach URL innéacs mhargadh na mbreiseán.",
+  "plugin.market_empty": "Níl aon bhreiseáin ar fáil sa mhargadh.",
+  "plugin.market_installed": "Suiteáilte",
+  "plugin.market_update_available": "Nuashonrú ar fáil",
+  "plugin.market_incompatible": "Neamh-chomhoiriúnach leis an leagan seo den aip",
+  "plugin.market_install": "Suiteáil / Nuashonraigh",
+  "plugin.market_downloading": "Á íoslódáil agus á shuiteáil..."
 }

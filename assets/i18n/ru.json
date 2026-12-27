@@ -357,5 +357,18 @@
   "plugin.install_empty": "Нет подходящих пакетов плагинов",
   "plugin.install_hint": "Нажмите на .zip-пакет плагина для установки или на папку для перехода",
   "plugin.install_success": "Плагин установлен:",
-  "plugin.install_error": "Ошибка установки плагина:"
+  "plugin.install_error": "Ошибка установки плагина:",
+  "plugin.permissions": "Разрешения",
+  "plugin.permissions_required": "Требуется авторизация перед включением",
+  "plugin.permissions_intro": "Этот плагин запрашивает следующие разрешения:",
+  "plugin.permissions_allow": "Разрешить и включить",
+  "plugin.market": "Магазин плагинов",
+  "plugin.market_refresh": "Обновить",
+  "plugin.market_no_url": "Введите URL индекса магазина плагинов.",
+  "plugin.market_empty": "В магазине нет доступных плагинов.",
+  "plugin.market_installed": "Установлен",
+  "plugin.market_update_available": "Доступно обновление",
+  "plugin.market_incompatible": "Несовместим с этой версией приложения",
+  "plugin.market_install": "Установить / Обновить",
+  "plugin.market_downloading": "Загрузка и установка..."
 }

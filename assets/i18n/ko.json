@@ -357,5 +357,18 @@
   "plugin.install_empty": "일치하는 플러그인 패키지가 없습니다",
   "plugin.install_hint": ".zip 플러그인 패키지를 클릭하여 설치, 폴더를 클릭하여 이동",
   "plugin.install_success": "플러그인 설치 완료:",
-  "plugin.install_error": "플러그인 설치 실패:"
+  "plugin.install_error": "플러그인 설치 실패:",
+  "plugin.permissions": "권한",
+  "plugin.permissions_required": "활성화하기 전에 권한 승인이 필요합니다",
+  "plugin.permissions_intro": "이 플러그인은 다음 권한을 요청합니다:",
+  "plugin.permissions_allow": "허용 및 활성화",
+  "plugin.market": "플러그인 마켓",
+  "plugin.market_refresh": "새로 고침",
+  "plugin.market_no_url": "플러그인 마켓 인덱스 URL을 입력하세요.",
+  "plugin.market_empty": "마켓에 사용 가능한 플러그인이 없습니다.",
+  "plugin.market_installed": "설치됨",
+  "plugin.market_update_available": "업데이트 가능",
+  "plugin.market_incompatible": "이 앱 버전과 호환되지 않습니다",
+  "plugin.market_install": "설치 / 업데이트",
+  "plugin.market_downloading": "다운로드 및 설치 중..."
 }

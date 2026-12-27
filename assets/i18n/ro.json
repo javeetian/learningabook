@@ -357,5 +357,18 @@
   "plugin.install_empty": "Nu există pachete de pluginuri potrivite",
   "plugin.install_hint": "Faceți clic pe un pachet .zip pentru instalare sau pe un folder pentru a intra",
   "plugin.install_success": "Pluginul a fost instalat:",
-  "plugin.install_error": "Instalarea pluginului a eșuat:"
+  "plugin.install_error": "Instalarea pluginului a eșuat:",
+  "plugin.permissions": "Permisiuni",
+  "plugin.permissions_required": "Este necesară autorizarea înainte de activare",
+  "plugin.permissions_intro": "Acest plugin solicită următoarele permisiuni:",
+  "plugin.permissions_allow": "Permite și activează",
+  "plugin.market": "Piață de pluginuri",
+  "plugin.market_refresh": "Reîncarcă",
+  "plugin.market_no_url": "Introduceți URL-ul indexului pieței de pluginuri.",
+  "plugin.market_empty": "Nu există pluginuri disponibile pe piață.",
+  "plugin.market_installed": "Instalat",
+  "plugin.market_update_available": "Actualizare disponibilă",
+  "plugin.market_incompatible": "Incompatibil cu această versiune a aplicației",
+  "plugin.market_install": "Instalează / Actualizează",
+  "plugin.market_downloading": "Se descarcă și se instalează..."
 }

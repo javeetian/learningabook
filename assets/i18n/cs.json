@@ -357,5 +357,18 @@
   "plugin.install_empty": "Žádné odpovídající balíčky pluginů",
   "plugin.install_hint": "Kliknutím na balíček pluginu .zip jej nainstalujte, kliknutím na složku do ní vstupte",
   "plugin.install_success": "Plugin nainstalován:",
-  "plugin.install_error": "Instalace pluginu selhala:"
+  "plugin.install_error": "Instalace pluginu selhala:",
+  "plugin.permissions": "Oprávnění",
+  "plugin.permissions_required": "Před povolením je vyžadováno oprávnění",
+  "plugin.permissions_intro": "Tento plugin žádá následující oprávnění:",
+  "plugin.permissions_allow": "Povolit a zapnout",
+  "plugin.market": "Trh pluginů",
+  "plugin.market_refresh": "Obnovit",
+  "plugin.market_no_url": "Zadejte URL indexu trhu pluginů.",
+  "plugin.market_empty": "V trhu nejsou dostupné žádné pluginy.",
+  "plugin.market_installed": "Nainstalováno",
+  "plugin.market_update_available": "K dispozici aktualizace",
+  "plugin.market_incompatible": "Nekompatibilní s touto verzí aplikace",
+  "plugin.market_install": "Instalovat / Aktualizovat",
+  "plugin.market_downloading": "Stahování a instalace..."
 }

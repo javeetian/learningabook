@@ -1,6 +1,6 @@
 # 插件系统设计（外部插件协议 v1）
 
-**状态**：阶段 1 MVP、阶段 2 插件 i18n 与声明式左右侧栏面板、SHA256 入口校验、插件打包工具与本地 zip 安装已完成（2026-12-27）
+**状态**：阶段 1 MVP、阶段 2 插件 i18n/声明式左右侧栏面板/弹窗输入框/权限授权提示、SHA256 入口校验、插件打包工具与本地 zip 安装、进程退出 watchdog、插件市场（索引获取/下载/更新/安装）已完成（2026-12-27）
 **相关代码**：`gui/external_plugins.ml`、`gui/external_plugins_plugin.ml`、`gui/sha256.ml`、`gui/gui_plugin_registry.ml`、`gui/plugin_manager_dialog.ml`、`gui/file_dialog.ml`、`main/main.ml`、`tools/pack-plugin.py`、`examples/plugins/selection_stats/`
 
 ## 一、目标和原则
@@ -70,10 +70,43 @@
 - `runtime`：当前只支持 `"process"`；保留未来 `"ocaml-cmxs"` 等值；
 - `entrypoint`：相对路径时优先在插件目录下解析（如 `plugin.exe`、`plugin.py`），否则按命令名交给系统查找；
 - `args`：可选参数数组；支持 `${plugin_dir}` 占位符替换为插件绝对目录；
-- `permissions`：权限声明（目前只保存/展示，后续 enforcement）；
+- `permissions`：权限声明；非空时插件默认禁用，启用前由插件管理弹窗列出权限并请求授权，确认后持久化 `plugin.external.<id>.consent`（权限列表签名，权限变化会自动失效并重新要求授权）；后续 enforcement 继续加强；
 - `sha256`：可选；填写时必须是 64 位十六进制 SHA-256，宿主启动插件前校验 entrypoint 本地文件的 SHA-256，不匹配则拒绝启动并显示错误（打包工具会自动计算并写入）。
 
 启动环境变量：`LABB_PLUGIN_ID`、`LABB_PLUGIN_DIR`、`LABB_API_VERSION`。
+
+### 插件市场
+
+- 设置项 `plugin_market_url`（或环境变量 `EBOOK_PLUGIN_MARKET_URL`）配置市场索引地址；支持 `http://` / `https://` 与本地索引文件路径（便于离线/测试）；
+- 索引格式：
+
+```json
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "com.example.plugin",
+      "name": "Example Plugin",
+      "version": "1.0.0",
+      "description": "...",
+      "author": "...",
+      "api_version": 1,
+      "min_app_version": "1.2.0.0",
+      "download_url": "plugin-1.0.0.zip",
+      "sha256": "<zip 包 SHA-256，64 位 hex>",
+      "size": 12345,
+      "changelog": "..."
+    }
+  ]
+}
+```
+
+- `download_url` 可为绝对 URL 或相对索引地址解析；
+- 「插件 → 插件市场...」或插件管理弹窗的「插件市场...」打开市场弹窗：
+  - URL 输入框 + 刷新按钮
+  - 列表显示名称/版本/作者/描述，已安装/可更新/不兼容当前应用版本状态
+  - 安装/更新按钮异步下载 zip，校验索引 `sha256` 后调用 `External_plugins.install_zip`，成功后刷新 UI
+  - 下载/网络请求在后台线程执行，UI 保持响应；失败显示错误信息
 
 ### 本地打包与安装
 
@@ -231,6 +264,13 @@
       "title_key": "dialog.title",
       "message": "...",
       "message_key": "dialog.result",
+      "input": {
+        "label": "输入内容",
+        "label_key": "dialog.input_label",
+        "placeholder": "...",
+        "value": "",
+        "max_chars": 200
+      },
       "buttons": [
         {"id": "ok", "label": "确定", "label_key": "ok", "primary": true}
       ]
@@ -241,7 +281,7 @@
 ```
 
 - `notify`：显示信息弹窗（支持 `message_key`）；
-- `show_dialog`：显示声明式弹窗（支持 `title_key` / `message_key` / 按钮 `label_key`）；按钮点击后关闭弹窗并向插件发送 `dialog_button` 事件；
+- `show_dialog`：显示声明式弹窗（支持 `title_key` / `message_key` / 按钮 `label_key`，以及可选的 `input` 单行输入框：`label`/`label_key`/`placeholder`/`value`/`max_chars`）；按钮点击后关闭弹窗并向插件发送 `dialog_button` 事件，有输入框时附带 `input_value`；
 - `refresh`：请求宿主刷新界面贡献（重新发送 `register` 也会触发刷新，包括侧栏/右侧栏面板）；
 - 未识别的指令忽略并记录日志。
 
@@ -269,10 +309,11 @@
 
 - manifest 字段校验：id 合法性、`api_version` 必须为 1、`min_app_version` 比较、`runtime = process`、entrypoint 必填；
 - 扫描 `data_dir/plugins/*/manifest.json`；非法 manifest 会以错误状态出现在插件管理列表中；
-- 插件启停持久化到 `plugin.external.<id>`；禁用时停止子进程并清空贡献，重新启用时重启子进程；
+- 插件启停持久化到 `plugin.external.<id>`；权限非空的插件需要先通过插件管理授权（`plugin.external.<id>.consent` 保存权限签名，权限变更会使授权失效并重新要求授权）；禁用时停止子进程并清空贡献，重新启用时重启子进程；停止时先发送 `shutdown` 并关闭 stdin，超过 1 秒仍未退出则强制结束进程并回收；
 - 进程外 JSON-RPC v1：init / event / invoke / shutdown / register / commands / response；
 - 贡献点：菜单、工具栏、快捷键、阅读区右键菜单项；
-- 声明式 UI：`notify` 弹窗、`show_dialog` 弹窗（标题/消息/按钮/按钮事件回调）；
+- 声明式 UI：`notify` 弹窗、`show_dialog` 弹窗（标题/消息/单行输入框/按钮/按钮事件回调与 `input_value`）；
+- 权限授权提示：插件管理点击启用权限非空插件时弹出权限列表确认，允许后写入 consent 并启用；
 - 事件转发：开书/关书/翻页/主题/语言/选区变化、弹窗按钮事件；
 - 插件管理弹窗外部插件分区：名称、版本、说明、作者、错误信息、启停、卸载；
 - 示例插件 `examples/plugins/selection_stats/`（Python 3，插件自带 `i18n/en.json` 与 `i18n/zh-CN.json`，中英文切换）；
@@ -281,24 +322,25 @@
 - SHA-256 入口校验：`gui/sha256.ml` 纯 OCaml 实现；manifest `sha256` 在启动与 zip 安装时校验；
 - 本地插件安装：`External_plugins.install_zip` 安全解压、校验、替换目录、重新扫描并重启启用插件；插件管理弹窗增加「安装本地插件...」按钮（复用文件对话框，筛选 `.zip`）；
 - 打包工具 `tools/pack-plugin.py`；
-- 核心测试：manifest 校验、i18n 解析、贡献注册、左侧/右侧面板贡献、invoke 指令回调、禁用/启用、卸载、非法 manifest 错误展示、SHA-256 测试向量、sha256 不匹配拒绝、zip 安装/卸载（当前 582 项通过）。
+- 插件市场：`gui/plugin_market.ml`（索引解析/URL 解析/异步 HTTP GET 下载/包 SHA-256 校验）、`gui/plugin_market_dialog.ml`（URL 配置、列表、已安装/可更新/不兼容状态、安装/更新）、`win_http_stub.c` 新增 `caml_http_get`（响应上限提升至 16MB）；「插件」菜单新增「插件市场...」，插件管理弹窗新增市场按钮；
+- 核心测试：manifest 校验、i18n 解析、贡献注册、左侧/右侧面板贡献、invoke 指令回调、权限 consent 门禁/授权/持久化、禁用/启用、卸载、非法 manifest 错误展示、SHA-256 测试向量、sha256 不匹配拒绝、zip 安装/卸载、市场索引解析/URL 解析/下载 SHA-256 校验（当前 596 项通过）。
 
 ## 六、尚未实现（后续阶段）
 
-1. **更丰富的声明式 UI**：输入框、多选、表格、进度、图片、自定义布局 DSL；
-2. **权限与安全增强**：权限提示/授权、包签名、进程超时/ watchdog/强制结束、目录沙箱（SHA-256 入口校验已实现）；
-3. **插件市场**：`index.json`、搜索、下载、SHA256 校验、版本更新、卸载、本地 zip 安装（本地 zip 安装已实现，市场尚未）；
+1. **更丰富的声明式 UI**：多选/下拉框、复选框、表格、进度、图片、自定义布局 DSL（单行输入框已实现）；
+2. **权限与安全增强**：包签名（如 Ed25519）、目录沙箱、更强权限执行（权限提示/授权、包 SHA-256 与入口 SHA-256 已实现）；
+3. **插件生态部署**：托管插件市场索引/包与签名发布流程、评分/分类/更新检查（客户端市场功能已实现）；
 4. **插件开发工具**：SDK 模板、插件脚手架（基础打包工具已实现）；
 5. **可选原生 OCaml 插件**：稳定 `Plugin_sdk` 门面 + `.cmxs` + ABI 校验，仅面向受信任插件；
-6. **插件进程强制回收与日志查看**：优雅退出超时后的 kill 与插件管理里打开插件目录/日志。
+6. **插件管理便利项**：打开插件目录/日志查看按钮（进程强制回收已实现）。
 
 ## 七、实施路线
 
 1. **阶段 1（已完成）**：manifest + 扫描 + 进程协议 + 贡献桥接 + 声明式弹窗 + 插件管理外部区 + 示例；
-2. **阶段 2（大部分完成）**：插件 i18n 资源、声明式侧栏/右侧栏面板、面板按钮、SHA256 入口校验已实现；剩余更丰富声明式 UI 与权限提示/授权；
-3. **阶段 3（部分完成）**：打包工具、本地 zip 安装、SHA256 入口校验已实现；剩余包签名、插件市场索引/下载/更新/卸载；
+2. **阶段 2（基本完成）**：插件 i18n 资源、声明式侧栏/右侧栏面板、面板按钮、单行输入弹窗、权限授权提示、SHA256 入口校验、进程 watchdog 已实现；剩余更多声明式控件；
+3. **阶段 3（客户端已完成）**：打包工具、本地 zip 安装、SHA256 校验、插件市场索引/下载/更新/安装已实现；剩余包签名与服务端索引托管；
 4. **阶段 4**：可选原生 OCaml `.cmxs` SDK（受信任深度插件）与热重载；
-5. **阶段 5**：插件市场 UI、评分/分类/更新检查（可选）。
+5. **阶段 5**：插件市场 UI 增强（评分/分类/更新检查，可选）。
 
 ## 八、开发者最小示例
 

@@ -357,5 +357,18 @@
   "plugin.install_empty": "No matching plugin packages",
   "plugin.install_hint": "Click a .zip plugin package to install; click a folder to enter",
   "plugin.install_success": "Plugin installed:",
-  "plugin.install_error": "Plugin installation failed:"
+  "plugin.install_error": "Plugin installation failed:",
+  "plugin.permissions": "Permissions",
+  "plugin.permissions_required": "Authorization required before enabling",
+  "plugin.permissions_intro": "This plugin requests the following permissions:",
+  "plugin.permissions_allow": "Allow and Enable",
+  "plugin.market": "Plugin Market",
+  "plugin.market_refresh": "Refresh",
+  "plugin.market_no_url": "Enter a plugin market index URL.",
+  "plugin.market_empty": "No plugins available in the market.",
+  "plugin.market_installed": "Installed",
+  "plugin.market_update_available": "Update available",
+  "plugin.market_incompatible": "Incompatible with this app version",
+  "plugin.market_install": "Install / Update",
+  "plugin.market_downloading": "Downloading and installing..."
 }

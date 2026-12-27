@@ -242,6 +242,47 @@ let show_external_dialog (plugin_id : string)
       wrapped_label_rooms ~w:label_w ~size:13 ~line_h:20
         ~fg:c.dc_text message
   in
+  let input_spec =
+    match List.assoc_opt "input" fields with
+    | Some (`Assoc f) -> Some f
+    | _ -> None
+  in
+  let input_ref : Input_field.t option ref = ref None in
+  let input_rooms =
+    match input_spec with
+    | None -> []
+    | Some f ->
+        let label =
+          resolved_field plugin_id f "label" "label_key" ""
+        in
+        let placeholder = json_string_field "placeholder" f "" in
+        let value = json_string_field "value" f "" in
+        let max_chars =
+          match List.assoc_opt "max_chars" f with
+          | Some (`Int i) -> max 1 (min 500 i)
+          | _ -> 200
+        in
+        let label_rooms =
+          if String.trim label = "" then []
+          else
+            wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+              ~fg:c.dc_text label
+        in
+        let inp =
+          Input_field.create ~font_size:13 ~width:label_w ~height:30
+            ~prompt:placeholder
+            ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text
+            ~prompt_rgb:c.dc_muted ~border_rgb:c.dc_input_border
+            ~max_chars value
+        in
+        input_ref := Some inp;
+        let layout_room =
+          match Input_field.layout inp with
+          | Some r -> r
+          | None -> Layout.empty ~w:label_w ~h:30 ()
+        in
+        label_rooms @ [layout_room]
+  in
   let raw_buttons =
     json_list_field "buttons" fields
     |> List.filter_map (function
@@ -266,12 +307,23 @@ let show_external_dialog (plugin_id : string)
       let btn =
         make_dialog_button ~w:bw ~h:30 ~text:label ~primary
           ~action:(fun () ->
+            let input_value =
+              match !input_ref with
+              | Some inp -> Input_field.get_text inp
+              | None -> ""
+            in
             close_modal ();
-            External_plugins.send_event "dialog_button" [
+            let event_fields = [
               ("plugin_id", `String plugin_id);
               ("dialog_id", `String dialog_id);
               ("button_id", `String id);
-            ])
+            ] in
+            let event_fields =
+              match input_spec with
+              | Some _ -> event_fields @ [("input_value", `String input_value)]
+              | None -> event_fields
+            in
+            External_plugins.send_event "dialog_button" event_fields)
       in
       let actual_w, _ = Layout.get_size btn in
       (actual_w, btn)) buttons
@@ -287,15 +339,20 @@ let show_external_dialog (plugin_id : string)
   in
   let body_rooms =
     [title]
-    @ (if message_rooms = [] then []
+    @ (if message_rooms = [] && input_rooms = [] then []
        else dialog_separator ~w:label_w ~color:c.dc_line :: message_rooms)
+    @ input_rooms
     @ [footer]
   in
   let popup =
     Layout.tower ~name:"external_plugin_dialog" ~sep:10 ~hmargin:20 ~vmargin:16
       ~align:Draw.Min ~background:(dialog_card_background c) body_rooms
   in
-  show_modal popup
+  show_modal popup;
+  (match !input_ref with
+   | Some inp ->
+       Sync.push (fun () -> (try Input_field.focus inp with _ -> ()))
+   | None -> ())
 
 let poll_timer_ref : Bogue.Timeout.t option ref = ref None
 let poll_active_ref : bool ref = ref false

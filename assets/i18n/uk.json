@@ -357,5 +357,18 @@
   "plugin.install_empty": "Немає відповідних пакетів плагінів",
   "plugin.install_hint": "Натисніть пакет .zip для встановлення або папку для переходу",
   "plugin.install_success": "Плагін встановлено:",
-  "plugin.install_error": "Помилка встановлення плагіна:"
+  "plugin.install_error": "Помилка встановлення плагіна:",
+  "plugin.permissions": "Дозволи",
+  "plugin.permissions_required": "Потрібен дозвіл перед увімкненням",
+  "plugin.permissions_intro": "Цей плагін запитує такі дозволи:",
+  "plugin.permissions_allow": "Дозволити й увімкнути",
+  "plugin.market": "Магазин плагінів",
+  "plugin.market_refresh": "Оновити",
+  "plugin.market_no_url": "Введіть URL індексу магазину плагінів.",
+  "plugin.market_empty": "У магазині немає доступних плагінів.",
+  "plugin.market_installed": "Встановлено",
+  "plugin.market_update_available": "Доступне оновлення",
+  "plugin.market_incompatible": "Несумісно з цією версією застосунку",
+  "plugin.market_install": "Встановити / Оновити",
+  "plugin.market_downloading": "Завантаження та встановлення..."
 }

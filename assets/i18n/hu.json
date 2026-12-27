@@ -357,5 +357,18 @@
   "plugin.install_empty": "Nincs megfelelő bővítménycsomag",
   "plugin.install_hint": "Kattintson egy .zip bővítménycsomagra a telepítéshez, vagy egy mappára a belépéshez",
   "plugin.install_success": "A bővítmény telepítve:",
-  "plugin.install_error": "A bővítmény telepítése sikertelen:"
+  "plugin.install_error": "A bővítmény telepítése sikertelen:",
+  "plugin.permissions": "Engedélyek",
+  "plugin.permissions_required": "Az engedélyezéshez jóváhagyás szükséges",
+  "plugin.permissions_intro": "Ez a bővítmény a következő engedélyeket kéri:",
+  "plugin.permissions_allow": "Engedélyezés és bekapcsolás",
+  "plugin.market": "Bővítménypiac",
+  "plugin.market_refresh": "Frissítés",
+  "plugin.market_no_url": "Adja meg a bővítménypiac indexének URL-jét.",
+  "plugin.market_empty": "Nincs elérhető bővítmény a piacon.",
+  "plugin.market_installed": "Telepítve",
+  "plugin.market_update_available": "Frissítés elérhető",
+  "plugin.market_incompatible": "Nem kompatibilis ezzel az alkalmazásverzióval",
+  "plugin.market_install": "Telepítés / Frissítés",
+  "plugin.market_downloading": "Letöltés és telepítés..."
 }

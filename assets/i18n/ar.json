@@ -357,5 +357,18 @@
   "plugin.install_empty": "لا توجد حزم إضافات مطابقة",
   "plugin.install_hint": "انقر على حزمة إضافة .zip للتثبيت أو على مجلد للدخول",
   "plugin.install_success": "تم تثبيت الإضافة:",
-  "plugin.install_error": "فشل تثبيت الإضافة:"
+  "plugin.install_error": "فشل تثبيت الإضافة:",
+  "plugin.permissions": "الأذونات",
+  "plugin.permissions_required": "مطلوب تفويض قبل التفعيل",
+  "plugin.permissions_intro": "تطلب هذه الإضافة الأذونات التالية:",
+  "plugin.permissions_allow": "السماح والتفعيل",
+  "plugin.market": "سوق الإضافات",
+  "plugin.market_refresh": "تحديث",
+  "plugin.market_no_url": "أدخل عنوان URL لفهرس سوق الإضافات.",
+  "plugin.market_empty": "لا توجد إضافات متاحة في السوق.",
+  "plugin.market_installed": "مثبتة",
+  "plugin.market_update_available": "يتوفر تحديث",
+  "plugin.market_incompatible": "غير متوافق مع إصدار التطبيق هذا",
+  "plugin.market_install": "تثبيت / تحديث",
+  "plugin.market_downloading": "جارٍ التنزيل والتثبيت..."
 }

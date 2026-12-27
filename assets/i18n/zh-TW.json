@@ -357,5 +357,18 @@
   "plugin.install_empty": "沒有符合的外掛套件",
   "plugin.install_hint": "按一下 .zip 外掛套件安裝，按一下資料夾進入目錄",
   "plugin.install_success": "外掛已安裝：",
-  "plugin.install_error": "外掛安裝失敗："
+  "plugin.install_error": "外掛安裝失敗：",
+  "plugin.permissions": "權限",
+  "plugin.permissions_required": "啟用前需要授權",
+  "plugin.permissions_intro": "此外掛要求以下權限：",
+  "plugin.permissions_allow": "允許並啟用",
+  "plugin.market": "外掛市集",
+  "plugin.market_refresh": "重新整理",
+  "plugin.market_no_url": "請輸入外掛市集索引網址。",
+  "plugin.market_empty": "市集中沒有可用的外掛。",
+  "plugin.market_installed": "已安裝",
+  "plugin.market_update_available": "可更新",
+  "plugin.market_incompatible": "與目前應用程式版本不相容",
+  "plugin.market_install": "安裝 / 更新",
+  "plugin.market_downloading": "正在下載並安裝..."
 }

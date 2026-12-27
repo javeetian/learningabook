@@ -49,11 +49,12 @@ static void http_set_error(char **resp_out, size_t *resp_len_out,
 
 /* Returns 1 if an HTTP response was received (status_out is nonzero),
    0 on transport error (status_out=0, error text in resp_out). */
-static int http_post_impl(const char *url_u8, const char *ctype_u8,
-                          const char *extra_headers_u8,
-                          const char *body, int body_len, int timeout_ms,
-                          int *status_out, char **resp_out,
-                          size_t *resp_len_out) {
+static int http_request_impl(const wchar_t *method, const char *url_u8,
+                             const char *ctype_u8,
+                             const char *extra_headers_u8,
+                             const char *body, int body_len, int timeout_ms,
+                             int *status_out, char **resp_out,
+                             size_t *resp_len_out) {
   *status_out = 0;
   *resp_out = NULL;
   *resp_len_out = 0;
@@ -133,7 +134,7 @@ static int http_post_impl(const char *url_u8, const char *ctype_u8,
   }
 
   DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-  hRequest = WinHttpOpenRequest(hConnect, L"POST", path, NULL,
+  hRequest = WinHttpOpenRequest(hConnect, method, path, NULL,
                                 WINHTTP_NO_REFERER,
                                 WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
   if (!hRequest) {
@@ -144,30 +145,47 @@ static int http_post_impl(const char *url_u8, const char *ctype_u8,
   /* Extra headers (e.g. Authorization) are passed as "Name: value" lines
      separated by CRLF; keep the buffer dynamically sized. */
   size_t extra_len = extra_headers_u8 ? strlen(extra_headers_u8) : 0;
-  size_t headers_cap = strlen(ctype_u8) + extra_len + 512;
+  size_t ctype_len = ctype_u8 ? strlen(ctype_u8) : 0;
+  size_t headers_cap = ctype_len + extra_len + 512;
   char *headers_a = (char *)malloc(headers_cap);
   if (!headers_a) {
     http_set_error(resp_out, resp_len_out, "Out of memory", 0);
     goto cleanup;
   }
-  if (extra_len > 0) {
+  {
     size_t elen = extra_len;
     while (elen > 0 && (extra_headers_u8[elen - 1] == '\r' ||
                         extra_headers_u8[elen - 1] == '\n')) {
       elen--;
     }
-    snprintf(headers_a, headers_cap,
-             "Content-Type: %s\r\n"
-             "Accept: application/json, text/plain, */*\r\n"
-             "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.1.2\r\n"
-             "%.*s\r\n",
-             ctype_u8, (int)elen, extra_headers_u8);
-  } else {
-    snprintf(headers_a, headers_cap,
-             "Content-Type: %s\r\n"
-             "Accept: application/json, text/plain, */*\r\n"
-             "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.1.2\r\n",
-             ctype_u8);
+    if (ctype_len > 0) {
+      if (elen > 0) {
+        snprintf(headers_a, headers_cap,
+                 "Content-Type: %s\r\n"
+                 "Accept: application/json, text/plain, */*\r\n"
+                 "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.2\r\n"
+                 "%.*s\r\n",
+                 ctype_u8, (int)elen, extra_headers_u8);
+      } else {
+        snprintf(headers_a, headers_cap,
+                 "Content-Type: %s\r\n"
+                 "Accept: application/json, text/plain, */*\r\n"
+                 "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.2\r\n",
+                 ctype_u8);
+      }
+    } else {
+      if (elen > 0) {
+        snprintf(headers_a, headers_cap,
+                 "Accept: application/json, text/plain, */*\r\n"
+                 "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.2\r\n"
+                 "%.*s\r\n",
+                 (int)elen, extra_headers_u8);
+      } else {
+        snprintf(headers_a, headers_cap,
+                 "Accept: application/json, text/plain, */*\r\n"
+                 "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) LearningABook/1.2\r\n");
+      }
+    }
   }
   headers_w = http_utf8_to_wide(headers_a);
   free(headers_a);
@@ -176,11 +194,17 @@ static int http_post_impl(const char *url_u8, const char *ctype_u8,
     goto cleanup;
   }
 
-  if (!WinHttpSendRequest(hRequest, headers_w, (DWORD)-1L,
-                          (LPVOID)body, (DWORD)body_len,
-                          (DWORD)body_len, 0)) {
-    http_set_error(resp_out, resp_len_out, "WinHttpSendRequest", GetLastError());
-    goto cleanup;
+  {
+    BOOL sent = body
+        ? WinHttpSendRequest(hRequest, headers_w, (DWORD)-1L,
+                             (LPVOID)body, (DWORD)body_len,
+                             (DWORD)body_len, 0)
+        : WinHttpSendRequest(hRequest, headers_w, (DWORD)-1L,
+                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+    if (!sent) {
+      http_set_error(resp_out, resp_len_out, "WinHttpSendRequest", GetLastError());
+      goto cleanup;
+    }
   }
   if (!WinHttpReceiveResponse(hRequest, NULL)) {
     http_set_error(resp_out, resp_len_out, "WinHttpReceiveResponse", GetLastError());
@@ -197,7 +221,7 @@ static int http_post_impl(const char *url_u8, const char *ctype_u8,
     goto cleanup;
   }
 
-  const size_t max_response = 4 * 1024 * 1024;
+  const size_t max_response = 16 * 1024 * 1024;
   for (;;) {
     DWORD avail = 0;
     if (!WinHttpQueryDataAvailable(hRequest, &avail)) {
@@ -251,6 +275,24 @@ cleanup:
   if (hConnect) WinHttpCloseHandle(hConnect);
   if (hSession) WinHttpCloseHandle(hSession);
   return ok;
+}
+
+static int http_post_impl(const char *url_u8, const char *ctype_u8,
+                          const char *extra_headers_u8,
+                          const char *body, int body_len, int timeout_ms,
+                          int *status_out, char **resp_out,
+                          size_t *resp_len_out) {
+  return http_request_impl(L"POST", url_u8, ctype_u8, extra_headers_u8,
+                           body, body_len, timeout_ms,
+                           status_out, resp_out, resp_len_out);
+}
+
+static int http_get_impl(const char *url_u8, const char *extra_headers_u8,
+                         int timeout_ms, int *status_out, char **resp_out,
+                         size_t *resp_len_out) {
+  return http_request_impl(L"GET", url_u8, NULL, extra_headers_u8,
+                           NULL, 0, timeout_ms,
+                           status_out, resp_out, resp_len_out);
 }
 
 CAMLprim value caml_http_post(value v_url, value v_ctype, value v_headers,
@@ -307,6 +349,47 @@ CAMLprim value caml_http_post(value v_url, value v_ctype, value v_headers,
   Store_field(v_pair, 1, v_response);
   CAMLreturn(v_pair);
 }
+CAMLprim value caml_http_get(value v_url, value v_headers, value v_timeout) {
+  CAMLparam3(v_url, v_headers, v_timeout);
+  CAMLlocal3(v_pair, v_status, v_response);
+  int status = 0;
+  char *response = NULL;
+  size_t response_len = 0;
+  size_t url_len = strlen(String_val(v_url));
+  size_t headers_len = strlen(String_val(v_headers));
+  char *url_copy = (char *)malloc(url_len + 1);
+  char *headers_copy = (char *)malloc(headers_len + 1);
+  int ok = 0;
+  if (url_copy && headers_copy) {
+    memcpy(url_copy, String_val(v_url), url_len + 1);
+    memcpy(headers_copy, String_val(v_headers), headers_len + 1);
+    caml_release_runtime_system();
+    ok = http_get_impl(url_copy, headers_copy, Int_val(v_timeout),
+                       &status, &response, &response_len);
+    caml_acquire_runtime_system();
+  }
+  free(url_copy);
+  free(headers_copy);
+  if (!ok) {
+    status = 0;
+    if (!response) {
+      const char *fallback = "Network request failed";
+      response = strdup(fallback);
+      response_len = response ? strlen(fallback) : 0;
+    }
+  }
+  if (response && response_len > 0) {
+    v_response = caml_alloc_initialized_string(response_len, response);
+  } else {
+    v_response = caml_alloc_initialized_string(0, "");
+  }
+  free(response);
+  v_status = Val_int(status);
+  v_pair = caml_alloc_tuple(2);
+  Store_field(v_pair, 0, v_status);
+  Store_field(v_pair, 1, v_response);
+  CAMLreturn(v_pair);
+}
 
 #else
 
@@ -318,6 +401,20 @@ CAMLprim value caml_http_post(value v_url, value v_ctype, value v_headers,
   (void)v_ctype;
   (void)v_headers;
   (void)v_body;
+  (void)v_timeout;
+  const char *msg = "HTTP is not supported on this platform";
+  v_response = caml_alloc_initialized_string(strlen(msg), msg);
+  v_pair = caml_alloc_tuple(2);
+  Store_field(v_pair, 0, Val_int(0));
+  Store_field(v_pair, 1, v_response);
+  CAMLreturn(v_pair);
+}
+
+CAMLprim value caml_http_get(value v_url, value v_headers, value v_timeout) {
+  CAMLparam3(v_url, v_headers, v_timeout);
+  CAMLlocal2(v_pair, v_response);
+  (void)v_url;
+  (void)v_headers;
   (void)v_timeout;
   const char *msg = "HTTP is not supported on this platform";
   v_response = caml_alloc_initialized_string(strlen(msg), msg);

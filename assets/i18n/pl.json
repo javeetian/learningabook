@@ -357,5 +357,18 @@
   "plugin.install_empty": "Brak pasujących pakietów wtyczek",
   "plugin.install_hint": "Kliknij pakiet .zip, aby zainstalować, lub folder, aby wejść",
   "plugin.install_success": "Wtyczka zainstalowana:",
-  "plugin.install_error": "Nie udało się zainstalować wtyczki:"
+  "plugin.install_error": "Nie udało się zainstalować wtyczki:",
+  "plugin.permissions": "Uprawnienia",
+  "plugin.permissions_required": "Wymagana autoryzacja przed włączeniem",
+  "plugin.permissions_intro": "Ta wtyczka żąda następujących uprawnień:",
+  "plugin.permissions_allow": "Zezwól i włącz",
+  "plugin.market": "Rynek wtyczek",
+  "plugin.market_refresh": "Odśwież",
+  "plugin.market_no_url": "Podaj adres URL indeksu rynku wtyczek.",
+  "plugin.market_empty": "Brak dostępnych wtyczek na rynku.",
+  "plugin.market_installed": "Zainstalowana",
+  "plugin.market_update_available": "Dostępna aktualizacja",
+  "plugin.market_incompatible": "Niezgodna z tą wersją aplikacji",
+  "plugin.market_install": "Zainstaluj / Zaktualizuj",
+  "plugin.market_downloading": "Pobieranie i instalowanie..."
 }

@@ -357,5 +357,18 @@
   "plugin.install_empty": "Nema odgovarajućih paketa dodataka",
   "plugin.install_hint": "Kliknite .zip paket dodatka za instalaciju ili mapu za ulazak",
   "plugin.install_success": "Dodatak je instaliran:",
-  "plugin.install_error": "Instalacija dodatka nije uspjela:"
+  "plugin.install_error": "Instalacija dodatka nije uspjela:",
+  "plugin.permissions": "Dopuštenja",
+  "plugin.permissions_required": "Prije omogućavanja potrebno je dopuštenje",
+  "plugin.permissions_intro": "Ovaj dodatak traži sljedeća dopuštenja:",
+  "plugin.permissions_allow": "Dopusti i omogući",
+  "plugin.market": "Tržnica dodataka",
+  "plugin.market_refresh": "Osvježi",
+  "plugin.market_no_url": "Unesite URL indeksa tržnice dodataka.",
+  "plugin.market_empty": "Na tržnici nema dostupnih dodataka.",
+  "plugin.market_installed": "Instalirano",
+  "plugin.market_update_available": "Dostupno ažuriranje",
+  "plugin.market_incompatible": "Nekompatibilno s ovom verzijom aplikacije",
+  "plugin.market_install": "Instaliraj / Ažuriraj",
+  "plugin.market_downloading": "Preuzimanje i instalacija..."
 }

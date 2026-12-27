@@ -357,5 +357,18 @@
   "plugin.install_empty": "Engir samsvarandi viðbótarpakkar",
   "plugin.install_hint": "Smelltu á .zip-viðbótarpakka til að setja upp eða á möppu til að fara inn",
   "plugin.install_success": "Viðbótin var sett upp:",
-  "plugin.install_error": "Uppsetning viðbótar mistókst:"
+  "plugin.install_error": "Uppsetning viðbótar mistókst:",
+  "plugin.permissions": "Heimildir",
+  "plugin.permissions_required": "Heimild nauðsynleg fyrir virkjun",
+  "plugin.permissions_intro": "Þessi viðbót biður um eftirfarandi heimildir:",
+  "plugin.permissions_allow": "Leyfa og virkja",
+  "plugin.market": "Viðbótarmarkaður",
+  "plugin.market_refresh": "Endurhlaða",
+  "plugin.market_no_url": "Sláðu inn vefslóð fyrir vísitölu viðbótarmarkaðar.",
+  "plugin.market_empty": "Engar viðbætur eru tiltækar á markaðnum.",
+  "plugin.market_installed": "Uppsett",
+  "plugin.market_update_available": "Uppfærsla til staðar",
+  "plugin.market_incompatible": "Ósamhæft við þessa útgáfu forritsins",
+  "plugin.market_install": "Setja upp / Uppfæra",
+  "plugin.market_downloading": "Sækir og setur upp..."
 }

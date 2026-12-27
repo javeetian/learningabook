@@ -357,5 +357,18 @@
   "plugin.install_empty": "Geen overeenkomende plug-inpakketten",
   "plugin.install_hint": "Klik op een .zip-plug-inpakket om te installeren of op een map om te openen",
   "plugin.install_success": "Plug-in geïnstalleerd:",
-  "plugin.install_error": "Plug-in installeren mislukt:"
+  "plugin.install_error": "Plug-in installeren mislukt:",
+  "plugin.permissions": "Machtigingen",
+  "plugin.permissions_required": "Autorisatie vereist voordat u inschakelt",
+  "plugin.permissions_intro": "Deze plug-in vraagt de volgende machtigingen aan:",
+  "plugin.permissions_allow": "Toestaan en inschakelen",
+  "plugin.market": "Plug-inmarkt",
+  "plugin.market_refresh": "Vernieuwen",
+  "plugin.market_no_url": "Voer de index-URL van de plug-inmarkt in.",
+  "plugin.market_empty": "Geen plug-ins beschikbaar in de markt.",
+  "plugin.market_installed": "Geïnstalleerd",
+  "plugin.market_update_available": "Update beschikbaar",
+  "plugin.market_incompatible": "Niet compatibel met deze app-versie",
+  "plugin.market_install": "Installeren / Bijwerken",
+  "plugin.market_downloading": "Downloaden en installeren..."
 }

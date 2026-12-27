@@ -357,5 +357,18 @@
   "plugin.install_empty": "Δεν βρέθηκαν αντίστοιχα πακέτα πρόσθετων",
   "plugin.install_hint": "Κάντε κλικ σε πακέτο πρόσθετου .zip για εγκατάσταση ή σε φάκελο για είσοδο",
   "plugin.install_success": "Το πρόσθετο εγκαταστάθηκε:",
-  "plugin.install_error": "Αποτυχία εγκατάστασης πρόσθετου:"
+  "plugin.install_error": "Αποτυχία εγκατάστασης πρόσθετου:",
+  "plugin.permissions": "Δικαιώματα",
+  "plugin.permissions_required": "Απαιτείται εξουσιοδότηση πριν την ενεργοποίηση",
+  "plugin.permissions_intro": "Αυτό το πρόσθετο ζητά τα ακόλουθα δικαιώματα:",
+  "plugin.permissions_allow": "Να επιτραπεί και ενεργοποίηση",
+  "plugin.market": "Αγορά πρόσθετων",
+  "plugin.market_refresh": "Ανανέωση",
+  "plugin.market_no_url": "Εισαγάγετε τη διεύθυνση URL του ευρετηρίου της αγοράς πρόσθετων.",
+  "plugin.market_empty": "Δεν υπάρχουν διαθέσιμα πρόσθετα στην αγορά.",
+  "plugin.market_installed": "Εγκατεστημένο",
+  "plugin.market_update_available": "Διαθέσιμη ενημέρωση",
+  "plugin.market_incompatible": "Μη συμβατό με αυτήν την έκδοση της εφαρμογής",
+  "plugin.market_install": "Εγκατάσταση / Ενημέρωση",
+  "plugin.market_downloading": "Λήψη και εγκατάσταση..."
 }

@@ -357,5 +357,18 @@
   "plugin.install_empty": "Tiada pakej pemalam yang sepadan",
   "plugin.install_hint": "Klik pakej pemalam .zip untuk memasang, klik folder untuk masuk",
   "plugin.install_success": "Pemalam dipasang:",
-  "plugin.install_error": "Gagal memasang pemalam:"
+  "plugin.install_error": "Gagal memasang pemalam:",
+  "plugin.permissions": "Kebenaran",
+  "plugin.permissions_required": "Kebenaran diperlukan sebelum mendayakan",
+  "plugin.permissions_intro": "Pemalam ini meminta kebenaran berikut:",
+  "plugin.permissions_allow": "Benarkan dan dayakan",
+  "plugin.market": "Pasaran pemalam",
+  "plugin.market_refresh": "Muat semula",
+  "plugin.market_no_url": "Masukkan URL indeks pasaran pemalam.",
+  "plugin.market_empty": "Tiada pemalam tersedia dalam pasaran.",
+  "plugin.market_installed": "Dipasang",
+  "plugin.market_update_available": "Kemas kini tersedia",
+  "plugin.market_incompatible": "Tidak serasi dengan versi aplikasi ini",
+  "plugin.market_install": "Pasang / Kemas kini",
+  "plugin.market_downloading": "Memuat turun dan memasang..."
 }

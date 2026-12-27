@@ -357,5 +357,18 @@
   "plugin.install_empty": "Ei vastaavia liitännäispaketteja",
   "plugin.install_hint": "Napsauta .zip-liitännäispakettia asentaaksesi tai kansiota siirtyäksesi",
   "plugin.install_success": "Liitännäinen asennettiin:",
-  "plugin.install_error": "Liitännäisen asennus epäonnistui:"
+  "plugin.install_error": "Liitännäisen asennus epäonnistui:",
+  "plugin.permissions": "Käyttöoikeudet",
+  "plugin.permissions_required": "Valtuutus vaaditaan ennen käyttöönottoa",
+  "plugin.permissions_intro": "Tämä liitännäinen pyytää seuraavia käyttöoikeuksia:",
+  "plugin.permissions_allow": "Salli ja ota käyttöön",
+  "plugin.market": "Liitännäiskauppa",
+  "plugin.market_refresh": "Päivitä",
+  "plugin.market_no_url": "Anna liitännäiskaupan hakemiston URL.",
+  "plugin.market_empty": "Kaupassa ei ole saatavilla liitännäisiä.",
+  "plugin.market_installed": "Asennettu",
+  "plugin.market_update_available": "Päivitys saatavilla",
+  "plugin.market_incompatible": "Ei yhteensopiva tämän sovellusversion kanssa",
+  "plugin.market_install": "Asenna / Päivitä",
+  "plugin.market_downloading": "Ladataan ja asennetaan..."
 }

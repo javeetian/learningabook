@@ -357,5 +357,18 @@
   "plugin.install_empty": "Nėra atitinkančių papildinių paketų",
   "plugin.install_hint": "Spustelėkite .zip papildinio paketą, kad įdiegtumėte, arba aplanką, kad įeitumėte",
   "plugin.install_success": "Papildinys įdiegtas:",
-  "plugin.install_error": "Nepavyko įdiegti papildinio:"
+  "plugin.install_error": "Nepavyko įdiegti papildinio:",
+  "plugin.permissions": "Leidimai",
+  "plugin.permissions_required": "Prieš įjungiant reikia leidimo",
+  "plugin.permissions_intro": "Šis papildinys prašo šių leidimų:",
+  "plugin.permissions_allow": "Leisti ir įjungti",
+  "plugin.market": "Papildinių rinka",
+  "plugin.market_refresh": "Atnaujinti",
+  "plugin.market_no_url": "Įveskite papildinių rinkos indekso URL.",
+  "plugin.market_empty": "Rinkoje nėra prieinamų papildinių.",
+  "plugin.market_installed": "Įdiegta",
+  "plugin.market_update_available": "Yra atnaujinimas",
+  "plugin.market_incompatible": "Nesuderinama su šia programos versija",
+  "plugin.market_install": "Įdiegti / Atnaujinti",
+  "plugin.market_downloading": "Atsisiunčiama ir įdiegiama..."
 }

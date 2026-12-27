@@ -47,11 +47,73 @@ let rec show ~(kernel : Kernel.t option)
     close_modal ();
     show ~kernel ~save_setting ~on_change ()
   in
-  let toggle_external id enabled =
-    External_plugins.set_enabled_persistent ~save_setting id (not enabled);
-    (try on_change () with _ -> ());
-    close_modal ();
-    show ~kernel ~save_setting ~on_change ()
+  let show_permission_dialog (p : External_plugins.plugin_summary) =
+    let w = 460 in
+    let cw = w - 40 in
+    let title =
+      Layout.resident ~w:cw ~h:26
+        (Widget.label ~size:17 ~align:Draw.Min
+           ~fg:(Draw.opaque c.dc_text) p.External_plugins.s_name)
+    in
+    let intro =
+      wrapped_label_rooms ~w:cw ~size:13 ~line_h:20
+        ~fg:c.dc_text (Locale.tr "plugin.permissions_intro")
+    in
+    let perms_text =
+      String.concat "\n"
+        (List.map (fun perm -> "• " ^ perm) p.External_plugins.s_permissions)
+    in
+    let perms_rooms =
+      wrapped_label_rooms ~w:cw ~size:12 ~line_h:18
+        ~fg:c.dc_muted perms_text
+    in
+    let allow_label = Locale.tr "plugin.permissions_allow" in
+    let cancel_label = Locale.tr "font.cancel" in
+    let allow_w = dialog_button_width ~min_w:120 allow_label in
+    let cancel_w = dialog_button_width ~min_w:88 cancel_label in
+    let allow_btn =
+      make_dialog_button ~w:allow_w ~h:30 ~text:allow_label ~primary:true
+        ~action:(fun () ->
+          ignore (External_plugins.grant_permissions ~save_setting
+                    p.External_plugins.s_id);
+          External_plugins.set_enabled_persistent ~save_setting
+            p.External_plugins.s_id true;
+          (try on_change () with _ -> ());
+          close_modal ();
+          show ~kernel ~save_setting ~on_change ())
+    in
+    let cancel_btn =
+      make_dialog_button ~w:cancel_w ~h:30 ~text:cancel_label ~primary:false
+        ~action:(fun () ->
+          close_modal ();
+          show ~kernel ~save_setting ~on_change ())
+    in
+    let footer =
+      Layout.flat ~name:"plugin_permission_footer" ~sep:8 ~margins:0 [
+        Layout.empty ~w:(max 0 (cw - allow_w - cancel_w - 8)) ~h:30 ();
+        allow_btn;
+        cancel_btn;
+      ]
+    in
+    let popup =
+      Layout.tower ~name:"plugin_permission_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+        ~align:Draw.Min ~background:(dialog_card_background c)
+        ([title; dialog_separator ~w:cw ~color:c.dc_line]
+         @ intro @ perms_rooms @ [footer])
+    in
+    show_modal popup
+  in
+  let toggle_external (p : External_plugins.plugin_summary) enabled =
+    if (not enabled) && not p.External_plugins.s_consent_ok
+       && p.External_plugins.s_permissions <> [] then
+      show_permission_dialog p
+    else begin
+      External_plugins.set_enabled_persistent ~save_setting
+        p.External_plugins.s_id (not enabled);
+      (try on_change () with _ -> ());
+      close_modal ();
+      show ~kernel ~save_setting ~on_change ()
+    end
   in
   let make_row (is_gui, name, display_name, version, description, core, enabled) =
     let locked = core in
@@ -118,8 +180,7 @@ let rec show ~(kernel : Kernel.t option)
     in
     let action =
       if not p.External_plugins.s_valid then (fun _ -> ())
-      else (fun _ -> toggle_external p.External_plugins.s_id
-                        p.External_plugins.s_enabled)
+      else (fun _ -> toggle_external p p.External_plugins.s_enabled)
     in
     let btn =
       Widget.button ~kind:Button.Trigger ~label:lbl
@@ -137,6 +198,13 @@ let rec show ~(kernel : Kernel.t option)
         parts := !parts @ [p.External_plugins.s_description];
       if String.trim p.External_plugins.s_author <> "" then
         parts := !parts @ ["by " ^ p.External_plugins.s_author];
+      if p.External_plugins.s_permissions <> [] then begin
+        parts := !parts @
+          [Locale.tr "plugin.permissions" ^ ": "
+           ^ String.concat ", " p.External_plugins.s_permissions];
+        if not p.External_plugins.s_consent_ok then
+          parts := !parts @ [Locale.tr "plugin.permissions_required"]
+      end;
       (match p.External_plugins.s_error with
        | Some e when String.trim e <> "" ->
            parts := !parts @ [e]
@@ -244,6 +312,13 @@ let rec show ~(kernel : Kernel.t option)
             show_info_dialog msg)
           ())
   in
+  let market_text = Locale.tr "plugin.market" ^ "..." in
+  let market_w = dialog_button_width ~min_w:120 market_text in
+  let market_btn =
+    make_dialog_button ~w:market_w ~h:30 ~text:market_text ~primary:false
+      ~action:(fun () ->
+        Plugin_market_dialog.show ~save_setting ~on_change ())
+  in
   let close_label = Locale.tr "font.close" in
   let close_w = dialog_button_width ~min_w:96 close_label in
   let install_w = dialog_button_width ~min_w:120 (Locale.tr "plugin.install" ^ "...") in
@@ -254,7 +329,8 @@ let rec show ~(kernel : Kernel.t option)
   let footer =
     Layout.flat ~name:"plugin_manager_footer" ~sep:8 ~margins:0 [
       install_btn;
-      Layout.empty ~w:(max 0 (content_w - install_w - 8 - close_w)) ~h:30 ();
+      market_btn;
+      Layout.empty ~w:(max 0 (content_w - install_w - market_w - 16 - close_w)) ~h:30 ();
       close_btn;
     ]
   in

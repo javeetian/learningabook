@@ -357,5 +357,18 @@
   "plugin.install_empty": "Dim pecynnau ategion cyfatebol",
   "plugin.install_hint": "Cliciwch ar becyn ategyn .zip i'w osod neu ar ffolder i fynd i mewn",
   "plugin.install_success": "Gosodwyd yr ategyn:",
-  "plugin.install_error": "Methodd gosod yr ategyn:"
+  "plugin.install_error": "Methodd gosod yr ategyn:",
+  "plugin.permissions": "Caniatadau",
+  "plugin.permissions_required": "Mae angen awdurdodi cyn galluogi",
+  "plugin.permissions_intro": "Mae'r ategyn hwn yn gofyn am y caniatadau canlynol:",
+  "plugin.permissions_allow": "Caniatáu a galluogi",
+  "plugin.market": "Marchnad ategion",
+  "plugin.market_refresh": "Adnewyddu",
+  "plugin.market_no_url": "Rhowch URL mynegai marchnad ategion.",
+  "plugin.market_empty": "Nid oes ategion ar gael yn y farchnad.",
+  "plugin.market_installed": "Wedi'i osod",
+  "plugin.market_update_available": "Diweddariad ar gael",
+  "plugin.market_incompatible": "Anghydnaws â'r fersiwn hon o'r rhaglen",
+  "plugin.market_install": "Gosod / Diweddaru",
+  "plugin.market_downloading": "Yn llwytho i lawr ac yn gosod..."
 }

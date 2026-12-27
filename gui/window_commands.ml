@@ -588,6 +588,15 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
           ~kernel:(match !kernel_ref with Some k -> Some k | None -> None)
           ~save_setting
           ~on_change:gui_plugin_ctx.refresh_ui ());
+    on_show_plugin_market = (fun () ->
+        let save_setting key value =
+          match !db_ref with
+          | Some d -> (try Db.save_setting d key value with _ -> ())
+          | None -> ()
+        in
+        Plugin_market_dialog.show
+          ~save_setting
+          ~on_change:gui_plugin_ctx.refresh_ui ());
     on_set_theme = (fun theme -> h_set_theme_now theme);
     current_theme = (fun () -> current_theme_mode ());
     on_edit_custom_theme = (fun () -> show_custom_theme_dialog ());

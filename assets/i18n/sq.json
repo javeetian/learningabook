@@ -357,5 +357,18 @@
   "plugin.install_empty": "Nuk ka paketa shtojcash që përputhen",
   "plugin.install_hint": "Klikoni një paketë shtojce .zip për ta instaluar ose një dosje për të hyrë",
   "plugin.install_success": "Shtojca u instalua:",
-  "plugin.install_error": "Instalimi i shtojcës dështoi:"
+  "plugin.install_error": "Instalimi i shtojcës dështoi:",
+  "plugin.permissions": "Lejet",
+  "plugin.permissions_required": "Kërkohet autorizim përpara aktivizimit",
+  "plugin.permissions_intro": "Kjo shtojcë kërkon lejet e mëposhtme:",
+  "plugin.permissions_allow": "Lejo dhe aktivizo",
+  "plugin.market": "Tregu i shtojcave",
+  "plugin.market_refresh": "Rifresko",
+  "plugin.market_no_url": "Vendosni URL-në e indeksit të tregut të shtojcave.",
+  "plugin.market_empty": "Nuk ka shtojca të disponueshme në treg.",
+  "plugin.market_installed": "E instaluar",
+  "plugin.market_update_available": "Përditësim i disponueshëm",
+  "plugin.market_incompatible": "E papajtueshme me këtë version të aplikacionit",
+  "plugin.market_install": "Instalo / Përditëso",
+  "plugin.market_downloading": "Po shkarkohet dhe instalohet..."
 }

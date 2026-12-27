@@ -357,5 +357,18 @@
   "plugin.install_empty": "Ingen samsvarende utvidelsespakke",
   "plugin.install_hint": "Klikk på en .zip-utvidelsespakke for å installere eller en mappe for å åpne",
   "plugin.install_success": "Utvidelsen ble installert:",
-  "plugin.install_error": "Installering av utvidelsen mislyktes:"
+  "plugin.install_error": "Installering av utvidelsen mislyktes:",
+  "plugin.permissions": "Tillatelser",
+  "plugin.permissions_required": "Autorisasjon kreves før aktivering",
+  "plugin.permissions_intro": "Denne utvidelsen ber om følgende tillatelser:",
+  "plugin.permissions_allow": "Tillat og aktiver",
+  "plugin.market": "Utvidelsesmarked",
+  "plugin.market_refresh": "Oppdater",
+  "plugin.market_no_url": "Skriv inn URL-en til utvidelsesmarkedets indeks.",
+  "plugin.market_empty": "Ingen utvidelser tilgjengelig i markedet.",
+  "plugin.market_installed": "Installert",
+  "plugin.market_update_available": "Oppdatering tilgjengelig",
+  "plugin.market_incompatible": "Ikke kompatibel med denne appversjonen",
+  "plugin.market_install": "Installer / Oppdater",
+  "plugin.market_downloading": "Laster ned og installerer..."
 }

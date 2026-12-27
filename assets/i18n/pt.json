@@ -357,5 +357,18 @@
   "plugin.install_empty": "Nenhum pacote de plugin correspondente",
   "plugin.install_hint": "Clique em um pacote .zip para instalar ou em uma pasta para entrar",
   "plugin.install_success": "Plugin instalado:",
-  "plugin.install_error": "Falha ao instalar o plugin:"
+  "plugin.install_error": "Falha ao instalar o plugin:",
+  "plugin.permissions": "Permissões",
+  "plugin.permissions_required": "Autorização necessária antes de ativar",
+  "plugin.permissions_intro": "Este plugin solicita as seguintes permissões:",
+  "plugin.permissions_allow": "Permitir e ativar",
+  "plugin.market": "Mercado de plugins",
+  "plugin.market_refresh": "Atualizar",
+  "plugin.market_no_url": "Digite a URL do índice do mercado de plugins.",
+  "plugin.market_empty": "Nenhum plugin disponível no mercado.",
+  "plugin.market_installed": "Instalado",
+  "plugin.market_update_available": "Atualização disponível",
+  "plugin.market_incompatible": "Incompatível com esta versão do aplicativo",
+  "plugin.market_install": "Instalar / Atualizar",
+  "plugin.market_downloading": "Baixando e instalando..."
 }

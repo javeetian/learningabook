@@ -357,5 +357,18 @@
   "plugin.install_empty": "कोई मेल खाता प्लगइन पैकेज नहीं",
   "plugin.install_hint": "इंस्टॉल करने के लिए .zip प्लगइन पैकेज पर, प्रवेश करने के लिए फ़ोल्डर पर क्लिक करें",
   "plugin.install_success": "प्लगइन इंस्टॉल हुआ:",
-  "plugin.install_error": "प्लगइन इंस्टॉल विफल:"
+  "plugin.install_error": "प्लगइन इंस्टॉल विफल:",
+  "plugin.permissions": "अनुमतियाँ",
+  "plugin.permissions_required": "सक्षम करने से पहले अनुमति आवश्यक है",
+  "plugin.permissions_intro": "यह प्लगइन निम्न अनुमतियों का अनुरोध करता है:",
+  "plugin.permissions_allow": "अनुमति दें और सक्षम करें",
+  "plugin.market": "प्लगइन मार्केट",
+  "plugin.market_refresh": "रिफ़्रेश करें",
+  "plugin.market_no_url": "प्लगइन मार्केट इंडेक्स URL दर्ज करें।",
+  "plugin.market_empty": "मार्केट में कोई प्लगइन उपलब्ध नहीं है।",
+  "plugin.market_installed": "इंस्टॉल है",
+  "plugin.market_update_available": "अपडेट उपलब्ध है",
+  "plugin.market_incompatible": "इस ऐप संस्करण के साथ असंगत",
+  "plugin.market_install": "इंस्टॉल / अपडेट करें",
+  "plugin.market_downloading": "डाउनलोड और इंस्टॉल हो रहा है..."
 }

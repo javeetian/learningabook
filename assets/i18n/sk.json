@@ -357,5 +357,18 @@
   "plugin.install_empty": "Žiadne zodpovedajúce balíčky pluginov",
   "plugin.install_hint": "Kliknutím na balíček .zip pluginu ho nainštalujte, kliknutím na priečinok doň vstúpte",
   "plugin.install_success": "Plugin bol nainštalovaný:",
-  "plugin.install_error": "Inštalácia pluginu zlyhala:"
+  "plugin.install_error": "Inštalácia pluginu zlyhala:",
+  "plugin.permissions": "Povolenia",
+  "plugin.permissions_required": "Pred povolením je potrebné oprávnenie",
+  "plugin.permissions_intro": "Tento plugin žiada nasledujúce povolenia:",
+  "plugin.permissions_allow": "Povoliť a zapnúť",
+  "plugin.market": "Trh pluginov",
+  "plugin.market_refresh": "Obnoviť",
+  "plugin.market_no_url": "Zadajte URL indexu trhu pluginov.",
+  "plugin.market_empty": "V trhu nie sú dostupné žiadne pluginy.",
+  "plugin.market_installed": "Nainštalované",
+  "plugin.market_update_available": "Dostupná aktualizácia",
+  "plugin.market_incompatible": "Nekompatibilné s touto verziou aplikácie",
+  "plugin.market_install": "Inštalovať / Aktualizovať",
+  "plugin.market_downloading": "Sťahovanie a inštalácia..."
 }

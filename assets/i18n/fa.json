@@ -357,5 +357,18 @@
   "plugin.install_empty": "بسته افزونه مطابقی وجود ندارد",
   "plugin.install_hint": "برای نصب روی بسته .zip افزونه و برای ورود روی پوشه کلیک کنید",
   "plugin.install_success": "افزونه نصب شد:",
-  "plugin.install_error": "نصب افزونه ناموفق بود:"
+  "plugin.install_error": "نصب افزونه ناموفق بود:",
+  "plugin.permissions": "مجوزها",
+  "plugin.permissions_required": "قبل از فعال‌سازی نیاز به مجوز است",
+  "plugin.permissions_intro": "این افزونه مجوزهای زیر را درخواست می‌کند:",
+  "plugin.permissions_allow": "اجازه و فعال‌سازی",
+  "plugin.market": "بازار افزونه‌ها",
+  "plugin.market_refresh": "بازخوانی",
+  "plugin.market_no_url": "نشانی اینترنتی فهرست بازار افزونه‌ها را وارد کنید.",
+  "plugin.market_empty": "هیچ افزونه‌ای در بازار موجود نیست.",
+  "plugin.market_installed": "نصب‌شده",
+  "plugin.market_update_available": "به‌روزرسانی موجود است",
+  "plugin.market_incompatible": "با این نسخه برنامه ناسازگار است",
+  "plugin.market_install": "نصب / به‌روزرسانی",
+  "plugin.market_downloading": "در حال دانلود و نصب..."
 }

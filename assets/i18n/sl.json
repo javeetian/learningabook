@@ -357,5 +357,18 @@
   "plugin.install_empty": "Ni ujemajočih se paketov vtičnikov",
   "plugin.install_hint": "Kliknite paket .zip za namestitev ali mapo za vstop",
   "plugin.install_success": "Vtičnik je nameščen:",
-  "plugin.install_error": "Namestitev vtičnika ni uspela:"
+  "plugin.install_error": "Namestitev vtičnika ni uspela:",
+  "plugin.permissions": "Dovoljenja",
+  "plugin.permissions_required": "Pred omogočanjem je potrebna odobritev",
+  "plugin.permissions_intro": "Ta vtičnik zahteva naslednja dovoljenja:",
+  "plugin.permissions_allow": "Dovoli in omogoči",
+  "plugin.market": "Trg vtičnikov",
+  "plugin.market_refresh": "Osveži",
+  "plugin.market_no_url": "Vnesite URL indeksa trga vtičnikov.",
+  "plugin.market_empty": "Na trgu ni na voljo nobenih vtičnikov.",
+  "plugin.market_installed": "Nameščeno",
+  "plugin.market_update_available": "Na voljo je posodobitev",
+  "plugin.market_incompatible": "Ni združljivo s to različico aplikacije",
+  "plugin.market_install": "Namesti / Posodobi",
+  "plugin.market_downloading": "Prenašanje in nameščanje..."
 }

@@ -357,5 +357,18 @@
   "plugin.install_empty": "Eşleşen eklenti paketi yok",
   "plugin.install_hint": "Yüklemek için .zip eklenti paketine, girmek için klasöre tıklayın",
   "plugin.install_success": "Eklenti yüklendi:",
-  "plugin.install_error": "Eklenti yüklenemedi:"
+  "plugin.install_error": "Eklenti yüklenemedi:",
+  "plugin.permissions": "İzinler",
+  "plugin.permissions_required": "Etkinleştirmeden önce izin gerekli",
+  "plugin.permissions_intro": "Bu eklenti aşağıdaki izinleri istiyor:",
+  "plugin.permissions_allow": "İzin ver ve etkinleştir",
+  "plugin.market": "Eklenti Mağazası",
+  "plugin.market_refresh": "Yenile",
+  "plugin.market_no_url": "Eklenti mağazası dizin URL'sini girin.",
+  "plugin.market_empty": "Mağazada kullanılabilir eklenti yok.",
+  "plugin.market_installed": "Yüklü",
+  "plugin.market_update_available": "Güncelleme mevcut",
+  "plugin.market_incompatible": "Bu uygulama sürümüyle uyumsuz",
+  "plugin.market_install": "Yükle / Güncelle",
+  "plugin.market_downloading": "İndiriliyor ve yükleniyor..."
 }

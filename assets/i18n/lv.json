@@ -357,5 +357,18 @@
   "plugin.install_empty": "Nav atbilstošu spraudņu pakotņu",
   "plugin.install_hint": "Noklikšķiniet uz .zip spraudņa pakotnes, lai instalētu, vai uz mapes, lai ieietu",
   "plugin.install_success": "Spraudnis instalēts:",
-  "plugin.install_error": "Spraudņa instalēšana neizdevās:"
+  "plugin.install_error": "Spraudņa instalēšana neizdevās:",
+  "plugin.permissions": "Atļaujas",
+  "plugin.permissions_required": "Pirms iespējošanas nepieciešama atļauja",
+  "plugin.permissions_intro": "Šis spraudnis pieprasa šādas atļaujas:",
+  "plugin.permissions_allow": "Atļaut un iespējot",
+  "plugin.market": "Spraudņu tirgus",
+  "plugin.market_refresh": "Atsvaidzināt",
+  "plugin.market_no_url": "Ievadiet spraudņu tirgus indeksa URL.",
+  "plugin.market_empty": "Tirgū nav pieejamu spraudņu.",
+  "plugin.market_installed": "Instalēts",
+  "plugin.market_update_available": "Pieejams atjauninājums",
+  "plugin.market_incompatible": "Nav saderīgs ar šo lietotnes versiju",
+  "plugin.market_install": "Instalēt / Atjaunināt",
+  "plugin.market_downloading": "Lejupielādē un instalē..."
 }

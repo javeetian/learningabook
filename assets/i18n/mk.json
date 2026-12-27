@@ -357,5 +357,18 @@
   "plugin.install_empty": "Нема соодветни пакети со додатоци",
   "plugin.install_hint": "Кликнете на .zip пакет со додаток за инсталација или на папка за влез",
   "plugin.install_success": "Додатокот е инсталиран:",
-  "plugin.install_error": "Инсталацијата на додатокот не успеа:"
+  "plugin.install_error": "Инсталацијата на додатокот не успеа:",
+  "plugin.permissions": "Дозволи",
+  "plugin.permissions_required": "Потребна е дозвола пред овозможување",
+  "plugin.permissions_intro": "Овој додаток ги бара следните дозволи:",
+  "plugin.permissions_allow": "Дозволи и овозможи",
+  "plugin.market": "Пазар на додатоци",
+  "plugin.market_refresh": "Освежи",
+  "plugin.market_no_url": "Внесете URL на индексот на пазарот на додатоци.",
+  "plugin.market_empty": "На пазарот нема достапни додатоци.",
+  "plugin.market_installed": "Инсталирано",
+  "plugin.market_update_available": "Достапно ажурирање",
+  "plugin.market_incompatible": "Не е компатибилно со оваа верзија на апликацијата",
+  "plugin.market_install": "Инсталирај / Ажурирај",
+  "plugin.market_downloading": "Се презема и инсталира..."
 }

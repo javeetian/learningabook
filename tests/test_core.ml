@@ -1065,6 +1065,7 @@ let test_external_plugins () =
         ("runtime", `String "process");
         ("entrypoint", `String python_exe);
         ("args", `List [`String "${plugin_dir}/plugin.py"]);
+        ("permissions", `List [`String "reader.selection"; `String "ui.menu"]);
       ])
   in
   write_file (Filename.concat pdir "manifest.json") manifest_json;
@@ -1129,13 +1130,33 @@ for line in sys.stdin:
   eq_str "external plugin i18n zh-CN"
     (External_plugins.plugin_tr "exttest" "menu.title" "fb") "测试菜单";
   External_plugins.set_host_state ~language:"en" ~theme:"light";
+  let saved = ref [] in
+  let save_setting k v = saved := (k, v) :: !saved in
   (match External_plugins.list_plugins () with
    | [p] ->
        eq_str "external plugin scanned id" p.External_plugins.s_id "exttest";
        eq_str "external plugin scanned name" p.External_plugins.s_name "ExtTest";
-       check "external plugin enabled by default" p.External_plugins.s_enabled;
+       check "external plugin disabled until permission consent"
+         (not p.External_plugins.s_enabled && not p.External_plugins.s_consent_ok);
+       eq_int "external plugin permissions parsed"
+         (List.length p.External_plugins.s_permissions) 2;
        check "external plugin valid" p.External_plugins.s_valid
    | _ -> check "external plugin scanned list" false);
+  External_plugins.set_enabled_persistent ~save_setting "exttest" true;
+  check "external enable without consent stays disabled"
+    (match External_plugins.list_plugins () with
+     | [p] -> not p.External_plugins.s_enabled
+     | _ -> false);
+  check "external grant permissions"
+    (External_plugins.grant_permissions ~save_setting "exttest");
+  check "external consent persisted"
+    (List.exists (fun (k, _) ->
+         k = "plugin.external.exttest.consent") !saved);
+  External_plugins.set_enabled_persistent ~save_setting "exttest" true;
+  check "external enabled after consent"
+    (match External_plugins.list_plugins () with
+     | [p] -> p.External_plugins.s_enabled && p.External_plugins.s_consent_ok
+     | _ -> false);
   let commands = ref [] in
   External_plugins.refresh_ui_ref := (fun () -> ());
   External_plugins.execute_commands_ref :=
@@ -1196,8 +1217,6 @@ for line in sys.stdin:
                = Some (`String "INVOKED:s1:hello"))
         | _ -> check "external command shape" false)
    | [] -> check "external command received" false);
-  let saved = ref [] in
-  let save_setting k v = saved := (k, v) :: !saved in
   External_plugins.set_enabled_persistent ~save_setting "exttest" false;
   check "external disable persisted"
     (List.mem ("plugin.external.exttest", "0") !saved);
@@ -1316,6 +1335,120 @@ for line in sys.stdin:
   External_plugins.shutdown ();
   rm_rf base
 
+let test_plugin_market () =
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "lab_market_test_%d" (Unix.getpid ()))
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then begin
+      if Sys.is_directory p then begin
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        (try Unix.rmdir p with _ -> ())
+      end else (try Sys.remove p with _ -> ())
+    end
+  in
+  let rec mkdir_p p =
+    if Sys.file_exists p then ()
+    else begin
+      mkdir_p (Filename.dirname p);
+      (try Unix.mkdir p 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+    end
+  in
+  let write_file p s =
+    let oc = open_out_bin p in
+    output_string oc s;
+    close_out oc
+  in
+  rm_rf base;
+  mkdir_p base;
+  let zip_path = Filename.concat base "pkg.zip" in
+  let z = Zip.open_out zip_path in
+  Zip.add_entry "hello" z "manifest.json";
+  Zip.close_out z;
+  let sha = Sha256.digest_file_hex zip_path in
+  let index_path = Filename.concat base "index.json" in
+  let index_json =
+    Yojson.Basic.to_string
+      (`Assoc [
+        ("version", `Int 1);
+        ("plugins", `List [
+          `Assoc [
+            ("id", `String "mkttest");
+            ("name", `String "Market Test");
+            ("version", `String "1.0.0");
+            ("description", `String "Market test plugin");
+            ("author", `String "Tester");
+            ("api_version", `Int 1);
+            ("min_app_version", `String "1.0.0.0");
+            ("download_url", `String "pkg.zip");
+            ("sha256", `String sha);
+            ("size", `Int 1);
+          ];
+          `Assoc [
+            ("id", `String "badsha");
+            ("name", `String "Bad Sha");
+            ("version", `String "1.0.0");
+            ("api_version", `Int 1);
+            ("download_url", `String "x.zip");
+            ("sha256", `String "zz");
+          ];
+          `Assoc [
+            ("id", `String "newapp");
+            ("name", `String "New App");
+            ("version", `String "2.0.0");
+            ("api_version", `Int 1);
+            ("min_app_version", `String "9.9.9.9");
+            ("download_url", `String "pkg.zip");
+            ("sha256", `String sha);
+          ];
+        ]);
+      ])
+  in
+  write_file index_path index_json;
+  (match Plugin_market.fetch_index ~url:index_path ~timeout_ms:5000 with
+   | Error msg -> check ("market fetch_index ok: " ^ msg) false
+   | Ok entries ->
+       eq_int "market entries count" (List.length entries) 2;
+       (match List.find_opt (fun (e : Plugin_market.entry) ->
+                  e.Plugin_market.e_id = "mkttest") entries with
+        | Some e ->
+            eq_str "market entry name" e.Plugin_market.e_name "Market Test";
+            check "market entry download url resolved"
+              (contains_sub e.Plugin_market.e_download_url "pkg.zip");
+            check "market entry compatible"
+              (Plugin_market.entry_compatible ~app_version:"1.2.0.0" e);
+            (match Plugin_market.download_package
+                     ~url:e.Plugin_market.e_download_url ~timeout_ms:5000
+                     ~expected_sha256:e.Plugin_market.e_sha256 with
+             | Ok tmp ->
+                 check "market download file exists" (Sys.file_exists tmp);
+                 eq_str "market download sha"
+                   (Sha256.digest_file_hex tmp) sha;
+                 (try Sys.remove tmp with _ -> ())
+             | Error msg -> check ("market download ok: " ^ msg) false);
+            (match Plugin_market.download_package
+                     ~url:e.Plugin_market.e_download_url ~timeout_ms:5000
+                     ~expected_sha256:(String.make 64 '0') with
+             | Error msg ->
+                 check "market download rejects bad sha"
+                   (contains_sub msg "sha256 mismatch")
+             | Ok tmp ->
+                 (try Sys.remove tmp with _ -> ());
+                 check "market download rejects bad sha" false)
+        | None -> check "market entry found" false);
+       (match List.find_opt (fun (e : Plugin_market.entry) ->
+                  e.Plugin_market.e_id = "newapp") entries with
+        | Some e ->
+            check "market entry incompatible version"
+              (not (Plugin_market.entry_compatible
+                      ~app_version:"1.2.0.0" e))
+        | None -> check "market incompatible entry found" false));
+  (match Plugin_market.parse_index ~base_url:index_path "not json" with
+   | Error _ -> check "market invalid json rejected" true
+   | Ok _ -> check "market invalid json rejected" false);
+  rm_rf base
+
 let () =
   test_db ();
   test_translate ();
@@ -1328,5 +1461,6 @@ let () =
   test_format_plugin_framework ();
   test_builtin_gui_plugin ();
   test_external_plugins ();
+  test_plugin_market ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

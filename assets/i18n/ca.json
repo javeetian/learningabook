@@ -357,5 +357,18 @@
   "plugin.install_empty": "No hi ha paquets de complement coincidents",
   "plugin.install_hint": "Feu clic en un paquet .zip per instal·lar-lo o en una carpeta per entrar-hi",
   "plugin.install_success": "Complement instal·lat:",
-  "plugin.install_error": "No s'ha pogut instal·lar el complement:"
+  "plugin.install_error": "No s'ha pogut instal·lar el complement:",
+  "plugin.permissions": "Permisos",
+  "plugin.permissions_required": "Cal autorització abans d'activar",
+  "plugin.permissions_intro": "Aquest complement sol·licita els permisos següents:",
+  "plugin.permissions_allow": "Permet i activa",
+  "plugin.market": "Mercat de complements",
+  "plugin.market_refresh": "Actualitza",
+  "plugin.market_no_url": "Introduïu l'URL de l'índex del mercat de complements.",
+  "plugin.market_empty": "No hi ha complements disponibles al mercat.",
+  "plugin.market_installed": "Instal·lat",
+  "plugin.market_update_available": "Actualització disponible",
+  "plugin.market_incompatible": "Incompatible amb aquesta versió de l'aplicació",
+  "plugin.market_install": "Instal·la / Actualitza",
+  "plugin.market_downloading": "S'està baixant i instal·lant..."
 }

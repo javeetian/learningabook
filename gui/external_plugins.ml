@@ -129,6 +129,7 @@ type plugin_state = {
   mutable ps_error : string option;
   mutable ps_display_name : string option;
   mutable ps_display_desc : string option;
+  mutable ps_consent_ok : bool;
   ps_i18n : (string, (string, string) Hashtbl.t) Hashtbl.t;
 }
 
@@ -144,6 +145,7 @@ type plugin_summary = {
   s_dir : string;
   s_valid : bool;
   s_permissions : string list;
+  s_consent_ok : bool;
 }
 
 (* ── 全局状态 ── *)
@@ -158,6 +160,7 @@ let gui_ready_ref : bool ref = ref false
 let refresh_ui_ref : (unit -> unit) ref = ref (fun () -> ())
 let execute_commands_ref : (string -> Yojson.Basic.t list -> unit) ref =
   ref (fun _ _ -> ())
+let get_setting_ref : (string -> string option) ref = ref (fun _ -> None)
 
 type incoming =
   | Line of string * int * string
@@ -570,6 +573,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
                 ps_contributions = empty_contributions; ps_proc = None;
                 ps_error = Some ("duplicate plugin id: " ^ m.m_id);
                 ps_display_name = None; ps_display_desc = None;
+                ps_consent_ok = false;
                 ps_i18n = load_plugin_i18n dir;
               } in
               Hashtbl.replace plugins id st;
@@ -581,6 +585,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
                 ps_contributions = empty_contributions; ps_proc = None;
                 ps_error = None;
                 ps_display_name = None; ps_display_desc = None;
+                ps_consent_ok = false;
                 ps_i18n = load_plugin_i18n dir;
               } in
               Hashtbl.replace plugins m.m_id st;
@@ -593,6 +598,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
               ps_contributions = empty_contributions; ps_proc = None;
               ps_error = Some msg;
               ps_display_name = None; ps_display_desc = None;
+              ps_consent_ok = false;
               ps_i18n = load_plugin_i18n dir;
             } in
             Hashtbl.replace plugins name st;
@@ -600,14 +606,31 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
       end
     end) dirs
 
+let permissions_signature (perms : string list) : string =
+  if perms = [] then ""
+  else
+    let sorted = List.sort compare perms in
+    Sha256.digest_string_hex (String.concat "\n" sorted)
+
 let load_enabled_states ~(get_setting : string -> string option) : unit =
+  get_setting_ref := get_setting;
   List.iter (fun id ->
     match Hashtbl.find_opt plugins id with
     | Some st when st.ps_manifest <> None ->
         (match get_setting (setting_key_prefix ^ id) with
          | Some "0" -> st.ps_enabled <- false
          | Some "1" -> st.ps_enabled <- true
-         | _ -> ())
+         | _ -> ());
+        let perms =
+          match st.ps_manifest with Some m -> m.m_permissions | None -> []
+        in
+        let sigv = permissions_signature perms in
+        let granted =
+          sigv = ""
+          || get_setting (setting_key_prefix ^ id ^ ".consent") = Some sigv
+        in
+        st.ps_consent_ok <- granted;
+        if not granted then st.ps_enabled <- false
     | _ -> ()) !plugin_order
 
 let set_host_state ~(language : string) ~(theme : string) : unit =
@@ -748,11 +771,37 @@ let start_plugin (st : plugin_state) : unit =
   match st.ps_manifest with
   | None -> ()
   | Some m ->
-      if st.ps_proc = None && st.ps_enabled then begin
+      if st.ps_proc = None && st.ps_enabled && st.ps_consent_ok then begin
         st.ps_status <- Starting;
         if not (spawn_plugin st m) then
           (try !refresh_ui_ref () with _ -> ())
       end
+
+let process_alive (pid : int) : bool =
+  try
+    match Unix.waitpid [Unix.WNOHANG] pid with
+    | (0, _) -> true
+    | _ -> false
+  with
+  | Unix.Unix_error (Unix.ECHILD, _, _) -> false
+  | _ -> false
+
+(* 优雅退出宽限期：先发送 shutdown + 关闭 stdin；超过 1 秒仍未退出则强制结束 *)
+let watch_and_reap_process (pid : int) : unit =
+  ignore (Thread.create (fun () ->
+    let deadline = Unix.gettimeofday () +. 1.0 in
+    let rec loop () =
+      if process_alive pid then begin
+        if Unix.gettimeofday () < deadline then begin
+          Unix.sleepf 0.05;
+          loop ()
+        end else begin
+          (try Unix.kill pid Sys.sigkill with _ -> ());
+          (try ignore (Unix.waitpid [] pid) with _ -> ())
+        end
+      end
+    in
+    try loop () with _ -> ()) ())
 
 let stop_plugin (st : plugin_state) : unit =
   match st.ps_proc with
@@ -766,6 +815,7 @@ let stop_plugin (st : plugin_state) : unit =
          flush p.ph_out
        with _ -> ());
       (try close_out p.ph_out with _ -> ());
+      watch_and_reap_process p.ph_pid;
       st.ps_proc <- None;
       st.ps_status <- Stopped;
       st.ps_contributions <- empty_contributions
@@ -959,20 +1009,44 @@ let list_plugins () : plugin_summary list =
           s_dir = st.ps_dir;
           s_valid = valid;
           s_permissions = perms;
+          s_consent_ok = st.ps_consent_ok;
         }) !plugin_order
+
+let grant_permissions ~(save_setting : string -> string -> unit)
+    (id : string) : bool =
+  match Hashtbl.find_opt plugins id with
+  | Some st when st.ps_manifest <> None ->
+      let perms =
+        match st.ps_manifest with Some m -> m.m_permissions | None -> []
+      in
+      let sigv = permissions_signature perms in
+      st.ps_consent_ok <- true;
+      if sigv <> "" then
+        (try save_setting (setting_key_prefix ^ id ^ ".consent") sigv
+         with _ -> ());
+      true
+  | _ -> false
 
 let set_enabled_persistent ~(save_setting : string -> string -> unit)
     (id : string) (flag : bool) : unit =
   match Hashtbl.find_opt plugins id with
   | Some st when st.ps_manifest <> None ->
-      st.ps_enabled <- flag;
-      (try save_setting (setting_key_prefix ^ id) (if flag then "1" else "0")
-       with _ -> ());
-      if flag then begin
-        if !gui_ready_ref then start_plugin st
-      end else
-        stop_plugin st;
-      (try !refresh_ui_ref () with _ -> ())
+      let perms =
+        match st.ps_manifest with Some m -> m.m_permissions | None -> []
+      in
+      if flag && perms <> [] && not st.ps_consent_ok then begin
+        st.ps_enabled <- false;
+        (try !refresh_ui_ref () with _ -> ())
+      end else begin
+        st.ps_enabled <- flag;
+        (try save_setting (setting_key_prefix ^ id) (if flag then "1" else "0")
+         with _ -> ());
+        if flag then begin
+          if !gui_ready_ref then start_plugin st
+        end else
+          stop_plugin st;
+        (try !refresh_ui_ref () with _ -> ())
+      end
   | _ -> ()
 
 let uninstall (id : string) : bool =
@@ -1058,19 +1132,14 @@ let extract_plugin_zip (zip_path : string) (dest : string) :
 
 (** 重新扫描插件目录并保留已有插件的启用状态；GUI 就绪时重启动启用中的插件 *)
 let rescan_plugins () : unit =
-  let prev_enabled =
-    Hashtbl.fold (fun id st acc -> (id, st.ps_enabled) :: acc) plugins []
-  in
   Hashtbl.iter (fun _ st -> stop_plugin st) plugins;
   match !data_dir_ref with
   | None -> ()
   | Some data_dir ->
       let hv = !host_version_ref in
+      let get_setting = !get_setting_ref in
       scan_plugins ~data_dir ~host_version:hv;
-      List.iter (fun (id, en) ->
-        match Hashtbl.find_opt plugins id with
-        | Some st -> st.ps_enabled <- en
-        | None -> ()) prev_enabled;
+      load_enabled_states ~get_setting;
       if !gui_ready_ref then start_enabled_plugins ();
       (try !refresh_ui_ref () with _ -> ())
 

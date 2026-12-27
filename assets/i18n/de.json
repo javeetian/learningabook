@@ -357,5 +357,18 @@
   "plugin.install_empty": "Keine passenden Plugin-Pakete",
   "plugin.install_hint": "Klicken Sie auf ein .zip-Plugin-Paket zum Installieren, auf einen Ordner zum Öffnen",
   "plugin.install_success": "Plugin installiert:",
-  "plugin.install_error": "Plugin-Installation fehlgeschlagen:"
+  "plugin.install_error": "Plugin-Installation fehlgeschlagen:",
+  "plugin.permissions": "Berechtigungen",
+  "plugin.permissions_required": "Autorisierung vor dem Aktivieren erforderlich",
+  "plugin.permissions_intro": "Dieses Plugin fordert die folgenden Berechtigungen an:",
+  "plugin.permissions_allow": "Zulassen und aktivieren",
+  "plugin.market": "Plugin-Markt",
+  "plugin.market_refresh": "Aktualisieren",
+  "plugin.market_no_url": "Geben Sie die Index-URL des Plugin-Markts ein.",
+  "plugin.market_empty": "Keine Plugins im Markt verfügbar.",
+  "plugin.market_installed": "Installiert",
+  "plugin.market_update_available": "Update verfügbar",
+  "plugin.market_incompatible": "Nicht kompatibel mit dieser App-Version",
+  "plugin.market_install": "Installieren / Aktualisieren",
+  "plugin.market_downloading": "Wird heruntergeladen und installiert..."
 }

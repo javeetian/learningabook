@@ -357,5 +357,18 @@
   "plugin.install_empty": "Няма съвпадащи пакети с плъгини",
   "plugin.install_hint": "Щракнете върху .zip пакет с плъгин за инсталиране или върху папка за вход",
   "plugin.install_success": "Плъгинът е инсталиран:",
-  "plugin.install_error": "Инсталирането на плъгина е неуспешно:"
+  "plugin.install_error": "Инсталирането на плъгина е неуспешно:",
+  "plugin.permissions": "Разрешения",
+  "plugin.permissions_required": "Изисква се разрешение преди включване",
+  "plugin.permissions_intro": "Този плъгин иска следните разрешения:",
+  "plugin.permissions_allow": "Разреши и включи",
+  "plugin.market": "Пазар на плъгини",
+  "plugin.market_refresh": "Обнови",
+  "plugin.market_no_url": "Въведете URL на индекса на пазара на плъгини.",
+  "plugin.market_empty": "Няма налични плъгини на пазара.",
+  "plugin.market_installed": "Инсталиран",
+  "plugin.market_update_available": "Налично обновление",
+  "plugin.market_incompatible": "Несъвместим с тази версия на приложението",
+  "plugin.market_install": "Инсталиране / Обновяване",
+  "plugin.market_downloading": "Изтегляне и инсталиране..."
 }

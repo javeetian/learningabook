@@ -357,5 +357,18 @@
   "plugin.install_empty": "אין חבילות תוסף תואמות",
   "plugin.install_hint": "לחץ על חבילת תוסף .zip להתקנה או על תיקייה לכניסה",
   "plugin.install_success": "התוסף הותקן:",
-  "plugin.install_error": "התקנת התוסף נכשלה:"
+  "plugin.install_error": "התקנת התוסף נכשלה:",
+  "plugin.permissions": "הרשאות",
+  "plugin.permissions_required": "נדרש אישור לפני הפעלה",
+  "plugin.permissions_intro": "תוסף זה מבקש את ההרשאות הבאות:",
+  "plugin.permissions_allow": "אפשר והפעל",
+  "plugin.market": "שוק התוספים",
+  "plugin.market_refresh": "רענן",
+  "plugin.market_no_url": "הזן כתובת URL של אינדקס שוק התוספים.",
+  "plugin.market_empty": "אין תוספים זמינים בשוק.",
+  "plugin.market_installed": "מותקן",
+  "plugin.market_update_available": "עדכון זמין",
+  "plugin.market_incompatible": "לא תואם לגרסת היישום הזו",
+  "plugin.market_install": "התקן / עדכן",
+  "plugin.market_downloading": "מוריד ומתקין..."
 }

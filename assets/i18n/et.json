@@ -357,5 +357,18 @@
   "plugin.install_empty": "Sobivaid lisandmooduli pakette pole",
   "plugin.install_hint": "Klõpsake installimiseks .zip lisandmooduli paketil või kausta sisenemiseks kaustal",
   "plugin.install_success": "Lisandmoodul installitud:",
-  "plugin.install_error": "Lisandmooduli installimine ebaõnnestus:"
+  "plugin.install_error": "Lisandmooduli installimine ebaõnnestus:",
+  "plugin.permissions": "Õigused",
+  "plugin.permissions_required": "Enne lubamist on vaja luba",
+  "plugin.permissions_intro": "See lisandmoodul taotleb järgmisi õigusi:",
+  "plugin.permissions_allow": "Luba ja luba kasutada",
+  "plugin.market": "Lisandmoodulite turg",
+  "plugin.market_refresh": "Värskenda",
+  "plugin.market_no_url": "Sisestage lisandmoodulite turu indeksi URL.",
+  "plugin.market_empty": "Turul pole saadaolevaid lisandmooduleid.",
+  "plugin.market_installed": "Installitud",
+  "plugin.market_update_available": "Saadaval on värskendus",
+  "plugin.market_incompatible": "Ei ühildu selle rakenduse versiooniga",
+  "plugin.market_install": "Installi / Värskenda",
+  "plugin.market_downloading": "Allalaadimine ja installimine..."
 }

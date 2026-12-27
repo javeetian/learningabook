@@ -357,5 +357,18 @@
   "plugin.install_empty": "Нема одговарајућих пакета додатака",
   "plugin.install_hint": "Кликните на .zip пакет додатка за инсталацију или на фасциклу за улаз",
   "plugin.install_success": "Додатак је инсталиран:",
-  "plugin.install_error": "Инсталација додатка није успела:"
+  "plugin.install_error": "Инсталација додатка није успела:",
+  "plugin.permissions": "Дозволе",
+  "plugin.permissions_required": "Потребна је дозвола пре укључивања",
+  "plugin.permissions_intro": "Овај додатак захтева следеће дозволе:",
+  "plugin.permissions_allow": "Дозволи и укључи",
+  "plugin.market": "Пијаца додатака",
+  "plugin.market_refresh": "Освежи",
+  "plugin.market_no_url": "Унесите URL индекса пијаце додатака.",
+  "plugin.market_empty": "На пијаци нема доступних додатака.",
+  "plugin.market_installed": "Инсталирано",
+  "plugin.market_update_available": "Доступно ажурирање",
+  "plugin.market_incompatible": "Није компатибилно са овом верзијом апликације",
+  "plugin.market_install": "Инсталирај / Ажурирај",
+  "plugin.market_downloading": "Преузимање и инсталација..."
 }

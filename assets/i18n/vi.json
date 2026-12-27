@@ -357,5 +357,18 @@
   "plugin.install_empty": "Không có gói plugin phù hợp",
   "plugin.install_hint": "Nhấp vào gói plugin .zip để cài đặt, nhấp vào thư mục để vào",
   "plugin.install_success": "Đã cài đặt plugin:",
-  "plugin.install_error": "Cài đặt plugin thất bại:"
+  "plugin.install_error": "Cài đặt plugin thất bại:",
+  "plugin.permissions": "Quyền",
+  "plugin.permissions_required": "Cần cấp quyền trước khi bật",
+  "plugin.permissions_intro": "Plugin này yêu cầu các quyền sau:",
+  "plugin.permissions_allow": "Cho phép và bật",
+  "plugin.market": "Chợ plugin",
+  "plugin.market_refresh": "Làm mới",
+  "plugin.market_no_url": "Nhập URL chỉ mục chợ plugin.",
+  "plugin.market_empty": "Không có plugin nào trong chợ.",
+  "plugin.market_installed": "Đã cài đặt",
+  "plugin.market_update_available": "Có bản cập nhật",
+  "plugin.market_incompatible": "Không tương thích với phiên bản ứng dụng này",
+  "plugin.market_install": "Cài đặt / Cập nhật",
+  "plugin.market_downloading": "Đang tải xuống và cài đặt..."
 }

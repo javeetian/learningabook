@@ -357,5 +357,18 @@
   "plugin.install_empty": "Hakuna vifurushi vya programu jalizi vinavyolingana",
   "plugin.install_hint": "Bofya kifurushi cha .zip ili kusakinisha, au folda kuingia",
   "plugin.install_success": "Programu jalizi imesakinishwa:",
-  "plugin.install_error": "Usakinishaji wa programu jalizi umeshindikana:"
+  "plugin.install_error": "Usakinishaji wa programu jalizi umeshindikana:",
+  "plugin.permissions": "Ruhusa",
+  "plugin.permissions_required": "Uidhinishaji unahitajika kabla ya kuwezesha",
+  "plugin.permissions_intro": "Programu jalizi hii inaomba ruhusa zifuatazo:",
+  "plugin.permissions_allow": "Ruhusu na uwashe",
+  "plugin.market": "Soko la programu jalizi",
+  "plugin.market_refresh": "Onyesha upya",
+  "plugin.market_no_url": "Weka URL ya faharasa ya soko la programu jalizi.",
+  "plugin.market_empty": "Hakuna programu jalizi zinazopatikana sokoni.",
+  "plugin.market_installed": "Imesakinishwa",
+  "plugin.market_update_available": "Sasisho linapatikana",
+  "plugin.market_incompatible": "Haiendani na toleo hili la programu",
+  "plugin.market_install": "Sakinisha / Sasisha",
+  "plugin.market_downloading": "Inapakua na kusakinisha..."
 }

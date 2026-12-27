@@ -357,5 +357,18 @@
   "plugin.install_empty": "一致するプラグインパッケージがありません",
   "plugin.install_hint": ".zip プラグインパッケージをクリックしてインストール、フォルダをクリックして移動",
   "plugin.install_success": "プラグインをインストールしました：",
-  "plugin.install_error": "プラグインのインストールに失敗しました："
+  "plugin.install_error": "プラグインのインストールに失敗しました：",
+  "plugin.permissions": "権限",
+  "plugin.permissions_required": "有効にする前に承認が必要です",
+  "plugin.permissions_intro": "このプラグインは次の権限を要求しています：",
+  "plugin.permissions_allow": "許可して有効化",
+  "plugin.market": "プラグインマーケット",
+  "plugin.market_refresh": "更新",
+  "plugin.market_no_url": "プラグインマーケットのインデックス URL を入力してください。",
+  "plugin.market_empty": "マーケットに利用可能なプラグインがありません。",
+  "plugin.market_installed": "インストール済み",
+  "plugin.market_update_available": "更新可能",
+  "plugin.market_incompatible": "このアプリバージョンと互換性がありません",
+  "plugin.market_install": "インストール / 更新",
+  "plugin.market_downloading": "ダウンロードしてインストール中..."
 }

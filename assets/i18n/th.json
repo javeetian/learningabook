@@ -357,5 +357,18 @@
   "plugin.install_empty": "ไม่มีแพ็กเกจปลั๊กอินที่ตรงกัน",
   "plugin.install_hint": "คลิกแพ็กเกจปลั๊กอิน .zip เพื่อติดตั้ง คลิกโฟลเดอร์เพื่อเข้า",
   "plugin.install_success": "ติดตั้งปลั๊กอินแล้ว:",
-  "plugin.install_error": "ติดตั้งปลั๊กอินไม่สำเร็จ:"
+  "plugin.install_error": "ติดตั้งปลั๊กอินไม่สำเร็จ:",
+  "plugin.permissions": "สิทธิ์",
+  "plugin.permissions_required": "ต้องอนุญาตก่อนเปิดใช้งาน",
+  "plugin.permissions_intro": "ปลั๊กอินนี้ขอสิทธิ์ต่อไปนี้:",
+  "plugin.permissions_allow": "อนุญาตและเปิดใช้งาน",
+  "plugin.market": "ตลาดปลั๊กอิน",
+  "plugin.market_refresh": "รีเฟรช",
+  "plugin.market_no_url": "ป้อน URL ดัชนีตลาดปลั๊กอิน",
+  "plugin.market_empty": "ไม่มีปลั๊กอินในตลาด",
+  "plugin.market_installed": "ติดตั้งแล้ว",
+  "plugin.market_update_available": "มีอัปเดต",
+  "plugin.market_incompatible": "ไม่เข้ากันกับเวอร์ชันแอปนี้",
+  "plugin.market_install": "ติดตั้ง / อัปเดต",
+  "plugin.market_downloading": "กำลังดาวน์โหลดและติดตั้ง..."
 }

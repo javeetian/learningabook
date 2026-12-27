@@ -370,6 +370,7 @@ type menu_callbacks = {
   on_close : unit -> unit;
   on_show_language_chooser : unit -> unit;
   on_show_plugin_manager : unit -> unit;
+  on_show_plugin_market : unit -> unit;
   on_set_theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ] -> unit;
   current_theme : unit -> [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ];
   on_edit_custom_theme : unit -> unit;
@@ -629,6 +630,9 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     (10, { Menu.label = Menu.Text (Locale.tr "menu.builtin_plugins" ^ "...");
            Menu.content =
              Menu.Action (fun () -> callbacks.on_show_plugin_manager ()) });
+    (20, { Menu.label = Menu.Text (Locale.tr "plugin.market" ^ "...");
+           Menu.content =
+             Menu.Action (fun () -> callbacks.on_show_plugin_market ()) });
   ] in
   let plugins_menu =
     { Menu.label = Menu.Text (Locale.tr "sidebar.plugins");

@@ -357,5 +357,18 @@
   "plugin.install_empty": "মেলানো প্লাগইন প্যাকেজ নেই",
   "plugin.install_hint": "ইনস্টল করতে .zip প্লাগইন প্যাকেজে, ঢুকতে ফোল্ডারে ক্লিক করুন",
   "plugin.install_success": "প্লাগইন ইনস্টল হয়েছে:",
-  "plugin.install_error": "প্লাগইন ইনস্টল ব্যর্থ:"
+  "plugin.install_error": "প্লাগইন ইনস্টল ব্যর্থ:",
+  "plugin.permissions": "অনুমতি",
+  "plugin.permissions_required": "সক্রিয় করার আগে অনুমোদন প্রয়োজন",
+  "plugin.permissions_intro": "এই প্লাগইন নিম্নলিখিত অনুমতিগুলি অনুরোধ করে:",
+  "plugin.permissions_allow": "অনুমতি দিন ও সক্রিয় করুন",
+  "plugin.market": "প্লাগইন মার্কেট",
+  "plugin.market_refresh": "রিফ্রেশ",
+  "plugin.market_no_url": "প্লাগইন মার্কেট সূচকের URL লিখুন।",
+  "plugin.market_empty": "মার্কেটে কোনো প্লাগইন পাওয়া যায়নি।",
+  "plugin.market_installed": "ইনস্টল করা হয়েছে",
+  "plugin.market_update_available": "আপডেট উপলব্ধ",
+  "plugin.market_incompatible": "এই অ্যাপ সংস্করণের সাথে অসামঞ্জস্যপূর্ণ",
+  "plugin.market_install": "ইনস্টল / আপডেট",
+  "plugin.market_downloading": "ডাউনলোড ও ইনস্টল করা হচ্ছে..."
 }

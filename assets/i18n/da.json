@@ -357,5 +357,18 @@
   "plugin.install_empty": "Ingen matchende udvidelsespakker",
   "plugin.install_hint": "Klik på en .zip-udvidelsespakke for at installere eller en mappe for at åbne",
   "plugin.install_success": "Udvidelsen blev installeret:",
-  "plugin.install_error": "Installation af udvidelsen mislykkedes:"
+  "plugin.install_error": "Installation af udvidelsen mislykkedes:",
+  "plugin.permissions": "Tilladelser",
+  "plugin.permissions_required": "Autorisation kræves før aktivering",
+  "plugin.permissions_intro": "Denne udvidelse anmoder om følgende tilladelser:",
+  "plugin.permissions_allow": "Tillad og aktivér",
+  "plugin.market": "Udvidelsesmarked",
+  "plugin.market_refresh": "Opdater",
+  "plugin.market_no_url": "Indtast URL til udvidelsesmarkedets indeks.",
+  "plugin.market_empty": "Ingen udvidelser tilgængelige på markedet.",
+  "plugin.market_installed": "Installeret",
+  "plugin.market_update_available": "Opdatering tilgængelig",
+  "plugin.market_incompatible": "Ikke kompatibel med denne appversion",
+  "plugin.market_install": "Installer / Opdater",
+  "plugin.market_downloading": "Downloader og installerer..."
 }
