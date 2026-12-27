@@ -1,0 +1,956 @@
+(** 课堂会话层：教师 TCP 服务端 / 学生客户端、房间状态、讨论、随堂测验收集。
+    不直接依赖 Bogue；UI 通过 [snapshot] / [version] 轮询状态。 *)
+
+open Classroom_protocol
+
+type role = Teacher | Student
+
+type status =
+  | Disconnected
+  | Connecting
+  | Connected
+  | Reconnecting
+  | Failed of string
+
+type submission = {
+  sub_student_id : string;
+  sub_student_name : string;
+  sub_answers : answer option list;
+  sub_score : int;
+  sub_total : int;
+}
+
+type conn = {
+  mutable cn_id : string;
+  mutable cn_name : string;
+  cn_sock : Unix.file_descr;
+  cn_ic : in_channel;
+  cn_oc : out_channel;
+  mutable cn_closed : bool;
+}
+
+type stats_record = {
+  st_quiz_id : string;
+  st_total_students : int;
+  st_submissions : int;
+  st_average : float;
+  st_per_question : question_stat list;
+}
+
+type snapshot = {
+  snap_role : role;
+  snap_name : string;
+  snap_room : string;
+  snap_host : string;
+  snap_port : int;
+  snap_status : status;
+  snap_error : string option;
+  snap_members : member list;
+  snap_teacher : string;
+  snap_book : book_info;
+  snap_page : int;
+  snap_total_pages : int;
+  snap_locked : bool;
+  snap_follow : bool;
+  snap_highlights : highlight list;
+  snap_chat : chat_message list;
+  snap_quiz : quiz option;
+  snap_quiz_submitted : bool;
+  snap_quiz_result : (bool list * int) option;
+  snap_quiz_stats : stats_record option;
+  snap_quiz_ended : bool;
+  snap_version : int;
+}
+
+type t = {
+  role : role;
+  my_name : string;
+  my_id : string;
+  mutable room_code : string;
+  mutable host : string;
+  mutable port : int;
+  mutable status : status;
+  mutable error : string option;
+  mutable members : member list;
+  mutable teacher_name : string;
+  mutable book : book_info;
+  mutable teacher_page : int;
+  mutable teacher_total_pages : int;
+  mutable locked : bool;
+  mutable follow : bool;
+  mutable remote_highlights : highlight list;
+  mutable chat : chat_message list;
+  mutable quiz : quiz option;
+  mutable quiz_submitted : bool;
+  mutable quiz_answers : answer option list;
+  mutable quiz_result : (bool list * int) option;
+  mutable quiz_stats : stats_record option;
+  mutable quiz_ended : bool;
+  mutable submissions : submission list;
+  mutable version : int;
+  mutable stop : bool;
+  mutable server_sock : Unix.file_descr option;
+  mutable student_conn : conn option;
+  mutable teacher_clients : conn list;
+  lock : Mutex.t;
+  write_lock : Mutex.t;
+  id_counter : int ref;
+}
+
+let max_line_bytes = 1024 * 1024
+let max_chat_messages = 100
+let max_students = 100
+
+let with_lock t f =
+  Mutex.lock t.lock;
+  Fun.protect ~finally:(fun () -> Mutex.unlock t.lock) (fun () -> f ())
+
+let bump_locked t = t.version <- t.version + 1
+
+let next_id t =
+  incr t.id_counter;
+  Printf.sprintf "%s-%d" t.my_id !(t.id_counter)
+
+let status_to_string = function
+  | Disconnected -> "disconnected"
+  | Connecting -> "connecting"
+  | Connected -> "connected"
+  | Reconnecting -> "reconnecting"
+  | Failed _ -> "failed"
+
+let snapshot (t : t) : snapshot =
+  with_lock t (fun () ->
+    {
+      snap_role = t.role;
+      snap_name = t.my_name;
+      snap_room = t.room_code;
+      snap_host = t.host;
+      snap_port = t.port;
+      snap_status = t.status;
+      snap_error = t.error;
+      snap_members = t.members;
+      snap_teacher = t.teacher_name;
+      snap_book = t.book;
+      snap_page = t.teacher_page;
+      snap_total_pages = t.teacher_total_pages;
+      snap_locked = t.locked;
+      snap_follow = t.follow;
+      snap_highlights = t.remote_highlights;
+      snap_chat = t.chat;
+      snap_quiz = t.quiz;
+      snap_quiz_submitted = t.quiz_submitted;
+      snap_quiz_result = t.quiz_result;
+      snap_quiz_stats = t.quiz_stats;
+      snap_quiz_ended = t.quiz_ended;
+      snap_version = t.version;
+    })
+
+let version (t : t) : int = with_lock t (fun () -> t.version)
+let role (t : t) = t.role
+let is_connected (t : t) =
+  with_lock t (fun () -> match t.status with Connected -> true | _ -> false)
+
+(* ── 连接读写 ── *)
+
+let send_json_conn (t : t) (conn : conn) (json : Yojson.Basic.t) : bool =
+  if conn.cn_closed then false
+  else begin
+    Mutex.lock t.write_lock;
+    let ok =
+      try
+        if conn.cn_closed then false
+        else begin
+          output_string conn.cn_oc (Yojson.Basic.to_string json);
+          output_char conn.cn_oc '\n';
+          flush conn.cn_oc;
+          true
+        end
+      with _ -> false
+    in
+    Mutex.unlock t.write_lock;
+    ok
+  end
+
+let close_conn (conn : conn) : unit =
+  if not conn.cn_closed then begin
+    conn.cn_closed <- true;
+    (try Unix.shutdown conn.cn_sock Unix.SHUTDOWN_ALL with _ -> ());
+    (try close_in_noerr conn.cn_ic with _ -> ());
+    (try close_out_noerr conn.cn_oc with _ -> ())
+  end
+
+let read_line_limited (ic : in_channel) (max_len : int) :
+    (string option, string) result =
+  let buf = Buffer.create 128 in
+  let rec loop () =
+    match input_char ic with
+    | '\n' ->
+        let s = Buffer.contents buf in
+        let n = String.length s in
+        let s = if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s in
+        if String.length s > max_len then Error "message too large"
+        else Ok (Some s)
+    | '\r' -> loop ()
+    | c ->
+        if Buffer.length buf >= max_len then Error "message too large"
+        else begin Buffer.add_char buf c; loop () end
+    | exception End_of_file ->
+        if Buffer.length buf > 0 then Ok (Some (Buffer.contents buf))
+        else Ok None
+    | exception exn -> Error (Printexc.to_string exn)
+  in
+  loop ()
+
+let broadcast_list (t : t) (conns : conn list) (msg : message) : unit =
+  let json = message_to_json msg in
+  List.iter (fun conn -> ignore (send_json_conn t conn json)) conns
+
+let teacher_conns (t : t) : conn list =
+  with_lock t (fun () -> t.teacher_clients)
+
+let broadcast_teacher (t : t) (msg : message) : unit =
+  broadcast_list t (teacher_conns t) msg
+
+let send_to_student (t : t) (msg : message) : bool =
+  let conn = with_lock t (fun () -> t.student_conn) in
+  match conn with
+  | Some c when not c.cn_closed ->
+      send_json_conn t c (message_to_json msg)
+  | _ -> false
+
+(* ── 教师服务端 ── *)
+
+let member_of_conn (conn : conn) (book : book_info) : member =
+  {
+    m_id = conn.cn_id;
+    m_name = conn.cn_name;
+    m_role = "student";
+    m_book_hash = book.bi_hash;
+    m_book_title = book.bi_title;
+  }
+
+let make_welcome_locked (t : t) : message =
+  Welcome {
+    w_teacher = t.teacher_name;
+    w_room = t.room_code;
+    w_page = t.teacher_page;
+    w_total_pages = t.teacher_total_pages;
+    w_book = t.book;
+    w_locked = t.locked;
+    w_members = t.members;
+    w_highlights = t.remote_highlights;
+  }
+
+let handle_teacher_client (t : t) (conn : conn) : unit =
+  let known = ref false in
+  let remove_client () =
+    with_lock t (fun () ->
+      if List.memq conn t.teacher_clients then begin
+        t.teacher_clients <- List.filter (fun c -> c != conn) t.teacher_clients;
+        t.members <- List.filter (fun m -> m.m_id <> conn.cn_id) t.members;
+        bump_locked t
+      end);
+    broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
+    close_conn conn
+  in
+  let handle_message (msg : message) =
+    match msg with
+    | Hello h ->
+        if h.h_room <> with_lock t (fun () -> t.room_code) then begin
+          ignore (send_json_conn t conn
+            (message_to_json (Error_msg "invalid room code")));
+          raise Exit
+        end;
+        if not !known then begin
+          let room_full = with_lock t (fun () -> List.length t.members >= max_students) in
+          if room_full then begin
+            ignore (send_json_conn t conn
+              (message_to_json (Error_msg "classroom is full")));
+            raise Exit
+          end;
+          let desired_id =
+            let id = String.trim h.h_student_id in
+            if id = "" then
+              Printf.sprintf "stu-%d-%d" (Unix.getpid ())
+                (Random.int 1000000)
+            else id
+          in
+          known := true;
+          conn.cn_name <- h.h_name;
+          with_lock t (fun () ->
+            let existing =
+              List.find_opt (fun m -> m.m_id = desired_id) t.members
+            in
+            (match existing with
+             | Some m ->
+                 conn.cn_id <- m.m_id;
+                 conn.cn_name <- m.m_name
+             | None ->
+                 let used =
+                   List.exists (fun m -> m.m_id = desired_id) t.members
+                 in
+                 let id =
+                   if used then
+                     Printf.sprintf "%s-%d" desired_id (Random.int 100000)
+                   else desired_id
+                 in
+                 conn.cn_id <- id;
+                 t.members <-
+                   t.members @ [member_of_conn conn h.h_book]
+            );
+            bump_locked t);
+          ignore (send_json_conn t conn (message_to_json (make_welcome_locked t)));
+          (* 发送当前测验状态与最近讨论 *)
+          let quiz, chat_list = with_lock t (fun () -> (t.quiz, t.chat)) in
+          (match quiz with
+           | Some q -> ignore (send_json_conn t conn (message_to_json (Quiz_start q)))
+           | None -> ());
+          List.iter (fun c ->
+            ignore (send_json_conn t conn (message_to_json (Chat c)))) chat_list;
+          broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
+          let stats = with_lock t (fun () -> t.quiz_stats) in
+          (match stats with
+           | Some s ->
+               ignore (send_json_conn t conn
+                 (message_to_json (Quiz_stats {
+                    qst_quiz_id = s.st_quiz_id;
+                    qst_total_students = s.st_total_students;
+                    qst_submissions = s.st_submissions;
+                    qst_average = s.st_average;
+                    qst_per_question = s.st_per_question;
+                  })))
+           | None -> ())
+        end
+    | Chat c when !known ->
+        let c =
+          { c with
+            c_from = conn.cn_name;
+            c_role = "student";
+            c_page = with_lock t (fun () -> t.teacher_page);
+          }
+        in
+        let target_chat =
+          with_lock t (fun () ->
+            t.chat <- (t.chat @ [c]);
+            while List.length t.chat > max_chat_messages do
+              t.chat <- List.tl t.chat
+            done;
+            bump_locked t);
+          with_lock t (fun () -> t.chat)
+        in
+        ignore target_chat;
+        broadcast_teacher t (Chat c)
+    | Quiz_answer a when !known ->
+        let accepted =
+          with_lock t (fun () ->
+            match t.quiz with
+            | Some quiz when quiz.quiz_id = a.qa_quiz_id ->
+                if List.exists (fun s -> s.sub_student_id = conn.cn_id)
+                     t.submissions then false
+                else begin
+                  let _, score = grade_quiz quiz a.qa_answers in
+                  let sub = {
+                    sub_student_id = conn.cn_id;
+                    sub_student_name = conn.cn_name;
+                    sub_answers = a.qa_answers;
+                    sub_score = score;
+                    sub_total = List.length quiz.quiz_questions;
+                  } in
+                  t.submissions <- t.submissions @ [sub];
+                  let qstats, avg =
+                    compute_quiz_stats ~total_students:(List.length t.members)
+                      quiz
+                      (List.map (fun s -> s.sub_answers) t.submissions)
+                  in
+                  t.quiz_stats <- Some {
+                    st_quiz_id = quiz.quiz_id;
+                    st_total_students = List.length t.members;
+                    st_submissions = List.length t.submissions;
+                    st_average = avg;
+                    st_per_question = qstats;
+                  };
+                  bump_locked t;
+                  true
+                end
+            | _ -> false)
+        in
+        if accepted then begin
+          match with_lock t (fun () -> t.quiz_stats) with
+          | Some s ->
+              broadcast_teacher t (Quiz_stats {
+                qst_quiz_id = s.st_quiz_id;
+                qst_total_students = s.st_total_students;
+                qst_submissions = s.st_submissions;
+                qst_average = s.st_average;
+                qst_per_question = s.st_per_question;
+              })
+          | None -> ()
+        end
+    | Ping ->
+        ignore (send_json_conn t conn (message_to_json Pong))
+    | Leave ->
+        raise Exit
+    | _ -> ()
+  in
+  (try
+     let rec loop () =
+       match read_line_limited conn.cn_ic max_line_bytes with
+       | Error _ -> ()
+       | Ok None -> ()
+       | Ok (Some line) ->
+           let line = String.trim line in
+           if line <> "" then begin
+             match Yojson.Basic.from_string line with
+             | json ->
+                 (match message_of_json json with
+                  | Ok msg -> handle_message msg
+                  | Error _ -> ());
+                 loop ()
+             | exception _ -> ()
+           end else loop ()
+     in
+     loop ()
+   with Exit -> ()
+      | _ -> ());
+  if !known then remove_client ()
+  else close_conn conn
+
+let rec accept_loop (t : t) (server_sock : Unix.file_descr) : unit =
+  if not (with_lock t (fun () -> t.stop)) then begin
+    let accepted =
+      try
+        let sock, _ = Unix.accept server_sock in
+        Ok sock
+      with exn -> Error exn
+    in
+    match accepted with
+    | Error _ ->
+        if not (with_lock t (fun () -> t.stop)) then
+          (try Unix.sleepf 0.05 with _ -> ());
+        accept_loop t server_sock
+    | Ok sock ->
+        let ic = Unix.in_channel_of_descr sock in
+        let oc = Unix.out_channel_of_descr sock in
+        let conn = {
+          cn_id = "";
+          cn_name = "";
+          cn_sock = sock;
+          cn_ic = ic;
+          cn_oc = oc;
+          cn_closed = false;
+        } in
+        (try
+           with_lock t (fun () ->
+             if List.length t.teacher_clients >= max_students then
+               conn.cn_closed <- true
+             else begin
+               t.teacher_clients <- t.teacher_clients @ [conn];
+               bump_locked t
+             end);
+           if conn.cn_closed then close_conn conn
+           else ignore (Thread.create (fun () -> handle_teacher_client t conn) ())
+         with _ -> close_conn conn);
+        accept_loop t server_sock
+  end
+
+let create_teacher ~(name : string) ~(port : int) ~(book : book_info) :
+    (t, string) result =
+  let name = String.trim name in
+  if name = "" then Error "name is empty"
+  else if port <= 0 || port > 65535 then Error "invalid port"
+  else
+    try
+      let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      (try Unix.setsockopt sock Unix.SO_REUSEADDR true with _ -> ());
+      (try Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_any, port))
+       with exn -> Unix.close sock; raise exn);
+      Unix.listen sock 32;
+      let t = {
+        role = Teacher;
+        my_name = name;
+        my_id = "teacher";
+        room_code = generate_room_code ();
+        host = "0.0.0.0";
+        port;
+        status = Connected;
+        error = None;
+        members = [];
+        teacher_name = name;
+        book;
+        teacher_page = 1;
+        teacher_total_pages = 0;
+        locked = false;
+        follow = true;
+        remote_highlights = [];
+        chat = [];
+        quiz = None;
+        quiz_submitted = false;
+        quiz_answers = [];
+        quiz_result = None;
+        quiz_stats = None;
+        quiz_ended = false;
+        submissions = [];
+        version = 1;
+        stop = false;
+        server_sock = Some sock;
+        student_conn = None;
+        teacher_clients = [];
+        lock = Mutex.create ();
+        write_lock = Mutex.create ();
+        id_counter = ref 0;
+      } in
+      ignore (Thread.create (fun () -> accept_loop t sock) ());
+      Ok t
+    with
+    | Unix.Unix_error (err, _, _) ->
+        Error ("cannot start classroom server: " ^ Unix.error_message err)
+    | exn -> Error (Printexc.to_string exn)
+
+(* ── 学生客户端 ── *)
+
+let connect_socket ~(host : string) ~(port : int) ~(timeout : float) :
+    (Unix.file_descr, string) result =
+  try
+    let addr = Unix.gethostbyname host in
+    let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.set_nonblock sock;
+    (try
+       Unix.connect sock (Unix.ADDR_INET (addr.Unix.h_addr_list.(0), port))
+     with
+     | Unix.Unix_error ((Unix.EINPROGRESS | Unix.EWOULDBLOCK | Unix.EAGAIN), _, _) ->
+         ()
+     | Unix.Unix_error (err, _, _) ->
+         Unix.close sock;
+         raise (Unix.Unix_error (err, "connect", "")));
+    let _, writable, _ = Unix.select [] [sock] [] timeout in
+    if writable = [] then begin
+      (try Unix.close sock with _ -> ());
+      Error "connection timed out"
+    end else begin
+      match Unix.getsockopt_error sock with
+      | None ->
+          Unix.clear_nonblock sock;
+          Ok sock
+      | Some err ->
+          (try Unix.close sock with _ -> ());
+          Error (Unix.error_message err)
+    end
+  with
+  | Not_found -> Error "host not found"
+  | Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
+  | exn -> Error (Printexc.to_string exn)
+
+let append_chat_locked (t : t) (c : chat_message) : unit =
+  t.chat <- t.chat @ [c];
+  while List.length t.chat > max_chat_messages do
+    t.chat <- List.tl t.chat
+  done;
+  bump_locked t
+
+let handle_student_message (t : t) (msg : message) : unit =
+  match msg with
+  | Welcome w ->
+      with_lock t (fun () ->
+        t.members <- w.w_members;
+        t.teacher_name <- w.w_teacher;
+        t.room_code <- (if w.w_room <> "" then w.w_room else t.room_code);
+        t.teacher_page <- w.w_page;
+        t.teacher_total_pages <- w.w_total_pages;
+        t.book <- w.w_book;
+        t.locked <- w.w_locked;
+        t.remote_highlights <- w.w_highlights;
+        t.status <- Connected;
+        t.error <- None;
+        bump_locked t)
+  | Beacon b ->
+      with_lock t (fun () ->
+        t.teacher_page <- b.b_page;
+        t.teacher_total_pages <- b.b_total_pages;
+        t.book <- b.b_book;
+        t.locked <- b.b_locked;
+        t.remote_highlights <- b.b_highlights;
+        bump_locked t)
+  | Participants ms ->
+      with_lock t (fun () -> t.members <- ms; bump_locked t)
+  | Chat c ->
+      with_lock t (fun () -> append_chat_locked t c)
+  | Quiz_start q ->
+      with_lock t (fun () ->
+        t.quiz <- Some q;
+        t.quiz_submitted <- false;
+        t.quiz_answers <- [];
+        t.quiz_result <- None;
+        t.quiz_stats <- None;
+        t.quiz_ended <- false;
+        bump_locked t)
+  | Quiz_stats s ->
+      with_lock t (fun () ->
+        t.quiz_stats <- Some {
+          st_quiz_id = s.qst_quiz_id;
+          st_total_students = s.qst_total_students;
+          st_submissions = s.qst_submissions;
+          st_average = s.qst_average;
+          st_per_question = s.qst_per_question;
+        };
+        bump_locked t)
+  | Quiz_end e ->
+      with_lock t (fun () ->
+        if match t.quiz with
+           | Some q -> q.quiz_id = e.qe_quiz_id
+           | None -> true
+        then t.quiz_ended <- true;
+        bump_locked t)
+  | Error_msg msg ->
+      with_lock t (fun () ->
+        t.error <- Some msg;
+        t.status <- Failed msg;
+        bump_locked t)
+  | Leave ->
+      with_lock t (fun () ->
+        t.status <- Disconnected;
+        bump_locked t)
+  | Ping ->
+      ignore (send_to_student t Pong)
+  | _ -> ()
+
+let student_read_loop (t : t) (conn : conn) : unit =
+  try
+    let rec loop () =
+      if with_lock t (fun () -> t.stop) || conn.cn_closed then ()
+      else
+        match read_line_limited conn.cn_ic max_line_bytes with
+        | Error _ -> ()
+        | Ok None -> ()
+        | Ok (Some line) ->
+            let line = String.trim line in
+            if line <> "" then begin
+              (try
+                 match message_of_json (Yojson.Basic.from_string line) with
+                 | Ok msg -> handle_student_message t msg
+                 | Error _ -> ()
+               with _ -> ());
+              loop ()
+            end else loop ()
+    in
+    loop ()
+  with _ -> ()
+
+let student_connect_loop (t : t) : unit =
+  let max_retries = 5 in
+  let rec attempt (attempts : int) : unit =
+    if with_lock t (fun () -> t.stop) then ()
+    else begin
+      (match attempts with
+       | 0 -> ()
+       | _ -> ());
+      with_lock t (fun () ->
+        t.status <- (if attempts = 0 then Connecting else Reconnecting);
+        bump_locked t);
+      let host, port, room, name, book, my_id =
+        with_lock t (fun () -> (t.host, t.port, t.room_code, t.my_name, t.book, t.my_id))
+      in
+      match connect_socket ~host ~port ~timeout:3.0 with
+      | Error msg ->
+          if attempts + 1 >= max_retries then
+            with_lock t (fun () ->
+              t.status <- Failed msg;
+              t.error <- Some msg;
+              bump_locked t)
+          else begin
+            let delay = min 8.0 (0.5 *. (2.0 ** float_of_int attempts)) in
+            (try Unix.sleepf delay with _ -> ());
+            attempt (attempts + 1)
+          end
+      | Ok sock ->
+          let ic = Unix.in_channel_of_descr sock in
+          let oc = Unix.out_channel_of_descr sock in
+          let conn = {
+            cn_id = my_id;
+            cn_name = name;
+            cn_sock = sock;
+            cn_ic = ic;
+            cn_oc = oc;
+            cn_closed = false;
+          } in
+          with_lock t (fun () ->
+            t.student_conn <- Some conn;
+            t.status <- Connected;
+            t.error <- None;
+            bump_locked t);
+          ignore (send_json_conn t conn (message_to_json (Hello {
+            h_name = name;
+            h_student_id = my_id;
+            h_room = room;
+            h_book = book;
+          })));
+          student_read_loop t conn;
+          close_conn conn;
+          with_lock t (fun () ->
+            (match t.student_conn with
+             | Some c when c == conn -> t.student_conn <- None
+             | _ -> ());
+            if not t.stop then begin
+              t.status <- Reconnecting;
+              bump_locked t
+            end);
+          if not (with_lock t (fun () -> t.stop)) then begin
+            let wait = if attempts = 0 then 1.0 else min 8.0 (0.5 *. (2.0 ** float_of_int attempts)) in
+            (try Unix.sleepf wait with _ -> ());
+            attempt (if attempts + 1 >= max_retries then attempts else attempts + 1)
+          end
+    end
+  in
+  attempt 0
+
+let join_student ~(name : string) ~(host : string) ~(port : int)
+    ~(room : string) ~(book : book_info) : (t, string) result =
+  let name = String.trim name in
+  let host = String.trim host in
+  let room = normalize_room_code room in
+  if name = "" then Error "name is empty"
+  else if host = "" then Error "host is empty"
+  else if port <= 0 || port > 65535 then Error "invalid port"
+  else if not (room_code_valid room) then Error "invalid room code"
+  else begin
+    let my_id =
+      Printf.sprintf "stu-%d-%d" (Unix.getpid ()) (Random.int 1000000)
+    in
+    let t = {
+      role = Student;
+      my_name = name;
+      my_id;
+      room_code = room;
+      host;
+      port;
+      status = Connecting;
+      error = None;
+      members = [];
+      teacher_name = "";
+      book;
+      teacher_page = 1;
+      teacher_total_pages = 0;
+      locked = false;
+      follow = true;
+      remote_highlights = [];
+      chat = [];
+      quiz = None;
+      quiz_submitted = false;
+      quiz_answers = [];
+      quiz_result = None;
+      quiz_stats = None;
+      quiz_ended = false;
+      submissions = [];
+      version = 1;
+      stop = false;
+      server_sock = None;
+      student_conn = None;
+      teacher_clients = [];
+      lock = Mutex.create ();
+      write_lock = Mutex.create ();
+      id_counter = ref 0;
+    } in
+    ignore (Thread.create (fun () -> student_connect_loop t) ());
+    Ok t
+  end
+
+(* ── 公共操作 ── *)
+
+let close_session (t : t) : unit =
+  let server_sock, student_conn, teacher_clients =
+    with_lock t (fun () ->
+      t.stop <- true;
+      t.status <- Disconnected;
+      bump_locked t;
+      let ss = t.server_sock in
+      t.server_sock <- None;
+      let sc = t.student_conn in
+      t.student_conn <- None;
+      let tc = t.teacher_clients in
+      t.teacher_clients <- [];
+      (ss, sc, tc))
+  in
+  (match server_sock with
+   | Some s -> (try Unix.shutdown s Unix.SHUTDOWN_ALL with _ -> ());
+       (try Unix.close s with _ -> ())
+   | None -> ());
+  (match student_conn with Some c -> close_conn c | None -> ());
+  List.iter close_conn teacher_clients
+
+let leave_session (t : t) : unit =
+  (match t.role with
+   | Teacher -> broadcast_teacher t Leave
+   | Student -> ignore (send_to_student t Leave));
+  close_session t
+
+let set_follow (t : t) (follow : bool) : unit =
+  with_lock t (fun () -> t.follow <- follow; bump_locked t)
+
+let set_locked (t : t) (locked : bool) : unit =
+  with_lock t (fun () -> t.locked <- locked; bump_locked t)
+
+let publish_beacon (t : t) ~(page : int) ~(total_pages : int)
+    ~(book : book_info) ~(highlights : highlight list) : unit =
+  if t.role = Teacher then begin
+    with_lock t (fun () ->
+      t.teacher_page <- page;
+      t.teacher_total_pages <- total_pages;
+      t.book <- book;
+      t.remote_highlights <- highlights;
+      bump_locked t);
+    let locked = with_lock t (fun () -> t.locked) in
+    broadcast_teacher t (Beacon {
+      b_page = page;
+      b_total_pages = total_pages;
+      b_book = book;
+      b_locked = locked;
+      b_highlights = highlights;
+    })
+  end
+
+let add_chat (t : t) ~(page : int) (text : string) : bool =
+  let text = String.trim text in
+  if text = "" then false
+  else
+    let msg =
+      with_lock t (fun () ->
+        let id = next_id t in
+        {
+          c_id = id;
+          c_from = t.my_name;
+          c_role = (match t.role with Teacher -> "teacher" | Student -> "student");
+          c_text = text;
+          c_page = page;
+          c_ts = Unix.gettimeofday ();
+        })
+    in
+    match t.role with
+    | Teacher ->
+        with_lock t (fun () -> append_chat_locked t msg);
+        broadcast_teacher t (Chat msg);
+        true
+    | Student ->
+        send_to_student t (Chat msg)
+
+let student_submit_quiz (t : t) (answers : answer option list) : bool =
+  if t.role <> Student then false
+  else
+    let info =
+      with_lock t (fun () ->
+        match t.quiz with
+        | Some quiz when not t.quiz_submitted && not t.quiz_ended ->
+            let results, score = grade_quiz quiz answers in
+            t.quiz_answers <- answers;
+            let total = List.length quiz.quiz_questions in
+            t.quiz_result <- Some (results, score);
+            t.quiz_submitted <- true;
+            bump_locked t;
+            Some (quiz, results, score, total)
+        | _ -> None)
+    in
+    match info with
+    | None -> false
+    | Some (quiz, _results, score, total) ->
+        let student_id, student_name = with_lock t (fun () -> (t.my_id, t.my_name)) in
+        ignore (send_to_student t (Quiz_answer {
+          qa_student_id = student_id;
+          qa_student_name = student_name;
+          qa_quiz_id = quiz.quiz_id;
+          qa_answers = answers;
+          qa_score = score;
+          qa_total = total;
+        }));
+        true
+
+let teacher_start_quiz (t : t) (quiz : quiz) : unit =
+  if t.role = Teacher then begin
+    let stats, _ =
+      compute_quiz_stats
+        ~total_students:(with_lock t (fun () -> List.length t.members)) quiz []
+    in
+    with_lock t (fun () ->
+      t.quiz <- Some quiz;
+      t.submissions <- [];
+      t.quiz_ended <- false;
+      t.quiz_stats <- Some {
+        st_quiz_id = quiz.quiz_id;
+        st_total_students = List.length t.members;
+        st_submissions = 0;
+        st_average = 0.0;
+        st_per_question = stats;
+      };
+      bump_locked t);
+    broadcast_teacher t (Quiz_start quiz);
+    broadcast_teacher t (Quiz_stats {
+      qst_quiz_id = quiz.quiz_id;
+      qst_total_students = with_lock t (fun () -> List.length t.members);
+      qst_submissions = 0;
+      qst_average = 0.0;
+      qst_per_question = stats;
+    })
+  end
+
+let teacher_end_quiz (t : t) : unit =
+  if t.role = Teacher then begin
+    let quiz_id =
+      with_lock t (fun () ->
+        t.quiz_ended <- true;
+        bump_locked t;
+        match t.quiz with Some q -> Some q.quiz_id | None -> None)
+    in
+    match quiz_id with
+    | Some id -> broadcast_teacher t (Quiz_end { qe_quiz_id = id })
+    | None -> ()
+  end
+
+(* ── 测验结果保存 ── *)
+
+let rec mkdir_p (dir : string) : unit =
+  if Sys.file_exists dir then ()
+  else begin
+    mkdir_p (Filename.dirname dir);
+    (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  end
+
+let save_teacher_results (t : t) ~(data_dir : string) : (string, string) result =
+  if t.role <> Teacher then Error "not a teacher session"
+  else
+    let snap = snapshot t in
+    let quiz, submissions, chat =
+      with_lock t (fun () -> (t.quiz, t.submissions, t.chat))
+    in
+    match quiz with
+    | None -> Error "no quiz"
+    | Some quiz ->
+        try
+          let dir =
+            Filename.concat (Filename.concat data_dir "classroom")
+              snap.snap_room
+          in
+          mkdir_p dir;
+          let path = Filename.concat dir (quiz.quiz_id ^ ".json") in
+          let json =
+            `Assoc [
+              ("room", `String snap.snap_room);
+              ("teacher", `String snap.snap_teacher);
+              ("book", book_to_json snap.snap_book);
+              ("quiz", quiz_to_json quiz);
+              ("submissions",
+               `List (List.map (fun (s : submission) ->
+                 `Assoc [
+                   ("student_id", `String s.sub_student_id);
+                   ("student_name", `String s.sub_student_name);
+                   ("score", `Int s.sub_score);
+                   ("total", `Int s.sub_total);
+                   ("answers", `List (List.map answer_tagged_to_json s.sub_answers));
+                   ("saved_at", `Float (Unix.gettimeofday ()));
+                 ]) submissions));
+              ("chat",
+               `List (List.map chat_to_json chat));
+            ]
+          in
+          let oc = open_out_bin path in
+          Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
+            output_string oc (Yojson.Basic.pretty_to_string json);
+            output_char oc '\n');
+          Ok path
+        with exn -> Error (Printexc.to_string exn)

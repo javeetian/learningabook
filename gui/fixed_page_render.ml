@@ -450,6 +450,8 @@ let render_underlines_only () =
         (h_selection_flash_marks ()) (current_underlines ())
   | None -> ()
 
+let () = redraw_highlights_ref := render_underlines_only
+
 (** 短暂高亮一段原文（单击笔记/高亮卡片时提示对应段落） *)
 let flash_text_range (ch : int) (s : int) (e : int) =
   (match !flash_timeout with

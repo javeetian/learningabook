@@ -505,44 +505,6 @@ let show_about_dialog () =
   in
   show_modal popup
 
-(** 课堂模式尚未实现，点击模式菜单中的「课堂」时弹出提示 *)
-let show_classroom_pending_dialog () =
-  let open Bogue in
-  let c = dialog_colors () in
-  let w = 320 in
-  let title =
-    Layout.resident ~w ~h:28
-      (Widget.label ~size:18 ~align:Draw.Center
-         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.title"))
-  in
-  let msg =
-    Layout.resident ~w ~h:28
-      (Widget.label ~size:15 ~align:Draw.Center
-         ~fg:(Draw.opaque c.dc_muted) (Locale.tr "classroom.pending"))
-  in
-  let close_btn =
-    make_dialog_button ~w:96 ~h:30 ~text:(Locale.tr "classroom.close")
-      ~primary:true ~action:(fun () -> close_modal ())
-  in
-  let side = (w - 96) / 2 in
-  let footer =
-    Layout.flat ~name:"classroom_footer" ~sep:0 ~margins:0 [
-      Layout.empty ~w:side ~h:30 ();
-      close_btn;
-      Layout.empty ~w:(w - 96 - side) ~h:30 ();
-    ]
-  in
-  let popup =
-    Layout.tower ~name:"classroom_pending_popup" ~sep:10 ~hmargin:20 ~vmargin:18
-      ~align:Draw.Center ~background:(dialog_card_background c) [
-      title;
-      dialog_separator ~w ~color:c.dc_line;
-      msg;
-      footer;
-    ]
-  in
-  show_modal popup
-
 (** 自定义主题弹窗：编辑页面背景、文字、侧栏/界面背景与强调色（#RRGGBB） *)
 type custom_color_target = Custom_bg | Custom_text | Custom_sidebar | Custom_accent
 

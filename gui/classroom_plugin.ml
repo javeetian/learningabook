@@ -1,0 +1,1400 @@
+(** 课堂模式内置 GUI 插件：模式入口、创建/加入课堂、右侧课堂页签、
+    跟随教师翻页、教师高亮浮层、课堂讨论与随堂测验。 *)
+
+open Gui_plugin_intf
+open Runtime_state
+open Ui_dialogs
+open Classroom_protocol
+open Classroom_session
+
+include Gui_plugin_intf.Defaults
+
+(* ── 全局状态 ── *)
+
+let session_ref : Classroom_session.t option ref = ref None
+let context_ref : gui_context option ref = ref None
+let poll_timer_ref : Bogue.Timeout.t option ref = ref None
+let polling_ref = ref false
+let last_version_ref = ref (-1)
+let chat_draft_ref = ref ""
+let teacher_quiz_ref : quiz option ref = ref None
+let last_quiz_dialog_id : string option ref = ref None
+let follow_jump_ref = ref false
+let teacher_pub_sig_ref = ref ""
+let last_remote_sig_ref = ref ""
+
+let load_setting (k : string) : string option =
+  match !context_ref with
+  | Some ctx -> (try ctx.load_setting k with _ -> None)
+  | None -> None
+
+let save_setting (k : string) (v : string) : unit =
+  match !context_ref with
+  | Some ctx -> (try ctx.save_setting k v with _ -> ())
+  | None -> ()
+
+let theme_panel_colors (ctx : gui_context) =
+  let theme = Styles.get_theme (ctx.theme ()) in
+  let bg = theme.Styles.sidebar_bg in
+  let fg = theme.Styles.text_color in
+  let accent = theme.Styles.accent_color in
+  let muted = Ui_colors.rgb_mix fg bg 0.55 in
+  (bg, fg, accent, muted)
+
+let current_book_info (ctx : gui_context) : book_info =
+  match ctx.current_book () with
+  | None -> empty_book
+  | Some b ->
+      let fp = Classroom_protocol.book_fingerprint b.Plugin_intf.file_path in
+      {
+        bi_hash = fp;
+        bi_title = b.Plugin_intf.title;
+        bi_author = b.Plugin_intf.author;
+      }
+
+let current_page_highlights () : highlight list =
+  List.filter_map (fun (h : Db.highlight) ->
+    if h.Db.h_end_offset > h.Db.h_start_offset then
+      Some {
+        hl_chapter = h.Db.h_chapter_index;
+        hl_start = h.Db.h_start_offset;
+        hl_end = h.Db.h_end_offset;
+        hl_color = h.Db.h_color;
+        hl_style = h.Db.h_style;
+        hl_text = h.Db.h_text;
+      }
+    else None) !page_highlights
+
+let highlights_sig (hs : highlight list) : string =
+  String.concat "|"
+    (List.map (fun h ->
+       Printf.sprintf "%d:%d:%d:%s:%s"
+         h.hl_chapter h.hl_start h.hl_end h.hl_color h.hl_style) hs)
+
+let clear_classroom_highlights () =
+  if !classroom_highlights_ref <> [] then begin
+    classroom_highlights_ref := [];
+    (try !redraw_highlights_ref () with _ -> ())
+  end
+
+let local_addresses ~(port : int) : string =
+  let hostname = try Unix.gethostname () with _ -> "" in
+  let ips =
+    try
+      if hostname = "" then []
+      else
+        Unix.getaddrinfo hostname ""
+          [Unix.AI_FAMILY Unix.PF_INET]
+        |> List.filter_map (fun ai ->
+             match ai.Unix.ai_addr with
+             | Unix.ADDR_INET (addr, _) -> Some (Unix.string_of_inet_addr addr)
+             | _ -> None)
+    with _ -> []
+  in
+  let ips =
+    ips
+    |> List.filter (fun ip -> ip <> "127.0.0.1" && ip <> "0.0.0.0")
+    |> List.sort_uniq compare
+  in
+  let all =
+    List.map (fun ip -> ip ^ ":" ^ string_of_int port) ips
+    @ ["127.0.0.1:" ^ string_of_int port]
+  in
+  String.concat ", " all
+
+(* ── 会话助手 ── *)
+
+let book_matches (ctx : gui_context) (snap : Classroom_session.snapshot) : bool =
+  if snap.snap_book.bi_hash = "" then true
+  else
+    let local = (current_book_info ctx).bi_hash in
+    local <> "" && local = snap.snap_book.bi_hash
+
+let publish_teacher_now (ctx : gui_context) (t : Classroom_session.t)
+    ~(force : bool) : unit =
+  if Classroom_session.role t = Classroom_session.Teacher then begin
+    let page = ctx.current_page () in
+    let total = ctx.total_pages () in
+    let book = current_book_info ctx in
+    let highlights = current_page_highlights () in
+    let snap = Classroom_session.snapshot t in
+    let sigv =
+      Printf.sprintf "%d|%d|%s|%b|%s" page total book.bi_hash
+        snap.snap_locked (highlights_sig highlights)
+    in
+    if force || sigv <> !teacher_pub_sig_ref then begin
+      teacher_pub_sig_ref := sigv;
+      Classroom_session.publish_beacon t ~page
+        ~total_pages:total ~book ~highlights
+    end
+  end
+
+let update_student_overlay (ctx : gui_context) (snap : Classroom_session.snapshot) :
+    unit =
+  let highlights =
+    if snap.snap_role = Classroom_session.Student
+       && snap.snap_status = Classroom_session.Connected
+       && book_matches ctx snap
+    then snap.snap_highlights
+    else []
+  in
+  let sigv = highlights_sig highlights in
+  if sigv <> !last_remote_sig_ref then begin
+    last_remote_sig_ref := sigv;
+    classroom_highlights_ref :=
+      List.map (fun (h : highlight) ->
+        {
+          chl_chapter = h.hl_chapter;
+          chl_start = h.hl_start;
+          chl_end = h.hl_end;
+          chl_color = h.hl_color;
+          chl_style = h.hl_style;
+          chl_text = h.hl_text;
+        }) highlights;
+    (try !redraw_highlights_ref () with _ -> ())
+  end
+
+let sync_student_follow (ctx : gui_context) (snap : Classroom_session.snapshot) :
+    unit =
+  if snap.snap_role = Classroom_session.Student
+     && snap.snap_status = Classroom_session.Connected
+     && book_matches ctx snap
+     && (snap.snap_follow || snap.snap_locked)
+  then begin
+    let target = snap.snap_page in
+    let total = ctx.total_pages () in
+    if target >= 1 && total > 0 && target <= total
+       && ctx.current_page () <> target then begin
+      follow_jump_ref := true;
+      (try !go_page_abs_ref target with _ -> ());
+      follow_jump_ref := false
+    end
+  end
+
+let refresh_ui () =
+  (try Right_sidebar.refresh () with _ -> ())
+
+let close_old_session () =
+  (match !session_ref with
+   | Some old -> Classroom_session.close_session old
+   | None -> ());
+  session_ref := None
+
+let start_teacher_session (ctx : gui_context) ~(name : string) ~(port : int) :
+    (unit, string) result =
+  let book = current_book_info ctx in
+  match Classroom_session.create_teacher ~name ~port ~book with
+  | Error msg -> Error msg
+  | Ok t ->
+      close_old_session ();
+      session_ref := Some t;
+      chat_draft_ref := "";
+      teacher_quiz_ref := None;
+      last_version_ref := -1;
+      last_quiz_dialog_id := None;
+      teacher_pub_sig_ref := "";
+      last_remote_sig_ref := "";
+      follow_jump_ref := false;
+      (try !apply_layout_mode_ref Classroom with _ -> ());
+      (try !select_right_tab_ref "Classroom:classroom" with _ -> ());
+      publish_teacher_now ctx t ~force:true;
+      refresh_ui ();
+      Ok ()
+
+let start_student_session (ctx : gui_context) ~(name : string)
+    ~(host : string) ~(port : int) ~(room : string) : (unit, string) result =
+  let book = current_book_info ctx in
+  match Classroom_session.join_student ~name ~host ~port ~room ~book with
+  | Error msg -> Error msg
+  | Ok t ->
+      close_old_session ();
+      session_ref := Some t;
+      chat_draft_ref := "";
+      teacher_quiz_ref := None;
+      last_version_ref := -1;
+      last_quiz_dialog_id := None;
+      teacher_pub_sig_ref := "";
+      last_remote_sig_ref := "";
+      follow_jump_ref := false;
+      (try !apply_layout_mode_ref Classroom with _ -> ());
+      (try !select_right_tab_ref "Classroom:classroom" with _ -> ());
+      refresh_ui ();
+      Ok ()
+
+let leave_classroom () =
+  (match !session_ref with
+   | Some t -> Classroom_session.leave_session t
+   | None -> ());
+  session_ref := None;
+  chat_draft_ref := "";
+  teacher_quiz_ref := None;
+  last_quiz_dialog_id := None;
+  follow_jump_ref := false;
+  teacher_pub_sig_ref := "";
+  last_remote_sig_ref := "";
+  clear_classroom_highlights ();
+  (try !apply_layout_mode_ref Reading with _ -> ());
+  refresh_ui ()
+
+(* ── 输入弹窗（创建 / 加入课堂） ── *)
+
+let make_input_row c ~width ~initial ~max_chars ~on_change =
+  let open Bogue in
+  let inp =
+    Input_field.create ~font_size:13 ~width ~height:30 ~prompt:""
+      ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text
+      ~prompt_rgb:c.dc_muted ~border_rgb:c.dc_input_border
+      ~max_chars ~on_change initial
+  in
+  let room =
+    match Input_field.layout inp with
+    | Some r -> r
+    | None -> Layout.empty ~w:width ~h:30 ()
+  in
+  (inp, room)
+
+let label_rooms c ~w text =
+  if String.trim text = "" then []
+  else wrapped_label_rooms ~w ~size:12 ~line_h:18 ~fg:c.dc_text text
+
+let show_create_dialog () =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 460 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let name_default = Option.value ~default:"" (load_setting "classroom_name") in
+  let port_default = Option.value ~default:"8765" (load_setting "classroom_port") in
+  let name_ref = ref name_default in
+  let port_ref = ref port_default in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.create"))
+  in
+  let name_inp, name_room =
+    make_input_row c ~width:label_w ~initial:name_default ~max_chars:60
+      ~on_change:(fun i -> name_ref := Input_field.get_text i)
+  in
+  let _port_inp, port_room =
+    make_input_row c ~width:label_w ~initial:port_default ~max_chars:6
+      ~on_change:(fun i -> port_ref := Input_field.get_text i)
+  in
+  let error_lbl =
+    Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
+  in
+  let error_room = Layout.resident ~w:label_w ~h:18 error_lbl in
+  let set_error msg =
+    Widget.set_text error_lbl msg;
+    Widget.update error_lbl
+  in
+  let cancel_label = Locale.tr "font.cancel" in
+  let cancel_w = dialog_button_width ~min_w:88 cancel_label in
+  let cancel_btn =
+    make_dialog_button ~w:cancel_w ~h:30 ~text:cancel_label ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let create_label = Locale.tr "classroom.create" in
+  let create_w = dialog_button_width ~min_w:130 create_label in
+  let create_btn =
+    make_dialog_button ~w:create_w ~h:30 ~text:create_label ~primary:true
+      ~action:(fun () ->
+        let name = String.trim !name_ref in
+        let port_opt =
+          int_of_string_opt (String.trim !port_ref)
+        in
+        match !context_ref with
+        | None -> ()
+        | Some ctx ->
+            if name = "" then set_error (Locale.tr "classroom.name")
+            else
+              (match port_opt with
+               | None -> set_error (Locale.tr "classroom.port")
+               | Some p when p <= 0 || p > 65535 ->
+                   set_error (Locale.tr "classroom.port")
+               | Some p ->
+                   (match start_teacher_session ctx ~name ~port:p with
+                    | Ok () ->
+                        save_setting "classroom_name" name;
+                        save_setting "classroom_port" (string_of_int p);
+                        close_modal ()
+                    | Error msg -> set_error msg)))
+  in
+  let footer =
+    Layout.flat ~name:"classroom_create_footer" ~sep:8 ~margins:0
+      (Layout.empty ~w:(max 0 (content_w - create_w - cancel_w - 8)) ~h:30 ()
+       :: [create_btn; cancel_btn])
+  in
+  let popup =
+    Layout.tower ~name:"classroom_create_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.name")
+       @ [name_room]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.port")
+       @ [port_room; error_room; footer])
+  in
+  show_modal popup;
+  Sync.push (fun () -> (try Input_field.focus name_inp with _ -> ()))
+
+let parse_host_port (s : string) : (string * int, string) result =
+  let s = String.trim s in
+  match String.rindex_opt s ':' with
+  | None -> Error "address"
+  | Some i ->
+      let host = String.trim (String.sub s 0 i) in
+      let port_s =
+        String.trim (String.sub s (i + 1) (String.length s - i - 1))
+      in
+      if host = "" then Error "address"
+      else
+        match int_of_string_opt port_s with
+        | Some p when p > 0 && p <= 65535 -> Ok (host, p)
+        | _ -> Error "address"
+
+let show_join_dialog () =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 460 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let name_default = Option.value ~default:"" (load_setting "classroom_name") in
+  let addr_default =
+    Option.value ~default:"127.0.0.1:8765" (load_setting "classroom_address")
+  in
+  let room_default = "" in
+  let name_ref = ref name_default in
+  let addr_ref = ref addr_default in
+  let room_ref = ref room_default in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.join"))
+  in
+  let name_inp, name_room =
+    make_input_row c ~width:label_w ~initial:name_default ~max_chars:60
+      ~on_change:(fun i -> name_ref := Input_field.get_text i)
+  in
+  let _addr_inp, addr_room =
+    make_input_row c ~width:label_w ~initial:addr_default ~max_chars:120
+      ~on_change:(fun i -> addr_ref := Input_field.get_text i)
+  in
+  let _room_inp, room_room =
+    make_input_row c ~width:label_w ~initial:room_default ~max_chars:12
+      ~on_change:(fun i -> room_ref := Input_field.get_text i)
+  in
+  let error_lbl =
+    Widget.label ~size:11 ~align:Draw.Min ~fg:(Draw.opaque c.dc_accent) ""
+  in
+  let error_room = Layout.resident ~w:label_w ~h:18 error_lbl in
+  let set_error msg =
+    Widget.set_text error_lbl msg;
+    Widget.update error_lbl
+  in
+  let cancel_label = Locale.tr "font.cancel" in
+  let cancel_w = dialog_button_width ~min_w:88 cancel_label in
+  let cancel_btn =
+    make_dialog_button ~w:cancel_w ~h:30 ~text:cancel_label ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let join_label = Locale.tr "classroom.join" in
+  let join_w = dialog_button_width ~min_w:130 join_label in
+  let join_btn =
+    make_dialog_button ~w:join_w ~h:30 ~text:join_label ~primary:true
+      ~action:(fun () ->
+        let name = String.trim !name_ref in
+        let room = normalize_room_code !room_ref in
+        match !context_ref with
+        | None -> ()
+        | Some ctx ->
+            if name = "" then set_error (Locale.tr "classroom.name")
+            else
+              (match parse_host_port !addr_ref with
+               | Error _ -> set_error (Locale.tr "classroom.address")
+               | Ok (host, port) ->
+                   if not (room_code_valid room) then
+                     set_error (Locale.tr "classroom.room_code")
+                   else
+                     (match start_student_session ctx ~name ~host
+                              ~port ~room with
+                      | Ok () ->
+                          save_setting "classroom_name" name;
+                          save_setting "classroom_address"
+                            !addr_ref;
+                          close_modal ()
+                      | Error msg -> set_error msg)))
+  in
+  let footer =
+    Layout.flat ~name:"classroom_join_footer" ~sep:8 ~margins:0
+      (Layout.empty ~w:(max 0 (content_w - join_w - cancel_w - 8)) ~h:30 ()
+       :: [join_btn; cancel_btn])
+  in
+  let popup =
+    Layout.tower ~name:"classroom_join_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.name")
+       @ [name_room]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.address")
+       @ [addr_room]
+       @ label_rooms c ~w:label_w (Locale.tr "classroom.room_code")
+       @ [room_room; error_room; footer])
+  in
+  show_modal popup;
+  Sync.push (fun () -> (try Input_field.focus name_inp with _ -> ()))
+
+let show_entry_dialog () =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 420 in
+  let content_w = w - 40 in
+  let title =
+    Layout.resident ~w:content_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.title"))
+  in
+  let create_label = Locale.tr "classroom.create" in
+  let join_label = Locale.tr "classroom.join" in
+  let cancel_label = Locale.tr "font.cancel" in
+  let bw1 = dialog_button_width ~min_w:130 create_label in
+  let bw2 = dialog_button_width ~min_w:130 join_label in
+  let bw3 = dialog_button_width ~min_w:88 cancel_label in
+  let create_btn =
+    make_dialog_button ~w:bw1 ~h:32 ~text:create_label ~primary:true
+      ~action:(fun () -> close_modal (); show_create_dialog ())
+  in
+  let join_btn =
+    make_dialog_button ~w:bw2 ~h:32 ~text:join_label ~primary:false
+      ~action:(fun () -> close_modal (); show_join_dialog ())
+  in
+  let cancel_btn =
+    make_dialog_button ~w:bw3 ~h:32 ~text:cancel_label ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let buttons_w = bw1 + bw2 + bw3 + 16 in
+  let footer =
+    Layout.flat ~name:"classroom_entry_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (content_w - buttons_w)) ~h:32 ();
+      create_btn;
+      join_btn;
+      cancel_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"classroom_entry_popup" ~sep:10 ~hmargin:20 ~vmargin:16
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      [title; dialog_separator ~w:content_w ~color:c.dc_line; footer]
+  in
+  show_modal popup
+
+(* ── 测验弹窗 ── *)
+
+let pack_rows ~(max_w : int) ~(gap : int)
+    (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
+  let rec loop (cur_w : int) (cur_rev : Bogue.Layout.t list)
+      (rows : Bogue.Layout.t list list)
+      (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
+    match items with
+    | [] ->
+        let rows = if cur_rev = [] then rows else List.rev cur_rev :: rows in
+        List.rev rows
+    | (w, x) :: rest ->
+        if cur_rev <> [] && cur_w + gap + w > max_w then
+          loop w [x] (List.rev cur_rev :: rows) rest
+        else
+          let cur_w' = if cur_rev = [] then w else cur_w + gap + w in
+          loop cur_w' (x :: cur_rev) rows rest
+  in
+  loop 0 [] [] items
+
+let show_quiz_result_dialog (q : quiz) (results : bool list) (score : int) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 520 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) q.quiz_title)
+  in
+  let score_text =
+    Printf.sprintf "%d / %d" score (List.length q.quiz_questions)
+  in
+  let score_rooms =
+    wrapped_label_rooms ~w:label_w ~size:14 ~line_h:22
+      ~fg:c.dc_accent score_text
+  in
+  let rows =
+    List.mapi (fun i (question : question) ->
+      let ok = match List.nth_opt results i with Some b -> b | None -> false in
+      let prefix = if ok then "[OK] " else "[X] " in
+      let text = prefix ^ Printf.sprintf "%d. %s" (i + 1) question.q_prompt in
+      wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+        ~fg:(if ok then c.dc_text else c.dc_muted) text
+    ) q.quiz_questions
+    |> List.concat
+  in
+  let content =
+    Layout.tower ~name:"classroom_quiz_result_content" ~sep:4 ~margins:0
+      ~align:Draw.Min rows
+  in
+  let content_room =
+    if List.length rows > 18 then
+      Layout.make_clip ~w:content_w ~h:360 ~scrollbar:true content
+    else content
+  in
+  let close_label = Locale.tr "font.close" in
+  let close_w = dialog_button_width ~min_w:96 close_label in
+  let close_btn =
+    make_dialog_button ~w:close_w ~h:30 ~text:close_label ~primary:true
+      ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"classroom_quiz_result_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (content_w - close_w)) ~h:30 ();
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"classroom_quiz_result_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ score_rooms @ [content_room; footer])
+  in
+  show_modal popup
+
+let show_quiz_stats_dialog (q_title : string)
+    (stats : Classroom_session.stats_record) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 560 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.view_stats"))
+  in
+  let summary =
+    q_title ^ "  ·  "
+    ^ string_of_int stats.Classroom_session.st_submissions ^ "/"
+    ^ string_of_int stats.Classroom_session.st_total_students
+    ^ "  ·  Ø "
+    ^ Printf.sprintf "%.1f" stats.Classroom_session.st_average
+  in
+  let summary_rooms =
+    wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+      ~fg:c.dc_accent summary
+  in
+  let question_rooms =
+    List.concat (List.map (fun (qs : question_stat) ->
+      let prompt =
+        wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+          ~fg:c.dc_text qs.qs_prompt
+      in
+      let counts =
+        match qs.qs_option_counts with
+        | None -> ""
+        | Some xs ->
+            "  " ^
+            (String.concat "  "
+               (List.mapi (fun i n ->
+                    Printf.sprintf "%c:%d"
+                      (Char.chr (Char.code 'A' + (i mod 26))) n) xs))
+      in
+      let stat_line =
+        Printf.sprintf "%d/%d%s" qs.qs_correct qs.qs_answered counts
+      in
+      let stat_rooms =
+        wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
+          ~fg:c.dc_muted stat_line
+      in
+      prompt @ stat_rooms
+    ) stats.Classroom_session.st_per_question)
+  in
+  let content =
+    Layout.tower ~name:"classroom_quiz_stats_content" ~sep:3 ~margins:0
+      ~align:Draw.Min question_rooms
+  in
+  let content_room =
+    if List.length question_rooms > 18 then
+      Layout.make_clip ~w:content_w ~h:360 ~scrollbar:true content
+    else content
+  in
+  let close_label = Locale.tr "font.close" in
+  let close_w = dialog_button_width ~min_w:96 close_label in
+  let close_btn =
+    make_dialog_button ~w:close_w ~h:30 ~text:close_label ~primary:true
+      ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"classroom_quiz_stats_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (content_w - close_w)) ~h:30 ();
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"classroom_quiz_stats_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ summary_rooms @ [content_room; footer])
+  in
+  show_modal popup
+
+let show_quiz_answer_dialog (t : Classroom_session.t) (q : quiz) =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 560 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let questions = Array.of_list q.quiz_questions in
+  let nq = Array.length questions in
+  let answers : answer option array = Array.make nq None in
+  let submitted = ref false in
+  let closed = ref false in
+  let timer_ref : Timeout.t option ref = ref None in
+  let cancel_timer () =
+    (match !timer_ref with
+     | Some tm -> (try Timeout.cancel tm with _ -> ()); timer_ref := None
+     | None -> ())
+  in
+  let opt_bg = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.14 in
+  let opt_hover = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.24 in
+  let opt_on = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.34 in
+  let opt_line = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
+  let make_opt_button ~selected ~text ~on_click =
+    let lbl =
+      Label.create ~size:12 ~align:Draw.Center
+        ~fg:(Draw.opaque c.dc_text) text
+    in
+    let tw, _ = Label.size lbl in
+    let bw = min label_w (max 60 (tw + 24)) in
+    let btn =
+      Widget.button ~kind:Button.Switch ~label:lbl ~state:selected
+        ~bg_on:(Style.opaque_bg opt_on)
+        ~bg_off:(Style.opaque_bg opt_bg)
+        ~bg_over:(Some (Style.opaque_bg opt_hover))
+        ~border_color:(Draw.opaque opt_line)
+        ~action:(fun _ -> on_click ())
+        text
+    in
+    (bw, Layout.resident ~w:bw ~h:26 btn, btn)
+  in
+  let build_option_grid options ~is_selected ~on_pick =
+    let widgets : (int * Widget.t) list ref = ref [] in
+    let built =
+      List.mapi (fun oi (text : string) ->
+        let bw, room, btn =
+          make_opt_button ~selected:(is_selected oi) ~text
+            ~on_click:(fun () ->
+              on_pick oi;
+              List.iter (fun (idx, w) ->
+                (try Widget.set_state w (is_selected idx) with _ -> ());
+                (try Widget.update w with _ -> ())
+              ) !widgets)
+        in
+        widgets := (oi, btn) :: !widgets;
+        (bw, room)
+      ) options
+    in
+    let rows =
+      pack_rows ~max_w:label_w ~gap:6 built
+      |> List.map (fun row ->
+           let flat =
+             Layout.flat ~name:"classroom_quiz_option_row" ~sep:6
+               ~margins:0 ~align:Draw.Min row
+           in
+           Layout.disable_resize flat;
+           flat)
+    in
+    Layout.tower ~name:"classroom_quiz_option_grid" ~sep:4 ~margins:0
+      ~align:Draw.Min rows
+  in
+  let question_rooms =
+    List.concat (List.mapi (fun i (question : question) ->
+      let prompt_rooms =
+        wrapped_label_rooms ~w:label_w ~size:13 ~line_h:19
+          ~fg:c.dc_text
+          (Printf.sprintf "%d. %s" (i + 1) question.q_prompt)
+      in
+      let body_rooms =
+        match question.q_kind with
+        | Q_single ->
+            let options =
+              List.mapi (fun oi opt ->
+                Printf.sprintf "%c. %s" (Char.chr (Char.code 'A' + oi)) opt)
+                question.q_options
+            in
+            let selected_idx () =
+              match answers.(i) with
+              | Some (A_single k) -> Some k
+              | _ -> None
+            in
+            let grid =
+              build_option_grid options
+                ~is_selected:(fun oi -> selected_idx () = Some oi)
+                ~on_pick:(fun oi -> answers.(i) <- Some (A_single oi))
+            in
+            [grid]
+        | Q_multiple ->
+            let options =
+              List.mapi (fun oi opt ->
+                Printf.sprintf "%c. %s" (Char.chr (Char.code 'A' + oi)) opt)
+                question.q_options
+            in
+            let selected () =
+              match answers.(i) with
+              | Some (A_multiple xs) -> xs
+              | _ -> []
+            in
+            let grid =
+              build_option_grid options
+                ~is_selected:(fun oi -> List.mem oi (selected ()))
+                ~on_pick:(fun oi ->
+                  let cur = selected () in
+                  let next =
+                    if List.mem oi cur then List.filter ((<>) oi) cur
+                    else cur @ [oi]
+                  in
+                  answers.(i) <-
+                    (if next = [] then None else Some (A_multiple next)))
+            in
+            [grid]
+        | Q_truefalse ->
+            let grid =
+              build_option_grid ["Yes"; "No"]
+                ~is_selected:(fun oi ->
+                  match answers.(i) with
+                  | Some (A_truefalse b) -> (if oi = 0 then b else not b)
+                  | _ -> false)
+                ~on_pick:(fun oi -> answers.(i) <- Some (A_truefalse (oi = 0)))
+            in
+            [grid]
+        | Q_fill ->
+            let initial =
+              match answers.(i) with
+              | Some (A_fill s) -> s
+              | _ -> ""
+            in
+            let inp =
+              Input_field.create ~font_size:13 ~width:label_w ~height:30
+                ~prompt:"..." ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text
+                ~prompt_rgb:c.dc_muted ~border_rgb:c.dc_input_border
+                ~max_chars:200
+                ~on_change:(fun inp ->
+                  let s = Input_field.get_text inp in
+                  answers.(i) <-
+                    (if String.trim s = "" then None else Some (A_fill s)))
+                initial
+            in
+            let room =
+              match Input_field.layout inp with
+              | Some r -> r
+              | None -> Layout.empty ~w:label_w ~h:30 ()
+            in
+            [room]
+      in
+      let block =
+        Layout.tower ~name:"classroom_quiz_question" ~sep:5 ~margins:0
+          ~align:Draw.Min (prompt_rooms @ body_rooms)
+      in
+      if i = nq - 1 then [block]
+      else begin
+            [block; Layout.empty ~w:label_w ~h:8 ()]
+      end
+    ) (Array.to_list questions))
+  in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) q.quiz_title)
+  in
+  let content =
+    Layout.tower ~name:"classroom_quiz_answer_content" ~sep:2 ~margins:0
+      ~align:Draw.Min question_rooms
+  in
+  let content_room =
+    if nq > 3 then
+      Layout.make_clip ~w:content_w ~h:380 ~scrollbar:true content
+    else content
+  in
+  let time_lbl =
+    Widget.label ~size:12 ~align:Draw.Min ~fg:(Draw.opaque c.dc_muted)
+      (if q.quiz_time_limit > 0 then
+         Printf.sprintf "%ds" q.quiz_time_limit
+       else "")
+  in
+  let time_room = Layout.resident ~w:96 ~h:26 time_lbl in
+  let submit_label = Locale.tr "classroom.submit" in
+  let submit_w = dialog_button_width ~min_w:96 submit_label in
+  let submit_ref = ref (fun () -> ()) in
+  let submit_btn =
+    make_dialog_button ~w:submit_w ~h:30 ~text:submit_label ~primary:true
+      ~action:(fun () -> !submit_ref ())
+  in
+  let close_label = Locale.tr "font.close" in
+  let close_w = dialog_button_width ~min_w:88 close_label in
+  let close_btn =
+    make_dialog_button ~w:close_w ~h:30 ~text:close_label ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"classroom_quiz_answer_footer" ~sep:8 ~margins:0
+      (time_room
+       :: Layout.empty ~w:(max 0 (content_w - 96 - submit_w - close_w - 16))
+            ~h:30 ()
+       :: [submit_btn; close_btn])
+  in
+  let popup =
+    Layout.tower ~name:"classroom_quiz_answer_popup" ~sep:8 ~hmargin:20
+      ~vmargin:14 ~align:Draw.Min ~background:(dialog_card_background c)
+      [title; dialog_separator ~w:label_w ~color:c.dc_line;
+       content_room; footer]
+  in
+  submit_ref := (fun () ->
+    if not !submitted && not !closed then begin
+      submitted := true;
+      cancel_timer ();
+      let ans_list = Array.to_list answers in
+      let ok = Classroom_session.student_submit_quiz t ans_list in
+      close_modal ();
+      if ok then begin
+        let snap = Classroom_session.snapshot t in
+        (match snap.snap_quiz_result with
+         | Some (results, score) ->
+             show_quiz_result_dialog q results score
+         | None -> ());
+        refresh_ui ()
+      end
+    end);
+  show_modal ~on_close:(fun () ->
+    closed := true; cancel_timer ()) popup;
+  if q.quiz_time_limit > 0 then begin
+    let deadline = Unix.gettimeofday () +. float_of_int q.quiz_time_limit in
+    let rec tick () =
+      timer_ref := None;
+      if not !closed && not !submitted then begin
+        let left =
+          max 0 (int_of_float (ceil (deadline -. Unix.gettimeofday ())))
+        in
+        Widget.set_text time_lbl (Printf.sprintf "%ds" left);
+        Widget.update time_lbl;
+        if left <= 0 then !submit_ref ()
+        else timer_ref := Some (Timeout.add 500 tick)
+      end
+    in
+    timer_ref := Some (Timeout.add 500 tick)
+  end
+
+(* ── 右侧课堂面板 ── *)
+
+let build_panel (ctx : gui_context) : Bogue.Layout.t =
+  let open Bogue in
+  let bg, fg, accent, muted = theme_panel_colors ctx in
+  let panel_w = max 200 (!notes_width_ref - 20) in
+  let clip_h = max 240 (!notes_panel_height - 8) in
+  let btn_bg = Ui_colors.rgb_mix accent bg 0.16 in
+  let btn_hover = Ui_colors.rgb_mix accent bg 0.28 in
+  let btn_press = Ui_colors.rgb_mix accent bg 0.38 in
+  let btn_line = Ui_colors.rgb_mix accent bg 0.45 in
+  let make_button ?(primary = false) ?(w_override = 0) label_text action =
+    let fg_color = if primary then (255, 255, 255) else accent in
+    let lbl =
+      Label.create ~size:12 ~align:Draw.Center
+        ~fg:(Draw.opaque fg_color) label_text
+    in
+    let tw, _ = Label.size lbl in
+    let bw =
+      if w_override > 0 then min panel_w w_override
+      else min panel_w (max 70 (tw + 24))
+    in
+    let off_bg = if primary then accent else btn_bg in
+    let btn =
+      Widget.button ~kind:Button.Trigger ~label:lbl
+        ~bg_on:(Style.opaque_bg btn_press)
+        ~bg_off:(Style.opaque_bg off_bg)
+        ~bg_over:(Some (Style.opaque_bg btn_hover))
+        ~border_color:(Draw.opaque btn_line)
+        ~action:(fun _ -> action ())
+        label_text
+    in
+    (bw, Layout.resident ~w:bw ~h:26 btn)
+  in
+  let text_rooms ?(size = 12) ?(line_h = 18) ?(color = fg) text =
+    if String.trim text = "" then []
+    else wrapped_label_rooms ~w:panel_w ~size ~line_h ~fg:color text
+  in
+  let heading_rooms =
+    text_rooms ~size:13 ~line_h:20 ~color:accent (Locale.tr "classroom.title")
+  in
+  let content_rooms =
+    match !session_ref with
+    | None ->
+        let create_label = Locale.tr "classroom.create" in
+        let join_label = Locale.tr "classroom.join" in
+        let _, create_btn =
+          make_button ~primary:true ~w_override:(min panel_w 160)
+            create_label (fun () -> show_entry_dialog ())
+        in
+        let _, join_btn =
+          make_button ~primary:false ~w_override:(min panel_w 160)
+            join_label (fun () -> show_entry_dialog ())
+        in
+        [create_btn; join_btn]
+    | Some t ->
+        let snap = Classroom_session.snapshot t in
+        let status_text =
+          match snap.snap_status with
+          | Classroom_session.Connected -> "● " ^ Locale.tr "classroom.connected"
+          | Classroom_session.Connecting ->
+              "○ " ^ Locale.tr "classroom.connecting"
+          | Classroom_session.Reconnecting ->
+              "○ " ^ Locale.tr "classroom.connecting"
+          | Classroom_session.Disconnected ->
+              "○ " ^ Locale.tr "classroom.disconnected"
+          | Classroom_session.Failed msg ->
+              "! " ^ Locale.tr "classroom.disconnected" ^ " · " ^ msg
+        in
+        let status_rooms =
+          text_rooms ~size:12 ~line_h:18
+            ~color:(match snap.snap_status with
+              | Classroom_session.Connected -> accent
+              | _ -> muted)
+            status_text
+        in
+        let room_rooms =
+          text_rooms
+            (Locale.tr "classroom.room_code" ^ ": " ^ snap.snap_room)
+        in
+        let identity_rooms =
+          if snap.snap_role = Classroom_session.Teacher then
+            text_rooms
+              (Locale.tr "classroom.address" ^ ": "
+               ^ local_addresses ~port:snap.snap_port)
+          else
+            text_rooms
+              (snap.snap_teacher ^ " · " ^ snap.snap_name)
+        in
+        let book_rooms =
+          if String.trim snap.snap_book.bi_title = "" then []
+          else text_rooms ~color:muted snap.snap_book.bi_title
+        in
+        let members_rooms =
+          if snap.snap_role = Classroom_session.Teacher then
+            let names = List.map (fun (m : member) -> m.m_name) snap.snap_members in
+            let text =
+              Printf.sprintf "[%d] " (List.length names)
+              ^ (if names = [] then "" else ": " ^ String.concat ", " names)
+            in
+            text_rooms text
+          else
+            let text =
+              Printf.sprintf "[%d] " (List.length snap.snap_members)
+            in
+            text_rooms text
+        in
+        let matches =
+          snap.snap_role = Classroom_session.Student
+          && book_matches ctx snap
+        in
+        let mismatch_rooms =
+          if snap.snap_role = Classroom_session.Student
+             && snap.snap_book.bi_hash <> ""
+             && not (book_matches ctx snap)
+          then
+            text_rooms ~color:accent
+              ("! " ^ Locale.tr "classroom.book_mismatch" ^ " "
+               ^ snap.snap_book.bi_title)
+          else []
+        in
+        let student_control_rooms =
+          if snap.snap_role = Classroom_session.Student then begin
+            let follow_label =
+              (if snap.snap_locked then "[L] "
+               else if snap.snap_follow then "[x] "
+               else "[ ] ")
+              ^ Locale.tr "classroom.follow"
+            in
+            let _, follow_btn =
+              make_button ~primary:false follow_label (fun () ->
+                if not snap.snap_locked then begin
+                  Classroom_session.set_follow t (not snap.snap_follow);
+                  refresh_ui ()
+                end)
+            in
+            let go_rooms =
+              if matches && snap.snap_page >= 1
+                 && ctx.current_page () <> snap.snap_page then
+                let label =
+                  Locale.tr "classroom.go_teacher"
+                  ^ " #" ^ string_of_int snap.snap_page
+                in
+                let _, btn =
+                  make_button ~primary:false label (fun () ->
+                    follow_jump_ref := true;
+                    (try !go_page_abs_ref snap.snap_page with _ -> ());
+                    follow_jump_ref := false)
+                in
+                [btn]
+              else []
+            in
+            follow_btn :: go_rooms
+          end else []
+        in
+        let teacher_lock_rooms =
+          if snap.snap_role = Classroom_session.Teacher then begin
+            let label =
+              (if snap.snap_locked then "[x] " else "[ ] ") ^
+              Locale.tr "classroom.follow"
+            in
+            let _, btn =
+              make_button ~primary:false label (fun () ->
+                Classroom_session.set_locked t (not snap.snap_locked);
+                publish_teacher_now ctx t ~force:true;
+                refresh_ui ())
+            in
+            [btn]
+          end else []
+        in
+        let chat_heading =
+          text_rooms ~size:12 ~line_h:18 ~color:accent
+            (Locale.tr "classroom.chat")
+        in
+        let recent =
+          let all = snap.snap_chat in
+          let n = List.length all in
+          let drop = max 0 (n - 8) in
+          List.filteri (fun i _ -> i >= drop) all
+        in
+        let chat_rooms =
+          List.concat_map (fun (m : chat_message) ->
+            let text =
+              let who =
+                m.c_from
+              in
+              who ^ ": " ^ m.c_text
+            in
+            wrapped_label_rooms ~w:panel_w ~size:11 ~line_h:16
+              ~fg:(if m.c_role = "teacher" then accent else fg) text
+          ) recent
+        in
+        let send_chat () =
+          let text = String.trim !chat_draft_ref in
+          if text <> ""
+             && Classroom_session.add_chat t ~page:(ctx.current_page ()) text
+          then begin
+            chat_draft_ref := "";
+            refresh_ui ()
+          end
+        in
+        let send_label = Locale.tr "classroom.send" in
+        let send_w = min 74 (max 56 (dialog_button_width ~min_w:56 send_label)) in
+        let input_w = max 60 (panel_w - send_w - 6) in
+        let chat_input =
+          Input_field.create ~font_size:12 ~width:input_w ~height:28
+            ~prompt:(Locale.tr "classroom.chat_placeholder")
+            ~bg_rgb:(Ui_colors.rgb_mix bg fg 0.96)
+            ~fg_rgb:fg
+            ~prompt_rgb:muted
+            ~border_rgb:(Ui_colors.rgb_mix bg fg 0.72)
+            ~max_chars:500
+            ~on_change:(fun i -> chat_draft_ref := Input_field.get_text i)
+            ~on_submit:(fun _ -> send_chat ())
+            !chat_draft_ref
+        in
+        let chat_input_room =
+          match Input_field.layout chat_input with
+          | Some r -> r
+          | None -> Layout.empty ~w:input_w ~h:28 ()
+        in
+        let _, send_btn = make_button ~w_override:send_w send_label (fun () ->
+          chat_draft_ref := Input_field.get_text chat_input;
+          send_chat ())
+        in
+        let chat_row =
+          Layout.flat ~name:"classroom_chat_row" ~sep:6 ~margins:0
+            ~align:Draw.Min [chat_input_room; send_btn]
+        in
+        let quiz_heading =
+          text_rooms ~size:12 ~line_h:18 ~color:accent
+            (Locale.tr "classroom.quiz")
+        in
+        let quiz_rooms =
+          if snap.snap_role = Classroom_session.Teacher then begin
+            let loaded_quiz = !teacher_quiz_ref in
+            let import_label = Locale.tr "classroom.import_quiz" in
+            let _, import_btn =
+              make_button ~primary:false import_label (fun () ->
+                File_dialog.open_quiz_json_dialog
+                  ~theme:(Ui_theme.current_theme_mode ())
+                  ~initial_dir:(Engine.get_data_dir ())
+                  ~on_open:(fun path ->
+                    match parse_quiz_file path with
+                    | Ok q ->
+                        teacher_quiz_ref := Some q;
+                        refresh_ui ()
+                    | Error msg ->
+                        show_info_dialog
+                          (Locale.tr "classroom.import_quiz" ^ ": " ^ msg))
+                  ())
+            in
+            let loaded_rooms =
+              match loaded_quiz with
+              | None -> []
+              | Some q ->
+                  text_rooms
+                    (q.quiz_title ^ "  (" ^
+                     string_of_int (List.length q.quiz_questions) ^ ")")
+                  @ (let start_label = Locale.tr "classroom.start_quiz" in
+                     [snd (make_button ~primary:true start_label (fun () ->
+                        Classroom_session.teacher_start_quiz t q;
+                        refresh_ui ()))])
+            in
+            let active_rooms =
+              match snap.snap_quiz with
+              | None -> []
+              | Some q ->
+                  let stats_rooms =
+                    match snap.snap_quiz_stats with
+                    | None -> []
+                    | Some st ->
+                        text_rooms
+                          (string_of_int st.st_submissions ^ "/"
+                           ^ string_of_int st.st_total_students
+                           ^ "  ·  Ø "
+                           ^ Printf.sprintf "%.1f" st.st_average)
+                  in
+                  let _, stats_btn =
+                    make_button (Locale.tr "classroom.view_stats") (fun () ->
+                      match snap.snap_quiz_stats with
+                      | Some st -> show_quiz_stats_dialog q.quiz_title st
+                      | None -> ())
+                  in
+                  let _, end_btn =
+                    make_button (Locale.tr "classroom.end_quiz") (fun () ->
+                      Classroom_session.teacher_end_quiz t;
+                      ignore (Classroom_session.save_teacher_results t
+                                ~data_dir:(Engine.get_data_dir ()));
+                      refresh_ui ())
+                  in
+                  let actions =
+                    Layout.flat ~name:"classroom_teacher_quiz_actions"
+                      ~sep:6 ~margins:0 ~align:Draw.Min [stats_btn; end_btn]
+                  in
+                  text_rooms ~color:accent q.quiz_title
+                  @ stats_rooms @ [actions]
+            in
+            [import_btn] @ loaded_rooms @ active_rooms
+          end else begin
+            match snap.snap_quiz with
+            | None -> []
+            | Some q ->
+                let title_rooms = text_rooms ~color:accent q.quiz_title in
+                let result_rooms =
+                  match snap.snap_quiz_result with
+                  | Some (_results, score) ->
+                      text_rooms
+                        (string_of_int score ^ "/"
+                         ^ string_of_int (List.length q.quiz_questions))
+                  | None ->
+                      if snap.snap_quiz_submitted then
+                        text_rooms (Locale.tr "classroom.quiz")
+                      else if snap.snap_quiz_ended then []
+                      else
+                        [snd (make_button
+                           (Locale.tr "classroom.answer_quiz") (fun () ->
+                              show_quiz_answer_dialog t q))]
+                in
+                title_rooms @ result_rooms
+          end
+        in
+        let leave_label = Locale.tr "classroom.leave" in
+        let _, leave_btn =
+          make_button ~primary:false leave_label (fun () -> leave_classroom ())
+        in
+        status_rooms @ room_rooms @ identity_rooms @ book_rooms
+        @ members_rooms @ mismatch_rooms
+        @ student_control_rooms @ teacher_lock_rooms
+        @ chat_heading @ chat_rooms @ [chat_row]
+        @ quiz_heading @ quiz_rooms @ [leave_btn]
+  in
+  let content =
+    Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4
+      ~align:Draw.Min (heading_rooms @ content_rooms)
+  in
+  let est_h =
+    List.fold_left (fun acc r ->
+      acc + (try Layout.height r with _ -> 20) + 5) 0 content_rooms
+  in
+  let clipped =
+    if est_h > clip_h then
+      Layout.make_clip ~w:panel_w ~h:clip_h ~scrollbar:true content
+    else content
+  in
+  Layout.tower ~name:"classroom_panel" ~sep:0 ~hmargin:4 ~vmargin:4
+    ~align:Draw.Min ~background:(Layout.opaque_bg bg) [clipped]
+
+(* ── 轮询 ── *)
+
+let rec poll_tick () =
+  poll_timer_ref := None;
+  (match !session_ref, !context_ref with
+   | Some t, Some ctx ->
+       let snap = Classroom_session.snapshot t in
+       let changed = snap.snap_version <> !last_version_ref in
+       if changed then begin
+         last_version_ref := snap.snap_version;
+         update_student_overlay ctx snap;
+         sync_student_follow ctx snap;
+         (match snap.snap_role, snap.snap_quiz with
+          | Classroom_session.Student, Some q ->
+              if (not snap.snap_quiz_submitted)
+                 && not snap.snap_quiz_ended
+                 && !last_quiz_dialog_id <> Some q.quiz_id
+              then begin
+                last_quiz_dialog_id := Some q.quiz_id;
+                show_quiz_answer_dialog t q
+              end
+          | _ -> ());
+         refresh_ui ()
+       end;
+       (match snap.snap_role with
+        | Classroom_session.Teacher ->
+            publish_teacher_now ctx t ~force:false
+        | Classroom_session.Student -> ())
+   | _ -> ());
+  if !polling_ref then
+    poll_timer_ref := Some (Bogue.Timeout.add 120 poll_tick)
+
+let start_polling () =
+  polling_ref := true;
+  match !poll_timer_ref with
+  | Some _ -> ()
+  | None -> poll_tick ()
+
+let stop_polling () =
+  polling_ref := false;
+  (match !poll_timer_ref with
+   | Some tm -> (try Bogue.Timeout.cancel tm with _ -> ()); poll_timer_ref := None
+   | None -> ())
+
+(* ── GUI 插件接口 ── *)
+
+let name = "Classroom"
+let version = "1.0.0"
+let description = "Classroom mode: LAN sync, discussion and quiz"
+let name_key = Some "classroom.title"
+let description_key = None
+let core = false
+
+let show_classroom_mode () =
+  match !context_ref with
+  | None -> ()
+  | Some _ ->
+      if not (Gui_plugin_registry.is_enabled Gui_plugin_registry.default "Classroom") then
+        ()
+      else if !session_ref <> None then begin
+        (try !apply_layout_mode_ref Classroom with _ -> ());
+        (try !select_right_tab_ref "Classroom:classroom" with _ -> ());
+        refresh_ui ()
+      end else
+        show_entry_dialog ()
+
+let on_mode_classroom_clicked () = show_classroom_mode ()
+
+let on_mode_reading_clicked () =
+  if !session_ref <> None then leave_classroom ()
+  else (try !apply_layout_mode_ref Reading with _ -> ())
+
+let on_gui_load (ctx : gui_context) =
+  context_ref := Some ctx;
+  start_polling ()
+
+let on_gui_unload () =
+  stop_polling ();
+  (match !session_ref with
+   | Some t -> Classroom_session.close_session t; session_ref := None
+   | None -> ());
+  clear_classroom_highlights ();
+  context_ref := None
+
+let on_book_open (ctx : gui_context) (_book : Plugin_intf.book_handle) =
+  (match !session_ref with
+   | Some t when Classroom_session.role t = Classroom_session.Teacher ->
+       teacher_pub_sig_ref := "";
+       publish_teacher_now ctx t ~force:true
+   | _ -> ());
+  (match !session_ref with
+   | Some t -> last_version_ref := -1; ignore t; refresh_ui ()
+   | None -> ())
+
+let on_book_close (ctx : gui_context) =
+  (match !session_ref with
+   | Some t when Classroom_session.role t = Classroom_session.Teacher ->
+       teacher_pub_sig_ref := "";
+       publish_teacher_now ctx t ~force:true
+   | Some _ -> clear_classroom_highlights ()
+   | None -> ())
+
+let on_page_change (ctx : gui_context) (page : int) =
+  ignore page;
+  match !session_ref with
+  | Some t when Classroom_session.role t = Classroom_session.Teacher ->
+      publish_teacher_now ctx t ~force:false
+  | Some t ->
+      if not !follow_jump_ref then begin
+        let snap = Classroom_session.snapshot t in
+        if snap.snap_follow && snap.snap_page <> ctx.current_page () then begin
+          Classroom_session.set_follow t false;
+          last_version_ref := -1;
+          refresh_ui ()
+        end
+      end;
+      update_student_overlay ctx (Classroom_session.snapshot t)
+  | None -> ()
+
+let on_language_change (_ctx : gui_context) (_lang : Locale.lang) =
+  if !session_ref <> None then begin
+    last_version_ref := -1;
+    refresh_ui ()
+  end
+
+let menu_items (_ctx : gui_context) : menu_item list =
+  let base = [
+    {
+      mi_id = "classroom_open";
+      mi_label = Locale.tr "classroom.title";
+      mi_section = Menu_plugins;
+      mi_order = 40;
+      mi_enabled = None;
+      mi_action = (fun _ -> show_classroom_mode ());
+    };
+  ] in
+  if !session_ref <> None then
+    base @ [{
+      mi_id = "classroom_leave";
+      mi_label = Locale.tr "classroom.leave";
+      mi_section = Menu_plugins;
+      mi_order = 41;
+      mi_enabled = None;
+      mi_action = (fun _ -> leave_classroom ());
+    }]
+  else base
+
+let right_sidebar_tabs (ctx : gui_context) : right_sidebar_tab list =
+  [{
+    rst_id = "classroom";
+    rst_title = Locale.tr "classroom.title";
+    rst_build = (fun () -> build_panel ctx);
+  }]
+
+let toolbar_items (_ctx : gui_context) : toolbar_item list =
+  [{
+    ti_id = "classroom_toolbar";
+    ti_label = Locale.tr "classroom.title";
+    ti_order = 125;
+    ti_visible = None;
+    ti_active = Some (fun _ -> !session_ref <> None);
+    ti_action = (fun _ -> show_classroom_mode ());
+  }]

@@ -123,3 +123,14 @@ and refresh () : unit =
       let _ = Bogue.Layout.replace_room ~by:new_panel old_panel in
       notes_room := Some new_panel;
       (try !relayout_ref () with _ -> ())
+
+(** 供课堂模式等外部模块切换当前右侧栏页签（按完整 id，如 "Classroom:classroom"） *)
+let select_tab (id : string) : unit =
+  if !active_id <> Some id then begin
+    active_id := Some id;
+    refresh ()
+  end
+
+let current_tab_id () : string option = !active_id
+
+let () = select_right_tab_ref := select_tab

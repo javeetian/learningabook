@@ -205,7 +205,32 @@ let current_underlines () : Engine.text_annotation list =
       { Engine.ta_start = s; ta_end = e;
         ta_rgb = note_underline_rgb; ta_style = Engine.Mark_dotted })
       (note_underline_ranges ()) in
-  highlights @ notes
+  let classroom =
+    if !classroom_highlights_ref = [] then []
+    else
+      List.filter_map (fun (h : classroom_highlight) ->
+        if h.chl_end <= h.chl_start then None
+        else if !fixed_mode_ref && h.chl_chapter <> !engine_cur_page then None
+        else
+          let rgb =
+            match parse_hex_color h.chl_color with
+            | Some c -> c
+            | None -> (80, 160, 220)
+          in
+          let style =
+            match h.chl_style with
+            | "underline" -> Engine.Mark_underline
+            | "strikethrough" -> Engine.Mark_strikethrough
+            | _ -> Engine.Mark_highlight
+          in
+          Some {
+            Engine.ta_start = h.chl_start;
+            ta_end = h.chl_end;
+            ta_rgb = rgb;
+            ta_style = style;
+          }) !classroom_highlights_ref
+  in
+  highlights @ notes @ classroom
 
 (** 解析 Reader 返回的固定页选区矩形列表 "x0,y0,x1,y1;..."（归一化坐标） *)
 let parse_fixed_rects (raw : string) : (float * float * float * float) list =

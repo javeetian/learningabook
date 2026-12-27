@@ -154,6 +154,24 @@ type window_state = {
   mutable right_width : int;
 }
 
+(* 当前布局模式（阅读 / 课堂）与切换回调；课堂模式由 Classroom 插件激活 *)
+let layout_mode_ref : layout_mode ref = ref Reading
+let apply_layout_mode_ref : (layout_mode -> unit) ref = ref (fun _ -> ())
+let select_right_tab_ref : (string -> unit) ref = ref (fun _ -> ())
+
+(* 课堂模式：教师广播的远端高亮（仅内存，不写入数据库） *)
+type classroom_highlight = {
+  chl_chapter : int;
+  chl_start : int;
+  chl_end : int;
+  chl_color : string;
+  chl_style : string;
+  chl_text : string;
+}
+let classroom_highlights_ref : classroom_highlight list ref = ref []
+let redraw_highlights_ref : (unit -> unit) ref = ref (fun () -> ())
+
+
 (* 窗口命令/视图开关共享回调 *)
 let ensure_pdf_toolbar_ref : (unit -> unit) ref = ref (fun () -> ())
 let open_book_from_path_ref : (string -> unit) option ref = ref None

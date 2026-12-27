@@ -258,6 +258,9 @@ let init
   let zen_saved_views_ref :
       (bool * bool * bool * bool * bool * bool) option ref = ref None in
   let zen_saved_geometry_ref : (int * int * int * int) option ref = ref None in
+  (* 课堂模式进入前的阅读布局快照（左栏/右栏可见性、右侧页签），退出课堂时恢复 *)
+  let classroom_saved_layout_ref :
+      (bool * bool * string option) option ref = ref None in
   let ui_signature () =
     match Layout.window_opt layout with
     | None -> None
@@ -287,6 +290,13 @@ let init
                    (state.tabs_visible, state.toolbar_visible,
                     state.statusbar_visible, state.left_visible,
                     state.right_visible, state.menu_visible)
+             in
+             let (saved_left, saved_right) =
+               if !layout_mode_ref = Classroom then
+                 match !classroom_saved_layout_ref with
+                 | Some (l, r, _) -> (l, r)
+                 | None -> (saved_left, saved_right)
+               else (saved_left, saved_right)
              in
              Db.save_setting db "view_menu_visible" (b saved_menu);
              Db.save_setting db "view_tabs_visible" (b saved_tabs);
@@ -751,6 +761,40 @@ let init
   ensure_toc_visible_ref := (fun () ->
     if (not state.fullscreen) && not state.left_visible then toggle_sidebar `Left);
   is_left_sidebar_visible_ref := (fun () -> state.left_visible);
+  apply_layout_mode_ref := (fun mode ->
+    if mode = Classroom then begin
+      if !layout_mode_ref <> Classroom then begin
+        let cur_tab =
+          try Right_sidebar.current_tab_id () with _ -> None
+        in
+        classroom_saved_layout_ref :=
+          Some (state.left_visible, state.right_visible, cur_tab)
+      end;
+      layout_mode_ref := Classroom;
+      if not state.fullscreen && not !zen_mode_ref then begin
+        if not state.left_visible then toggle_sidebar `Left;
+        if not state.right_visible then toggle_sidebar `Right;
+        (try !select_right_tab_ref "Classroom:classroom" with _ -> ())
+      end;
+      (try !do_refresh_menubar () with _ -> ())
+    end else begin
+      let was_classroom = !layout_mode_ref = Classroom in
+      layout_mode_ref := mode;
+      if was_classroom then begin
+        (match !classroom_saved_layout_ref with
+         | Some (saved_left, saved_right, saved_tab) ->
+             if not state.fullscreen && not !zen_mode_ref then begin
+               if state.left_visible <> saved_left then toggle_sidebar `Left;
+               if state.right_visible <> saved_right then toggle_sidebar `Right;
+               (match saved_tab with
+                | Some id -> (try !select_right_tab_ref id with _ -> ())
+                | None -> ())
+             end
+         | None -> ());
+        classroom_saved_layout_ref := None;
+        (try !do_refresh_menubar () with _ -> ())
+      end
+    end);
   hide_toc_if_visible_ref := (fun () ->
     if (not state.fullscreen) && state.left_visible then toggle_sidebar `Left);
   (* 启动时恢复上次的窗口大小/位置、最大化/全屏、视图开关和侧栏宽度 *)

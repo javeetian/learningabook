@@ -1953,6 +1953,262 @@ let test_native_plugins () =
   External_plugins.shutdown ();
   rm_rf base
 
+let test_classroom () =
+  let module P = Classroom_protocol in
+  let module S = Classroom_session in
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "lab_classroom_test_%d" (Unix.getpid ()))
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then begin
+      if Sys.is_directory p then begin
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        (try Unix.rmdir p with _ -> ())
+      end else (try Sys.remove p with _ -> ())
+    end
+  in
+  let write_file p content =
+    let oc = open_out_bin p in
+    output_string oc content;
+    close_out oc
+  in
+  let wait_until pred timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      if pred () then true
+      else if Unix.gettimeofday () >= deadline then false
+      else (Unix.sleepf 0.05; loop ())
+    in
+    loop ()
+  in
+  let free_port () =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    let port =
+      match Unix.getsockname s with
+      | Unix.ADDR_INET (_, p) -> p
+      | _ -> 0
+    in
+    Unix.close s;
+    port
+  in
+  rm_rf base;
+  (try Unix.mkdir base 0o755 with _ -> ());
+  (* 房间码 *)
+  let rc = P.generate_room_code () in
+  check "classroom room code valid" (P.room_code_valid rc);
+  eq_int "classroom room code length" (String.length rc) 6;
+  check "classroom room code normalize"
+    (P.normalize_room_code (" " ^ String.lowercase_ascii rc ^ " ") = rc
+     && not (P.room_code_valid "ABCDE")
+     && not (P.room_code_valid "ABC0O1"));
+  (* 教材指纹 *)
+  let f1 = Filename.concat base "book1.txt" in
+  let f2 = Filename.concat base "book2.txt" in
+  write_file f1 "hello classroom book content";
+  write_file f2 "hello classroom book content";
+  let fp1 = P.book_fingerprint f1 in
+  let fp2 = P.book_fingerprint f2 in
+  check "classroom book fingerprint stable"
+    (String.length fp1 = 64 && fp1 = fp2);
+  write_file f2 "different classroom book content";
+  check "classroom book fingerprint differs"
+    (P.book_fingerprint f2 <> fp1);
+  check "classroom missing file fingerprint empty"
+    (P.book_fingerprint (Filename.concat base "missing.txt") = "");
+  (* 消息编解码往返 *)
+  let book =
+    { P.bi_hash = fp1; bi_title = "Classroom Book"; bi_author = "Author" }
+  in
+  let hl =
+    { P.hl_chapter = 2; hl_start = 10; hl_end = 20;
+      hl_color = "#FFE066"; hl_style = "highlight"; hl_text = "hello" }
+  in
+  let member =
+    { P.m_id = "stu-1"; m_name = "Alice"; m_role = "student";
+      m_book_hash = fp1; m_book_title = "Classroom Book" }
+  in
+  let chat =
+    { P.c_id = "c1"; c_from = "Alice"; c_role = "student";
+      c_text = "hello"; c_page = 5; c_ts = 123.5 }
+  in
+  let quiz_json =
+    Yojson.Basic.from_string
+      {|{"id":"qtest","title":"Test Quiz","time_limit":60,"questions":[
+       {"id":"q1","kind":"single","prompt":"1+1?","options":["1","2"],"answer":1},
+       {"id":"q2","kind":"multiple","prompt":"even?","options":["2","3","4"],"answer":[0,2]},
+       {"id":"q3","kind":"truefalse","prompt":"sky is blue","answer":true},
+       {"id":"q4","kind":"fill","prompt":"capital?","answer":"Paris"}]}|}
+  in
+  (match P.parse_quiz_json quiz_json with
+   | Error msg -> check ("classroom quiz parse: " ^ msg) false
+   | Ok quiz ->
+       eq_str "classroom quiz title" quiz.P.quiz_title "Test Quiz";
+       eq_int "classroom quiz questions"
+         (List.length quiz.P.quiz_questions) 4;
+       let answers = [
+         Some (P.A_single 1);
+         Some (P.A_multiple [2; 0]);
+         Some (P.A_truefalse true);
+         Some (P.A_fill " paris ");
+       ] in
+       let results, score = P.grade_quiz quiz answers in
+       eq_int "classroom quiz full score" score 4;
+       check "classroom quiz grade results"
+         (List.length results = 4 && List.for_all (fun b -> b) results);
+       let _, partial =
+         P.grade_quiz quiz [
+           Some (P.A_single 0); None; Some (P.A_truefalse false);
+           Some (P.A_fill "London")]
+       in
+       eq_int "classroom quiz partial score" partial 0;
+       let msgs = [
+         P.Hello { h_name = "Alice"; h_student_id = "stu-1";
+                   h_room = rc; h_book = book };
+         P.Welcome { w_teacher = "Teacher"; w_room = rc; w_page = 5;
+                     w_total_pages = 10; w_book = book; w_locked = false;
+                     w_members = [member]; w_highlights = [hl] };
+         P.Participants [member];
+         P.Beacon { b_page = 5; b_total_pages = 10; b_book = book;
+                    b_locked = true; b_highlights = [hl] };
+         P.Chat chat;
+         P.Quiz_start quiz;
+         P.Quiz_answer { qa_student_id = "stu-1"; qa_student_name = "Alice";
+                         qa_quiz_id = "qtest"; qa_answers = answers;
+                         qa_score = 4; qa_total = 4 };
+         P.Quiz_stats { qst_quiz_id = "qtest"; qst_total_students = 2;
+                        qst_submissions = 1; qst_average = 4.0;
+                        qst_per_question = [
+                          { P.qs_id = "q1"; qs_prompt = "1+1?";
+                            qs_correct = 1; qs_answered = 1;
+                            qs_option_counts = Some [0; 1] };
+                        ] };
+         P.Quiz_end { qe_quiz_id = "qtest" };
+         P.Error_msg "oops";
+         P.Leave; P.Ping; P.Pong;
+       ] in
+       List.iteri (fun i msg ->
+         match P.message_of_json (P.message_to_json msg) with
+         | Ok msg2 ->
+             check (Printf.sprintf "classroom message roundtrip %d" i)
+               (msg2 = msg)
+         | Error e ->
+             check (Printf.sprintf "classroom message roundtrip %d: %s" i e)
+               false) msgs;
+       (match P.parse_quiz_json (`Assoc [("questions", `List [])]) with
+        | Error _ -> check "classroom quiz rejects empty" true
+        | Ok _ -> check "classroom quiz rejects empty" false);
+       (* 回环教师 + 两名学生 *)
+       let port = free_port () in
+       (match S.create_teacher ~name:"Teacher" ~port ~book with
+        | Error msg -> check ("classroom teacher create: " ^ msg) false
+        | Ok teacher ->
+            let room = (S.snapshot teacher).S.snap_room in
+            let join name =
+              match S.join_student ~name ~host:"127.0.0.1" ~port
+                      ~room ~book with
+              | Ok st -> st
+              | Error msg -> failwith ("join failed: " ^ msg)
+            in
+            let s1 = join "Alice" in
+            let s2 = join "Bob" in
+            check "classroom students connected"
+              (wait_until (fun () ->
+                 let ts = S.snapshot teacher in
+                 let s1s = S.snapshot s1 in
+                 let s2s = S.snapshot s2 in
+                 List.length ts.S.snap_members = 2
+                 && s1s.S.snap_status = S.Connected
+                 && s2s.S.snap_status = S.Connected)
+                 5.0);
+            S.publish_beacon teacher ~page:5 ~total_pages:10 ~book
+              ~highlights:[hl];
+            check "classroom beacon delivered"
+              (wait_until (fun () ->
+                 let s1s = S.snapshot s1 in
+                 s1s.S.snap_page = 5
+                 && List.length s1s.S.snap_highlights = 1)
+                 5.0);
+            S.set_locked teacher true;
+            S.publish_beacon teacher ~page:6 ~total_pages:10 ~book
+              ~highlights:[];
+            check "classroom locked beacon delivered"
+              (wait_until (fun () ->
+                 let s1s = S.snapshot s1 in
+                 s1s.S.snap_page = 6 && s1s.S.snap_locked)
+                 5.0);
+            check "classroom student chat send"
+              (S.add_chat s1 ~page:6 "hello teacher");
+            check "classroom teacher receives chat"
+              (wait_until (fun () ->
+                 List.exists (fun (c : P.chat_message) ->
+                     c.P.c_text = "hello teacher")
+                   (S.snapshot teacher).S.snap_chat)
+                 5.0);
+            check "classroom student receives broadcast chat"
+              (wait_until (fun () ->
+                 List.exists (fun (c : P.chat_message) ->
+                     c.P.c_text = "hello teacher")
+                   (S.snapshot s2).S.snap_chat)
+                 5.0);
+            check "classroom teacher chat send"
+              (S.add_chat teacher ~page:6 "welcome");
+            check "classroom student receives teacher chat"
+              (wait_until (fun () ->
+                 List.exists (fun (c : P.chat_message) ->
+                     c.P.c_text = "welcome")
+                   (S.snapshot s1).S.snap_chat)
+                 5.0);
+            S.teacher_start_quiz teacher quiz;
+            check "classroom quiz started delivered"
+              (wait_until (fun () ->
+                 match (S.snapshot s1).S.snap_quiz,
+                       (S.snapshot s2).S.snap_quiz with
+                 | Some q1, Some q2 ->
+                     q1.P.quiz_id = "qtest" && q2.P.quiz_id = "qtest"
+                 | _ -> false)
+                 5.0);
+            check "classroom student1 submit quiz"
+              (S.student_submit_quiz s1 answers);
+            check "classroom student2 submit quiz"
+              (S.student_submit_quiz s2 [
+                 Some (P.A_single 0); None; Some (P.A_truefalse false);
+                 Some (P.A_fill "London")]);
+            check "classroom teacher receives quiz submissions"
+              (wait_until (fun () ->
+                 match (S.snapshot teacher).S.snap_quiz_stats with
+                 | Some st ->
+                     st.S.st_submissions = 2
+                     && abs_float (st.S.st_average -. 2.0) < 0.001
+                 | None -> false)
+                 5.0);
+            (match (S.snapshot teacher).S.snap_quiz_stats with
+             | Some st ->
+                 (match st.S.st_per_question with
+                  | q1 :: _ ->
+                      eq_int "classroom quiz q1 correct" q1.P.qs_correct 1
+                  | [] -> check "classroom quiz stats nonempty" false)
+             | None -> check "classroom quiz stats present" false);
+            check "classroom student quiz local score"
+              (match (S.snapshot s1).S.snap_quiz_result with
+               | Some (_, score) -> score = 4
+               | None -> false);
+            (match S.save_teacher_results teacher ~data_dir:base with
+             | Ok path ->
+                 check "classroom quiz results saved" (Sys.file_exists path)
+             | Error msg ->
+                 check ("classroom quiz results saved: " ^ msg) false);
+            S.teacher_end_quiz teacher;
+            check "classroom quiz ended delivered"
+              (wait_until (fun () ->
+                 (S.snapshot s1).S.snap_quiz_ended) 5.0);
+            S.leave_session s1;
+            S.leave_session s2;
+            S.leave_session teacher;
+            Unix.sleepf 0.2));
+  rm_rf base
+
 let test_plugin_market () =
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -2096,6 +2352,7 @@ let () =
   test_builtin_gui_plugin ();
   test_external_plugins ();
   test_native_plugins ();
+  test_classroom ();
   test_plugin_market ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

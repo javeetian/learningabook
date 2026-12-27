@@ -209,6 +209,8 @@ let () =
     (module Notes_panel_plugin);
   Gui_plugin_registry.register Gui_plugin_registry.default
     (module Translate_plugin);
+  Gui_plugin_registry.register Gui_plugin_registry.default
+    (module Classroom_plugin);
   (* 外部插件系统：扫描 data_dir/plugins/<id>/manifest.json，
      通过隐藏桥接插件向 GUI 贡献点提供进程外插件能力 *)
   External_plugins.scan_plugins ~data_dir ~host_version:Ui_dialogs.app_version;

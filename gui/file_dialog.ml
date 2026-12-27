@@ -512,3 +512,16 @@ let open_plugin_zip_dialog
   open_dialog ~theme ~initial_dir
     ~title_key:"plugin.install" ~empty_key:"plugin.install_empty"
     ~hint_key:"plugin.install_hint" ~accept:looks_like_zip ~on_open ()
+
+let looks_like_json name =
+  let lower = String.lowercase_ascii name in
+  String.length lower >= 5
+  && String.sub lower 0 1 <> "."
+  && String.sub lower (String.length lower - 5) 5 = ".json"
+
+let open_quiz_json_dialog
+    ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
+    ~(initial_dir : string) ~(on_open : string -> unit) () : unit =
+  open_dialog ~theme ~initial_dir
+    ~title_key:"classroom.import_quiz" ~empty_key:"classroom.import_empty"
+    ~hint_key:"classroom.import_hint" ~accept:looks_like_json ~on_open ()
