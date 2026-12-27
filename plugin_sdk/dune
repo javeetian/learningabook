@@ -1,0 +1,4 @@
+(library
+  (name plugin_sdk)
+  (wrapped false)
+  (libraries bogue))

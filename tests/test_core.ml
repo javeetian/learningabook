@@ -1824,6 +1824,135 @@ for line in sys.stdin:
   External_plugins.shutdown ();
   rm_rf base
 
+let test_native_plugins () =
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "lab_native_test_%d" (Unix.getpid ()))
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then begin
+      if Sys.is_directory p then begin
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        (try Unix.rmdir p with _ -> ())
+      end else (try Sys.remove p with _ -> ())
+    end
+  in
+  let rec mkdir_p p =
+    if Sys.file_exists p then ()
+    else begin
+      mkdir_p (Filename.dirname p);
+      (try Unix.mkdir p 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+    end
+  in
+  let write_file p s =
+    let oc = open_out_bin p in
+    output_string oc s;
+    close_out oc
+  in
+  let read_file p =
+    let ic = open_in_bin p in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      really_input_string ic (in_channel_length ic))
+  in
+  rm_rf base;
+  let pdir = Filename.concat base "plugins/nativetest" in
+  mkdir_p pdir;
+  let cmxs_src =
+    "_build/default/tests/native_plugin_test/native_plugin_test.cmxs"
+  in
+  check "native test cmxs built" (Sys.file_exists cmxs_src);
+  let data = if Sys.file_exists cmxs_src then read_file cmxs_src else "" in
+  write_file (Filename.concat pdir "native_plugin_test.cmxs") data;
+  write_file (Filename.concat pdir "manifest.json")
+    (Yojson.Basic.to_string
+       (`Assoc [
+          ("id", `String "nativetest");
+          ("name", `String "Native Test");
+          ("version", `String "1.0.0");
+          ("description", `String "Native test plugin");
+          ("api_version", `Int 1);
+          ("runtime", `String "ocaml-cmxs");
+          ("entrypoint", `String "native_plugin_test.cmxs");
+          ("abi", `String Plugin_sdk.abi_version);
+        ]));
+  (match External_plugins.parse_manifest
+     (`Assoc [
+        ("id", `String "badnative"); ("api_version", `Int 1);
+        ("runtime", `String "ocaml-cmxs");
+        ("entrypoint", `String "x.cmxs");
+      ]) with
+   | Error msg -> check "native manifest requires abi" (contains_sub msg "abi")
+   | Ok _ -> check "native manifest requires abi" false);
+  (match External_plugins.parse_manifest
+     (`Assoc [
+        ("id", `String "badnative2"); ("api_version", `Int 1);
+        ("runtime", `String "ocaml-cmxs");
+        ("entrypoint", `String "x.cmxs");
+        ("abi", `String "labb-native-sdk-999");
+      ]) with
+   | Error msg ->
+       check "native manifest rejects wrong abi" (contains_sub msg "ABI")
+   | Ok _ -> check "native manifest rejects wrong abi" false);
+  External_plugins.scan_plugins ~data_dir:base ~host_version:"1.2.0.0";
+  External_plugins.load_enabled_states ~get_setting:(fun _ -> None);
+  External_plugins.set_host_state ~language:"en" ~theme:"light";
+  External_plugins.refresh_ui_ref := (fun () -> ());
+  External_plugins.start_enabled_plugins ();
+  (match External_plugins.list_plugins () with
+   | [p] ->
+       check "native plugin running"
+         (p.External_plugins.s_id = "nativetest"
+          && p.External_plugins.s_runtime = "ocaml-cmxs"
+          && p.External_plugins.s_running
+          && p.External_plugins.s_error = None)
+   | _ -> check "native plugin listed" false);
+  (match Native_plugins.active_plugins () with
+   | [("nativetest", plugin)] ->
+       eq_str "native plugin name"
+         plugin.Plugin_sdk.name "Native Test Plugin";
+       check "native plugin contributions"
+         (List.length plugin.Plugin_sdk.menu = 1
+          && List.length plugin.Plugin_sdk.toolbar = 1
+          && List.length plugin.Plugin_sdk.shortcuts = 1
+          && List.length plugin.Plugin_sdk.selection = 1
+          && List.length plugin.Plugin_sdk.right_tabs = 1)
+   | _ -> check "native plugin active registry" false);
+  let saved = ref [] in
+  let save_setting k v = saved := (k, v) :: !saved in
+  External_plugins.get_setting_ref := (fun k -> List.assoc_opt k !saved);
+  External_plugins.set_enabled_persistent ~save_setting "nativetest" false;
+  check "native plugin disabled inactive"
+    (Native_plugins.active_plugins () = []);
+  (match External_plugins.list_plugins () with
+   | [p] ->
+       check "native plugin stopped summary"
+         (not p.External_plugins.s_running)
+   | _ -> check "native plugin stopped summary list" false);
+  External_plugins.set_enabled_persistent ~save_setting "nativetest" true;
+  check "native plugin re-enabled reuses module"
+    (match Native_plugins.active_plugins () with
+     | [("nativetest", _)] -> true
+     | _ -> false);
+  Unix.sleepf 0.05;
+  let cmxs_path = Filename.concat pdir "native_plugin_test.cmxs" in
+  (try
+     let now = Unix.gettimeofday () in
+     Unix.utimes cmxs_path (now +. 10.0) (now +. 10.0)
+   with _ -> ());
+  check "native reload plugin returns"
+    (External_plugins.reload_plugin "nativetest");
+  (match External_plugins.list_plugins () with
+   | [p] ->
+       check "native changed module requires restart"
+         ((match p.External_plugins.s_error with
+           | Some e ->
+               contains_sub e "restart" || contains_sub e "already loaded"
+           | None -> false)
+          || not p.External_plugins.s_running)
+   | _ -> check "native changed reload listed" false);
+  External_plugins.shutdown ();
+  rm_rf base
+
 let test_plugin_market () =
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -1966,6 +2095,7 @@ let () =
   test_format_plugin_framework ();
   test_builtin_gui_plugin ();
   test_external_plugins ();
+  test_native_plugins ();
   test_plugin_market ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

@@ -41,6 +41,7 @@ type manifest = {
   m_permissions : string list;
   m_sha256 : string option;
   m_signature_pk : string option;  (* 声明了签名时的公钥 hex，校验由 Plugin_signing 完成 *)
+  m_abi : string option;           (* 原生 .cmxs 插件的 SDK ABI *)
 }
 
 type menu_contribution = {
@@ -212,6 +213,7 @@ type plugin_state = {
   mutable ps_consent_ok : bool;
   mutable ps_signer : string option;  (* 已验证的签名公钥 hex *)
   mutable ps_watch_stamp : float;     (* 开发监视：插件目录最新修改时间 *)
+  mutable ps_native_running : bool;   (* ocaml-cmxs 原生插件是否已加载激活 *)
   mutable ps_i18n : (string, (string, string) Hashtbl.t) Hashtbl.t;
 }
 
@@ -230,6 +232,7 @@ type plugin_summary = {
   s_consent_ok : bool;
   s_signed : bool;
   s_signer : string option;
+  s_runtime : string;
 }
 
 (* ── 全局状态 ── *)
@@ -411,8 +414,29 @@ let parse_manifest (json : Yojson.Basic.t) : (manifest, string) result =
       fail_manifest "unsupported api_version %d (host supports %d)"
         api_v api_version;
     let runtime = str_field "runtime" fields "process" in
-    if runtime <> "process" then
-      fail_manifest "unsupported runtime '%s' (only 'process' is supported)" runtime;
+    if runtime <> "process" && runtime <> "ocaml-cmxs" then
+      fail_manifest
+        "unsupported runtime '%s' (supported: process, ocaml-cmxs)" runtime;
+    let abi =
+      match List.assoc_opt "abi" fields with
+      | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
+      | _ ->
+          (match List.assoc_opt "abi_version" fields with
+           | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
+           | _ -> None)
+    in
+    if runtime = "ocaml-cmxs" then begin
+      match abi with
+      | Some a when a = Plugin_sdk.abi_version -> ()
+      | Some a ->
+          fail_manifest
+            "unsupported native plugin ABI '%s' (host requires '%s')"
+            a Plugin_sdk.abi_version
+      | None ->
+          fail_manifest
+            "native plugin manifest missing abi field (expected '%s')"
+            Plugin_sdk.abi_version
+    end;
     let entrypoint = req_string "entrypoint" in
     let min_app_version = str_field "min_app_version" fields "0.0.0.0" in
     if compare_versions min_app_version !host_version_ref > 0 then
@@ -472,6 +496,7 @@ let parse_manifest (json : Yojson.Basic.t) : (manifest, string) result =
       m_permissions = permissions;
       m_sha256 = sha256;
       m_signature_pk = signature_pk;
+      m_abi = abi;
     }
   with Manifest_error msg -> Error msg
 
@@ -1049,6 +1074,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
                    ps_display_name = None; ps_display_desc = None;
                    ps_consent_ok = false; ps_signer = None;
                    ps_watch_stamp = dir_stamp;
+                   ps_native_running = false;
                    ps_i18n = load_plugin_i18n dir;
                  } in
                  Hashtbl.replace plugins name st;
@@ -1064,6 +1090,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
                      ps_display_name = None; ps_display_desc = None;
                      ps_consent_ok = false; ps_signer = None;
                    ps_watch_stamp = dir_stamp;
+                   ps_native_running = false;
                      ps_i18n = load_plugin_i18n dir;
                    } in
                    Hashtbl.replace plugins id st;
@@ -1077,6 +1104,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
                      ps_display_name = None; ps_display_desc = None;
                      ps_consent_ok = false; ps_signer = signer;
                      ps_watch_stamp = dir_stamp;
+                   ps_native_running = false;
                      ps_i18n = load_plugin_i18n dir;
                    } in
                    Hashtbl.replace plugins m.m_id st;
@@ -1091,6 +1119,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
               ps_display_name = None; ps_display_desc = None;
               ps_consent_ok = false; ps_signer = None;
                    ps_watch_stamp = dir_stamp;
+                   ps_native_running = false;
               ps_i18n = load_plugin_i18n dir;
             } in
             Hashtbl.replace plugins name st;
@@ -1286,6 +1315,60 @@ let spawn_plugin (st : plugin_state) (m : manifest) : bool =
 let start_plugin (st : plugin_state) : unit =
   match st.ps_manifest with
   | None -> ()
+  | Some m when m.m_runtime = "ocaml-cmxs" ->
+      if not st.ps_native_running && st.ps_enabled && st.ps_consent_ok then begin
+        st.ps_status <- Starting;
+        let entry = resolve_entry st.ps_dir m.m_entrypoint in
+        let checks =
+          match m.m_signature_pk with
+          | None -> Ok ()
+          | Some _ ->
+              (match Plugin_signing.verify_dir st.ps_dir with
+               | Plugin_signing.Valid _ -> Ok ()
+               | Plugin_signing.Invalid msg ->
+                   Error ("plugin signature invalid: " ^ msg)
+               | Plugin_signing.Unsigned ->
+                   Error "plugin signature missing")
+        in
+        let checks =
+          match checks with
+          | Error _ as e -> e
+          | Ok () ->
+              (match m.m_sha256 with
+               | None -> Ok ()
+               | Some expected ->
+                   if not (Sys.file_exists entry) then
+                     Error
+                       ("sha256 verification failed: entrypoint not found: "
+                        ^ entry)
+                   else
+                     let actual = Sha256.digest_file_hex entry in
+                     if actual = expected then Ok ()
+                     else
+                       Error
+                         (Printf.sprintf
+                            "entrypoint sha256 mismatch: expected %s, got %s"
+                            expected actual))
+        in
+        (match checks with
+         | Error msg ->
+             st.ps_native_running <- false;
+             st.ps_status <- Failed msg;
+             st.ps_error <- Some msg
+         | Ok () ->
+             (match
+                Native_plugins.start ~id:st.ps_id ~dir:st.ps_dir ~entry
+              with
+              | Ok () ->
+                  st.ps_native_running <- true;
+                  st.ps_status <- Running;
+                  st.ps_error <- None
+              | Error msg ->
+                  st.ps_native_running <- false;
+                  st.ps_status <- Failed msg;
+                  st.ps_error <- Some msg));
+        (try !refresh_ui_ref () with _ -> ())
+      end
   | Some m ->
       if st.ps_proc = None && st.ps_enabled && st.ps_consent_ok then begin
         st.ps_status <- Starting;
@@ -1325,21 +1408,33 @@ let watch_and_reap_process (pid : int) (job : int64) : unit =
       (try job_close job with _ -> ())) ())
 
 let stop_plugin (st : plugin_state) : unit =
-  match st.ps_proc with
-  | None -> ()
-  | Some p ->
-      p.ph_stopping <- true;
-      (try
-         output_string p.ph_out (Yojson.Basic.to_string
-           (`Assoc [("type", `String "shutdown")]));
-         output_char p.ph_out '\n';
-         flush p.ph_out
-       with _ -> ());
-      (try close_out p.ph_out with _ -> ());
-      watch_and_reap_process p.ph_pid p.ph_job;
-      st.ps_proc <- None;
-      st.ps_status <- Stopped;
-      st.ps_contributions <- empty_contributions
+  let stopped_proc =
+    match st.ps_proc with
+    | None -> false
+    | Some p ->
+        p.ph_stopping <- true;
+        (try
+           output_string p.ph_out (Yojson.Basic.to_string
+             (`Assoc [("type", `String "shutdown")]));
+           output_char p.ph_out '\n';
+           flush p.ph_out
+         with _ -> ());
+        (try close_out p.ph_out with _ -> ());
+        watch_and_reap_process p.ph_pid p.ph_job;
+        st.ps_proc <- None;
+        true
+  in
+  let stopped_native =
+    if st.ps_native_running then begin
+      Native_plugins.stop st.ps_id;
+      st.ps_native_running <- false;
+      true
+    end else false
+  in
+  if stopped_proc || stopped_native then begin
+    st.ps_status <- Stopped;
+    st.ps_contributions <- empty_contributions
+  end
 
 let start_enabled_plugins () : unit =
   gui_ready_ref := true;
@@ -1420,6 +1515,10 @@ let reload_plugin (id : string) : bool =
            st.ps_enabled <- false;
            st.ps_status <- Failed msg;
            st.ps_error <- Some msg);
+      (match st.ps_status with
+       | Failed msg ->
+           Printf.eprintf "[Plugins] reload failed (%s): %s\n%!" id msg
+       | _ -> ());
       (try !refresh_ui_ref () with _ -> ());
       true
 
@@ -1538,7 +1637,8 @@ let poll_once () : unit =
   ) msgs
 
 let has_running_plugins () : bool =
-  Hashtbl.fold (fun _ st acc -> acc || st.ps_proc <> None) plugins false
+  Hashtbl.fold (fun _ st acc ->
+    acc || st.ps_proc <> None || st.ps_native_running) plugins false
 
 (* ── 宿主 -> 插件事件 ── *)
 
@@ -1638,12 +1738,12 @@ let list_plugins () : plugin_summary list =
     match Hashtbl.find_opt plugins id with
     | None -> None
     | Some st ->
-        let valid, name, version, desc, author, perms =
+        let valid, name, version, desc, author, perms, runtime =
           match st.ps_manifest with
           | Some m ->
               true, m.m_name, m.m_version, m.m_description, m.m_author,
-              m.m_permissions
-          | None -> false, st.ps_id, "", "", "", []
+              m.m_permissions, m.m_runtime
+          | None -> false, st.ps_id, "", "", "", [], ""
         in
         let name = Option.value ~default:name st.ps_display_name in
         let desc = Option.value ~default:desc st.ps_display_desc in
@@ -1659,7 +1759,7 @@ let list_plugins () : plugin_summary list =
           s_description = desc;
           s_author = author;
           s_enabled = st.ps_enabled;
-          s_running = st.ps_proc <> None;
+          s_running = st.ps_proc <> None || st.ps_native_running;
           s_error = error;
           s_dir = st.ps_dir;
           s_valid = valid;
@@ -1667,6 +1767,7 @@ let list_plugins () : plugin_summary list =
           s_consent_ok = st.ps_consent_ok;
           s_signed = st.ps_signer <> None;
           s_signer = st.ps_signer;
+          s_runtime = runtime;
         }) !plugin_order
 
 let grant_permissions ~(save_setting : string -> string -> unit)
@@ -1732,6 +1833,7 @@ let uninstall (id : string) : bool =
       in
       let ok = safe && try_remove 20 in
       if ok then begin
+        Native_plugins.forget id;
         Hashtbl.remove plugins id;
         plugin_order := List.filter (fun x -> x <> id) !plugin_order;
         (try !refresh_ui_ref () with _ -> ())

@@ -23,6 +23,6 @@ export PATH="$PWD/_build/default/main:$PATH"
 # Build the test executable, then copy it next to the runtime DLLs so that
 # sdl_preload (which looks beside the executable) finds the matching
 # SDL2_image / SDL2_ttf DLLs.
-dune build tests/test_core.exe
+dune build tests/test_core.exe tests/native_plugin_test/native_plugin_test.cmxs
 cp -f _build/default/tests/test_core.exe _build/default/main/test_core.exe
 _build/default/main/test_core.exe "$@"

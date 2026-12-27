@@ -1,0 +1,5 @@
+(library
+  (name native_plugin_test)
+  (wrapped false)
+  (modes native)
+  (libraries plugin_sdk bogue))

@@ -216,6 +216,8 @@ let () =
     ~get_setting:(fun key -> Db.load_setting db key);
   Gui_plugin_registry.register_hidden Gui_plugin_registry.default
     (module External_plugins_plugin);
+  Gui_plugin_registry.register_hidden Gui_plugin_registry.default
+    (module Native_plugins_plugin);
 
   (* 内置插件：阅读进度与本次会话统计（插件菜单 + 工具栏入口 + 插件间请求）。
      新增第三方 GUI 插件可仿照：

@@ -1,7 +1,7 @@
 (library
   (name gui)
   (wrapped false)
-  (libraries bogue tsdl tsdl-ttf tsdl-image yojson camlzip kernel storage threads)
+  (libraries bogue tsdl tsdl-ttf tsdl-image yojson camlzip kernel storage threads dynlink plugin_sdk)
   (foreign_stubs
     (language c)
     (names win_dark_title sdl_drop_stub win_print_stub win_http_stub win_drives_stub win_job_stub))
