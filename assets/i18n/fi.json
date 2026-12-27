@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Valitun tekstin käännös ja käännöshistoria",
   "plugin.format.text.desc": "Uudelleen virtautuvan tekstimuodon jäsennin",
   "plugin.format.fixed.desc": "Kiinteän sivuasettelun muodon jäsennin",
-  "menu.builtin_plugins": "Sisäänrakennetut"
+  "menu.builtin_plugins": "Sisäänrakennetut",
+  "file_open.drives": "Asemat"
 }

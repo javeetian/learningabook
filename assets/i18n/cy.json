@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Cyfieithu testun dethol a hanes cyfieithu",
   "plugin.format.text.desc": "Dosrannydd fformat testun ail-lifo",
   "plugin.format.fixed.desc": "Dosrannydd fformat cynllun tudalen sefydlog",
-  "menu.builtin_plugins": "Mewnol"
+  "menu.builtin_plugins": "Mewnol",
+  "file_open.drives": "Gyrwyr"
 }

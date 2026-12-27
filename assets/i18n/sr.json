@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Превод изабраног текста и историја превода",
   "plugin.format.text.desc": "Парсер формата текућег текста",
   "plugin.format.fixed.desc": "Парсер формата са фиксним распоредом странице",
-  "menu.builtin_plugins": "Уграђени"
+  "menu.builtin_plugins": "Уграђени",
+  "file_open.drives": "Дискови"
 }

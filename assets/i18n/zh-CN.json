@@ -349,5 +349,6 @@
   "plugin.translate.desc": "选中文本翻译与翻译历史",
   "plugin.format.text.desc": "可重排文本格式解析插件",
   "plugin.format.fixed.desc": "固定版式页面格式解析插件",
-  "menu.builtin_plugins": "内置"
+  "menu.builtin_plugins": "内置",
+  "file_open.drives": "磁盘"
 }

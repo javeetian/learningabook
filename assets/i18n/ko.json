@@ -349,5 +349,6 @@
   "plugin.translate.desc": "선택한 텍스트 번역 및 번역 기록",
   "plugin.format.text.desc": "재배치 가능한 텍스트 형식 파서",
   "plugin.format.fixed.desc": "고정 레이아웃 페이지 형식 파서",
-  "menu.builtin_plugins": "내장"
+  "menu.builtin_plugins": "내장",
+  "file_open.drives": "드라이브"
 }

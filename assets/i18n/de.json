@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Übersetzung ausgewählter Texte und Übersetzungsverlauf",
   "plugin.format.text.desc": "Parser für umfließende Textformate",
   "plugin.format.fixed.desc": "Parser für feste Seitenlayouts",
-  "menu.builtin_plugins": "Integriert"
+  "menu.builtin_plugins": "Integriert",
+  "file_open.drives": "Laufwerke"
 }

@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Aistriúchán téacs roghnaithe agus stair aistriúchán",
   "plugin.format.text.desc": "Parsálaí formáid téacs in-athshruthaithe",
   "plugin.format.fixed.desc": "Parsálaí formáid leagan amach seasta leathanaigh",
-  "menu.builtin_plugins": "Insuite"
+  "menu.builtin_plugins": "Insuite",
+  "file_open.drives": "Tiomántáin"
 }

@@ -349,5 +349,6 @@
   "plugin.translate.desc": "ترجمه متن انتخاب‌شده و تاریخچه ترجمه",
   "plugin.format.text.desc": "تجزیه‌گر قالب متن قابل جریان مجدد",
   "plugin.format.fixed.desc": "تجزیه‌گر قالب صفحه با چیدمان ثابت",
-  "menu.builtin_plugins": "درون‌ساخت"
+  "menu.builtin_plugins": "درون‌ساخت",
+  "file_open.drives": "درایوها"
 }

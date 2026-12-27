@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Prevajanje izbranega besedila in zgodovina prevodov",
   "plugin.format.text.desc": "Razčlenjevalnik pretakajočega se besedilnega formata",
   "plugin.format.fixed.desc": "Razčlenjevalnik formata s fiksno postavitvijo strani",
-  "menu.builtin_plugins": "Vgrajeni"
+  "menu.builtin_plugins": "Vgrajeni",
+  "file_open.drives": "Pogoni"
 }

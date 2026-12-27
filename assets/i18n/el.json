@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Μετάφραση επιλεγμένου κειμένου και ιστορικό μεταφράσεων",
   "plugin.format.text.desc": "Αναλυτής μορφής ροής κειμένου",
   "plugin.format.fixed.desc": "Αναλυτής μορφής σταθερής διάταξης σελίδας",
-  "menu.builtin_plugins": "Ενσωματωμένα"
+  "menu.builtin_plugins": "Ενσωματωμένα",
+  "file_open.drives": "Δίσκοι"
 }

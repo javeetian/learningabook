@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Traduzione del testo selezionato e cronologia traduzioni",
   "plugin.format.text.desc": "Parser di formato testuale riflowabile",
   "plugin.format.fixed.desc": "Parser di formato a layout fisso",
-  "menu.builtin_plugins": "Integrato"
+  "menu.builtin_plugins": "Integrato",
+  "file_open.drives": "Unità"
 }

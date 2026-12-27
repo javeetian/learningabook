@@ -349,5 +349,6 @@
   "plugin.translate.desc": "選択テキストの翻訳と翻訳履歴",
   "plugin.format.text.desc": "リフロー可能なテキスト形式パーサー",
   "plugin.format.fixed.desc": "固定レイアウトページ形式パーサー",
-  "menu.builtin_plugins": "組み込み"
+  "menu.builtin_plugins": "組み込み",
+  "file_open.drives": "ドライブ"
 }

@@ -349,5 +349,6 @@
   "plugin.translate.desc": "แปลข้อความที่เลือกและประวัติการแปล",
   "plugin.format.text.desc": "ตัวแยกวิเคราะห์รูปแบบข้อความที่จัดเรียงใหม่ได้",
   "plugin.format.fixed.desc": "ตัวแยกวิเคราะห์รูปแบบหน้าแบบเค้าโครงคงที่",
-  "menu.builtin_plugins": "ในตัว"
+  "menu.builtin_plugins": "ในตัว",
+  "file_open.drives": "ไดรฟ์"
 }

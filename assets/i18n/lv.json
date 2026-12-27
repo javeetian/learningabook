@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Atlasītā teksta tulkošana un tulkojumu vēsture",
   "plugin.format.text.desc": "Plūstoša teksta formāta parsētājs",
   "plugin.format.fixed.desc": "Fiksēta lapas izkārtojuma formāta parsētājs",
-  "menu.builtin_plugins": "Iebūvētie"
+  "menu.builtin_plugins": "Iebūvētie",
+  "file_open.drives": "Diski"
 }

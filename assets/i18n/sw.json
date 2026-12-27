@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Tafsiri ya maandishi yaliyochaguliwa na historia ya tafsiri",
   "plugin.format.text.desc": "Kichambuzi cha umbizo la maandishi yanayoweza kumiminiwa",
   "plugin.format.fixed.desc": "Kichambuzi cha umbizo la ukurasa usiobadilika",
-  "menu.builtin_plugins": "Iliyojengwa ndani"
+  "menu.builtin_plugins": "Iliyojengwa ndani",
+  "file_open.drives": "Hifadhi"
 }

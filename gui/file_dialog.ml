@@ -7,6 +7,19 @@
 
 open Bogue
 
+external list_drives : unit -> string list = "caml_list_drives"
+
+(** “此电脑”/磁盘列表视图的虚拟目录标记（不会与真实路径冲突） *)
+let drives_view_marker = "\000drives"
+
+let is_drives_view (dir : string) : bool = dir = drives_view_marker
+
+let is_drive_root (path : string) : bool =
+  let s = String.trim path in
+  let n = String.length s in
+  n >= 2 && s.[1] = ':'
+  && (n = 2 || (n = 3 && (s.[2] = '\\' || s.[2] = '/')))
+
 let clamp_byte v = max 0 (min 255 v)
 let mix_rgb ((r1, g1, b1) : int * int * int)
     ((r2, g2, b2) : int * int * int) t =
@@ -77,8 +90,17 @@ let make_row_button ~w ~h ~text ~fg ~bg ~hover ~press ~border ~action =
 let read_entries ~(accept : string -> bool) (dir : string) (query : string)
     : (bool * string * string) list =
   let q = String.lowercase_ascii (String.trim query) in
-  let names = try Sys.readdir dir |> Array.to_list with _ -> [] in
-  let items =
+  if is_drives_view dir then
+    list_drives ()
+    |> List.filter_map (fun root ->
+         let name_matches = q = "" || contains_sub_ci root q in
+         if name_matches then Some (true, root, root) else None)
+    |> List.sort (fun (_, n1, _) (_, n2, _) ->
+         String.compare (String.lowercase_ascii n1)
+           (String.lowercase_ascii n2))
+  else
+    let names = try Sys.readdir dir |> Array.to_list with _ -> [] in
+    let items =
     List.filter_map (fun name ->
       if name = "" || name.[0] = '.' then None
       else
@@ -93,10 +115,13 @@ let read_entries ~(accept : string -> bool) (dir : string) (query : string)
         else None
     ) names
   in
-  List.sort (fun (d1, n1, _) (d2, n2, _) ->
-    if d1 <> d2 then (if d1 then -1 else 1)
-    else String.compare (String.lowercase_ascii n1) (String.lowercase_ascii n2)
-  ) items
+    List.sort (fun (d1, n1, _) (d2, n2, _) ->
+      if d1 <> d2 then (if d1 then -1 else 1)
+      else String.compare (String.lowercase_ascii n1) (String.lowercase_ascii n2)
+    ) items
+
+let drives_available () : bool =
+  Sys.win32 && list_drives () <> []
 
 let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom ])
     ~(initial_dir : string) ~(title_key : string) ~(empty_key : string)
@@ -200,7 +225,11 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
             end
       in
       let navigate path =
-        if Sys.file_exists path && Sys.is_directory path then begin
+        if is_drives_view path then begin
+          current_dir := path;
+          !update_path_ref ();
+          !refresh_list_ref ()
+        end else if Sys.file_exists path && Sys.is_directory path then begin
           current_dir := path;
           !update_path_ref ();
           !refresh_list_ref ()
@@ -227,13 +256,31 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
         let content_w = max 280 (width - 32) in
         let list_h = max 60 (height - 150) in
         let row_w = max 180 (content_w - 20) in
-        let path_w = max 100 (content_w - 94) in
+        let show_drives_btn = drives_available () in
+        let button_fit_width min_w text =
+          let lbl = Label.create ~size:14 text in
+          let tw, _ = Label.size lbl in
+          max min_w (tw + 24)
+        in
+        let up_text = Locale.tr "file_open.up" in
+        let drives_text = Locale.tr "file_open.drives" in
+        let up_btn_w = button_fit_width 84 up_text in
+        let drives_btn_w = button_fit_width 96 drives_text in
+        let path_chrome_w =
+          if show_drives_btn then up_btn_w + 10 + drives_btn_w + 10
+          else up_btn_w + 10
+        in
+        let path_w = max 100 (content_w - path_chrome_w) in
+        let path_display () =
+          if is_drives_view !current_dir then Locale.tr "file_open.drives"
+          else truncate_width path_w !current_dir
+        in
         let path_label =
           Widget.label ~size:13 ~align:Draw.Min
-            ~fg:(Draw.opaque text_rgb) (truncate_width path_w !current_dir)
+            ~fg:(Draw.opaque text_rgb) (path_display ())
         in
         update_path_ref := (fun () ->
-          Widget.set_text path_label (truncate_width path_w !current_dir);
+          Widget.set_text path_label (path_display ());
           Widget.update path_label);
         let search_input =
           Input_field.create ~font_size:14 ~width:content_w ~height:34
@@ -250,6 +297,7 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
           | None -> Layout.empty ~w:content_w ~h:34 ()
         in
         let make_clip (q : string) : Layout.t =
+          let in_drives_view = is_drives_view !current_dir in
           let entries = read_entries ~accept !current_dir q in
           let rows =
             if entries = [] then
@@ -259,7 +307,11 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
                      (Locale.tr empty_key)) ]
             else
               List.map (fun (is_dir, name, path) ->
-                let display = if is_dir then name ^ "/" else name in
+                let display =
+                  if is_dir then
+                    if in_drives_view then name else name ^ "/"
+                  else name
+                in
                 let display = truncate_width (row_w - 12) display in
                 let fg = if is_dir then accent_rgb else text_rgb in
                 make_row_button ~w:row_w ~h:28 ~text:display ~fg
@@ -300,19 +352,35 @@ let open_dialog ~(theme : [ `Light | `Dark | `Paper | `Ocean | `Forest | `Custom
         in
         refresh_list_ref := refresh_list;
         let up_btn =
-          make_button ~w:84 ~h:34 ~text:(Locale.tr "file_open.up")
+          make_button ~w:up_btn_w ~h:34 ~text:up_text
             ~bg:btn_bg ~hover:btn_hover ~press:btn_press ~fg:text_rgb
             ~border:line_rgb
             ~action:(fun () ->
-              let p = Filename.dirname !current_dir in
-              if p <> !current_dir then navigate p)
+              if is_drives_view !current_dir then ()
+              else if show_drives_btn && is_drive_root !current_dir then
+                navigate drives_view_marker
+              else
+                let p = Filename.dirname !current_dir in
+                if p <> !current_dir then navigate p)
+        in
+        let drives_btn_opt =
+          if show_drives_btn then
+            Some
+              (make_button ~w:drives_btn_w ~h:34
+                 ~text:drives_text
+                 ~bg:btn_bg ~hover:btn_hover ~press:btn_press ~fg:text_rgb
+                 ~border:line_rgb
+                 ~action:(fun () -> navigate drives_view_marker))
+          else None
         in
         let path_room =
           Layout.resident ~w:path_w ~h:34 path_label
         in
         let path_row =
           Layout.flat ~name:"file_path_row" ~sep:10 ~margins:0 ~align:Draw.Min
-            [up_btn; path_room]
+            (up_btn
+             :: (match drives_btn_opt with Some b -> [b] | None -> [])
+             @ [path_room])
         in
         let cancel_btn =
           make_button ~w:96 ~h:34 ~text:(Locale.tr "file_open.cancel")

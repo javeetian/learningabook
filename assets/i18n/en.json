@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Selected-text translation and translation history",
   "plugin.format.text.desc": "Reflowable text format parser",
   "plugin.format.fixed.desc": "Fixed-layout page format parser",
-  "menu.builtin_plugins": "Built-in"
+  "menu.builtin_plugins": "Built-in",
+  "file_open.drives": "Drives"
 }

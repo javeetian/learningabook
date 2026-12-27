@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Перевод выделенного текста и история переводов",
   "plugin.format.text.desc": "Парсер перетекающего текстового формата",
   "plugin.format.fixed.desc": "Парсер формата с фиксированной вёрсткой",
-  "menu.builtin_plugins": "Встроенные"
+  "menu.builtin_plugins": "Встроенные",
+  "file_open.drives": "Диски"
 }

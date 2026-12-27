@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Vertaling van geselekteerde teks en vertaalgeskiedenis",
   "plugin.format.text.desc": "Ontleder vir herbruikbare teksformaat",
   "plugin.format.fixed.desc": "Ontleder vir vaste bladsy-uitleg",
-  "menu.builtin_plugins": "Ingebou"
+  "menu.builtin_plugins": "Ingebou",
+  "file_open.drives": "Skywe"
 }

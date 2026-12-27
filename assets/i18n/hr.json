@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Prijevod odabranog teksta i povijest prijevoda",
   "plugin.format.text.desc": "Analizator formata tekstualnog toka",
   "plugin.format.fixed.desc": "Analizator formata s fiksnim izgledom stranice",
-  "menu.builtin_plugins": "Ugrađeni"
+  "menu.builtin_plugins": "Ugrađeni",
+  "file_open.drives": "Pogoni"
 }

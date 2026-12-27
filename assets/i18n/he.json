@@ -349,5 +349,6 @@
   "plugin.translate.desc": "תרגום טקסט נבחר והיסטוריית תרגומים",
   "plugin.format.text.desc": "מנתח תבנית טקסט זורמת",
   "plugin.format.fixed.desc": "מנתח תבנית עמוד בפריסה קבועה",
-  "menu.builtin_plugins": "מובנה"
+  "menu.builtin_plugins": "מובנה",
+  "file_open.drives": "כוננים"
 }

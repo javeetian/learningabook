@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Preklad vybraného textu a história prekladov",
   "plugin.format.text.desc": "Analyzátor pretékajúceho textového formátu",
   "plugin.format.fixed.desc": "Analyzátor formátu s pevným rozvrhnutím strán",
-  "menu.builtin_plugins": "Vstavané"
+  "menu.builtin_plugins": "Vstavané",
+  "file_open.drives": "Disky"
 }

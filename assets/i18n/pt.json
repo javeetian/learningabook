@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Tradução de texto selecionado e histórico de traduções",
   "plugin.format.text.desc": "Analisador de formato de texto refluível",
   "plugin.format.fixed.desc": "Analisador de formato de layout fixo",
-  "menu.builtin_plugins": "Integrado"
+  "menu.builtin_plugins": "Integrado",
+  "file_open.drives": "Unidades"
 }

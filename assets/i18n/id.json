@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Terjemahan teks terpilih dan riwayat terjemahan",
   "plugin.format.text.desc": "Pengurai format teks yang dapat dialirkan ulang",
   "plugin.format.fixed.desc": "Pengurai format tata letak halaman tetap",
-  "menu.builtin_plugins": "Bawaan"
+  "menu.builtin_plugins": "Bawaan",
+  "file_open.drives": "Drive"
 }

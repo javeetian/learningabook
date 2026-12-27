@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Pažymėto teksto vertimas ir vertimų istorija",
   "plugin.format.text.desc": "Perteklinio teksto formato analizatorius",
   "plugin.format.fixed.desc": "Fiksuoto puslapio maketo formato analizatorius",
-  "menu.builtin_plugins": "Įmontuoti"
+  "menu.builtin_plugins": "Įmontuoti",
+  "file_open.drives": "Diskai"
 }

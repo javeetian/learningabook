@@ -349,5 +349,6 @@
   "plugin.translate.desc": "নির্বাচিত পাঠ অনুবাদ ও অনুবাদের ইতিহাস",
   "plugin.format.text.desc": "পুনর্বিন্যাসযোগ্য পাঠ্য বিন্যাস পার্সার",
   "plugin.format.fixed.desc": "স্থির বিন্যাস পৃষ্ঠা বিন্যাস পার্সার",
-  "menu.builtin_plugins": "অন্তর্নির্মিত"
+  "menu.builtin_plugins": "অন্তর্নির্মিত",
+  "file_open.drives": "ড্রাইভ"
 }

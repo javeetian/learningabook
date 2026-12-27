@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Terjemahan teks terpilih dan sejarah terjemahan",
   "plugin.format.text.desc": "Penghurai format teks boleh alir semula",
   "plugin.format.fixed.desc": "Penghurai format susun atur halaman tetap",
-  "menu.builtin_plugins": "Terbina dalam"
+  "menu.builtin_plugins": "Terbina dalam",
+  "file_open.drives": "Pemacu"
 }

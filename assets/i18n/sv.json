@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Översättning av markerad text och översättningshistorik",
   "plugin.format.text.desc": "Parser för omflödesbart textformat",
   "plugin.format.fixed.desc": "Parser för fast sidlayout",
-  "menu.builtin_plugins": "Inbyggda"
+  "menu.builtin_plugins": "Inbyggda",
+  "file_open.drives": "Enheter"
 }

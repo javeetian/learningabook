@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Tłumaczenie zaznaczonego tekstu i historia tłumaczeń",
   "plugin.format.text.desc": "Parser przewijalnego formatu tekstowego",
   "plugin.format.fixed.desc": "Parser formatu stałego układu stron",
-  "menu.builtin_plugins": "Wbudowane"
+  "menu.builtin_plugins": "Wbudowane",
+  "file_open.drives": "Dyski"
 }

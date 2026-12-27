@@ -349,5 +349,6 @@
   "plugin.translate.desc": "Oversættelse af markeret tekst og oversættelseshistorik",
   "plugin.format.text.desc": "Parser til ombrydeligt tekstformat",
   "plugin.format.fixed.desc": "Parser til fast sideopsætning",
-  "menu.builtin_plugins": "Indbyggede"
+  "menu.builtin_plugins": "Indbyggede",
+  "file_open.drives": "Drev"
 }
