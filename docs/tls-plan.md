@@ -1,0 +1,25 @@
+# 跨平台 TLS 客户端实施计划
+
+目标：为课堂公网中继及其他网络功能提供 `wss://` 客户端支持，Windows / macOS / Linux 共用一套 OCaml 实现，不依赖 WinHTTP/SChannel/SecureTransport 或 OpenSSL 动态库。
+
+## 技术选型
+
+- `tls`（ocaml-tls）2.0.1：TLS 1.2 / 1.3 协议引擎
+- `x509` 1.0.6：证书链、有效期、主机名校验
+- `ca-certs` 1.0.1：操作系统信任库（Windows `ROOT` 证书存储、macOS Keychain、Linux CA 文件，以及 `OCAML_EXTRA_CA_CERTS` / `SSL_CERT_FILE` 环境变量）
+- `mirage-crypto` 2.0.1 系列：加密原语与随机数生成器（含少量 C 原语）
+- `domain-name`、`ptime`：域名和证书校验时间
+
+传输层继续沿用"每连接一个同步线程 + 非阻塞/超时 select"的模型：直接用 `Tls.Engine` 状态机包在 socket 上，不引入 Lwt/Async。
+
+## 实施顺序
+
+1. **依赖隔离验证（已完成，Windows 验证）**
+   - 在 Windows / OCaml 4.14.2 / MinGW 环境安装并编译 `tls`、`x509`、`ca-certs` 及其依赖（全部通过）
+   - `gui/dune` 引入依赖库，新增 `gui/tls_support.ml`（RNG 初始化、系统信任库探测、TLS 客户端配置与 ClientHello 探测）
+   - 核心测试新增 `test_tls_deps`
+   - macOS / Linux 复用同一套 dune 配置，无平台专用代码；`ca-certs` 原生支持三平台信任库，待各平台 CI 实机验证
+2. **Transport 抽象与 `wss://` 接入（待完成）**
+3. **TLS 回环测试（待完成）**
+4. **CA 信任策略与自定义 CA 设置（待完成）**
+5. **HTTP/TLS 栈统一与文档收尾（待完成）**

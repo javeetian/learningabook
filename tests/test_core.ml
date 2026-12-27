@@ -1953,6 +1953,11 @@ let test_native_plugins () =
   External_plugins.shutdown ();
   rm_rf base
 
+let test_tls_deps () =
+  (match Tls_support.probe () with
+   | Ok _ -> check "tls dependency probe" true
+   | Error msg -> check ("tls dependency probe: " ^ msg) false)
+
 let test_classroom () =
   let module P = Classroom_protocol in
   let module S = Classroom_session in
@@ -2700,6 +2705,7 @@ let () =
   test_builtin_gui_plugin ();
   test_external_plugins ();
   test_native_plugins ();
+  test_tls_deps ();
   test_classroom ();
   test_classroom_relay ();
   test_plugin_market ();
