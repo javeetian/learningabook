@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Αναλυτής μορφής ροής κειμένου",
   "plugin.format.fixed.desc": "Αναλυτής μορφής σταθερής διάταξης σελίδας",
   "menu.builtin_plugins": "Ενσωματωμένα",
-  "file_open.drives": "Δίσκοι"
+  "file_open.drives": "Δίσκοι",
+  "plugin.external": "Εξωτερικά",
+  "plugin.uninstall": "Απεγκατάσταση"
 }

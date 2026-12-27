@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Parser przewijalnego formatu tekstowego",
   "plugin.format.fixed.desc": "Parser formatu stałego układu stron",
   "menu.builtin_plugins": "Wbudowane",
-  "file_open.drives": "Dyski"
+  "file_open.drives": "Dyski",
+  "plugin.external": "Zewnętrzne",
+  "plugin.uninstall": "Odinstaluj"
 }

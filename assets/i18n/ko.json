@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "재배치 가능한 텍스트 형식 파서",
   "plugin.format.fixed.desc": "고정 레이아웃 페이지 형식 파서",
   "menu.builtin_plugins": "내장",
-  "file_open.drives": "드라이브"
+  "file_open.drives": "드라이브",
+  "plugin.external": "외부",
+  "plugin.uninstall": "제거"
 }

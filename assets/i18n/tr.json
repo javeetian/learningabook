@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Yeniden akışkan metin biçimi ayrıştırıcısı",
   "plugin.format.fixed.desc": "Sabit düzenli sayfa biçimi ayrıştırıcısı",
   "menu.builtin_plugins": "Yerleşik",
-  "file_open.drives": "Sürücüler"
+  "file_open.drives": "Sürücüler",
+  "plugin.external": "Harici",
+  "plugin.uninstall": "Kaldır"
 }

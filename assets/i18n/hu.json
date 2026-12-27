@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Újratördelhető szövegformátum-elemző",
   "plugin.format.fixed.desc": "Rögzített oldalelrendezésű formátum elemzője",
   "menu.builtin_plugins": "Beépített",
-  "file_open.drives": "Meghajtók"
+  "file_open.drives": "Meghajtók",
+  "plugin.external": "Külső",
+  "plugin.uninstall": "Eltávolítás"
 }

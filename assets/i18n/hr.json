@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Analizator formata tekstualnog toka",
   "plugin.format.fixed.desc": "Analizator formata s fiksnim izgledom stranice",
   "menu.builtin_plugins": "Ugrađeni",
-  "file_open.drives": "Pogoni"
+  "file_open.drives": "Pogoni",
+  "plugin.external": "Vanjski",
+  "plugin.uninstall": "Deinstaliraj"
 }

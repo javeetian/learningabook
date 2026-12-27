@@ -986,6 +986,241 @@ let test_builtin_gui_plugin () =
     (Gui_plugin_registry.request reg "reading_progress:unknown" = None);
   Gui_plugin_registry.shutdown reg
 
+let test_external_plugins () =
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "lab_ext_test_%d" (Unix.getpid ()))
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then begin
+      if Sys.is_directory p then begin
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        (try Unix.rmdir p with _ -> ())
+      end else
+        (try Sys.remove p with _ -> ())
+    end
+  in
+  let rec mkdir_p p =
+    if Sys.file_exists p then ()
+    else begin
+      mkdir_p (Filename.dirname p);
+      (try Unix.mkdir p 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+    end
+  in
+  let write_file p s =
+    let oc = open_out_bin p in
+    output_string oc s;
+    close_out oc
+  in
+  let wait_for pred timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      (try External_plugins.poll_once () with _ -> ());
+      if pred () then true
+      else if Unix.gettimeofday () >= deadline then false
+      else begin Unix.sleepf 0.05; loop () end
+    in
+    loop ()
+  in
+  rm_rf base;
+  let pdir = Filename.concat base "plugins/exttest" in
+  mkdir_p pdir;
+  let i18n_dir = Filename.concat pdir "i18n" in
+  mkdir_p i18n_dir;
+  write_file (Filename.concat i18n_dir "en.json")
+    {ext|{"menu.title":"Test Menu I18n","panel.title":"Test Panel"}|ext};
+  write_file (Filename.concat i18n_dir "zh-CN.json")
+    {ext|{"menu.title":"测试菜单","panel.title":"测试面板"}|ext};
+  let read_text path =
+    let ic = open_in_bin path in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      really_input_string ic (in_channel_length ic))
+  in
+  let python_probe = Filename.concat base "python_exe.txt" in
+  ignore (Sys.command
+    (Printf.sprintf
+       "python -c \"import sys; print(sys.executable)\" > \"%s\" 2>nul"
+       python_probe));
+  let python_exe =
+    if Sys.file_exists python_probe then
+      let s = String.trim (read_text python_probe) in
+      if s = "" then "python" else s
+    else "python"
+  in
+  let manifest_json =
+    Yojson.Basic.to_string
+      (`Assoc [
+        ("id", `String "exttest");
+        ("name", `String "ExtTest");
+        ("version", `String "1.0.0");
+        ("description", `String "External test plugin");
+        ("author", `String "Tester");
+        ("api_version", `Int 1);
+        ("runtime", `String "process");
+        ("entrypoint", `String python_exe);
+        ("args", `List [`String "${plugin_dir}/plugin.py"]);
+      ])
+  in
+  write_file (Filename.concat pdir "manifest.json") manifest_json;
+  write_file (Filename.concat pdir "plugin.py")
+    {ext|import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        msg = json.loads(line)
+    except Exception:
+        continue
+    t = msg.get("type")
+    if t == "init":
+        out = {"type": "register",
+               "menu_items": [{"id": "m1", "label": "Test Menu", "label_key": "menu.title", "section": "plugins", "order": 55}],
+               "selection_items": [{"id": "s1", "label": "Test Selection", "order": 155}],
+               "shortcuts": [{"id": "k1", "key": "F4", "ctrl": True, "shift": True}],
+               "toolbar_items": [{"id": "t1", "label": "Test Toolbar", "order": 120}],
+               "left_sidebar": {"id": "left", "title": "Test Left", "items": [{"kind": "text", "text": "Left text"}, {"kind": "button", "label": "Run", "action": "t1"}]},
+               "right_sidebar_tabs": [{"id": "tab", "title": "Test Tab", "items": [{"kind": "text", "text": "Panel text"}]}]}
+        sys.stdout.write(json.dumps(out) + "\n")
+        sys.stdout.flush()
+    elif t == "invoke":
+        sel = (msg.get("context") or {}).get("selection", {}) or {}
+        out = {"type": "commands",
+               "commands": [{"cmd": "notify",
+                             "message": "INVOKED:" + str(msg.get("id")) + ":" + str(sel.get("text", ""))}]}
+        sys.stdout.write(json.dumps(out) + "\n")
+        sys.stdout.flush()
+    elif t == "shutdown":
+        break
+|ext};
+  (match
+     External_plugins.parse_manifest
+       (`Assoc [
+          ("id", `String "bad");
+          ("api_version", `Int 999);
+          ("entrypoint", `String "x");
+        ])
+   with
+   | Error msg ->
+       check "external manifest rejects api_version" (contains_sub msg "api_version")
+   | Ok _ -> check "external manifest rejects api_version" false);
+  (match
+     External_plugins.parse_manifest
+       (`Assoc [
+          ("id", `String "../evil");
+          ("api_version", `Int 1);
+          ("entrypoint", `String "x");
+        ])
+   with
+   | Error _ -> check "external manifest rejects invalid id" true
+   | Ok _ -> check "external manifest rejects invalid id" false);
+  External_plugins.scan_plugins ~data_dir:base ~host_version:"1.2.0.0";
+  External_plugins.load_enabled_states ~get_setting:(fun _ -> None);
+  External_plugins.set_host_state ~language:"en" ~theme:"light";
+  eq_str "external plugin i18n en"
+    (External_plugins.plugin_tr "exttest" "menu.title" "fb") "Test Menu I18n";
+  External_plugins.set_host_state ~language:"zh-CN" ~theme:"light";
+  eq_str "external plugin i18n zh-CN"
+    (External_plugins.plugin_tr "exttest" "menu.title" "fb") "测试菜单";
+  External_plugins.set_host_state ~language:"en" ~theme:"light";
+  (match External_plugins.list_plugins () with
+   | [p] ->
+       eq_str "external plugin scanned id" p.External_plugins.s_id "exttest";
+       eq_str "external plugin scanned name" p.External_plugins.s_name "ExtTest";
+       check "external plugin enabled by default" p.External_plugins.s_enabled;
+       check "external plugin valid" p.External_plugins.s_valid
+   | _ -> check "external plugin scanned list" false);
+  let commands = ref [] in
+  External_plugins.refresh_ui_ref := (fun () -> ());
+  External_plugins.execute_commands_ref :=
+    (fun id cmds -> commands := (id, cmds) :: !commands);
+  External_plugins.set_host_state ~language:"en" ~theme:"light";
+  External_plugins.start_enabled_plugins ();
+  let registered () =
+    match List.assoc_opt "exttest" (External_plugins.active_contributions ()) with
+    | Some c -> c.External_plugins.menu <> []
+    | None -> false
+  in
+  check "external plugin registers contributions" (wait_for registered 6.0);
+  (match List.assoc_opt "exttest" (External_plugins.active_contributions ()) with
+   | Some c ->
+       check "external menu contribution registered"
+         (List.exists (fun (m : External_plugins.menu_contribution) ->
+              m.External_plugins.mc_id = "m1"
+              && m.External_plugins.mc_label = "Test Menu"
+              && m.External_plugins.mc_label_key = Some "menu.title")
+            c.External_plugins.menu);
+       check "external selection contribution registered"
+         (List.exists (fun (s : External_plugins.selection_contribution) ->
+              s.External_plugins.selc_id = "s1") c.External_plugins.selection);
+       check "external shortcut contribution registered"
+         (List.exists (fun (s : External_plugins.shortcut_contribution) ->
+              s.External_plugins.sc_id = "k1"
+              && s.External_plugins.sc_key = "F4") c.External_plugins.shortcuts);
+       check "external toolbar contribution registered"
+         (List.exists (fun (t : External_plugins.toolbar_contribution) ->
+              t.External_plugins.tc_id = "t1") c.External_plugins.toolbar);
+       check "external left sidebar panel registered"
+         (match c.External_plugins.left_sidebar with
+          | Some p ->
+              p.External_plugins.pn_id = "left"
+              && List.length p.External_plugins.pn_items = 2
+          | None -> false);
+       check "external right sidebar tab registered"
+         (match c.External_plugins.right_tabs with
+          | [p] ->
+              p.External_plugins.pn_id = "tab"
+              && List.length p.External_plugins.pn_items = 1
+          | _ -> false)
+   | None -> check "external active contributions present" false);
+  commands := [];
+  External_plugins.invoke "exttest" "s1"
+    (`Assoc [("selection", `Assoc [("text", `String "hello")])]);
+  check "external invoke returns commands"
+    (wait_for (fun () -> !commands <> []) 6.0);
+  (match !commands with
+   | (pid, cmds) :: _ ->
+       eq_str "external command plugin id" pid "exttest";
+       (match cmds with
+        | [`Assoc f] ->
+            check "external command notify type"
+              (List.assoc_opt "cmd" f = Some (`String "notify"));
+            check "external command message"
+              (List.assoc_opt "message" f
+               = Some (`String "INVOKED:s1:hello"))
+        | _ -> check "external command shape" false)
+   | [] -> check "external command received" false);
+  let saved = ref [] in
+  let save_setting k v = saved := (k, v) :: !saved in
+  External_plugins.set_enabled_persistent ~save_setting "exttest" false;
+  check "external disable persisted"
+    (List.mem ("plugin.external.exttest", "0") !saved);
+  check "external disabled hides contributions"
+    (External_plugins.active_contributions () = []);
+  check "external disabled summary"
+    (match External_plugins.list_plugins () with
+     | [p] -> not p.External_plugins.s_enabled
+     | _ -> false);
+  External_plugins.set_enabled_persistent ~save_setting "exttest" true;
+  check "external re-enabled registers" (wait_for registered 6.0);
+  check "external uninstall removes plugin" (External_plugins.uninstall "exttest");
+  check "external uninstall removes files" (not (Sys.file_exists pdir));
+  eq_int "external list empty after uninstall"
+    (List.length (External_plugins.list_plugins ())) 0;
+  let bad_dir = Filename.concat base "plugins/badext" in
+  mkdir_p bad_dir;
+  write_file (Filename.concat bad_dir "manifest.json")
+    {ext|{"id":"badext","api_version":999,"entrypoint":"x"}|ext};
+  External_plugins.scan_plugins ~data_dir:base ~host_version:"1.2.0.0";
+  (match External_plugins.list_plugins () with
+   | [p] ->
+       check "external invalid manifest reported"
+         (not p.External_plugins.s_valid
+          && p.External_plugins.s_error <> None)
+   | _ -> check "external invalid manifest reported list" false);
+  External_plugins.shutdown ();
+  rm_rf base
+
 let () =
   test_db ();
   test_translate ();
@@ -997,5 +1232,6 @@ let () =
   test_kernel_plugin_ui_contributions ();
   test_format_plugin_framework ();
   test_builtin_gui_plugin ();
+  test_external_plugins ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

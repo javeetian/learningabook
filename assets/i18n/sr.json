@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Парсер формата текућег текста",
   "plugin.format.fixed.desc": "Парсер формата са фиксним распоредом странице",
   "menu.builtin_plugins": "Уграђени",
-  "file_open.drives": "Дискови"
+  "file_open.drives": "Дискови",
+  "plugin.external": "Спољашњи",
+  "plugin.uninstall": "Деинсталирај"
 }

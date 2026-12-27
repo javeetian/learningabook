@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Parser til ombrydeligt tekstformat",
   "plugin.format.fixed.desc": "Parser til fast sideopsætning",
   "menu.builtin_plugins": "Indbyggede",
-  "file_open.drives": "Drev"
+  "file_open.drives": "Drev",
+  "plugin.external": "Eksternt",
+  "plugin.uninstall": "Afinstaller"
 }

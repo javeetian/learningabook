@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Dosrannydd fformat testun ail-lifo",
   "plugin.format.fixed.desc": "Dosrannydd fformat cynllun tudalen sefydlog",
   "menu.builtin_plugins": "Mewnol",
-  "file_open.drives": "Gyrwyr"
+  "file_open.drives": "Gyrwyr",
+  "plugin.external": "Allanol",
+  "plugin.uninstall": "Dadosod"
 }

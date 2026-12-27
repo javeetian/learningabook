@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Parser přetékajícího textového formátu",
   "plugin.format.fixed.desc": "Parser formátu s pevným rozvržením stránek",
   "menu.builtin_plugins": "Vestavěné",
-  "file_open.drives": "Disky"
+  "file_open.drives": "Disky",
+  "plugin.external": "Externí",
+  "plugin.uninstall": "Odinstalovat"
 }

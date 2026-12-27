@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Trình phân tích định dạng văn bản có thể xuống dòng",
   "plugin.format.fixed.desc": "Trình phân tích định dạng bố cục cố định",
   "menu.builtin_plugins": "Tích hợp",
-  "file_open.drives": "Ổ đĩa"
+  "file_open.drives": "Ổ đĩa",
+  "plugin.external": "Bên ngoài",
+  "plugin.uninstall": "Gỡ cài đặt"
 }

@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Parser voor herschikbare tekstindeling",
   "plugin.format.fixed.desc": "Parser voor vaste pagina-indeling",
   "menu.builtin_plugins": "Ingebouwd",
-  "file_open.drives": "Schijven"
+  "file_open.drives": "Schijven",
+  "plugin.external": "Extern",
+  "plugin.uninstall": "Verwijderen"
 }

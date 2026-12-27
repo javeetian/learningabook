@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Þáttari fyrir endurstreymt textasnið",
   "plugin.format.fixed.desc": "Þáttari fyrir fasta síðuuppsetningu",
   "menu.builtin_plugins": "Innebygðir",
-  "file_open.drives": "Drif"
+  "file_open.drives": "Drif",
+  "plugin.external": "Ytri",
+  "plugin.uninstall": "Fjarlægja"
 }

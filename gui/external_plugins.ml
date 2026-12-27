@@ -1,0 +1,985 @@
+(** 外部插件宿主（进程外 JSON-RPC 插件）：
+    - 扫描 data_dir/plugins/<id>/manifest.json；
+    - 管理外部插件子进程（stdin/stdout 逐行 JSON 协议）；
+    - 收集声明式贡献（菜单 / 工具栏 / 快捷键 / 右键菜单项）与通用指令；
+    - 具体界面贡献由 External_plugins_plugin 桥接到现有 GUI 插件框架。
+
+    协议约定（每行一个 JSON 对象，UTF-8）：
+      宿主 -> 插件：
+        {"type":"init","api_version":1,"host_version":"...","language":"...","theme":"...",...}
+        {"type":"event","name":"book_open",...} / "book_close" / "page_change" /
+          "theme_change" / "language_change" / "selection_change"
+        {"type":"invoke","id":"menu id","plugin_id":"...","context":{...}}
+        {"type":"shutdown"}
+      插件 -> 宿主：
+        {"type":"register","menu_items":[...],"toolbar_items":[...],
+         "shortcuts":[...],"selection_items":[...],
+         "name":"...","description":"..."}   （可多次发送以更新）
+        {"type":"commands","commands":[{"cmd":"notify","message":"..."}, ...]}
+        {"type":"response","commands":[...]}   （与 commands 等价） *)
+
+let api_version = 1
+let manifest_filename = "manifest.json"
+let setting_key_prefix = "plugin.external."
+
+(* ── 数据结构 ── *)
+
+type manifest = {
+  m_id : string;
+  m_name : string;
+  m_version : string;
+  m_description : string;
+  m_author : string;
+  m_api_version : int;
+  m_min_app_version : string;
+  m_runtime : string;
+  m_entrypoint : string;
+  m_args : string list;
+  m_permissions : string list;
+}
+
+type menu_contribution = {
+  mc_id : string;
+  mc_label : string;
+  mc_label_key : string option;
+  mc_section : string;   (* plugins / tools / file / view / settings / help *)
+  mc_order : int;
+}
+
+type toolbar_contribution = {
+  tc_id : string;
+  tc_label : string;
+  tc_label_key : string option;
+  tc_order : int;
+  tc_active : bool;
+}
+
+type shortcut_contribution = {
+  sc_id : string;
+  sc_key : string;       (* SDL key name，如 K / F3 / space *)
+  sc_ctrl : bool;
+  sc_shift : bool;
+}
+
+type selection_contribution = {
+  selc_id : string;
+  selc_label : string;
+  selc_label_key : string option;
+  selc_order : int;
+}
+
+type panel_item = {
+  pi_kind : string;      (* heading / text / kv / button *)
+  pi_text : string;
+  pi_text_key : string option;
+  pi_label : string;
+  pi_label_key : string option;
+  pi_value : string;
+  pi_value_key : string option;
+  pi_action : string;
+}
+
+type panel = {
+  pn_id : string;
+  pn_title : string;
+  pn_title_key : string option;
+  pn_items : panel_item list;
+}
+
+type contributions = {
+  menu : menu_contribution list;
+  toolbar : toolbar_contribution list;
+  shortcuts : shortcut_contribution list;
+  selection : selection_contribution list;
+  left_sidebar : panel option;
+  right_tabs : panel list;
+}
+
+let empty_contributions : contributions = {
+  menu = [];
+  toolbar = [];
+  shortcuts = [];
+  selection = [];
+  left_sidebar = None;
+  right_tabs = [];
+}
+
+type plugin_status =
+  | Stopped
+  | Starting
+  | Running
+  | Failed of string
+
+type process_handle = {
+  ph_pid : int;
+  ph_out : out_channel;     (* 宿主 -> 插件 stdin *)
+  ph_in : in_channel;       (* 插件 stdout -> 宿主 *)
+  mutable ph_stopping : bool;
+}
+
+type plugin_state = {
+  ps_id : string;
+  ps_dir : string;
+  ps_manifest : manifest option;
+  mutable ps_enabled : bool;
+  mutable ps_status : plugin_status;
+  mutable ps_contributions : contributions;
+  mutable ps_proc : process_handle option;
+  mutable ps_error : string option;
+  mutable ps_display_name : string option;
+  mutable ps_display_desc : string option;
+  ps_i18n : (string, (string, string) Hashtbl.t) Hashtbl.t;
+}
+
+type plugin_summary = {
+  s_id : string;
+  s_name : string;
+  s_version : string;
+  s_description : string;
+  s_author : string;
+  s_enabled : bool;
+  s_running : bool;
+  s_error : string option;
+  s_dir : string;
+  s_valid : bool;
+  s_permissions : string list;
+}
+
+(* ── 全局状态 ── *)
+
+let plugins : (string, plugin_state) Hashtbl.t = Hashtbl.create 8
+let plugin_order : string list ref = ref []
+let data_dir_ref : string option ref = ref None
+let host_version_ref : string ref = ref "1.2.0.0"
+let host_language_ref : string ref = ref "en"
+let host_theme_ref : string ref = ref "light"
+let gui_ready_ref : bool ref = ref false
+let refresh_ui_ref : (unit -> unit) ref = ref (fun () -> ())
+let execute_commands_ref : (string -> Yojson.Basic.t list -> unit) ref =
+  ref (fun _ _ -> ())
+
+type incoming =
+  | Line of string * int * string
+  | Eof of string * int
+  | Reader_error of string * int * string
+
+let incoming_mutex = Mutex.create ()
+let incoming_queue : incoming Queue.t = Queue.create ()
+
+let enqueue msg =
+  Mutex.lock incoming_mutex;
+  Queue.add msg incoming_queue;
+  Mutex.unlock incoming_mutex
+
+let drain_incoming () =
+  Mutex.lock incoming_mutex;
+  let acc = ref [] in
+  while not (Queue.is_empty incoming_queue) do
+    acc := Queue.take incoming_queue :: !acc
+  done;
+  Mutex.unlock incoming_mutex;
+  List.rev !acc
+
+(* ── JSON 工具 ── *)
+
+let str_field k fields default =
+  match List.assoc_opt k fields with
+  | Some (`String s) -> s
+  | _ -> default
+
+let int_field k fields default =
+  match List.assoc_opt k fields with
+  | Some (`Int i) -> i
+  | Some (`Float f) -> int_of_float f
+  | _ -> default
+
+let bool_field k fields default =
+  match List.assoc_opt k fields with
+  | Some (`Bool b) -> b
+  | _ -> default
+
+let list_field k fields =
+  match List.assoc_opt k fields with
+  | Some (`List xs) -> xs
+  | _ -> []
+
+let string_list_field k fields =
+  list_field k fields
+  |> List.filter_map (function `String s -> Some s | _ -> None)
+
+let valid_id (s : string) : bool =
+  s <> "" && String.length s <= 80
+  && String.for_all (fun c ->
+       (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+       || (c >= '0' && c <= '9') || c = '.' || c = '_' || c = '-') s
+
+let version_parts (s : string) : int list =
+  let ints =
+    String.split_on_char '.' (String.trim s)
+    |> List.map (fun p -> Option.value ~default:0 (int_of_string_opt (String.trim p)))
+  in
+  let rec take n = function
+    | [] -> []
+    | x :: xs -> if n <= 0 then [] else x :: take (n - 1) xs
+  in
+  let parts = take 4 ints in
+  let rec pad n acc = if n <= 0 then List.rev acc else pad (n - 1) (0 :: acc) in
+  if List.length parts >= 4 then parts
+  else pad (4 - List.length parts) (List.rev parts)
+
+let compare_versions (a : string) (b : string) : int =
+  let rec cmp xs ys =
+    match xs, ys with
+    | [], [] -> 0
+    | x :: xs', y :: ys' ->
+        if x <> y then compare x y else cmp xs' ys'
+    | _ -> 0
+  in
+  cmp (version_parts a) (version_parts b)
+
+exception Manifest_error of string
+
+let fail_manifest fmt = Printf.ksprintf (fun s -> raise (Manifest_error s)) fmt
+
+let parse_manifest (json : Yojson.Basic.t) : (manifest, string) result =
+  try
+    let fields = match json with
+      | `Assoc fs -> fs
+      | _ -> fail_manifest "manifest root must be a JSON object"
+    in
+    let req_string k =
+      match List.assoc_opt k fields with
+      | Some (`String s) when String.trim s <> "" -> String.trim s
+      | _ -> fail_manifest "manifest missing string field: %s" k
+    in
+    let id = req_string "id" in
+    if not (valid_id id) then
+      fail_manifest "invalid plugin id (allowed: letters, digits, . _ -): %s" id;
+    let name = str_field "name" fields id in
+    let version = str_field "version" fields "0.0.0" in
+    let description = str_field "description" fields "" in
+    let author = str_field "author" fields "" in
+    let api_v =
+      match List.assoc_opt "api_version" fields with
+      | Some (`Int i) -> i
+      | _ -> fail_manifest "manifest missing integer field: api_version"
+    in
+    if api_v <> api_version then
+      fail_manifest "unsupported api_version %d (host supports %d)"
+        api_v api_version;
+    let runtime = str_field "runtime" fields "process" in
+    if runtime <> "process" then
+      fail_manifest "unsupported runtime '%s' (only 'process' is supported)" runtime;
+    let entrypoint = req_string "entrypoint" in
+    let min_app_version = str_field "min_app_version" fields "0.0.0.0" in
+    if compare_versions min_app_version !host_version_ref > 0 then
+      fail_manifest "requires app version >= %s (current %s)"
+        min_app_version !host_version_ref;
+    let args = string_list_field "args" fields in
+    let permissions = string_list_field "permissions" fields in
+    Ok {
+      m_id = id;
+      m_name = name;
+      m_version = version;
+      m_description = description;
+      m_author = author;
+      m_api_version = api_v;
+      m_min_app_version = min_app_version;
+      m_runtime = runtime;
+      m_entrypoint = entrypoint;
+      m_args = args;
+      m_permissions = permissions;
+    }
+  with Manifest_error msg -> Error msg
+
+let opt_string_field k fields =
+  match List.assoc_opt k fields with
+  | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
+  | _ -> None
+
+let parse_panel_item (json : Yojson.Basic.t) : panel_item option =
+  match json with
+  | `Assoc f ->
+      let kind = str_field "kind" f "text" in
+      let action = str_field "action" f "" in
+      if kind = "button" && action = "" then None
+      else
+        Some {
+          pi_kind = kind;
+          pi_text = str_field "text" f "";
+          pi_text_key = opt_string_field "text_key" f;
+          pi_label = str_field "label" f "";
+          pi_label_key = opt_string_field "label_key" f;
+          pi_value = str_field "value" f "";
+          pi_value_key = opt_string_field "value_key" f;
+          pi_action = action;
+        }
+  | _ -> None
+
+let parse_panel ?(default_id = "panel") (json : Yojson.Basic.t) : panel option =
+  match json with
+  | `Assoc f ->
+      let id = str_field "id" f default_id in
+      let title = str_field "title" f id in
+      let items =
+        list_field "items" f |> List.filter_map parse_panel_item
+      in
+      Some {
+        pn_id = id;
+        pn_title = title;
+        pn_title_key = opt_string_field "title_key" f;
+        pn_items = items;
+      }
+  | _ -> None
+
+let parse_contributions (json : Yojson.Basic.t) : contributions =
+  match json with
+  | `Assoc fields ->
+      let fields =
+        match List.assoc_opt "contributions" fields with
+        | Some (`Assoc cf) -> cf
+        | _ -> fields
+      in
+      let menu =
+        list_field "menu_items" fields
+        |> List.filter_map (function
+             | `Assoc f ->
+                 let id = str_field "id" f "" in
+                 if id = "" then None
+                 else
+                   Some {
+                     mc_id = id;
+                     mc_label = str_field "label" f id;
+                     mc_label_key = opt_string_field "label_key" f;
+                     mc_section = str_field "section" f "plugins";
+                     mc_order = int_field "order" f 100;
+                   }
+             | _ -> None)
+      in
+      let toolbar =
+        list_field "toolbar_items" fields
+        |> List.filter_map (function
+             | `Assoc f ->
+                 let id = str_field "id" f "" in
+                 if id = "" then None
+                 else
+                   Some {
+                     tc_id = id;
+                     tc_label = str_field "label" f id;
+                     tc_label_key = opt_string_field "label_key" f;
+                     tc_order = int_field "order" f 100;
+                     tc_active = bool_field "active" f false;
+                   }
+             | _ -> None)
+      in
+      let shortcuts =
+        list_field "shortcuts" fields
+        |> List.filter_map (function
+             | `Assoc f ->
+                 let id = str_field "id" f "" in
+                 let key = str_field "key" f "" in
+                 if id = "" || key = "" then None
+                 else
+                   Some {
+                     sc_id = id;
+                     sc_key = key;
+                     sc_ctrl = bool_field "ctrl" f false;
+                     sc_shift = bool_field "shift" f false;
+                   }
+             | _ -> None)
+      in
+      let selection =
+        list_field "selection_items" fields
+        |> List.filter_map (function
+             | `Assoc f ->
+                 let id = str_field "id" f "" in
+                 if id = "" then None
+                 else
+                   Some {
+                     selc_id = id;
+                     selc_label = str_field "label" f id;
+                     selc_label_key = opt_string_field "label_key" f;
+                     selc_order = int_field "order" f 200;
+                   }
+             | _ -> None)
+      in
+      let left_sidebar =
+        match List.assoc_opt "left_sidebar" fields with
+        | Some (`Assoc _ as j) -> parse_panel ~default_id:"left" j
+        | _ -> None
+      in
+      let right_tabs =
+        list_field "right_sidebar_tabs" fields
+        |> List.mapi (fun i j -> parse_panel ~default_id:("tab" ^ string_of_int i) j)
+        |> List.filter_map (fun x -> x)
+      in
+      { menu; toolbar; shortcuts; selection; left_sidebar; right_tabs }
+  | _ -> empty_contributions
+
+(* ── 文件与目录 ── *)
+
+let read_file (path : string) : string =
+  let ic = open_in_bin path in
+  Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+    let n = in_channel_length ic in
+    really_input_string ic n)
+
+let rec mkdir_p (dir : string) =
+  if Sys.file_exists dir then
+    if Sys.is_directory dir then () else failwith (dir ^ " is not a directory")
+  else begin
+    mkdir_p (Filename.dirname dir);
+    (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  end
+
+let rec remove_dir_rec (dir : string) : bool =
+  try
+    if Sys.is_directory dir then begin
+      let names = Sys.readdir dir in
+      Array.iter (fun name ->
+        let p = Filename.concat dir name in
+        if Sys.is_directory p then ignore (remove_dir_rec p)
+        else (try Sys.remove p with _ -> ())
+      ) names;
+      Unix.rmdir dir
+    end else
+      Sys.remove dir;
+    true
+  with _ -> false
+
+let plugin_root () : string =
+  match !data_dir_ref with
+  | Some d -> Filename.concat d "plugins"
+  | None -> "plugins"
+
+(* ── 插件注册与状态 ── *)
+
+let load_json_string_table (path : string) : (string, string) Hashtbl.t =
+  let tbl = Hashtbl.create 16 in
+  (try
+     match Yojson.Basic.from_file path with
+     | `Assoc pairs ->
+         List.iter (fun (k, v) ->
+           match v with
+           | `String s -> Hashtbl.replace tbl k s
+           | _ -> ()) pairs
+     | _ -> ()
+   with _ -> ());
+  tbl
+
+let load_plugin_i18n (dir : string) : (string, (string, string) Hashtbl.t) Hashtbl.t =
+  let tables = Hashtbl.create 4 in
+  let i18n_dir = Filename.concat dir "i18n" in
+  (try
+     Sys.readdir i18n_dir
+     |> Array.iter (fun f ->
+          let lower = String.lowercase_ascii f in
+          if Filename.check_suffix lower ".json" then
+            let code = Filename.chop_suffix lower ".json" in
+            let code = Locale.normalize_lang_code code in
+            let path = Filename.concat i18n_dir f in
+            Hashtbl.replace tables code (load_json_string_table path))
+   with _ -> ());
+  tables
+
+let plugin_tr (id : string) (key : string) (fallback : string) : string =
+  match Hashtbl.find_opt plugins id with
+  | None -> Locale.display_current fallback
+  | Some st ->
+      let lang = Locale.normalize_lang_code !host_language_ref in
+      let lookup code =
+        match Hashtbl.find_opt st.ps_i18n code with
+        | Some t -> Hashtbl.find_opt t key
+        | None -> None
+      in
+      let raw =
+        match lookup lang with
+        | Some s -> s
+        | None ->
+            (match lookup "en" with
+             | Some s -> s
+             | None -> fallback)
+      in
+      Locale.display_current raw
+
+let plugin_i18n_assoc (st : plugin_state) : Yojson.Basic.t =
+  let merged = Hashtbl.create 32 in
+  (match Hashtbl.find_opt st.ps_i18n "en" with
+   | Some t -> Hashtbl.iter (fun k v -> Hashtbl.replace merged k v) t
+   | None -> ());
+  let lang = Locale.normalize_lang_code !host_language_ref in
+  (match Hashtbl.find_opt st.ps_i18n lang with
+   | Some t -> Hashtbl.iter (fun k v -> Hashtbl.replace merged k v) t
+   | None -> ());
+  `Assoc (Hashtbl.fold (fun k v acc -> (k, `String v) :: acc) merged [])
+
+let clear_runtime () =
+  Hashtbl.clear plugins;
+  plugin_order := []
+
+let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
+  clear_runtime ();
+  data_dir_ref := Some data_dir;
+  host_version_ref := host_version;
+  let root = Filename.concat data_dir "plugins" in
+  (try mkdir_p root with _ -> ());
+  let dirs =
+    try Sys.readdir root |> Array.to_list
+    with _ -> []
+  in
+  let dirs = List.sort String.compare dirs in
+  List.iter (fun name ->
+    let dir = Filename.concat root name in
+    let is_dir = try Sys.is_directory dir with _ -> false in
+    if is_dir then begin
+      let manifest_path = Filename.concat dir manifest_filename in
+      if Sys.file_exists manifest_path then begin
+        let parsed =
+          try
+            let json = Yojson.Basic.from_file manifest_path in
+            parse_manifest json
+          with exn -> Error ("cannot read manifest.json: " ^ Printexc.to_string exn)
+        in
+        match parsed with
+        | Ok m ->
+            if Hashtbl.mem plugins m.m_id then begin
+              let id = name in
+              let st = {
+                ps_id = id; ps_dir = dir; ps_manifest = None;
+                ps_enabled = false; ps_status = Failed "duplicate plugin id";
+                ps_contributions = empty_contributions; ps_proc = None;
+                ps_error = Some ("duplicate plugin id: " ^ m.m_id);
+                ps_display_name = None; ps_display_desc = None;
+                ps_i18n = load_plugin_i18n dir;
+              } in
+              Hashtbl.replace plugins id st;
+              plugin_order := !plugin_order @ [id]
+            end else begin
+              let st = {
+                ps_id = m.m_id; ps_dir = dir; ps_manifest = Some m;
+                ps_enabled = true; ps_status = Stopped;
+                ps_contributions = empty_contributions; ps_proc = None;
+                ps_error = None;
+                ps_display_name = None; ps_display_desc = None;
+                ps_i18n = load_plugin_i18n dir;
+              } in
+              Hashtbl.replace plugins m.m_id st;
+              plugin_order := !plugin_order @ [m.m_id]
+            end
+        | Error msg ->
+            let st = {
+              ps_id = name; ps_dir = dir; ps_manifest = None;
+              ps_enabled = false; ps_status = Failed msg;
+              ps_contributions = empty_contributions; ps_proc = None;
+              ps_error = Some msg;
+              ps_display_name = None; ps_display_desc = None;
+              ps_i18n = load_plugin_i18n dir;
+            } in
+            Hashtbl.replace plugins name st;
+            plugin_order := !plugin_order @ [name]
+      end
+    end) dirs
+
+let load_enabled_states ~(get_setting : string -> string option) : unit =
+  List.iter (fun id ->
+    match Hashtbl.find_opt plugins id with
+    | Some st when st.ps_manifest <> None ->
+        (match get_setting (setting_key_prefix ^ id) with
+         | Some "0" -> st.ps_enabled <- false
+         | Some "1" -> st.ps_enabled <- true
+         | _ -> ())
+    | _ -> ()) !plugin_order
+
+let set_host_state ~(language : string) ~(theme : string) : unit =
+  host_language_ref := language;
+  host_theme_ref := theme
+
+(* ── 进程通信 ── *)
+
+let send_json st (json : Yojson.Basic.t) =
+  match st.ps_proc with
+  | Some p when not p.ph_stopping ->
+      (try
+         output_string p.ph_out (Yojson.Basic.to_string json);
+         output_char p.ph_out '\n';
+         flush p.ph_out
+       with exn ->
+         st.ps_error <- Some (Printexc.to_string exn))
+  | _ -> ()
+
+let send_init st =
+  let fields = [
+    ("type", `String "init");
+    ("api_version", `Int api_version);
+    ("host_version", `String !host_version_ref);
+    ("language", `String !host_language_ref);
+    ("theme", `String !host_theme_ref);
+    ("plugin_id", `String st.ps_id);
+    ("plugin_dir", `String st.ps_dir);
+    ("data_dir", `String (Option.value ~default:"" !data_dir_ref));
+    ("i18n", plugin_i18n_assoc st);
+  ] in
+  send_json st (`Assoc fields)
+
+let replace_all ~(needle : string) ~(repl : string) (s : string) : string =
+  let nl = String.length needle in
+  if nl = 0 then s
+  else begin
+    let buf = Buffer.create (String.length s) in
+    let sl = String.length s in
+    let i = ref 0 in
+    while !i < sl do
+      if !i + nl <= sl && String.sub s !i nl = needle then begin
+        Buffer.add_string buf repl;
+        i := !i + nl
+      end else begin
+        Buffer.add_char buf s.[!i];
+        incr i
+      end
+    done;
+    Buffer.contents buf
+  end
+
+let read_plugin_output (id : string) (pid : int) (ic : in_channel) : unit =
+  let rec loop () =
+    match input_line ic with
+    | line ->
+        let line = String.trim line in
+        if line <> "" then enqueue (Line (id, pid, line));
+        loop ()
+    | exception End_of_file -> ()
+    | exception exn ->
+        enqueue (Reader_error (id, pid, Printexc.to_string exn))
+  in
+  (try loop () with _ -> ());
+  (try close_in ic with _ -> ());
+  enqueue (Eof (id, pid))
+
+let resolve_entry (dir : string) (entrypoint : string) : string =
+  if Filename.is_relative entrypoint then
+    let cand = Filename.concat dir entrypoint in
+    if Sys.file_exists cand then cand else entrypoint
+  else entrypoint
+
+let spawn_plugin (st : plugin_state) (m : manifest) : bool =
+  try
+    let exe = resolve_entry st.ps_dir m.m_entrypoint in
+    let args =
+      List.map (fun a -> replace_all ~needle:"${plugin_dir}" ~repl:st.ps_dir a)
+        m.m_args
+    in
+    let argv = Array.of_list (exe :: args) in
+    let env =
+      Array.append (Unix.environment ())
+        [| "LABB_PLUGIN_ID=" ^ st.ps_id;
+           "LABB_PLUGIN_DIR=" ^ st.ps_dir;
+           "LABB_API_VERSION=" ^ string_of_int api_version |]
+    in
+    let in_r, in_w = Unix.pipe () in
+    let out_r, out_w = Unix.pipe () in
+    let log_path = Filename.concat st.ps_dir "plugin.log" in
+    let log_fd, close_log =
+      try
+        Unix.openfile log_path [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND] 0o644,
+        true
+      with _ -> Unix.stderr, false
+    in
+    let pid =
+      try Unix.create_process_env exe argv env in_r out_w log_fd
+      with exn ->
+        Unix.close in_r; Unix.close in_w;
+        Unix.close out_r; Unix.close out_w;
+        if close_log then (try Unix.close log_fd with _ -> ());
+        raise exn
+    in
+    Unix.close in_r;
+    Unix.close out_w;
+    if close_log then (try Unix.close log_fd with _ -> ());
+    let oc = Unix.out_channel_of_descr in_w in
+    let ic = Unix.in_channel_of_descr out_r in
+    (try set_binary_mode_out oc true with _ -> ());
+    (try set_binary_mode_in ic true with _ -> ());
+    let handle = { ph_pid = pid; ph_out = oc; ph_in = ic; ph_stopping = false } in
+    st.ps_proc <- Some handle;
+    st.ps_status <- Running;
+    st.ps_error <- None;
+    ignore (Thread.create (fun () -> read_plugin_output st.ps_id pid ic) ());
+    send_init st;
+    true
+  with exn ->
+    st.ps_proc <- None;
+    st.ps_status <- Failed (Printexc.to_string exn);
+    st.ps_error <- Some (Printexc.to_string exn);
+    false
+
+let start_plugin (st : plugin_state) : unit =
+  match st.ps_manifest with
+  | None -> ()
+  | Some m ->
+      if st.ps_proc = None && st.ps_enabled then begin
+        st.ps_status <- Starting;
+        if not (spawn_plugin st m) then
+          (try !refresh_ui_ref () with _ -> ())
+      end
+
+let stop_plugin (st : plugin_state) : unit =
+  match st.ps_proc with
+  | None -> ()
+  | Some p ->
+      p.ph_stopping <- true;
+      (try
+         output_string p.ph_out (Yojson.Basic.to_string
+           (`Assoc [("type", `String "shutdown")]));
+         output_char p.ph_out '\n';
+         flush p.ph_out
+       with _ -> ());
+      (try close_out p.ph_out with _ -> ());
+      st.ps_proc <- None;
+      st.ps_status <- Stopped;
+      st.ps_contributions <- empty_contributions
+
+let start_enabled_plugins () : unit =
+  gui_ready_ref := true;
+  List.iter (fun id ->
+    match Hashtbl.find_opt plugins id with
+    | Some st -> start_plugin st
+    | None -> ()) !plugin_order
+
+let shutdown () : unit =
+  gui_ready_ref := false;
+  Hashtbl.iter (fun _ st -> stop_plugin st) plugins;
+  (try !refresh_ui_ref () with _ -> ())
+
+(* ── 消息处理 ── *)
+
+let handle_plugin_line (st : plugin_state) (line : string) : unit =
+  match
+    (try Some (Yojson.Basic.from_string line) with _ -> None)
+  with
+  | None ->
+      st.ps_error <- Some "invalid JSON message from plugin"
+  | Some (`Assoc fields) ->
+      (match List.assoc_opt "type" fields with
+       | Some (`String "register") ->
+           let contribs = parse_contributions (`Assoc fields) in
+           st.ps_contributions <- contribs;
+           (match List.assoc_opt "name" fields with
+            | Some (`String s) when String.trim s <> "" ->
+                st.ps_display_name <- Some (String.trim s)
+            | _ -> ());
+           (match List.assoc_opt "description" fields with
+            | Some (`String s) when String.trim s <> "" ->
+                st.ps_display_desc <- Some (String.trim s)
+            | _ -> ());
+           (try !refresh_ui_ref () with _ -> ())
+       | Some (`String ("commands" | "response")) ->
+           let commands =
+             match List.assoc_opt "commands" fields with
+             | Some (`List xs) -> xs
+             | _ -> []
+           in
+           (try !execute_commands_ref st.ps_id commands with _ -> ())
+       | _ -> ())
+  | Some _ -> ()
+
+let handle_eof (id : string) (pid : int) : unit =
+  match Hashtbl.find_opt plugins id with
+  | None -> ()
+  | Some st ->
+      (match st.ps_proc with
+       | Some p when p.ph_pid = pid && not p.ph_stopping ->
+           st.ps_proc <- None;
+           st.ps_status <- Failed "plugin process exited";
+           st.ps_error <- Some "Plugin process exited unexpectedly";
+           st.ps_contributions <- empty_contributions;
+           (try !refresh_ui_ref () with _ -> ())
+       | Some p when p.ph_pid = pid ->
+           st.ps_proc <- None;
+           st.ps_status <- Stopped
+       | _ -> ())
+
+let poll_once () : unit =
+  let msgs = drain_incoming () in
+  List.iter (function
+    | Line (id, pid, line) ->
+        (match Hashtbl.find_opt plugins id with
+         | Some st ->
+             (match st.ps_proc with
+              | Some p when p.ph_pid = pid -> handle_plugin_line st line
+              | _ -> ())
+         | None -> ())
+    | Reader_error (id, pid, msg) ->
+        (match Hashtbl.find_opt plugins id with
+         | Some st ->
+             (match st.ps_proc with
+              | Some p when p.ph_pid = pid ->
+                  st.ps_error <- Some ("plugin I/O error: " ^ msg)
+              | _ -> ())
+         | None -> ())
+    | Eof (id, pid) -> handle_eof id pid
+  ) msgs
+
+let has_running_plugins () : bool =
+  Hashtbl.fold (fun _ st acc -> acc || st.ps_proc <> None) plugins false
+
+(* ── 宿主 -> 插件事件 ── *)
+
+let send_event (name : string) (fields : (string * Yojson.Basic.t) list) : unit =
+  let base = [("type", `String "event"); ("name", `String name)] in
+  let json = `Assoc (base @ fields) in
+  Hashtbl.iter (fun _ st ->
+    if st.ps_manifest <> None && st.ps_enabled then send_json st json
+  ) plugins
+
+let dispatch_book_open ~(id : string) ~(title : string) ~(author : string)
+    ~(file_path : string) ~(total_pages : int) : unit =
+  send_event "book_open" [
+    ("book_id", `String id);
+    ("title", `String title);
+    ("author", `String author);
+    ("file_path", `String file_path);
+    ("total_pages", `Int total_pages);
+  ]
+
+let dispatch_book_close () : unit = send_event "book_close" []
+
+let dispatch_page_change ~(page : int) ~(total_pages : int) : unit =
+  send_event "page_change" [
+    ("page", `Int page);
+    ("total_pages", `Int total_pages);
+  ]
+
+let dispatch_theme_change ~(theme : string) : unit =
+  host_theme_ref := theme;
+  send_event "theme_change" [("theme", `String theme)]
+
+let dispatch_language_change ~(language : string) : unit =
+  host_language_ref := language;
+  let base = [
+    ("type", `String "event");
+    ("name", `String "language_change");
+    ("language", `String language);
+  ] in
+  Hashtbl.iter (fun _ st ->
+    if st.ps_manifest <> None && st.ps_enabled then
+      send_json st (`Assoc (base @ [("i18n", plugin_i18n_assoc st)]))
+  ) plugins
+
+let dispatch_selection_change ~(text : string)
+    ~(range : (int * int * int) option) : unit =
+  let fields = [
+    ("text", `String text);
+    ("range", match range with
+      | Some (ch, s, e) -> `List [`Int ch; `Int s; `Int e]
+      | None -> `Null);
+  ] in
+  send_event "selection_change" fields
+
+let invoke (id : string) (action_id : string) (context : Yojson.Basic.t) : unit =
+  match Hashtbl.find_opt plugins id with
+  | Some st when st.ps_manifest <> None && st.ps_enabled ->
+      send_json st (`Assoc [
+        ("type", `String "invoke");
+        ("id", `String action_id);
+        ("plugin_id", `String id);
+        ("context", context);
+      ])
+  | _ -> ()
+
+(* ── 查询与管理 API ── *)
+
+let active_contributions () : (string * contributions) list =
+  List.filter_map (fun id ->
+    match Hashtbl.find_opt plugins id with
+    | Some st when st.ps_manifest <> None && st.ps_enabled
+                   && st.ps_proc <> None ->
+        Some (id, st.ps_contributions)
+    | _ -> None) !plugin_order
+
+let list_plugins () : plugin_summary list =
+  List.filter_map (fun id ->
+    match Hashtbl.find_opt plugins id with
+    | None -> None
+    | Some st ->
+        let valid, name, version, desc, author, perms =
+          match st.ps_manifest with
+          | Some m ->
+              true, m.m_name, m.m_version, m.m_description, m.m_author,
+              m.m_permissions
+          | None -> false, st.ps_id, "", "", "", []
+        in
+        let name = Option.value ~default:name st.ps_display_name in
+        let desc = Option.value ~default:desc st.ps_display_desc in
+        let error =
+          match st.ps_status with
+          | Failed msg -> Some msg
+          | _ -> st.ps_error
+        in
+        Some {
+          s_id = st.ps_id;
+          s_name = name;
+          s_version = version;
+          s_description = desc;
+          s_author = author;
+          s_enabled = st.ps_enabled;
+          s_running = st.ps_proc <> None;
+          s_error = error;
+          s_dir = st.ps_dir;
+          s_valid = valid;
+          s_permissions = perms;
+        }) !plugin_order
+
+let set_enabled_persistent ~(save_setting : string -> string -> unit)
+    (id : string) (flag : bool) : unit =
+  match Hashtbl.find_opt plugins id with
+  | Some st when st.ps_manifest <> None ->
+      st.ps_enabled <- flag;
+      (try save_setting (setting_key_prefix ^ id) (if flag then "1" else "0")
+       with _ -> ());
+      if flag then begin
+        if !gui_ready_ref then start_plugin st
+      end else
+        stop_plugin st;
+      (try !refresh_ui_ref () with _ -> ())
+  | _ -> ()
+
+let uninstall (id : string) : bool =
+  match Hashtbl.find_opt plugins id with
+  | None -> false
+  | Some st ->
+      stop_plugin st;
+      let root = plugin_root () in
+      let dir = st.ps_dir in
+      let root_norm = Path_utils.normalize_path root in
+      let dir_norm = Path_utils.normalize_path dir in
+      let root_prefix = Filename.concat root_norm "" in
+      let safe =
+        String.length dir_norm > String.length root_norm
+        && (let plen = String.length root_prefix in
+            String.length dir_norm >= plen
+            && String.sub dir_norm 0 plen = root_prefix)
+      in
+      let rec try_remove attempts =
+        if remove_dir_rec dir then true
+        else if attempts > 0 then begin
+          (* Windows 上子进程退出/释放 plugin.log 需要极短时间 *)
+          Unix.sleepf 0.05;
+          try_remove (attempts - 1)
+        end else false
+      in
+      let ok = safe && try_remove 20 in
+      if ok then begin
+        Hashtbl.remove plugins id;
+        plugin_order := List.filter (fun x -> x <> id) !plugin_order;
+        (try !refresh_ui_ref () with _ -> ())
+      end;
+      ok
+
+let display_name_of (id : string) : string =
+  match Hashtbl.find_opt plugins id with
+  | Some st ->
+      (match st.ps_display_name with
+       | Some s -> s
+       | None ->
+           (match st.ps_manifest with Some m -> m.m_name | None -> id))
+  | None -> id

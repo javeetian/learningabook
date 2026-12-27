@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Парсер потічного текстового формату",
   "plugin.format.fixed.desc": "Парсер формату з фіксованою версткою",
   "menu.builtin_plugins": "Вбудовані",
-  "file_open.drives": "Диски"
+  "file_open.drives": "Диски",
+  "plugin.external": "Зовнішні",
+  "plugin.uninstall": "Видалити"
 }

@@ -33,6 +33,7 @@ let rec show ~(kernel : Kernel.t option)
              let description = localize desc_key desc in
              (false, name, display_name, version, description, false, enabled))
   in
+  let external_plugins = External_plugins.list_plugins () in
   let toggle is_gui name enabled =
     let next = not enabled in
     if is_gui then
@@ -42,6 +43,12 @@ let rec show ~(kernel : Kernel.t option)
       (match kernel with
        | Some k -> Kernel.set_enabled_persistent k ~save_setting name next
        | None -> ());
+    (try on_change () with _ -> ());
+    close_modal ();
+    show ~kernel ~save_setting ~on_change ()
+  in
+  let toggle_external id enabled =
+    External_plugins.set_enabled_persistent ~save_setting id (not enabled);
     (try on_change () with _ -> ());
     close_modal ();
     show ~kernel ~save_setting ~on_change ()
@@ -92,13 +99,97 @@ let rec show ~(kernel : Kernel.t option)
       (Widget.label ~size:12 ~align:Draw.Min
          ~fg:(Draw.opaque c.dc_accent) text)
   in
+  let make_external_row (p : External_plugins.plugin_summary) =
+    let state = if p.External_plugins.s_enabled then "● " else "○ " in
+    let title =
+      state ^ p.External_plugins.s_name
+      ^ (if p.External_plugins.s_version = "" then ""
+         else "  v" ^ p.External_plugins.s_version)
+    in
+    let bg =
+      if p.External_plugins.s_enabled then c.dc_selected else c.dc_card
+    in
+    let hover =
+      if p.External_plugins.s_enabled then c.dc_selected else c.dc_input_bg
+    in
+    let lbl =
+      Label.create ~size:13 ~align:Draw.Min
+        ~fg:(Draw.opaque c.dc_text) title
+    in
+    let action =
+      if not p.External_plugins.s_valid then (fun _ -> ())
+      else (fun _ -> toggle_external p.External_plugins.s_id
+                        p.External_plugins.s_enabled)
+    in
+    let btn =
+      Widget.button ~kind:Button.Trigger ~label:lbl
+        ~bg_off:(Style.opaque_bg bg)
+        ~bg_on:(Style.opaque_bg c.dc_selected)
+        ~bg_over:(Some (Style.opaque_bg hover))
+        ~border_color:(Draw.opaque c.dc_line)
+        ~action
+        title
+    in
+    let btn_room = Layout.resident ~w:row_w ~h:30 btn in
+    let desc_lines =
+      let parts = ref [] in
+      if String.trim p.External_plugins.s_description <> "" then
+        parts := !parts @ [p.External_plugins.s_description];
+      if String.trim p.External_plugins.s_author <> "" then
+        parts := !parts @ ["by " ^ p.External_plugins.s_author];
+      (match p.External_plugins.s_error with
+       | Some e when String.trim e <> "" ->
+           parts := !parts @ [e]
+       | _ -> ());
+      !parts
+    in
+    let desc_rooms =
+      if desc_lines = [] then []
+      else
+        wrapped_label_rooms ~w:row_w ~size:11 ~line_h:16
+          ~fg:c.dc_muted (String.concat "\n" desc_lines)
+    in
+    let uninstall_label = Locale.tr "plugin.uninstall" in
+    let uninstall_w = dialog_button_width ~min_w:76 uninstall_label in
+    let uninstall_btn =
+      Widget.button ~kind:Button.Trigger
+        ~label:(Label.create ~size:11 ~align:Draw.Center
+                  ~fg:(Draw.opaque c.dc_text) uninstall_label)
+        ~bg_off:(Style.opaque_bg c.dc_card)
+        ~bg_on:(Style.opaque_bg c.dc_btn_press)
+        ~bg_over:(Some (Style.opaque_bg c.dc_hover))
+        ~border_color:(Draw.opaque c.dc_line)
+        ~action:(fun _ ->
+          if External_plugins.uninstall p.External_plugins.s_id then begin
+            (try on_change () with _ -> ());
+            close_modal ();
+            show ~kernel ~save_setting ~on_change ()
+          end)
+        uninstall_label
+    in
+    let uninstall_row =
+      Layout.flat ~name:("plugin_external_actions_" ^ p.External_plugins.s_id)
+        ~sep:0 ~margins:0 [
+        Layout.empty ~w:(max 0 (row_w - uninstall_w)) ~h:24 ();
+        Layout.resident ~w:uninstall_w ~h:24 uninstall_btn;
+      ]
+    in
+    Layout.disable_resize uninstall_row;
+    let room =
+      Layout.tower ~name:("plugin_external_row_" ^ p.External_plugins.s_id)
+        ~sep:2 ~hmargin:0 ~vmargin:2 ~align:Draw.Min
+        (btn_room :: desc_rooms @ [uninstall_row])
+    in
+    Layout.disable_resize room;
+    room
+  in
   let rows =
-    match gui_plugins, kernel_plugins with
-    | [], [] ->
+    match gui_plugins, kernel_plugins, external_plugins with
+    | [], [], [] ->
         [ Layout.resident ~w:row_w ~h:24
             (Widget.label ~size:12 ~align:Draw.Min
                ~fg:(Draw.opaque c.dc_muted) "—") ]
-    | g, k ->
+    | g, k, ext ->
         let parts = ref [] in
         if g <> [] then begin
           parts := !parts @ [make_heading "GUI"];
@@ -108,13 +199,19 @@ let rec show ~(kernel : Kernel.t option)
           parts := !parts @ [make_heading "Kernel"];
           parts := !parts @ List.map make_row k
         end;
+        if ext <> [] then begin
+          parts := !parts @ [make_heading (Locale.tr "plugin.external")];
+          parts := !parts @ List.map make_external_row ext
+        end;
         !parts
   in
   let list_content =
     Layout.tower ~name:"plugin_manager_list" ~sep:8 ~hmargin:0 ~vmargin:0
       ~align:Draw.Min rows
   in
-  let approx_h = List.length rows * 62 + 12 in
+  let approx_h =
+    List.length rows * 62 + List.length external_plugins * 28 + 12
+  in
   let list_room =
     if approx_h > 430 then
       Layout.make_clip ~w:content_w ~h:430 ~scrollbar:true list_content

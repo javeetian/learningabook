@@ -164,6 +164,8 @@ let () =
   init_i18n data_dir db;
 
   let kernel = Kernel.create () in
+  let plugin_dir = Filename.concat data_dir "plugins" in
+  mkdir_p plugin_dir;
 
   (match mode with
    | `Static ->
@@ -172,8 +174,6 @@ let () =
        Kernel.register_core kernel (module Reader);
    | `Dynamic ->
        Dynamic_loader.set_kernel kernel;
-       let plugin_dir = Filename.concat data_dir "plugins" in
-       mkdir_p plugin_dir;
        Dynamic_loader.scan_and_load plugin_dir);
 
   (* 核心服务：全文搜索（通过 Kernel.request "Search" 查询） *)
@@ -209,6 +209,14 @@ let () =
     (module Notes_panel_plugin);
   Gui_plugin_registry.register Gui_plugin_registry.default
     (module Translate_plugin);
+  (* 外部插件系统：扫描 data_dir/plugins/<id>/manifest.json，
+     通过隐藏桥接插件向 GUI 贡献点提供进程外插件能力 *)
+  External_plugins.scan_plugins ~data_dir ~host_version:Ui_dialogs.app_version;
+  External_plugins.load_enabled_states
+    ~get_setting:(fun key -> Db.load_setting db key);
+  Gui_plugin_registry.register_hidden Gui_plugin_registry.default
+    (module External_plugins_plugin);
+
   (* 内置插件：阅读进度与本次会话统计（插件菜单 + 工具栏入口 + 插件间请求）。
      新增第三方 GUI 插件可仿照：
      Gui_plugin_registry.register Gui_plugin_registry.default (module My_gui_plugin); *)

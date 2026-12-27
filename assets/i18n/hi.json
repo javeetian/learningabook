@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "पुनर्प्रवाहित पाठ प्रारूप पार्सर",
   "plugin.format.fixed.desc": "निश्चित लेआउट पृष्ठ प्रारूप पार्सर",
   "menu.builtin_plugins": "अंतर्निहित",
-  "file_open.drives": "ड्राइव"
+  "file_open.drives": "ड्राइव",
+  "plugin.external": "बाहरी",
+  "plugin.uninstall": "अनइंस्टॉल"
 }

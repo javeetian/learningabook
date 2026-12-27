@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Analizues i formatit të tekstit të rigjedhshëm",
   "plugin.format.fixed.desc": "Analizues i formatit me faqe me plan të fiksuar",
   "menu.builtin_plugins": "I integruar",
-  "file_open.drives": "Njësi"
+  "file_open.drives": "Njësi",
+  "plugin.external": "I jashtëm",
+  "plugin.uninstall": "Çinstalo"
 }

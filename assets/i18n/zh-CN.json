@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "可重排文本格式解析插件",
   "plugin.format.fixed.desc": "固定版式页面格式解析插件",
   "menu.builtin_plugins": "内置",
-  "file_open.drives": "磁盘"
+  "file_open.drives": "磁盘",
+  "plugin.external": "外部",
+  "plugin.uninstall": "卸载"
 }

@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Parsálaí formáid téacs in-athshruthaithe",
   "plugin.format.fixed.desc": "Parsálaí formáid leagan amach seasta leathanaigh",
   "menu.builtin_plugins": "Insuite",
-  "file_open.drives": "Tiomántáin"
+  "file_open.drives": "Tiomántáin",
+  "plugin.external": "Seachtrach",
+  "plugin.uninstall": "Díshuiteáil"
 }

@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Parser für umfließende Textformate",
   "plugin.format.fixed.desc": "Parser für feste Seitenlayouts",
   "menu.builtin_plugins": "Integriert",
-  "file_open.drives": "Laufwerke"
+  "file_open.drives": "Laufwerke",
+  "plugin.external": "Extern",
+  "plugin.uninstall": "Deinstallieren"
 }

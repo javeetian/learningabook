@@ -7,6 +7,7 @@ type registered = {
   plugin : (module GUI_PLUGIN);
   enabled : bool ref;
   order : int;
+  hidden : bool;  (* 宿主内部桥接插件：参与贡献点但不出现在插件列表 *)
 }
 
 type t = {
@@ -62,13 +63,14 @@ let log_error name hook exn =
 let safe name hook f =
   try f () with exn -> log_error name hook exn
 
-let register (t : t) (module P : GUI_PLUGIN) : unit =
+let register_entry (t : t) ~(hidden : bool) (module P : GUI_PLUGIN) : unit =
   t.plugins <-
     List.filter (fun r -> plugin_name r <> P.name) t.plugins;
   let entry = {
     plugin = (module P : GUI_PLUGIN);
     enabled = ref true;
     order = t.next_order;
+    hidden;
   } in
   t.next_order <- t.next_order + 1;
   t.plugins <- t.plugins @ [entry];
@@ -76,6 +78,13 @@ let register (t : t) (module P : GUI_PLUGIN) : unit =
   | Some ctx when t.started ->
       safe P.name "on_gui_load" (fun () -> P.on_gui_load ctx)
   | _ -> ()
+
+let register (t : t) (module P : GUI_PLUGIN) : unit =
+  register_entry t ~hidden:false (module P)
+
+(** 注册宿主内部桥接插件：贡献点生效但不显示在插件列表与插件管理中 *)
+let register_hidden (t : t) (module P : GUI_PLUGIN) : unit =
+  register_entry t ~hidden:true (module P)
 
 let unregister (t : t) (name : string) : unit =
   let found = List.find_opt (fun r -> plugin_name r = name) t.plugins in
@@ -147,20 +156,24 @@ let is_enabled (t : t) (name : string) : bool =
 
 (** 已注册插件列表：(name, version, description, enabled) *)
 let list_plugins (t : t) : (string * string * string * bool) list =
-  List.map (fun r ->
+  t.plugins
+  |> List.filter (fun r -> not r.hidden)
+  |> List.map (fun r ->
     let module P = (val r.plugin : GUI_PLUGIN) in
     (P.name, P.version, P.description, !(r.enabled))
-  ) t.plugins
+  )
 
 (** Registered plugin details:
     (name, version, description, name_key, description_key, core, enabled) *)
 let list_plugins_detailed (t : t) :
     (string * string * string * string option * string option * bool * bool) list =
-  List.map (fun r ->
+  t.plugins
+  |> List.filter (fun r -> not r.hidden)
+  |> List.map (fun r ->
     let module P = (val r.plugin : GUI_PLUGIN) in
     (P.name, P.version, P.description, P.name_key, P.description_key,
      P.core, !(r.enabled))
-  ) t.plugins
+  )
 
 let iter_enabled (t : t) (f : (module GUI_PLUGIN) -> gui_context -> unit) : unit =
   match t.ctx with

@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Perteklinio teksto formato analizatorius",
   "plugin.format.fixed.desc": "Fiksuoto puslapio maketo formato analizatorius",
   "menu.builtin_plugins": "Įmontuoti",
-  "file_open.drives": "Diskai"
+  "file_open.drives": "Diskai",
+  "plugin.external": "Išoriniai",
+  "plugin.uninstall": "Pašalinti"
 }

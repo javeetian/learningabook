@@ -1,0 +1,15 @@
+{
+  "name": "Selection Stats",
+  "description": "Example external plugin: selected text statistics",
+  "menu.title": "Selection Stats...",
+  "toolbar.label": "Stats",
+  "selection.label": "Count Selected Characters",
+  "panel.title": "Selection Stats",
+  "panel.heading": "Selection",
+  "panel.hint": "Select text in the book and use the Plugins menu or the context menu to view statistics.",
+  "panel.button": "Show current selection stats",
+  "dialog.title": "Selection Statistics",
+  "dialog.empty": "No text is selected.",
+  "dialog.result": "Characters: {chars}\nNon-empty lines: {lines}\nTotal lines: {all_lines}",
+  "ok": "OK"
+}

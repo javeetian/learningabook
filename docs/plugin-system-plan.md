@@ -1,0 +1,291 @@
+# 插件系统设计（外部插件协议 v1）
+
+**状态**：阶段 1 MVP 已实施；阶段 2 的插件自带 i18n 资源与声明式侧栏/右侧栏面板已实施（2026-12-27）
+**相关代码**：`gui/external_plugins.ml`、`gui/external_plugins_plugin.ml`、`gui/gui_plugin_registry.ml`、`gui/plugin_manager_dialog.ml`、`main/main.ml`、`examples/plugins/selection_stats/`
+
+## 一、目标和原则
+
+插件系统要解决的问题：
+
+1. 第三方开发者无需重新编译主程序即可安装/更新/卸载插件；
+2. 插件不能因为主程序升级或内部接口变化就整体失效；
+3. 插件崩溃、版本不兼容或配置错误不能影响主程序启动和阅读；
+4. 尽量复用已经完成的 GUI 插件贡献点与插件管理框架；
+5. 为后续插件市场、hash/签名校验、权限控制留出稳定扩展点。
+
+核心判断：**第一版不把第三方插件绑定到 Bogue/OCaml 内部 ABI**。
+
+- 原生的 OCaml `.cmxs` 插件要求编译器版本（4.14.2）、依赖库版本、接口 CRC 与主程序完全一致；主程序修改任一 GUI 接口或升级 Bogue 后，第三方插件都会失效；
+- `.cmxs` 插件与主程序同进程，拥有完整权限，也无法隔离崩溃；
+- 插件作者需要安装完全相同的 OCaml + dune + Bogue 工具链，门槛过高。
+
+因此采用两层架构：
+
+| 层 | 运行方式 | 用途 | 状态 |
+|---|---|---|---|
+| 内置插件 | 进程内静态注册（`GUI_PLUGIN` / `Kernel` / `Format_plugin`） | 阅读器核心功能、Notes/Translation/DocumentTools 等内置 GUI 插件、全部书籍格式 | 已有，保持 |
+| 外部插件 | 独立子进程 + stdin/stdout JSON-RPC（本协议 v1） | 第三方插件：翻译源、词典、统计、导出、TTS、AI、同步等 | 阶段 1 已实现基础 |
+| 原生动态插件（可选） | OCaml `.cmxs` + `Dynlink` | 将来仅面向受信任、需要任意 Bogue 自定义布局的深度插件 | 暂不做 |
+
+## 二、插件包格式
+
+插件安装目录：
+
+```text
+%LOCALAPPDATA%\LearningABook\plugins\<目录名>\
+  manifest.json
+  plugin.exe              # 或 plugin.py / 其他可执行文件
+  plugin.log              # 运行时由宿主创建，记录插件 stderr
+  assets/                 # 可选资源
+  i18n/                   # 可选（后续插件自带翻译资源）
+```
+
+> 数据目录被 `EBOOK_READER_DATA` 覆盖时，插件目录为 `%EBOOK_READER_DATA%\plugins\`。
+
+`manifest.json` 示例：
+
+```json
+{
+  "id": "com.example.dictionary",
+  "name": "Dictionary",
+  "version": "1.0.0",
+  "description": "Dictionary lookup plugin",
+  "author": "Example Author",
+  "api_version": 1,
+  "min_app_version": "1.2.0.0",
+  "runtime": "process",
+  "entrypoint": "plugin.exe",
+  "args": [],
+  "permissions": ["reader.selection", "ui.menu", "ui.dialog", "network"]
+}
+```
+
+字段说明：
+
+- `id`：必填，插件唯一标识；只允许字母、数字、`.`、`_`、`-`，最长 80 字符；设置键为 `plugin.external.<id>`；
+- `name` / `version` / `description` / `author`：展示信息（插件可通过 `register` 消息覆盖本地化名称/说明）；
+- `api_version`：必填整数，当前只支持 `1`；不匹配的插件被拒绝加载；
+- `min_app_version`：可选，四段版本号；大于当前应用版本 `Ui_dialogs.app_version` 时拒绝加载；
+- `runtime`：当前只支持 `"process"`；保留未来 `"ocaml-cmxs"` 等值；
+- `entrypoint`：相对路径时优先在插件目录下解析（如 `plugin.exe`、`plugin.py`），否则按命令名交给系统查找；
+- `args`：可选参数数组；支持 `${plugin_dir}` 占位符替换为插件绝对目录；
+- `permissions`：权限声明（目前只保存/展示，后续 enforcement）。
+
+启动环境变量：`LABB_PLUGIN_ID`、`LABB_PLUGIN_DIR`、`LABB_API_VERSION`。
+
+## 三、进程协议（v1）
+
+- 宿主与插件通过子进程 `stdin` / `stdout` 通信；
+- **每行一个 JSON 对象，UTF-8 编码**；
+- `stdout` 只能输出协议 JSON；调试/异常日志必须写 `stderr`，宿主会把 `stderr` 重定向到插件目录下 `plugin.log`；
+- 插件收到 `shutdown` 或 stdin EOF 后应退出；宿主禁用/退出插件时发送 `shutdown` 并关闭 stdin。
+
+### 3.1 宿主 -> 插件
+
+`init`（进程启动后发送一次）：
+
+```json
+{
+  "type": "init",
+  "api_version": 1,
+  "host_version": "1.2.0.0",
+  "language": "zh-CN",
+  "theme": "light",
+  "plugin_id": "com.example.dictionary",
+  "plugin_dir": "C:\\Users\\...\\plugins\\com.example.dictionary",
+  "data_dir": "C:\\Users\\...\\LearningABook"
+}
+```
+
+事件 `event`（字段扁平放在顶层）：
+
+```json
+{"type":"event","name":"book_open","book_id":"...","title":"...","author":"...","file_path":"...","total_pages":123}
+{"type":"event","name":"book_close"}
+{"type":"event","name":"page_change","page":12,"total_pages":123}
+{"type":"event","name":"theme_change","theme":"dark"}
+{"type":"event","name":"language_change","language":"en"}
+{"type":"event","name":"selection_change","text":"...","range":null}
+{"type":"event","name":"dialog_button","plugin_id":"...","dialog_id":"...","button_id":"ok"}
+```
+
+调用插件贡献项：
+
+```json
+{
+  "type": "invoke",
+  "id": "stats_menu",
+  "plugin_id": "com.example.dictionary",
+  "context": {
+    "book": {"id": "...", "title": "...", "author": "...", "file_path": "...", "total_pages": 123},
+    "page": 12,
+    "total_pages": 123,
+    "fixed_layout": false,
+    "selection": {"text": "hello", "range": [0, 5]}
+  }
+}
+```
+
+阅读区右键菜单项的 `context.selection` 额外包含：
+
+```json
+{
+  "text": "...",
+  "range": [chapter_index, start_offset, end_offset],
+  "highlight": {"id": 1, "color": "#FFE066", "style": "background"},
+  "note": {"id": 2, "content": "..."}
+}
+```
+
+`shutdown`：
+
+```json
+{"type":"shutdown"}
+```
+
+### 3.2 插件 -> 宿主
+
+`register`（可在收到 `init` 后发送，也可随时重新发送以更新贡献或切换语言）：
+
+```json
+{
+  "type": "register",
+  "name": "选中文本统计",
+  "description": "统计选中文字字符数与行数",
+  "menu_items": [
+    {"id": "stats_menu", "label": "选中文本统计...",
+     "label_key": "menu.title", "section": "plugins", "order": 50}
+  ],
+  "toolbar_items": [
+    {"id": "stats_toolbar", "label": "文本统计",
+     "label_key": "toolbar.label", "order": 120, "active": false}
+  ],
+  "shortcuts": [
+    {"id": "stats_shortcut", "key": "F4", "ctrl": true, "shift": true}
+  ],
+  "selection_items": [
+    {"id": "stats_selection", "label": "统计选中字符",
+     "label_key": "selection.label", "order": 150}
+  ],
+  "left_sidebar": {
+    "id": "stats_left", "title": "选中文本统计", "title_key": "panel.title",
+    "items": [
+      {"kind": "heading", "text": "当前选择", "text_key": "panel.heading"},
+      {"kind": "text", "text_key": "panel.hint"},
+      {"kind": "kv", "label": "字符数", "label_key": "panel.chars",
+       "value": "12", "value_key": null},
+      {"kind": "button", "label": "查看当前选择统计",
+       "label_key": "panel.button", "action": "stats_toolbar"}
+    ]
+  },
+  "right_sidebar_tabs": [
+    {
+      "id": "stats", "title": "选中文本统计", "title_key": "panel.title",
+      "items": [
+        {"kind": "heading", "text_key": "panel.heading"},
+        {"kind": "text", "text_key": "panel.hint"},
+        {"kind": "button", "label_key": "panel.button", "action": "stats_toolbar"}
+      ]
+    }
+  ]
+}
+```
+
+- `section`：`plugins`（默认，顶部「插件」菜单）、`tools`、`file`、`view`、`settings`、`help`；
+- `key`：SDL 按键名（如 `F4`、`K`、`space`），由主机 `Sdl.get_key_from_name` 转换；
+- `label_key` / `title_key` / `text_key` / `label_key` / `value_key` 等字段为主机解析的插件 i18n 键，优先于对应 raw 文本；找不到时回退 raw 文本/预览；
+- `left_sidebar`：在左栏「插件」页签显示一个声明式面板；
+- `right_sidebar_tabs`：在右侧栏增加页签（与 NotesPanel 页签并列，多提供者时自动显示页签栏）；
+- 面板 `items` 支持 `heading` / `text` / `kv` / `button`；按钮点击向插件发送 `invoke`（`action` 为贡献 id）；
+- 每个贡献项的 `id` 在 invoke 时回传给插件；
+- 无 `register` 前不显示任何贡献；禁用/进程退出时宿主清空其贡献并刷新界面。
+
+**插件 i18n 资源**：插件目录下 `i18n/<lang>.json`（如 `en.json`、`zh-CN.json`）由宿主扫描时加载；键形如 `menu.title`，宿主通过 `External_plugins.plugin_tr` 按当前界面语言 → 英文 → fallback 解析并应用 RTL 方向处理。宿主在 `init` 与 `language_change` 事件里附带当前语言合并后的 `i18n` 对象，插件自身也可以用它来生成本地化消息。
+
+`commands` / `response`（宿主执行声明式指令）：
+
+```json
+{
+  "type": "commands",
+  "commands": [
+    {"cmd": "notify", "message": "...", "message_key": "notify.key"},
+    {
+      "cmd": "show_dialog",
+      "id": "stats_dialog",
+      "title": "选中文本统计",
+      "title_key": "dialog.title",
+      "message": "...",
+      "message_key": "dialog.result",
+      "buttons": [
+        {"id": "ok", "label": "确定", "label_key": "ok", "primary": true}
+      ]
+    },
+    {"cmd": "refresh"}
+  ]
+}
+```
+
+- `notify`：显示信息弹窗（支持 `message_key`）；
+- `show_dialog`：显示声明式弹窗（支持 `title_key` / `message_key` / 按钮 `label_key`）；按钮点击后关闭弹窗并向插件发送 `dialog_button` 事件；
+- `refresh`：请求宿主刷新界面贡献（重新发送 `register` 也会触发刷新，包括侧栏/右侧栏面板）；
+- 未识别的指令忽略并记录日志。
+
+## 四、宿主内部实现
+
+- `gui/external_plugins.ml`：插件目录扫描、manifest 解析校验、子进程管理、行 JSON 协议、后台读线程 + 主线程队列、贡献解析、事件分发、启停/卸载 API；
+- `gui/external_plugins_plugin.ml`：隐藏的内部 `GUI_PLUGIN` 桥接插件：
+  - 将外部插件贡献映射到现有 `Gui_plugin_registry` 菜单/工具栏/快捷键/右键菜单贡献点；
+  - 接收 `register` / `commands` 并调用 `Ui_dialogs` 显示声明式弹窗；
+  - 将 `on_book_open`、`on_page_change`、`on_theme_change`、`on_language_change`、`on_selection` 转发给外部插件；
+  - 用 Bogue `Timeout` 轮询 incoming queue（约 60ms），避免阻塞 UI 线程；
+- `gui/gui_plugin_registry.ml`：新增 `register_hidden`，隐藏桥接插件不显示在插件列表/插件管理中，但贡献点照常生效；
+- `gui/plugin_manager_dialog.ml`：新增「外部 / External」分区，列出外部插件、状态、错误、启用/禁用、卸载；
+- `main/main.ml`：创建 `plugins` 目录，启动时扫描并恢复 `plugin.external.<id>` 启用状态，注册隐藏桥接插件；
+- 设置键：`plugin.external.<id>` = `"0"` / `"1"`。
+
+### 线程与安全注意
+
+- 读插件 stdout 在后台线程执行，只往线程安全队列投递消息；
+- 所有状态修改、UI 刷新、插件操作、命令解析都在主线程执行（Bogue Timeout 轮询）；
+- 通信内容按 UTF-8 处理（Python 示例插件显式 `reconfigure(encoding="utf-8")`）；
+- 外部进程目前以当前用户权限运行，无强制权限隔离；后续版本将加入权限提示、SHA256/签名校验和进程超时/强杀。
+
+## 五、阶段 1 MVP 及阶段 2 部分已实现内容
+
+- manifest 字段校验：id 合法性、`api_version` 必须为 1、`min_app_version` 比较、`runtime = process`、entrypoint 必填；
+- 扫描 `data_dir/plugins/*/manifest.json`；非法 manifest 会以错误状态出现在插件管理列表中；
+- 插件启停持久化到 `plugin.external.<id>`；禁用时停止子进程并清空贡献，重新启用时重启子进程；
+- 进程外 JSON-RPC v1：init / event / invoke / shutdown / register / commands / response；
+- 贡献点：菜单、工具栏、快捷键、阅读区右键菜单项；
+- 声明式 UI：`notify` 弹窗、`show_dialog` 弹窗（标题/消息/按钮/按钮事件回调）；
+- 事件转发：开书/关书/翻页/主题/语言/选区变化、弹窗按钮事件；
+- 插件管理弹窗外部插件分区：名称、版本、说明、作者、错误信息、启停、卸载；
+- 示例插件 `examples/plugins/selection_stats/`（Python 3，插件自带 `i18n/en.json` 与 `i18n/zh-CN.json`，中英文切换）；
+- 插件自带 i18n 资源加载：`i18n/<lang>.json`；贡献项/面板/弹窗支持 `*_key` 字段，宿主按当前语言解析并 RTL 可视化；`init`/`language_change` 向插件下发合并词表；
+- 声明式侧栏与右侧栏页签：`left_sidebar` 面板显示在左栏「插件」页签；`right_sidebar_tabs` 与既有右侧栏提供者（NotesPanel）并列显示页签；面板项支持 heading / text / kv / button，按钮点击通过 `invoke` 回调插件；
+- 核心测试：manifest 校验、i18n 解析、贡献注册、左侧/右侧面板贡献、invoke 指令回调、禁用/启用、卸载、非法 manifest 错误展示（当前 571 项通过）。
+
+## 六、尚未实现（后续阶段）
+
+1. **更丰富的声明式 UI**：输入框、多选、表格、进度、图片、自定义布局 DSL；
+2. **权限与安全**：权限提示/授权、SHA256 校验、包签名、进程超时/ watchdog/强制结束、目录沙箱；
+3. **插件市场**：`index.json`、搜索、下载、SHA256 校验、版本更新、卸载、本地 zip 安装；
+4. **插件开发工具**：`tools/pack-plugin.py`、SDK 模板、插件脚手架；
+5. **可选原生 OCaml 插件**：稳定 `Plugin_sdk` 门面 + `.cmxs` + ABI 校验，仅面向受信任插件；
+6. **插件进程强制回收与日志查看**：优雅退出超时后的 kill 与插件管理里打开插件目录/日志。
+
+## 七、实施路线
+
+1. **阶段 1（已完成）**：manifest + 扫描 + 进程协议 + 贡献桥接 + 声明式弹窗 + 插件管理外部区 + 示例；
+2. **阶段 2（部分完成）**：插件 i18n 资源、声明式侧栏/右侧栏面板、面板按钮已实现；剩余更丰富声明式 UI 与权限提示/授权；
+3. **阶段 3**：插件打包工具 + 本地 zip 安装 + SHA256/签名 + 插件市场索引与下载/更新/卸载；
+4. **阶段 4**：可选原生 OCaml `.cmxs` SDK（受信任深度插件）与热重载；
+5. **阶段 5**：插件市场 UI、评分/分类/更新检查（可选）。
+
+## 八、开发者最小示例
+
+参见 [examples/plugins/selection_stats/](../examples/plugins/selection_stats/)：
+
+- `manifest.json` 声明 `entrypoint` 和 `args`；
+- `plugin.py` 读取 stdin 每行 JSON，收到 `init` 后发送 `register` 贡献菜单/工具栏/快捷键/右键菜单项，收到 `invoke` 后发送 `commands`（`notify` / `show_dialog`）；
+- 调试日志写 `stderr`（见插件目录 `plugin.log`），不要污染 `stdout`。

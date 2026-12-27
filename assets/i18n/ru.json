@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Парсер перетекающего текстового формата",
   "plugin.format.fixed.desc": "Парсер формата с фиксированной вёрсткой",
   "menu.builtin_plugins": "Встроенные",
-  "file_open.drives": "Диски"
+  "file_open.drives": "Диски",
+  "plugin.external": "Внешние",
+  "plugin.uninstall": "Удалить"
 }

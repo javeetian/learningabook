@@ -1,0 +1,13 @@
+{
+  "id": "com.learningabook.selection_stats",
+  "name": "Selection Stats",
+  "version": "1.0.0",
+  "description": "Example external plugin: shows selected text statistics via menu, toolbar and selection context menu.",
+  "author": "Learning A Book",
+  "api_version": 1,
+  "min_app_version": "1.2.0.0",
+  "runtime": "process",
+  "entrypoint": "python",
+  "args": ["${plugin_dir}/plugin.py"],
+  "permissions": ["reader.selection", "ui.menu", "ui.toolbar", "ui.dialog"]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "选中文本统计",
+  "description": "示例外部插件：统计选中文本的字符数与行数",
+  "menu.title": "选中文本统计...",
+  "toolbar.label": "文本统计",
+  "selection.label": "统计选中字符",
+  "panel.title": "选中文本统计",
+  "panel.heading": "当前选择",
+  "panel.hint": "在书中选中文本后，可通过「插件」菜单或右键菜单查看统计结果。",
+  "panel.button": "查看当前选择统计",
+  "dialog.title": "选中文本统计",
+  "dialog.empty": "当前没有选中文本。",
+  "dialog.result": "字符数：{chars}\n非空行数：{lines}\n行数：{all_lines}",
+  "ok": "确定"
+}

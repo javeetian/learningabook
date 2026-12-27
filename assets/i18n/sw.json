@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Kichambuzi cha umbizo la maandishi yanayoweza kumiminiwa",
   "plugin.format.fixed.desc": "Kichambuzi cha umbizo la ukurasa usiobadilika",
   "menu.builtin_plugins": "Iliyojengwa ndani",
-  "file_open.drives": "Hifadhi"
+  "file_open.drives": "Hifadhi",
+  "plugin.external": "Nje",
+  "plugin.uninstall": "Ondoa"
 }

@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Analisador de formato de texto refluível",
   "plugin.format.fixed.desc": "Analisador de formato de layout fixo",
   "menu.builtin_plugins": "Integrado",
-  "file_open.drives": "Unidades"
+  "file_open.drives": "Unidades",
+  "plugin.external": "Externo",
+  "plugin.uninstall": "Desinstalar"
 }

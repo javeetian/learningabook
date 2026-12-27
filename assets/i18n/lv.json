@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Plūstoša teksta formāta parsētājs",
   "plugin.format.fixed.desc": "Fiksēta lapas izkārtojuma formāta parsētājs",
   "menu.builtin_plugins": "Iebūvētie",
-  "file_open.drives": "Diski"
+  "file_open.drives": "Diski",
+  "plugin.external": "Ārējie",
+  "plugin.uninstall": "Atinstalēt"
 }

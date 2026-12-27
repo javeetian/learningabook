@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "تجزیه‌گر قالب متن قابل جریان مجدد",
   "plugin.format.fixed.desc": "تجزیه‌گر قالب صفحه با چیدمان ثابت",
   "menu.builtin_plugins": "درون‌ساخت",
-  "file_open.drives": "درایوها"
+  "file_open.drives": "درایوها",
+  "plugin.external": "خارجی",
+  "plugin.uninstall": "حذف نصب"
 }

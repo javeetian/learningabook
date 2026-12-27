@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Pengurai format teks yang dapat dialirkan ulang",
   "plugin.format.fixed.desc": "Pengurai format tata letak halaman tetap",
   "menu.builtin_plugins": "Bawaan",
-  "file_open.drives": "Drive"
+  "file_open.drives": "Drive",
+  "plugin.external": "Eksternal",
+  "plugin.uninstall": "Hapus pemasangan"
 }

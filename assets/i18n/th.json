@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "ตัวแยกวิเคราะห์รูปแบบข้อความที่จัดเรียงใหม่ได้",
   "plugin.format.fixed.desc": "ตัวแยกวิเคราะห์รูปแบบหน้าแบบเค้าโครงคงที่",
   "menu.builtin_plugins": "ในตัว",
-  "file_open.drives": "ไดรฟ์"
+  "file_open.drives": "ไดรฟ์",
+  "plugin.external": "ภายนอก",
+  "plugin.uninstall": "ถอนการติดตั้ง"
 }

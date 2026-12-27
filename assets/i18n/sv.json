@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "Parser för omflödesbart textformat",
   "plugin.format.fixed.desc": "Parser för fast sidlayout",
   "menu.builtin_plugins": "Inbyggda",
-  "file_open.drives": "Enheter"
+  "file_open.drives": "Enheter",
+  "plugin.external": "Externa",
+  "plugin.uninstall": "Avinstallera"
 }

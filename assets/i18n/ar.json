@@ -350,5 +350,7 @@
   "plugin.format.text.desc": "محلل تنسيق النص القابل لإعادة التدفق",
   "plugin.format.fixed.desc": "محلل تنسيق الصفحات ذات التخطيط الثابت",
   "menu.builtin_plugins": "مدمج",
-  "file_open.drives": "محركات الأقراص"
+  "file_open.drives": "محركات الأقراص",
+  "plugin.external": "خارجي",
+  "plugin.uninstall": "إلغاء التثبيت"
 }
