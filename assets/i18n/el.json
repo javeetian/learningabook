@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Διαθέσιμη ενημέρωση",
   "plugin.market_incompatible": "Μη συμβατό με αυτήν την έκδοση της εφαρμογής",
   "plugin.market_install": "Εγκατάσταση / Ενημέρωση",
-  "plugin.market_downloading": "Λήψη και εγκατάσταση..."
+  "plugin.market_downloading": "Λήψη και εγκατάσταση...",
+  "plugin.open_folder": "Άνοιγμα φακέλου",
+  "plugin.view_log": "Προβολή αρχείου καταγραφής",
+  "plugin.log_title": "Αρχείο καταγραφής πρόσθετου",
+  "plugin.log_empty": "Δεν υπάρχει ακόμη έξοδος καταγραφής."
 }

@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Përditësim i disponueshëm",
   "plugin.market_incompatible": "E papajtueshme me këtë version të aplikacionit",
   "plugin.market_install": "Instalo / Përditëso",
-  "plugin.market_downloading": "Po shkarkohet dhe instalohet..."
+  "plugin.market_downloading": "Po shkarkohet dhe instalohet...",
+  "plugin.open_folder": "Hap dosjen",
+  "plugin.view_log": "Shiko regjistrin",
+  "plugin.log_title": "Regjistri i shtojcës",
+  "plugin.log_empty": "Nuk ka ende dalje regjistri."
 }

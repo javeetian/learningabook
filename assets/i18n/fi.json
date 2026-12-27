@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Päivitys saatavilla",
   "plugin.market_incompatible": "Ei yhteensopiva tämän sovellusversion kanssa",
   "plugin.market_install": "Asenna / Päivitä",
-  "plugin.market_downloading": "Ladataan ja asennetaan..."
+  "plugin.market_downloading": "Ladataan ja asennetaan...",
+  "plugin.open_folder": "Avaa kansio",
+  "plugin.view_log": "Näytä loki",
+  "plugin.log_title": "Liitännäisen loki",
+  "plugin.log_empty": "Lokia ei vielä ole."
 }

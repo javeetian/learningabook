@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Mise à jour disponible",
   "plugin.market_incompatible": "Incompatible avec cette version de l'application",
   "plugin.market_install": "Installer / Mettre à jour",
-  "plugin.market_downloading": "Téléchargement et installation..."
+  "plugin.market_downloading": "Téléchargement et installation...",
+  "plugin.open_folder": "Ouvrir le dossier",
+  "plugin.view_log": "Voir le journal",
+  "plugin.log_title": "Journal du plugin",
+  "plugin.log_empty": "Aucune sortie de journal pour le moment."
 }

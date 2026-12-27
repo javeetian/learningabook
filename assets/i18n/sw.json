@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Sasisho linapatikana",
   "plugin.market_incompatible": "Haiendani na toleo hili la programu",
   "plugin.market_install": "Sakinisha / Sasisha",
-  "plugin.market_downloading": "Inapakua na kusakinisha..."
+  "plugin.market_downloading": "Inapakua na kusakinisha...",
+  "plugin.open_folder": "Fungua folda",
+  "plugin.view_log": "Tazama logi",
+  "plugin.log_title": "Logi ya programu jalizi",
+  "plugin.log_empty": "Hakuna matokeo ya logi bado."
 }

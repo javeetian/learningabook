@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Pieejams atjauninājums",
   "plugin.market_incompatible": "Nav saderīgs ar šo lietotnes versiju",
   "plugin.market_install": "Instalēt / Atjaunināt",
-  "plugin.market_downloading": "Lejupielādē un instalē..."
+  "plugin.market_downloading": "Lejupielādē un instalē...",
+  "plugin.open_folder": "Atvērt mapi",
+  "plugin.view_log": "Skatīt žurnālu",
+  "plugin.log_title": "Spraudņa žurnāls",
+  "plugin.log_empty": "Vēl nav žurnāla izvades."
 }

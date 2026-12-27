@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Uppfærsla til staðar",
   "plugin.market_incompatible": "Ósamhæft við þessa útgáfu forritsins",
   "plugin.market_install": "Setja upp / Uppfæra",
-  "plugin.market_downloading": "Sækir og setur upp..."
+  "plugin.market_downloading": "Sækir og setur upp...",
+  "plugin.open_folder": "Opna möppu",
+  "plugin.view_log": "Skoða annál",
+  "plugin.log_title": "Viðbótarlisti",
+  "plugin.log_empty": "Engin annálsúttak ennþá."
 }

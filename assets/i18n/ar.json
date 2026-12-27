@@ -370,5 +370,9 @@
   "plugin.market_update_available": "يتوفر تحديث",
   "plugin.market_incompatible": "غير متوافق مع إصدار التطبيق هذا",
   "plugin.market_install": "تثبيت / تحديث",
-  "plugin.market_downloading": "جارٍ التنزيل والتثبيت..."
+  "plugin.market_downloading": "جارٍ التنزيل والتثبيت...",
+  "plugin.open_folder": "فتح المجلد",
+  "plugin.view_log": "عرض السجل",
+  "plugin.log_title": "سجل الإضافة",
+  "plugin.log_empty": "لا توجد مخرجات سجل بعد."
 }

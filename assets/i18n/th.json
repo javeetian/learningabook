@@ -370,5 +370,9 @@
   "plugin.market_update_available": "มีอัปเดต",
   "plugin.market_incompatible": "ไม่เข้ากันกับเวอร์ชันแอปนี้",
   "plugin.market_install": "ติดตั้ง / อัปเดต",
-  "plugin.market_downloading": "กำลังดาวน์โหลดและติดตั้ง..."
+  "plugin.market_downloading": "กำลังดาวน์โหลดและติดตั้ง...",
+  "plugin.open_folder": "เปิดโฟลเดอร์",
+  "plugin.view_log": "ดูบันทึก",
+  "plugin.log_title": "บันทึกปลั๊กอิน",
+  "plugin.log_empty": "ยังไม่มีเอาต์พุตบันทึก"
 }

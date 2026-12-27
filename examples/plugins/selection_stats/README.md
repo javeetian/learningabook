@@ -25,4 +25,8 @@ python tools/pack-plugin.py examples/plugins/selection_stats --output dist/selec
 
 然后在应用「插件 → 内置... → 安装本地插件...」中选择该 zip 即可安装；插件管理弹窗的「外部」分区可启停/卸载。若 entrypoint 是插件目录内的本地可执行文件，打包工具会自动计算 SHA-256 写入包内 manifest，宿主启动/安装时会校验。
 
-插件进程通过 stdin/stdout 每行一个 JSON 对象与宿主通信；`stdout` 不能输出非协议文本，调试信息请写 `stderr`（宿主会把插件的 stderr 记录到插件目录下 `plugin.log`）。
+插件进程通过 stdin/stdout 每行一个 JSON 对象与宿主通信；`stdout` 不能输出非协议文本，调试信息请写 `stderr`（宿主会把插件的 stderr 记录到插件目录下 `plugin.log`，可在插件管理弹窗中点击「打开目录」或「查看日志」）。
+
+## 需要更多示例？
+
+运行 `python tools/new-plugin.py <目标目录> --id com.example.demo` 可从模板生成一个演示更多声明式 UI 的插件骨架（右侧栏进度/表格/分隔线面板、弹窗输入框/复选框/选择项与 `values` 回传），详见 `tools/plugin-template/` 与 `docs/plugin-system-plan.md`。

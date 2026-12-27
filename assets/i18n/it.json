@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Aggiornamento disponibile",
   "plugin.market_incompatible": "Incompatibile con questa versione dell'app",
   "plugin.market_install": "Installa / Aggiorna",
-  "plugin.market_downloading": "Download e installazione..."
+  "plugin.market_downloading": "Download e installazione...",
+  "plugin.open_folder": "Apri cartella",
+  "plugin.view_log": "Visualizza registro",
+  "plugin.log_title": "Registro del plugin",
+  "plugin.log_empty": "Ancora nessun output di registro."
 }

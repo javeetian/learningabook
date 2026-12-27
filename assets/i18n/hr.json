@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Dostupno ažuriranje",
   "plugin.market_incompatible": "Nekompatibilno s ovom verzijom aplikacije",
   "plugin.market_install": "Instaliraj / Ažuriraj",
-  "plugin.market_downloading": "Preuzimanje i instalacija..."
+  "plugin.market_downloading": "Preuzimanje i instalacija...",
+  "plugin.open_folder": "Otvori mapu",
+  "plugin.view_log": "Prikaži zapisnik",
+  "plugin.log_title": "Zapisnik dodatka",
+  "plugin.log_empty": "Još nema izlaza zapisnika."
 }

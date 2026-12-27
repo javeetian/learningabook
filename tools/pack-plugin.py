@@ -74,16 +74,25 @@ def main():
         sys.exit("ERROR: only runtime=process is supported")
 
     entry_path = entrypoint if os.path.isabs(entrypoint) else os.path.join(plugin_dir, entrypoint)
-    if os.path.isfile(entry_path):
+    try:
+        inside_plugin = (
+            os.path.commonpath(
+                [os.path.realpath(entry_path), os.path.realpath(plugin_dir)]
+            )
+            == os.path.realpath(plugin_dir)
+        )
+    except ValueError:
+        inside_plugin = False
+    if inside_plugin and os.path.isfile(entry_path):
         digest = sha256_file(entry_path)
         manifest["sha256"] = digest
         print(f"sha256({os.path.basename(entry_path)}) = {digest}")
     else:
         if "sha256" in manifest:
-            print("WARNING: entrypoint is not a local file; removing sha256 from packaged manifest",
+            print("WARNING: entrypoint is not a file inside the plugin directory; removing sha256 from packaged manifest",
                   file=sys.stderr)
             manifest.pop("sha256", None)
-        print(f"WARNING: entrypoint '{entrypoint}' is not a local file; sha256 skipped",
+        print(f"WARNING: entrypoint '{entrypoint}' is not a file inside the plugin directory; sha256 skipped",
               file=sys.stderr)
 
     if args.write_manifest:

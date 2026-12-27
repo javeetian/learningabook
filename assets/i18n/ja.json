@@ -370,5 +370,9 @@
   "plugin.market_update_available": "更新可能",
   "plugin.market_incompatible": "このアプリバージョンと互換性がありません",
   "plugin.market_install": "インストール / 更新",
-  "plugin.market_downloading": "ダウンロードしてインストール中..."
+  "plugin.market_downloading": "ダウンロードしてインストール中...",
+  "plugin.open_folder": "フォルダーを開く",
+  "plugin.view_log": "ログを表示",
+  "plugin.log_title": "プラグインログ",
+  "plugin.log_empty": "まだログ出力はありません。"
 }

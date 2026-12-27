@@ -131,6 +131,115 @@ let panel_colors (ctx : gui_context) =
   let muted = Ui_colors.rgb_mix fg bg 0.55 in
   (bg, fg, accent, muted)
 
+(* 解析插件目录内的相对资源路径；拒绝绝对路径、盘符与 .. 路径穿越 *)
+let resolve_plugin_asset (plugin_id : string) (rel : string) : string option =
+  let rel = String.trim rel in
+  if rel = "" then None
+  else
+    match External_plugins.plugin_dir_of plugin_id with
+    | None -> None
+    | Some dir ->
+        let norm = String.map (fun c -> if c = '\\' then '/' else c) rel in
+        let has_drive = String.length norm >= 2 && norm.[1] = ':' in
+        let parts = String.split_on_char '/' norm in
+        let bad =
+          norm.[0] = '/' || has_drive
+          || List.exists (fun s -> s = "..") parts
+        in
+        if bad then None
+        else
+          let segs = List.filter (fun s -> s <> "" && s <> ".") parts in
+          if segs = [] then None
+          else Some (List.fold_left Filename.concat dir segs)
+
+(* 表格单元格截断：按字体实际宽度截断并追加省略号 *)
+let measure_fonts : (int, Engine.font) Hashtbl.t = Hashtbl.create 4
+
+let measure_font (size : int) : Engine.font option =
+  match Hashtbl.find_opt measure_fonts size with
+  | Some f -> Some f
+  | None ->
+      (try
+         let f = Engine.open_font ~size Engine.default_font_path in
+         Hashtbl.add measure_fonts size f;
+         Some f
+       with _ -> None)
+
+let truncate_to_width ~(size : int) ~(max_w : int) (text : string) : string =
+  if max_w <= 0 || text = "" then ""
+  else
+    match measure_font size with
+    | None -> text
+    | Some font ->
+        let width s = Engine.display_width font ~char_spacing:0 s in
+        if width text <= max_w then text
+        else
+          let ell = "…" in
+          let ell_w = width ell in
+          if max_w <= ell_w then ell
+          else begin
+            let positions = ref [0] in
+            let i = ref 0 in
+            let n = String.length text in
+            while !i < n do
+              let dec = String.get_utf_8_uchar text !i in
+              let len = max 1 (Uchar.utf_decode_length dec) in
+              i := min n (!i + len);
+              positions := !i :: !positions
+            done;
+            let bounds = Array.of_list (List.rev !positions) in
+            let lo = ref 0 and hi = ref (Array.length bounds - 1) in
+            let best = ref 0 in
+            while !lo <= !hi do
+              let mid = (!lo + !hi) / 2 in
+              let prefix = String.sub text 0 bounds.(mid) in
+              if width prefix + ell_w <= max_w then begin
+                best := bounds.(mid);
+                lo := mid + 1
+              end else hi := mid - 1
+            done;
+            String.sub text 0 !best ^ ell
+          end
+
+let pack_items_into_rows ~(max_w : int) ~(gap : int)
+    (items : (int * 'a) list) : 'a list list =
+  let rec loop cur_w cur_rev rows = function
+    | [] ->
+        let rows = if cur_rev = [] then rows else List.rev cur_rev :: rows in
+        List.rev rows
+    | (w, x) :: rest ->
+        if cur_rev <> [] && cur_w + gap + w > max_w then
+          loop w [x] (List.rev cur_rev :: rows) rest
+        else
+          let cur_w' = if cur_rev = [] then w else cur_w + gap + w in
+          loop cur_w' (x :: cur_rev) rows rest
+  in
+  loop 0 [] [] items
+
+let fit_image_dims ~(max_w : int) ~(max_h : int) ~(ow : int) ~(oh : int)
+    ~(w_req : int) ~(h_req : int) : int * int =
+  let ow = max 1 ow and oh = max 1 oh in
+  let ratio = float_of_int ow /. float_of_int oh in
+  if w_req > 0 && h_req > 0 then
+    (max 1 (min max_w w_req), max 1 (min max_h h_req))
+  else if w_req > 0 then begin
+    let w = max 1 (min max_w w_req) in
+    let h = max 1 (int_of_float (float_of_int w /. ratio +. 0.5)) in
+    (w, min max_h h)
+  end else if h_req > 0 then begin
+    let h = max 1 (min max_h h_req) in
+    let w = max 1 (int_of_float (float_of_int h *. ratio +. 0.5)) in
+    (min max_w w, h)
+  end else begin
+    let scale =
+      min 1.0
+        (min (float_of_int max_w /. float_of_int ow)
+           (float_of_int max_h /. float_of_int oh))
+    in
+    (max 1 (int_of_float (float_of_int ow *. scale +. 0.5)),
+     max 1 (int_of_float (float_of_int oh *. scale +. 0.5)))
+  end
+
 let build_panel_layout (ctx : gui_context) (plugin_id : string)
     (panel : panel) ~(width : int) : Bogue.Layout.t =
   let open Bogue in
@@ -199,6 +308,146 @@ let build_panel_layout (ctx : gui_context) (plugin_id : string)
                 label
             in
             [Layout.resident ~w:bw ~h:26 btn]
+      | "progress" ->
+          let label =
+            resolve_text plugin_id item.pi_label_key item.pi_label
+          in
+          let pct = Printf.sprintf "%.0f%%" item.pi_percent in
+          let caption =
+            if String.trim label = "" then pct else label ^ "  " ^ pct
+          in
+          let caption_rooms =
+            wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
+              ~fg:fg caption
+          in
+          let clamped = max 0.0 (min 100.0 item.pi_percent) in
+          let fill_w =
+            max 0 (min content_w
+              (int_of_float
+                 (float_of_int content_w *. clamped /. 100.0 +. 0.5)))
+          in
+          let rest = content_w - fill_w in
+          let track_bg = Layout.opaque_bg (Ui_colors.rgb_mix bg fg 0.82) in
+          let fill_bg = Layout.opaque_bg accent in
+          let parts =
+            (if fill_w > 0 then
+               [Layout.empty ~w:fill_w ~h:10 ~background:fill_bg ()]
+             else [])
+            @ (if rest > 0 then
+                 [Layout.empty ~w:rest ~h:10 ~background:track_bg ()]
+               else [])
+          in
+          if parts = [] then caption_rooms
+          else
+            let bar =
+              Layout.flat ~name:("external_progress_" ^ panel.pn_id)
+                ~sep:0 ~margins:0 parts
+            in
+            Layout.disable_resize bar;
+            caption_rooms @ [bar]
+      | "table" ->
+          let cols = item.pi_columns in
+          if cols = [] then []
+          else begin
+            let headers =
+              List.map (fun c ->
+                resolve_text plugin_id c.tc_label_key c.tc_label) cols
+            in
+            let ncols = List.length cols in
+            let gap = 8 in
+            let col_w = max 24 ((content_w - gap * (ncols - 1)) / ncols) in
+            let col_widths =
+              let last =
+                max 24 (content_w - (ncols - 1) * (col_w + gap))
+              in
+              List.init ncols (fun i -> if i = ncols - 1 then last else col_w)
+            in
+            let cell_room ~color ~size ~w text =
+              if String.trim text = "" then Layout.empty ~w ~h:18 ()
+              else
+                let text =
+                  truncate_to_width ~size ~max_w:(w - 4) text
+                in
+                Layout.resident ~w ~h:18
+                  (Widget.label ~size ~align:Draw.Min
+                     ~fg:(Draw.opaque color) text)
+            in
+            let header_rooms =
+              List.map2
+                (fun w text ->
+                   cell_room ~color:accent ~size:11 ~w text)
+                col_widths headers
+            in
+            let header =
+              Layout.flat ~name:("external_table_header_" ^ panel.pn_id)
+                ~sep:gap ~margins:0 ~align:Draw.Min header_rooms
+            in
+            Layout.disable_resize header;
+            let line_room =
+              Layout.empty ~w:content_w ~h:1
+                ~background:(Layout.opaque_bg (Ui_colors.rgb_mix bg fg 0.75)) ()
+            in
+            let row_rooms =
+              List.map (fun (row : table_cell list) ->
+                let texts =
+                  List.init ncols (fun i ->
+                    match List.nth_opt row i with
+                    | Some cell ->
+                        resolve_text plugin_id cell.tcell_key
+                          cell.tcell_text
+                    | None -> "")
+                in
+                let cells =
+                  List.map2
+                    (fun w text ->
+                       cell_room ~color:fg ~size:11 ~w text)
+                    col_widths texts
+                in
+                let r =
+                  Layout.flat ~name:("external_table_row_" ^ panel.pn_id)
+                    ~sep:gap ~margins:0 ~align:Draw.Min cells
+                in
+                Layout.disable_resize r;
+                r
+              ) item.pi_rows
+            in
+            header :: line_room :: row_rooms
+          end
+      | "image" ->
+          let caption =
+            resolve_text plugin_id item.pi_label_key item.pi_label
+          in
+          let caption_rooms =
+            if String.trim caption = "" then []
+            else
+              wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
+                ~fg:fg caption
+          in
+          (match resolve_plugin_asset plugin_id item.pi_path with
+           | Some path when Sys.file_exists path ->
+               (match Engine.load_image_size path with
+                | Some (ow, oh) ->
+                    (try
+                       let dw, dh =
+                         fit_image_dims ~max_w:content_w ~max_h:280
+                           ~ow ~oh ~w_req:item.pi_width ~h_req:item.pi_height
+                       in
+                       let img = Widget.image ~w:dw ~h:dh path in
+                       caption_rooms @ [Layout.resident ~w:dw ~h:dh img]
+                     with _ ->
+                       caption_rooms
+                       @ [Layout.resident ~w:content_w ~h:18
+                            (Widget.label ~size:11 ~align:Draw.Min
+                               ~fg:(Draw.opaque _muted) "[image]")])
+                | None ->
+                    caption_rooms
+                    @ [Layout.resident ~w:content_w ~h:18
+                         (Widget.label ~size:11 ~align:Draw.Min
+                            ~fg:(Draw.opaque _muted) "[image]")])
+           | _ -> caption_rooms)
+      | "separator" | "divider" ->
+          [Layout.empty ~w:content_w ~h:1
+             ~background:(Layout.opaque_bg (Ui_colors.rgb_mix bg fg 0.8)) ()]
       | _ ->
           let text =
             resolve_text plugin_id item.pi_text_key item.pi_text
@@ -242,46 +491,162 @@ let show_external_dialog (plugin_id : string)
       wrapped_label_rooms ~w:label_w ~size:13 ~line_h:20
         ~fg:c.dc_text message
   in
-  let input_spec =
-    match List.assoc_opt "input" fields with
-    | Some (`Assoc f) -> Some f
-    | _ -> None
+  let controls = External_plugins.parse_dialog_controls fields in
+  let input_refs : (string * Input_field.t) list ref = ref [] in
+  let checkbox_refs : (string * Widget.t) list ref = ref [] in
+  let select_refs : (string * string ref) list ref = ref [] in
+  let control_rooms =
+    List.concat_map (fun control ->
+      match control with
+      | Dialog_input spec ->
+          let label =
+            resolve_text plugin_id spec.di_label_key spec.di_label
+          in
+          let label_rooms =
+            if String.trim label = "" then []
+            else
+              wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+                ~fg:c.dc_text label
+          in
+          let inp =
+            Input_field.create ~font_size:13 ~width:label_w ~height:30
+              ~prompt:spec.di_placeholder
+              ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text
+              ~prompt_rgb:c.dc_muted ~border_rgb:c.dc_input_border
+              ~max_chars:spec.di_max_chars spec.di_value
+          in
+          input_refs := (spec.di_id, inp) :: !input_refs;
+          let layout_room =
+            match Input_field.layout inp with
+            | Some r -> r
+            | None -> Layout.empty ~w:label_w ~h:30 ()
+          in
+          label_rooms @ [layout_room]
+      | Dialog_checkbox spec ->
+          let label =
+            resolve_text plugin_id spec.dcb_label_key spec.dcb_label
+          in
+          let cb = Widget.check_box ~state:spec.dcb_checked () in
+          checkbox_refs := (spec.dcb_id, cb) :: !checkbox_refs;
+          let cb_room = Layout.resident ~w:22 ~h:22 cb in
+          let label_rooms =
+            if String.trim label = "" then []
+            else
+              wrapped_label_rooms ~w:(max 40 (label_w - 30)) ~size:12
+                ~line_h:18 ~fg:c.dc_text label
+          in
+          (match label_rooms with
+           | [] -> [cb_room]
+           | first :: rest ->
+               let first_line =
+                 Layout.flat ~name:"external_dialog_checkbox"
+                   ~sep:8 ~margins:0 ~align:Draw.Min [cb_room; first]
+               in
+               let content =
+                 match rest with
+                 | [] -> first_line
+                 | _ ->
+                     let rest_tower =
+                       Layout.tower ~name:"external_dialog_checkbox_rest"
+                         ~sep:0 ~margins:0 ~align:Draw.Min rest
+                     in
+                     Layout.tower ~name:"external_dialog_checkbox_row"
+                       ~sep:0 ~margins:0 ~align:Draw.Min
+                       [first_line; rest_tower]
+               in
+               [content])
+      | Dialog_select spec ->
+          let label =
+            resolve_text plugin_id spec.dsel_label_key spec.dsel_label
+          in
+          let label_rooms =
+            if String.trim label = "" then []
+            else
+              wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+                ~fg:c.dc_text label
+          in
+          let options = spec.dsel_options in
+          if options = [] then label_rooms
+          else begin
+            let selected = ref spec.dsel_value in
+            let option_widgets : (string * Widget.t) list ref = ref [] in
+            let opt_btn_bg = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.14 in
+            let opt_btn_hover = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.24 in
+            let opt_btn_on = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.34 in
+            let opt_line = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
+            let built =
+              List.map (fun (opt : dialog_select_option) ->
+                let text =
+                  resolve_text plugin_id opt.dso_label_key opt.dso_label
+                in
+                let text =
+                  if String.trim text = "" then opt.dso_value else text
+                in
+                let lbl =
+                  Label.create ~size:12 ~align:Draw.Center
+                    ~fg:(Draw.opaque c.dc_text) text
+                in
+                let tw, _ = Label.size lbl in
+                let bw = min label_w (max 56 (tw + 24)) in
+                let btn =
+                  Widget.button ~kind:Button.Switch ~label:lbl
+                    ~state:(opt.dso_value = spec.dsel_value)
+                    ~bg_on:(Style.opaque_bg opt_btn_on)
+                    ~bg_off:(Style.opaque_bg opt_btn_bg)
+                    ~bg_over:(Some (Style.opaque_bg opt_btn_hover))
+                    ~border_color:(Draw.opaque opt_line)
+                    ~action:(fun _ ->
+                      selected := opt.dso_value;
+                      List.iter (fun (fv, w) ->
+                        (try
+                           Widget.set_state w (fv = opt.dso_value)
+                         with _ -> ());
+                        (try Widget.update w with _ -> ())
+                      ) !option_widgets)
+                    text
+                in
+                option_widgets := (opt.dso_value, btn) :: !option_widgets;
+                (bw, Layout.resident ~w:bw ~h:26 btn)
+              ) options
+            in
+            let rows =
+              pack_items_into_rows ~max_w:label_w ~gap:6 built
+              |> List.map (fun row ->
+                   let flat =
+                     Layout.flat ~name:"external_dialog_select_row"
+                       ~sep:6 ~margins:0 ~align:Draw.Min row
+                   in
+                   Layout.disable_resize flat;
+                   flat)
+            in
+            let grid =
+              Layout.tower ~name:"external_dialog_select"
+                ~sep:4 ~margins:0 ~align:Draw.Min rows
+            in
+            select_refs := (spec.dsel_id, selected) :: !select_refs;
+            label_rooms @ [grid]
+          end
+    ) controls
   in
-  let input_ref : Input_field.t option ref = ref None in
-  let input_rooms =
-    match input_spec with
-    | None -> []
-    | Some f ->
-        let label =
-          resolved_field plugin_id f "label" "label_key" ""
-        in
-        let placeholder = json_string_field "placeholder" f "" in
-        let value = json_string_field "value" f "" in
-        let max_chars =
-          match List.assoc_opt "max_chars" f with
-          | Some (`Int i) -> max 1 (min 500 i)
-          | _ -> 200
-        in
-        let label_rooms =
-          if String.trim label = "" then []
-          else
-            wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
-              ~fg:c.dc_text label
-        in
-        let inp =
-          Input_field.create ~font_size:13 ~width:label_w ~height:30
-            ~prompt:placeholder
-            ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text
-            ~prompt_rgb:c.dc_muted ~border_rgb:c.dc_input_border
-            ~max_chars value
-        in
-        input_ref := Some inp;
-        let layout_room =
-          match Input_field.layout inp with
-          | Some r -> r
-          | None -> Layout.empty ~w:label_w ~h:30 ()
-        in
-        label_rooms @ [layout_room]
+  let first_input_value () =
+    match List.rev !input_refs with
+    | (_, inp) :: _ -> Some (Input_field.get_text inp)
+    | [] -> None
+  in
+  let collect_values () =
+    let entries = ref [] in
+    let add id v =
+      entries := (id, v) :: List.filter (fun (k, _) -> k <> id) !entries
+    in
+    List.iter (fun (id, inp) ->
+      add id (`String (Input_field.get_text inp)))
+      (List.rev !input_refs);
+    List.iter (fun (id, cb) ->
+      let st = try Widget.get_state cb with _ -> false in
+      add id (`Bool st)) (List.rev !checkbox_refs);
+    List.iter (fun (id, selected) -> add id (`String !selected))
+      (List.rev !select_refs);
+    `Assoc (List.rev !entries)
   in
   let raw_buttons =
     json_list_field "buttons" fields
@@ -307,11 +672,8 @@ let show_external_dialog (plugin_id : string)
       let btn =
         make_dialog_button ~w:bw ~h:30 ~text:label ~primary
           ~action:(fun () ->
-            let input_value =
-              match !input_ref with
-              | Some inp -> Input_field.get_text inp
-              | None -> ""
-            in
+            let input_value = first_input_value () in
+            let values = collect_values () in
             close_modal ();
             let event_fields = [
               ("plugin_id", `String plugin_id);
@@ -319,8 +681,13 @@ let show_external_dialog (plugin_id : string)
               ("button_id", `String id);
             ] in
             let event_fields =
-              match input_spec with
-              | Some _ -> event_fields @ [("input_value", `String input_value)]
+              if controls <> [] then
+                event_fields @ [("values", values)]
+              else event_fields
+            in
+            let event_fields =
+              match input_value with
+              | Some v -> event_fields @ [("input_value", `String v)]
               | None -> event_fields
             in
             External_plugins.send_event "dialog_button" event_fields)
@@ -339,9 +706,9 @@ let show_external_dialog (plugin_id : string)
   in
   let body_rooms =
     [title]
-    @ (if message_rooms = [] && input_rooms = [] then []
+    @ (if message_rooms = [] && control_rooms = [] then []
        else dialog_separator ~w:label_w ~color:c.dc_line :: message_rooms)
-    @ input_rooms
+    @ control_rooms
     @ [footer]
   in
   let popup =
@@ -349,10 +716,10 @@ let show_external_dialog (plugin_id : string)
       ~align:Draw.Min ~background:(dialog_card_background c) body_rooms
   in
   show_modal popup;
-  (match !input_ref with
-   | Some inp ->
+  (match List.rev !input_refs with
+   | (_, inp) :: _ ->
        Sync.push (fun () -> (try Input_field.focus inp with _ -> ()))
-   | None -> ())
+   | [] -> ())
 
 let poll_timer_ref : Bogue.Timeout.t option ref = ref None
 let poll_active_ref : bool ref = ref false

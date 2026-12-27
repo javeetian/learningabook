@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Có bản cập nhật",
   "plugin.market_incompatible": "Không tương thích với phiên bản ứng dụng này",
   "plugin.market_install": "Cài đặt / Cập nhật",
-  "plugin.market_downloading": "Đang tải xuống và cài đặt..."
+  "plugin.market_downloading": "Đang tải xuống và cài đặt...",
+  "plugin.open_folder": "Mở thư mục",
+  "plugin.view_log": "Xem nhật ký",
+  "plugin.log_title": "Nhật ký plugin",
+  "plugin.log_empty": "Chưa có nhật ký."
 }

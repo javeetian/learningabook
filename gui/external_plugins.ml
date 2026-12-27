@@ -69,8 +69,18 @@ type selection_contribution = {
   selc_order : int;
 }
 
+type table_column = {
+  tc_label : string;
+  tc_label_key : string option;
+}
+
+type table_cell = {
+  tcell_text : string;
+  tcell_key : string option;
+}
+
 type panel_item = {
-  pi_kind : string;      (* heading / text / kv / button *)
+  pi_kind : string;      (* heading / text / kv / button / progress / table / image / separator *)
   pi_text : string;
   pi_text_key : string option;
   pi_label : string;
@@ -78,7 +88,49 @@ type panel_item = {
   pi_value : string;
   pi_value_key : string option;
   pi_action : string;
+  pi_percent : float;    (* progress 0..100 *)
+  pi_columns : table_column list;
+  pi_rows : table_cell list list;
+  pi_path : string;      (* image 相对插件目录路径 *)
+  pi_width : int;        (* image 可选宽高，<=0 表示自适应 *)
+  pi_height : int;
 }
+
+(* 声明式弹窗表单控件 *)
+type dialog_input_spec = {
+  di_id : string;
+  di_label : string;
+  di_label_key : string option;
+  di_placeholder : string;
+  di_value : string;
+  di_max_chars : int;
+}
+
+type dialog_checkbox_spec = {
+  dcb_id : string;
+  dcb_label : string;
+  dcb_label_key : string option;
+  dcb_checked : bool;
+}
+
+type dialog_select_option = {
+  dso_value : string;
+  dso_label : string;
+  dso_label_key : string option;
+}
+
+type dialog_select_spec = {
+  dsel_id : string;
+  dsel_label : string;
+  dsel_label_key : string option;
+  dsel_value : string;
+  dsel_options : dialog_select_option list;
+}
+
+type dialog_control =
+  | Dialog_input of dialog_input_spec
+  | Dialog_checkbox of dialog_checkbox_spec
+  | Dialog_select of dialog_select_spec
 
 type panel = {
   pn_id : string;
@@ -315,6 +367,64 @@ let opt_string_field k fields =
   | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
   | _ -> None
 
+let parse_json_scalar = function
+  | `String s -> s
+  | `Int i -> string_of_int i
+  | `Float f -> Printf.sprintf "%g" f
+  | `Bool b -> if b then "true" else "false"
+  | _ -> ""
+
+let parse_table_column (json : Yojson.Basic.t) : table_column option =
+  match json with
+  | `String s ->
+      let s = String.trim s in
+      if s = "" then None else Some { tc_label = s; tc_label_key = None }
+  | `Assoc f ->
+      let label =
+        let l = str_field "label" f "" in
+        if l <> "" then l else str_field "text" f ""
+      in
+      let key = opt_string_field "label_key" f in
+      let key =
+        if key <> None then key else opt_string_field "text_key" f
+      in
+      if String.trim label = "" && key = None then None
+      else Some { tc_label = label; tc_label_key = key }
+  | _ -> None
+
+let parse_table_cell (json : Yojson.Basic.t) : table_cell =
+  match json with
+  | `Assoc f ->
+      let text =
+        let t = str_field "text" f "" in
+        if t <> "" then t else str_field "label" f ""
+      in
+      let key = opt_string_field "text_key" f in
+      let key =
+        if key <> None then key else opt_string_field "label_key" f
+      in
+      { tcell_text = text; tcell_key = key }
+  | other -> { tcell_text = parse_json_scalar other; tcell_key = None }
+
+let parse_percent_field (fields : (string * Yojson.Basic.t) list) : float =
+  let parse = function
+    | `Int i -> Some (float_of_int i)
+    | `Float f -> Some f
+    | `String s -> float_of_string_opt (String.trim s)
+    | _ -> None
+  in
+  let raw =
+    match List.assoc_opt "percent" fields with
+    | Some v -> parse v
+    | None ->
+        (match List.assoc_opt "value" fields with
+         | Some v -> parse v
+         | None -> None)
+  in
+  match raw with
+  | Some x -> max 0.0 (min 100.0 x)
+  | None -> 0.0
+
 let parse_panel_item (json : Yojson.Basic.t) : panel_item option =
   match json with
   | `Assoc f ->
@@ -322,6 +432,32 @@ let parse_panel_item (json : Yojson.Basic.t) : panel_item option =
       let action = str_field "action" f "" in
       if kind = "button" && action = "" then None
       else
+        let columns =
+          list_field "columns" f |> List.filter_map parse_table_column
+        in
+        let rows =
+          list_field "rows" f
+          |> List.filter_map (function
+               | `List cells ->
+                   Some (List.map parse_table_cell cells)
+               | _ -> None)
+        in
+        let path =
+          let p = str_field "path" f "" in
+          if p <> "" then p else str_field "src" f ""
+        in
+        let width =
+          match List.assoc_opt "width" f with
+          | Some (`Int i) -> i
+          | Some (`Float x) -> int_of_float x
+          | _ -> 0
+        in
+        let height =
+          match List.assoc_opt "height" f with
+          | Some (`Int i) -> i
+          | Some (`Float x) -> int_of_float x
+          | _ -> 0
+        in
         Some {
           pi_kind = kind;
           pi_text = str_field "text" f "";
@@ -331,8 +467,108 @@ let parse_panel_item (json : Yojson.Basic.t) : panel_item option =
           pi_value = str_field "value" f "";
           pi_value_key = opt_string_field "value_key" f;
           pi_action = action;
+          pi_percent = parse_percent_field f;
+          pi_columns = columns;
+          pi_rows = rows;
+          pi_path = path;
+          pi_width = width;
+          pi_height = height;
         }
   | _ -> None
+
+let parse_dialog_input ?(default_id = "input")
+    (f : (string * Yojson.Basic.t) list) : dialog_input_spec =
+  let id = String.trim (str_field "id" f "") in
+  let max_chars =
+    match List.assoc_opt "max_chars" f with
+    | Some (`Int i) -> max 1 (min 500 i)
+    | _ -> 200
+  in
+  {
+    di_id = (if id = "" then default_id else id);
+    di_label = str_field "label" f "";
+    di_label_key = opt_string_field "label_key" f;
+    di_placeholder = str_field "placeholder" f "";
+    di_value = str_field "value" f "";
+    di_max_chars = max_chars;
+  }
+
+let parse_select_option (json : Yojson.Basic.t) : dialog_select_option option =
+  match json with
+  | `String s ->
+      if s = "" then None
+      else Some { dso_value = s; dso_label = s; dso_label_key = None }
+  | `Assoc f ->
+      let value = str_field "value" f "" in
+      let label = str_field "label" f "" in
+      let label_key = opt_string_field "label_key" f in
+      let label =
+        if label <> "" then label
+        else if value <> "" then value
+        else Option.value ~default:"" label_key
+      in
+      let value = if value <> "" then value else label in
+      if value = "" && label = "" then None
+      else
+        Some {
+          dso_value = value;
+          dso_label = label;
+          dso_label_key = label_key;
+        }
+  | _ -> None
+
+let parse_dialog_control (json : Yojson.Basic.t) : dialog_control option =
+  match json with
+  | `Assoc f ->
+      let kind = String.lowercase_ascii (String.trim (str_field "kind" f "input")) in
+      (match kind with
+       | "checkbox" | "check" ->
+           let id = String.trim (str_field "id" f "") in
+           Some (Dialog_checkbox {
+             dcb_id = (if id = "" then "checkbox" else id);
+             dcb_label = str_field "label" f "";
+             dcb_label_key = opt_string_field "label_key" f;
+             dcb_checked = bool_field "checked" f false;
+           })
+       | "select" | "dropdown" | "choice" ->
+           let id = String.trim (str_field "id" f "") in
+           let options =
+             list_field "options" f |> List.filter_map parse_select_option
+           in
+           let value = str_field "value" f "" in
+           let value =
+             if value <> ""
+                && List.exists (fun o -> o.dso_value = value) options
+             then value
+             else
+               match options with
+               | o :: _ -> o.dso_value
+               | [] -> value
+           in
+           Some (Dialog_select {
+             dsel_id = (if id = "" then "select" else id);
+             dsel_label = str_field "label" f "";
+             dsel_label_key = opt_string_field "label_key" f;
+             dsel_value = value;
+             dsel_options = options;
+           })
+       | _ -> Some (Dialog_input (parse_dialog_input f)))
+  | _ -> None
+
+(** 解析 show_dialog 的表单控件：兼容旧的单个 input 对象，同时支持
+    controls 数组（kind = input / checkbox / select）。控件按声明顺序排列。 *)
+let parse_dialog_controls (fields : (string * Yojson.Basic.t) list) :
+    dialog_control list =
+  let legacy =
+    match List.assoc_opt "input" fields with
+    | Some (`Assoc f) ->
+        [Dialog_input (parse_dialog_input ~default_id:"input" f)]
+    | _ -> []
+  in
+  let extra =
+    list_field "controls" fields |> List.filter_map parse_dialog_control
+  in
+  legacy @ extra
 
 let parse_panel ?(default_id = "panel") (json : Yojson.Basic.t) : panel option =
   match json with
@@ -1234,3 +1470,52 @@ let display_name_of (id : string) : string =
        | None ->
            (match st.ps_manifest with Some m -> m.m_name | None -> id))
   | None -> id
+
+let plugin_dir_of (id : string) : string option =
+  match Hashtbl.find_opt plugins id with
+  | Some st -> Some st.ps_dir
+  | None -> None
+
+let plugin_log_path (id : string) : string option =
+  match plugin_dir_of id with
+  | Some dir -> Some (Filename.concat dir "plugin.log")
+  | None -> None
+
+(** 读取日志文件末尾若干行；文件过大时只读取末尾 max_bytes 字节 *)
+let read_log_tail ?(max_lines = 200) ?(max_bytes = 262144) (path : string) :
+    string =
+  try
+    let ic = open_in_bin path in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      let len = in_channel_length ic in
+      let start = max 0 (len - max_bytes) in
+      if start > 0 then seek_in ic start;
+      let data = really_input_string ic (len - start) in
+      let data =
+        if start > 0 then
+          match String.index_opt data '\n' with
+          | Some idx ->
+              String.sub data (idx + 1) (String.length data - idx - 1)
+          | None -> data
+        else data
+      in
+      let strip_cr line =
+        let n = String.length line in
+        if n > 0 && line.[n - 1] = '\r' then String.sub line 0 (n - 1)
+        else line
+      in
+      let lines = List.map strip_cr (String.split_on_char '\n' data) in
+      let lines =
+        match List.rev lines with
+        | "" :: rest -> List.rev rest
+        | _ -> lines
+      in
+      let count = List.length lines in
+      let tail =
+        if count <= max_lines then lines
+        else
+          let skip = count - max_lines in
+          List.filteri (fun i _ -> i >= skip) lines
+      in
+      String.concat "\n" tail)
+  with _ -> ""

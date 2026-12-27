@@ -370,5 +370,9 @@
   "plugin.market_update_available": "আপডেট উপলব্ধ",
   "plugin.market_incompatible": "এই অ্যাপ সংস্করণের সাথে অসামঞ্জস্যপূর্ণ",
   "plugin.market_install": "ইনস্টল / আপডেট",
-  "plugin.market_downloading": "ডাউনলোড ও ইনস্টল করা হচ্ছে..."
+  "plugin.market_downloading": "ডাউনলোড ও ইনস্টল করা হচ্ছে...",
+  "plugin.open_folder": "ফোল্ডার খুলুন",
+  "plugin.view_log": "লগ দেখুন",
+  "plugin.log_title": "প্লাগইন লগ",
+  "plugin.log_empty": "এখনও কোনো লগ আউটপুট নেই।"
 }

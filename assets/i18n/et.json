@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Saadaval on värskendus",
   "plugin.market_incompatible": "Ei ühildu selle rakenduse versiooniga",
   "plugin.market_install": "Installi / Värskenda",
-  "plugin.market_downloading": "Allalaadimine ja installimine..."
+  "plugin.market_downloading": "Allalaadimine ja installimine...",
+  "plugin.open_folder": "Ava kaust",
+  "plugin.view_log": "Kuva logi",
+  "plugin.log_title": "Lisandmooduli logi",
+  "plugin.log_empty": "Logi väljundit veel pole."
 }

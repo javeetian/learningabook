@@ -370,5 +370,9 @@
   "plugin.market_update_available": "K dispozici aktualizace",
   "plugin.market_incompatible": "Nekompatibilní s touto verzí aplikace",
   "plugin.market_install": "Instalovat / Aktualizovat",
-  "plugin.market_downloading": "Stahování a instalace..."
+  "plugin.market_downloading": "Stahování a instalace...",
+  "plugin.open_folder": "Otevřít složku",
+  "plugin.view_log": "Zobrazit protokol",
+  "plugin.log_title": "Protokol pluginu",
+  "plugin.log_empty": "Zatím žádný výstup protokolu."
 }

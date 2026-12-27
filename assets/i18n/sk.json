@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Dostupná aktualizácia",
   "plugin.market_incompatible": "Nekompatibilné s touto verziou aplikácie",
   "plugin.market_install": "Inštalovať / Aktualizovať",
-  "plugin.market_downloading": "Sťahovanie a inštalácia..."
+  "plugin.market_downloading": "Sťahovanie a inštalácia...",
+  "plugin.open_folder": "Otvoriť priečinok",
+  "plugin.view_log": "Zobraziť záznam",
+  "plugin.log_title": "Záznam pluginu",
+  "plugin.log_empty": "Zatiaľ žiadny výstup záznamu."
 }

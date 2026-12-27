@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Actualització disponible",
   "plugin.market_incompatible": "Incompatible amb aquesta versió de l'aplicació",
   "plugin.market_install": "Instal·la / Actualitza",
-  "plugin.market_downloading": "S'està baixant i instal·lant..."
+  "plugin.market_downloading": "S'està baixant i instal·lant...",
+  "plugin.open_folder": "Obre la carpeta",
+  "plugin.view_log": "Mostra el registre",
+  "plugin.log_title": "Registre del complement",
+  "plugin.log_empty": "Encara no hi ha sortida de registre."
 }

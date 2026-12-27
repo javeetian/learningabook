@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Update verfügbar",
   "plugin.market_incompatible": "Nicht kompatibel mit dieser App-Version",
   "plugin.market_install": "Installieren / Aktualisieren",
-  "plugin.market_downloading": "Wird heruntergeladen und installiert..."
+  "plugin.market_downloading": "Wird heruntergeladen und installiert...",
+  "plugin.open_folder": "Ordner öffnen",
+  "plugin.view_log": "Protokoll anzeigen",
+  "plugin.log_title": "Plugin-Protokoll",
+  "plugin.log_empty": "Noch keine Protokollausgabe."
 }

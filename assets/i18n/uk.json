@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Доступне оновлення",
   "plugin.market_incompatible": "Несумісно з цією версією застосунку",
   "plugin.market_install": "Встановити / Оновити",
-  "plugin.market_downloading": "Завантаження та встановлення..."
+  "plugin.market_downloading": "Завантаження та встановлення...",
+  "plugin.open_folder": "Відкрити папку",
+  "plugin.view_log": "Переглянути журнал",
+  "plugin.log_title": "Журнал плагіна",
+  "plugin.log_empty": "Журнал ще порожній."
 }

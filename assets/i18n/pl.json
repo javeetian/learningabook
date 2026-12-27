@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Dostępna aktualizacja",
   "plugin.market_incompatible": "Niezgodna z tą wersją aplikacji",
   "plugin.market_install": "Zainstaluj / Zaktualizuj",
-  "plugin.market_downloading": "Pobieranie i instalowanie..."
+  "plugin.market_downloading": "Pobieranie i instalowanie...",
+  "plugin.open_folder": "Otwórz folder",
+  "plugin.view_log": "Pokaż dziennik",
+  "plugin.log_title": "Dziennik wtyczki",
+  "plugin.log_empty": "Brak danych dziennika."
 }

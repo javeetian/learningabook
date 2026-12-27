@@ -3,6 +3,65 @@
 
 open Ui_dialogs
 
+(** 查看外部插件日志末尾若干行 *)
+let show_log_dialog (p : External_plugins.plugin_summary) : unit =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 620 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let title_text =
+    Locale.tr "plugin.log_title" ^ " — " ^ p.External_plugins.s_name
+  in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) title_text)
+  in
+  let log_text =
+    match External_plugins.plugin_log_path p.External_plugins.s_id with
+    | Some path -> External_plugins.read_log_tail ~max_lines:200 path
+    | None -> ""
+  in
+  let has_log = String.trim log_text <> "" in
+  let body_text =
+    if has_log then log_text else Locale.tr "plugin.log_empty"
+  in
+  let lines_rooms =
+    wrapped_label_rooms ~w:label_w ~size:11 ~line_h:15
+      ~fg:(if has_log then c.dc_text else c.dc_muted) body_text
+  in
+  let content =
+    Layout.tower ~name:"plugin_log_content" ~sep:2 ~margins:0
+      ~align:Draw.Min lines_rooms
+  in
+  let approx_h = List.length lines_rooms * 16 in
+  let log_room =
+    if approx_h > 380 then
+      Layout.make_clip ~w:content_w ~h:380 ~scrollbar:true content
+    else content
+  in
+  Layout.disable_resize log_room;
+  let close_label = Locale.tr "font.close" in
+  let close_w = dialog_button_width ~min_w:96 close_label in
+  let close_btn =
+    make_dialog_button ~w:close_w ~h:30 ~text:close_label ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let footer =
+    Layout.flat ~name:"plugin_log_footer" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (content_w - close_w)) ~h:30 ();
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"plugin_log_popup" ~sep:8 ~hmargin:20 ~vmargin:14
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      [title; dialog_separator ~w:content_w ~color:c.dc_line;
+       log_room; footer]
+  in
+  show_modal popup
+
 let rec show ~(kernel : Kernel.t option)
     ~(save_setting : string -> string -> unit)
     ~(on_change : unit -> unit) () : unit =
@@ -217,29 +276,47 @@ let rec show ~(kernel : Kernel.t option)
         wrapped_label_rooms ~w:row_w ~size:11 ~line_h:16
           ~fg:c.dc_muted (String.concat "\n" desc_lines)
     in
-    let uninstall_label = Locale.tr "plugin.uninstall" in
-    let uninstall_w = dialog_button_width ~min_w:76 uninstall_label in
-    let uninstall_btn =
-      Widget.button ~kind:Button.Trigger
-        ~label:(Label.create ~size:11 ~align:Draw.Center
-                  ~fg:(Draw.opaque c.dc_text) uninstall_label)
-        ~bg_off:(Style.opaque_bg c.dc_card)
-        ~bg_on:(Style.opaque_bg c.dc_btn_press)
-        ~bg_over:(Some (Style.opaque_bg c.dc_hover))
-        ~border_color:(Draw.opaque c.dc_line)
-        ~action:(fun _ ->
-          if External_plugins.uninstall p.External_plugins.s_id then begin
-            (try on_change () with _ -> ());
-            close_modal ();
-            show ~kernel ~save_setting ~on_change ()
-          end)
-        uninstall_label
+    let make_small label action =
+      let bw = dialog_button_width ~min_w:64 label in
+      let btn =
+        Widget.button ~kind:Button.Trigger
+          ~label:(Label.create ~size:11 ~align:Draw.Center
+                    ~fg:(Draw.opaque c.dc_text) label)
+          ~bg_off:(Style.opaque_bg c.dc_card)
+          ~bg_on:(Style.opaque_bg c.dc_btn_press)
+          ~bg_over:(Some (Style.opaque_bg c.dc_hover))
+          ~border_color:(Draw.opaque c.dc_line)
+          ~action label
+      in
+      (bw, Layout.resident ~w:bw ~h:24 btn)
     in
+    let folder_label = Locale.tr "plugin.open_folder" in
+    let log_label = Locale.tr "plugin.view_log" in
+    let uninstall_label = Locale.tr "plugin.uninstall" in
+    let folder_w, folder_room =
+      make_small folder_label (fun _ ->
+        ignore (App_chrome.open_folder p.External_plugins.s_dir))
+    in
+    let log_w, log_room =
+      make_small log_label (fun _ -> show_log_dialog p)
+    in
+    let uninstall_w, uninstall_room =
+      make_small uninstall_label (fun _ ->
+        if External_plugins.uninstall p.External_plugins.s_id then begin
+          (try on_change () with _ -> ());
+          close_modal ();
+          show ~kernel ~save_setting ~on_change ()
+        end)
+    in
+    let gap = 6 in
+    let used = folder_w + log_w + uninstall_w + gap * 2 in
     let uninstall_row =
       Layout.flat ~name:("plugin_external_actions_" ^ p.External_plugins.s_id)
-        ~sep:0 ~margins:0 [
-        Layout.empty ~w:(max 0 (row_w - uninstall_w)) ~h:24 ();
-        Layout.resident ~w:uninstall_w ~h:24 uninstall_btn;
+        ~sep:gap ~margins:0 [
+        folder_room;
+        log_room;
+        Layout.empty ~w:(max 0 (row_w - used)) ~h:24 ();
+        uninstall_room;
       ]
     in
     Layout.disable_resize uninstall_row;

@@ -370,5 +370,9 @@
   "plugin.market_update_available": "可更新",
   "plugin.market_incompatible": "不兼容当前应用版本",
   "plugin.market_install": "安装 / 更新",
-  "plugin.market_downloading": "正在下载并安装..."
+  "plugin.market_downloading": "正在下载并安装...",
+  "plugin.open_folder": "打开目录",
+  "plugin.view_log": "查看日志",
+  "plugin.log_title": "插件日志",
+  "plugin.log_empty": "暂无日志"
 }

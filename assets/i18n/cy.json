@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Diweddariad ar gael",
   "plugin.market_incompatible": "Anghydnaws â'r fersiwn hon o'r rhaglen",
   "plugin.market_install": "Gosod / Diweddaru",
-  "plugin.market_downloading": "Yn llwytho i lawr ac yn gosod..."
+  "plugin.market_downloading": "Yn llwytho i lawr ac yn gosod...",
+  "plugin.open_folder": "Agor ffolder",
+  "plugin.view_log": "Gweld log",
+  "plugin.log_title": "Log ategyn",
+  "plugin.log_empty": "Dim allbwn log eto."
 }

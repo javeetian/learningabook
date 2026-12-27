@@ -15,6 +15,20 @@ external poll_drop_file : unit -> string = "caml_poll_drop_file"
 (* 系统打印（win_print_stub.c）：1 成功，-1 取消，0 失败 *)
 external print_bitmap_pages : int -> int -> (int -> string) -> string -> int = "caml_print_pages_with"
 
+let open_path_with_system (path : string) : bool =
+  if Sys.win32 then open_url_system path
+  else
+    let opener =
+      if Sys.file_exists "/usr/bin/xdg-open" then "/usr/bin/xdg-open"
+      else if Sys.file_exists "/usr/bin/open" then "/usr/bin/open"
+      else "xdg-open"
+    in
+    (try
+       ignore (Unix.create_process opener [|opener; path|]
+                 Unix.stdin Unix.stdout Unix.stderr);
+       true
+     with _ -> false)
+
 let open_external_url (raw : string) : bool =
   let url = String.trim raw in
   let lower = String.lowercase_ascii url in
@@ -32,18 +46,17 @@ let open_external_url (raw : string) : bool =
     if code < 32 || code = 127 then bad := true
   ) url;
   if url = "" || !bad || not allowed then false
-  else if Sys.win32 then open_url_system url
+  else open_path_with_system url
+
+(** 用系统文件管理器打开目录（不存在时返回 false） *)
+let open_folder (path : string) : bool =
+  let path = String.trim path in
+  if path = "" || not (Sys.file_exists path) then false
   else
-    let opener =
-      if Sys.file_exists "/usr/bin/xdg-open" then "/usr/bin/xdg-open"
-      else if Sys.file_exists "/usr/bin/open" then "/usr/bin/open"
-      else "xdg-open"
+    let dir =
+      if Sys.is_directory path then path else Filename.dirname path
     in
-    (try
-       ignore (Unix.create_process opener [|opener; url|]
-                 Unix.stdin Unix.stdout Unix.stderr);
-       true
-     with _ -> false)
+    open_path_with_system dir
 
 (* Windows 统一使用应用内自绘标题栏（Win10/Win11 行为一致，跟随主题颜色） *)
 let use_custom_titlebar () = Sys.win32

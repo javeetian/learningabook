@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Actualizare disponibilă",
   "plugin.market_incompatible": "Incompatibil cu această versiune a aplicației",
   "plugin.market_install": "Instalează / Actualizează",
-  "plugin.market_downloading": "Se descarcă și se instalează..."
+  "plugin.market_downloading": "Se descarcă și se instalează...",
+  "plugin.open_folder": "Deschide folderul",
+  "plugin.view_log": "Vezi jurnalul",
+  "plugin.log_title": "Jurnal plugin",
+  "plugin.log_empty": "Încă nu există ieșire în jurnal."
 }

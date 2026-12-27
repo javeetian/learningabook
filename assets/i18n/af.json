@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Opdatering beskikbaar",
   "plugin.market_incompatible": "Nie versoenbaar met hierdie toepweergawe nie",
   "plugin.market_install": "Installeer / Opdateer",
-  "plugin.market_downloading": "Besig om af te laai en te installeer..."
+  "plugin.market_downloading": "Besig om af te laai en te installeer...",
+  "plugin.open_folder": "Maak gids oop",
+  "plugin.view_log": "Bekyk log",
+  "plugin.log_title": "Inprop-log",
+  "plugin.log_empty": "Nog geen loguitsette nie."
 }

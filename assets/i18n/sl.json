@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Na voljo je posodobitev",
   "plugin.market_incompatible": "Ni združljivo s to različico aplikacije",
   "plugin.market_install": "Namesti / Posodobi",
-  "plugin.market_downloading": "Prenašanje in nameščanje..."
+  "plugin.market_downloading": "Prenašanje in nameščanje...",
+  "plugin.open_folder": "Odpri mapo",
+  "plugin.view_log": "Prikaži dnevnik",
+  "plugin.log_title": "Dnevnik vtičnika",
+  "plugin.log_empty": "Dnevnika še ni."
 }

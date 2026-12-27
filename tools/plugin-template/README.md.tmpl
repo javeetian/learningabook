@@ -1,0 +1,37 @@
+# {{NAME}}
+
+{{DESCRIPTION}}
+
+- 插件 ID：`{{ID}}`
+- 版本：`{{VERSION}}`
+- 由 `tools/new-plugin.py` 生成。
+
+## 开发与调试
+
+- 编辑 `plugin.py` 与 `i18n/` 下的翻译文件（`en.json`、`zh-CN.json` 等）。
+- 开发时可将整个插件目录复制到 `%LOCALAPPDATA%\LearningABook\plugins\{{ID}}\`
+  （或 `EBOOK_READER_DATA` 指定目录的 `plugins\` 下），重启应用后在
+  「插件 → 内置...」中授权并启用。
+- 也可以在应用内通过「安装本地插件...」安装打包后的 zip。
+- 插件的 stderr 会写入插件目录下的 `plugin.log`，可在插件管理弹窗中点击「查看日志」。
+
+## 示例功能
+
+- 插件菜单、工具栏、选中文本右键菜单项；
+- 右侧栏页签声明式面板：`heading` / `text` / `kv` / `progress` / `separator` /
+  `table` / `button` 项；
+- 弹窗表单控件：单行输入框（`input`）、复选框（`checkbox`）、选择项（`select`），
+  点击按钮后通过 `dialog_button` 事件回传 `values` 对象（以及输入框的 `input_value`）。
+
+## 打包
+
+```bash
+python tools/pack-plugin.py <本目录>
+```
+
+默认生成 `dist/{{ID}}-{{VERSION}}.zip`。如果入口是插件目录内的本地文件，
+打包工具会自动计算并写入 `sha256`。
+
+> Windows 提示：如果系统 PATH 上没有可用的 `python`，可在生成插件时使用
+> `--use-current-python`，或在打包前把 `manifest.json` 的 `entrypoint` 改成
+> Python 解释器的完整路径。

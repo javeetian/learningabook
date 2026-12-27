@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Update beschikbaar",
   "plugin.market_incompatible": "Niet compatibel met deze app-versie",
   "plugin.market_install": "Installeren / Bijwerken",
-  "plugin.market_downloading": "Downloaden en installeren..."
+  "plugin.market_downloading": "Downloaden en installeren...",
+  "plugin.open_folder": "Map openen",
+  "plugin.view_log": "Logboek bekijken",
+  "plugin.log_title": "Plug-inlogboek",
+  "plugin.log_empty": "Nog geen logboekuitvoer."
 }

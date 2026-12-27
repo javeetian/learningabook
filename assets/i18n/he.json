@@ -370,5 +370,9 @@
   "plugin.market_update_available": "עדכון זמין",
   "plugin.market_incompatible": "לא תואם לגרסת היישום הזו",
   "plugin.market_install": "התקן / עדכן",
-  "plugin.market_downloading": "מוריד ומתקין..."
+  "plugin.market_downloading": "מוריד ומתקין...",
+  "plugin.open_folder": "פתיחת תיקייה",
+  "plugin.view_log": "הצג יומן",
+  "plugin.log_title": "יומן התוסף",
+  "plugin.log_empty": "אין פלט יומן עדיין."
 }

@@ -370,5 +370,9 @@
   "plugin.market_update_available": "可更新",
   "plugin.market_incompatible": "與目前應用程式版本不相容",
   "plugin.market_install": "安裝 / 更新",
-  "plugin.market_downloading": "正在下載並安裝..."
+  "plugin.market_downloading": "正在下載並安裝...",
+  "plugin.open_folder": "開啟資料夾",
+  "plugin.view_log": "檢視日誌",
+  "plugin.log_title": "外掛日誌",
+  "plugin.log_empty": "尚無日誌"
 }

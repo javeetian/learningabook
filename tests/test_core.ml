@@ -1087,7 +1087,13 @@ for line in sys.stdin:
                "shortcuts": [{"id": "k1", "key": "F4", "ctrl": True, "shift": True}],
                "toolbar_items": [{"id": "t1", "label": "Test Toolbar", "order": 120}],
                "left_sidebar": {"id": "left", "title": "Test Left", "items": [{"kind": "text", "text": "Left text"}, {"kind": "button", "label": "Run", "action": "t1"}]},
-               "right_sidebar_tabs": [{"id": "tab", "title": "Test Tab", "items": [{"kind": "text", "text": "Panel text"}]}]}
+               "right_sidebar_tabs": [{"id": "tab", "title": "Test Tab", "items": [{"kind": "text", "text": "Panel text"}]},
+                 {"id": "rich", "title": "Rich", "items": [
+                   {"kind": "progress", "label": "P", "percent": 40},
+                   {"kind": "table", "columns": [{"label": "Name", "label_key": "col.name"}, {"label": "Value"}],
+                    "rows": [[{"text": "A"}, "1"], ["B", 2]]},
+                   {"kind": "image", "path": "assets/icon.png", "width": 64, "height": 32},
+                   {"kind": "separator"}]}]}
         sys.stdout.write(json.dumps(out) + "\n")
         sys.stdout.flush()
     elif t == "invoke":
@@ -1194,11 +1200,36 @@ for line in sys.stdin:
               && List.length p.External_plugins.pn_items = 2
           | None -> false);
        check "external right sidebar tab registered"
-         (match c.External_plugins.right_tabs with
-          | [p] ->
-              p.External_plugins.pn_id = "tab"
-              && List.length p.External_plugins.pn_items = 1
-          | _ -> false)
+         (match List.find_opt (fun (p : External_plugins.panel) ->
+                    p.External_plugins.pn_id = "tab") c.External_plugins.right_tabs
+          with
+          | Some p -> List.length p.External_plugins.pn_items = 1
+          | None -> false);
+       check "external rich right sidebar tab registered"
+         (match List.find_opt (fun (p : External_plugins.panel) ->
+                    p.External_plugins.pn_id = "rich") c.External_plugins.right_tabs
+          with
+          | Some p ->
+              (match p.External_plugins.pn_items with
+               | [prog; table; image; sep] ->
+                   abs_float (prog.External_plugins.pi_percent -. 40.0) < 0.001
+                   && List.length table.External_plugins.pi_columns = 2
+                   && (match List.nth_opt table.External_plugins.pi_columns 0 with
+                       | Some col -> col.External_plugins.tc_label_key = Some "col.name"
+                       | None -> false)
+                   && List.length table.External_plugins.pi_rows = 2
+                   && (match List.nth_opt table.External_plugins.pi_rows 1 with
+                       | Some row ->
+                           (match List.nth_opt row 1 with
+                            | Some cell -> cell.External_plugins.tcell_text = "2"
+                            | None -> false)
+                       | None -> false)
+                   && image.External_plugins.pi_path = "assets/icon.png"
+                   && image.External_plugins.pi_width = 64
+                   && image.External_plugins.pi_height = 32
+                   && sep.External_plugins.pi_kind = "separator"
+               | _ -> false)
+          | None -> false)
    | None -> check "external active contributions present" false);
   commands := [];
   External_plugins.invoke "exttest" "s1"
@@ -1332,6 +1363,126 @@ for line in sys.stdin:
          (not p.External_plugins.s_valid
           && p.External_plugins.s_error <> None)
    | _ -> check "external invalid manifest reported list" false);
+  (* 声明式弹窗表单控件解析 *)
+  let controls =
+    External_plugins.parse_dialog_controls [
+      ("input", `Assoc [
+        ("label", `String "Name"); ("label_key", `String "dlg.name");
+        ("placeholder", `String "ph"); ("value", `String "abc");
+        ("max_chars", `Int 9999)]);
+      ("controls", `List [
+        `Assoc [("kind", `String "checkbox"); ("id", `String "upper");
+                ("label", `String "Upper"); ("label_key", `String "dlg.upper");
+                ("checked", `Bool true)];
+        `Assoc [("kind", `String "select"); ("id", `String "style");
+                ("label", `String "Style"); ("value", `String "brackets");
+                ("options", `List [
+                  `String "plain";
+                  `Assoc [("value", `String "brackets");
+                          ("label", `String "Brackets");
+                          ("label_key", `String "dlg.brackets")]])];
+        `Assoc [("kind", `String "select"); ("id", `String "badvalue");
+                ("value", `String "missing");
+                ("options", `List [
+                  `Assoc [("value", `String "a"); ("label", `String "A")];
+                  `String "b"])];
+        `Assoc [("kind", `String "input"); ("id", `String "note");
+                ("placeholder", `String "type"); ("max_chars", `Int 0)];
+      ])
+    ]
+  in
+  check "dialog controls count" (List.length controls = 5);
+  (match controls with
+   | [Dialog_input legacy; Dialog_checkbox cb; Dialog_select sel;
+      Dialog_select badsel; Dialog_input note] ->
+       check "dialog legacy input fields"
+         (legacy.di_id = "input" && legacy.di_label = "Name"
+          && legacy.di_label_key = Some "dlg.name"
+          && legacy.di_placeholder = "ph" && legacy.di_value = "abc"
+          && legacy.di_max_chars = 500);
+       check "dialog checkbox fields"
+         (cb.dcb_id = "upper" && cb.dcb_label = "Upper"
+          && cb.dcb_label_key = Some "dlg.upper" && cb.dcb_checked);
+       check "dialog select fields"
+         (sel.dsel_id = "style" && sel.dsel_label = "Style"
+          && sel.dsel_value = "brackets"
+          && List.length sel.dsel_options = 2
+          && (match List.nth_opt sel.dsel_options 1 with
+              | Some o -> o.dso_value = "brackets"
+                          && o.dso_label = "Brackets"
+                          && o.dso_label_key = Some "dlg.brackets"
+              | None -> false));
+       check "dialog select invalid value falls back to first option"
+         (badsel.dsel_value = "a");
+       check "dialog input max_chars lower clamp"
+         (note.di_id = "note" && note.di_max_chars = 1)
+   | _ -> check "dialog controls order/types" false);
+  (match External_plugins.parse_panel_item
+      (`Assoc [("kind", `String "progress"); ("value", `String "62.5")]) with
+   | Some it -> check "panel progress parses string value"
+       (abs_float (it.External_plugins.pi_percent -. 62.5) < 0.001)
+   | None -> check "panel progress parses string value" false);
+  (match External_plugins.parse_panel_item
+      (`Assoc [("kind", `String "progress"); ("percent", `Int 150)]) with
+   | Some it -> check "panel progress clamps percent"
+       (abs_float (it.External_plugins.pi_percent -. 100.0) < 0.001)
+   | None -> check "panel progress clamps percent" false);
+  (match External_plugins.parse_panel_item
+      (`Assoc [("kind", `String "button"); ("label", `String "X")]) with
+   | None -> check "panel button without action skipped" true
+   | Some _ -> check "panel button without action skipped" false);
+  (* 日志末尾读取 *)
+  let log_file = Filename.concat base "tail.log" in
+  write_file log_file "l1\r\nl2\nl3\nl4\n";
+  eq_str "read_log_tail last lines"
+    (External_plugins.read_log_tail ~max_lines:2 log_file) "l3\nl4";
+  eq_str "read_log_tail max_bytes drops partial line"
+    (External_plugins.read_log_tail ~max_bytes:8 log_file) "l3\nl4";
+  eq_str "read_log_tail missing file"
+    (External_plugins.read_log_tail (Filename.concat base "no_such.log")) "";
+  (* 插件脚手架生成器 *)
+  let gen_dir = Filename.concat base "generated_plugin" in
+  if Sys.file_exists "tools/new-plugin.py" then begin
+    let run_generator args =
+      let argv = Array.of_list (python_exe :: ("tools/new-plugin.py" :: args)) in
+      let pid =
+        Unix.create_process python_exe argv Unix.stdin Unix.stdout Unix.stderr
+      in
+      match snd (Unix.waitpid [] pid) with
+      | Unix.WEXITED c -> c
+      | _ -> -1
+    in
+    let rc = run_generator
+      [gen_dir; "--id"; "com.test.generated"; "--name"; "Generated Plugin";
+       "--description"; "Generated test"]
+    in
+    eq_int "new-plugin scaffold exit" rc 0;
+    let parsed =
+      try
+        if Sys.file_exists (Filename.concat gen_dir "manifest.json") then
+          External_plugins.parse_manifest
+            (Yojson.Basic.from_file (Filename.concat gen_dir "manifest.json"))
+        else Error "manifest missing"
+      with exn -> Error (Printexc.to_string exn)
+    in
+    (match parsed with
+     | Ok m ->
+         eq_str "new-plugin manifest id"
+           m.External_plugins.m_id "com.test.generated";
+         eq_str "new-plugin manifest name"
+           m.External_plugins.m_name "Generated Plugin";
+         check "new-plugin manifest args"
+           (m.External_plugins.m_args = ["${plugin_dir}/plugin.py"]);
+         check "new-plugin manifest permissions"
+           (List.length m.External_plugins.m_permissions = 4);
+         check "new-plugin i18n en present"
+           (Sys.file_exists (Filename.concat gen_dir "i18n/en.json"));
+         check "new-plugin plugin.py present"
+           (Sys.file_exists (Filename.concat gen_dir "plugin.py"))
+     | Error msg -> check ("new-plugin manifest parse: " ^ msg) false);
+    let rc2 = run_generator [gen_dir; "--id"; "com.test.generated"] in
+    check "new-plugin refuses non-empty target" (rc2 <> 0)
+  end else check "tools/new-plugin.py exists" false;
   External_plugins.shutdown ();
   rm_rf base
 

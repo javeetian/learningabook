@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Kemas kini tersedia",
   "plugin.market_incompatible": "Tidak serasi dengan versi aplikasi ini",
   "plugin.market_install": "Pasang / Kemas kini",
-  "plugin.market_downloading": "Memuat turun dan memasang..."
+  "plugin.market_downloading": "Memuat turun dan memasang...",
+  "plugin.open_folder": "Buka folder",
+  "plugin.view_log": "Lihat log",
+  "plugin.log_title": "Log pemalam",
+  "plugin.log_empty": "Belum ada output log."
 }

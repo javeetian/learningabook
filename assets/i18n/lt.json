@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Yra atnaujinimas",
   "plugin.market_incompatible": "Nesuderinama su šia programos versija",
   "plugin.market_install": "Įdiegti / Atnaujinti",
-  "plugin.market_downloading": "Atsisiunčiama ir įdiegiama..."
+  "plugin.market_downloading": "Atsisiunčiama ir įdiegiama...",
+  "plugin.open_folder": "Atidaryti aplanką",
+  "plugin.view_log": "Rodyti žurnalą",
+  "plugin.log_title": "Papildinio žurnalas",
+  "plugin.log_empty": "Žurnalo išvesties dar nėra."
 }

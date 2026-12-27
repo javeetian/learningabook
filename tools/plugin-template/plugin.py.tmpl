@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""外部插件模板：由 tools/new-plugin.py 生成。
+
+协议：宿主与插件通过 stdin/stdout 每行交换一个 JSON 对象；
+调试日志写到 stderr，stdout 只用于协议消息。
+"""
+
+import json
+import sys
+
+# 协议统一使用 UTF-8；Windows 上 Python 默认可能使用本地代码页
+for stream in (sys.stdin, sys.stdout, sys.stderr):
+    try:
+        stream.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+class Plugin:
+    def __init__(self):
+        self.i18n = {}
+        self.invokes = 0
+
+    def tr(self, key, fallback=""):
+        return self.i18n.get(key, fallback or key)
+
+    def register_message(self):
+        tr = self.tr
+        panel = {
+            "id": "demo",
+            "title": tr("panel.title"),
+            "title_key": "panel.title",
+            "items": [
+                {
+                    "kind": "heading",
+                    "text": tr("panel.heading"),
+                    "text_key": "panel.heading",
+                },
+                {
+                    "kind": "text",
+                    "text": tr("panel.hint"),
+                    "text_key": "panel.hint",
+                },
+                {
+                    "kind": "kv",
+                    "label": tr("panel.invokes"),
+                    "label_key": "panel.invokes",
+                    "value": str(self.invokes),
+                },
+                {
+                    "kind": "progress",
+                    "label": tr("panel.progress"),
+                    "label_key": "panel.progress",
+                    "percent": min(100, self.invokes * 10),
+                },
+                {"kind": "separator"},
+                {
+                    "kind": "table",
+                    "columns": [
+                        {"label": tr("panel.table.key"), "label_key": "panel.table.key"},
+                        {"label": tr("panel.table.value"), "label_key": "panel.table.value"},
+                    ],
+                    "rows": [
+                        [
+                            {"text": tr("panel.table.id"), "text_key": "panel.table.id"},
+                            {"text": "{{ID}}"},
+                        ],
+                        [
+                            {"text": tr("panel.table.version"), "text_key": "panel.table.version"},
+                            {"text": "{{VERSION}}"},
+                        ],
+                    ],
+                },
+                {
+                    "kind": "button",
+                    "label": tr("panel.button"),
+                    "label_key": "panel.button",
+                    "action": "demo_refresh",
+                },
+            ],
+        }
+        return {
+            "type": "register",
+            "name": tr("name", "{{NAME}}"),
+            "description": tr("description", "{{DESCRIPTION}}"),
+            "menu_items": [
+                {
+                    "id": "demo_open",
+                    "label": tr("menu.title"),
+                    "label_key": "menu.title",
+                    "section": "plugins",
+                    "order": 60,
+                }
+            ],
+            "toolbar_items": [
+                {
+                    "id": "demo_toolbar",
+                    "label": tr("toolbar.label"),
+                    "label_key": "toolbar.label",
+                    "order": 130,
+                }
+            ],
+            "selection_items": [
+                {
+                    "id": "demo_selection",
+                    "label": tr("selection.label"),
+                    "label_key": "selection.label",
+                    "order": 160,
+                }
+            ],
+            "right_sidebar_tabs": [panel],
+        }
+
+    def open_dialog(self):
+        tr = self.tr
+        return {
+            "cmd": "show_dialog",
+            "id": "demo_dialog",
+            "title": tr("dialog.title"),
+            "title_key": "dialog.title",
+            "message": tr("dialog.message"),
+            "message_key": "dialog.message",
+            "controls": [
+                {
+                    "kind": "input",
+                    "id": "note",
+                    "label": tr("dialog.input_label"),
+                    "label_key": "dialog.input_label",
+                    "placeholder": tr("dialog.input_placeholder"),
+                    "max_chars": 200,
+                },
+                {
+                    "kind": "checkbox",
+                    "id": "upper",
+                    "label": tr("dialog.upper_label"),
+                    "label_key": "dialog.upper_label",
+                    "checked": False,
+                },
+                {
+                    "kind": "select",
+                    "id": "style",
+                    "label": tr("dialog.style_label"),
+                    "label_key": "dialog.style_label",
+                    "value": "plain",
+                    "options": [
+                        {
+                            "value": "plain",
+                            "label": tr("dialog.style_plain"),
+                            "label_key": "dialog.style_plain",
+                        },
+                        {
+                            "value": "brackets",
+                            "label": tr("dialog.style_brackets"),
+                            "label_key": "dialog.style_brackets",
+                        },
+                        {
+                            "value": "reverse",
+                            "label": tr("dialog.style_reverse"),
+                            "label_key": "dialog.style_reverse",
+                        },
+                    ],
+                },
+            ],
+            "buttons": [
+                {
+                    "id": "ok",
+                    "label": tr("dialog.ok"),
+                    "label_key": "dialog.ok",
+                    "primary": True,
+                },
+                {
+                    "id": "cancel",
+                    "label": tr("dialog.cancel"),
+                    "label_key": "dialog.cancel",
+                },
+            ],
+        }
+
+    def handle_dialog_button(self, msg):
+        print(
+            "dialog_button: %s/%s %s"
+            % (msg.get("dialog_id"), msg.get("button_id"), msg.get("values")),
+            file=sys.stderr,
+        )
+        if msg.get("dialog_id") != "demo_dialog" or msg.get("button_id") != "ok":
+            return None
+        values = msg.get("values", {}) or {}
+        text = values.get("note", msg.get("input_value", "")) or ""
+        upper = values.get("upper", False)
+        style = values.get("style", "plain")
+        if upper:
+            text = text.upper()
+        if style == "brackets":
+            text = "[" + text + "]"
+        elif style == "reverse":
+            text = text[::-1]
+        message = self.tr("dialog.result").format(value=text)
+        return {
+            "type": "commands",
+            "commands": [
+                {
+                    "cmd": "show_dialog",
+                    "id": "demo_result",
+                    "title": self.tr("dialog.result_title"),
+                    "title_key": "dialog.result_title",
+                    "message": message,
+                    "buttons": [
+                        {
+                            "id": "ok",
+                            "label": self.tr("dialog.ok"),
+                            "label_key": "dialog.ok",
+                            "primary": True,
+                        }
+                    ],
+                }
+            ],
+        }
+
+    def handle_message(self, msg):
+        mtype = msg.get("type")
+        if mtype == "init":
+            self.i18n = msg.get("i18n", {}) or {}
+            print("plugin initialized: {{ID}}", file=sys.stderr)
+            send(self.register_message())
+        elif mtype == "event":
+            name = msg.get("name", "")
+            if name == "language_change":
+                self.i18n = msg.get("i18n", {}) or {}
+                send(self.register_message())
+            elif name == "dialog_button":
+                reply = self.handle_dialog_button(msg)
+                if reply:
+                    send(reply)
+        elif mtype == "invoke":
+            self.invokes += 1
+            action = msg.get("id", "")
+            ctx = msg.get("context", {}) or {}
+            sel_text = ((ctx.get("selection") or {}).get("text") or "")
+            if action in ("demo_open", "demo_toolbar"):
+                send(
+                    {
+                        "type": "commands",
+                        "commands": [self.open_dialog(), {"cmd": "refresh"}],
+                    }
+                )
+            elif action == "demo_selection":
+                send(
+                    {
+                        "type": "commands",
+                        "commands": [
+                            {
+                                "cmd": "notify",
+                                "message": self.tr("notify.selection").format(
+                                    count=len(sel_text), text=sel_text
+                                ),
+                            }
+                        ],
+                    }
+                )
+            else:
+                send(self.register_message())
+        elif mtype == "shutdown":
+            return False
+        return True
+
+
+def main():
+    plugin = Plugin()
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception as exc:
+            print("invalid json: %s" % exc, file=sys.stderr)
+            continue
+        if not plugin.handle_message(msg):
+            break
+
+
+if __name__ == "__main__":
+    main()

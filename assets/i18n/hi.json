@@ -370,5 +370,9 @@
   "plugin.market_update_available": "अपडेट उपलब्ध है",
   "plugin.market_incompatible": "इस ऐप संस्करण के साथ असंगत",
   "plugin.market_install": "इंस्टॉल / अपडेट करें",
-  "plugin.market_downloading": "डाउनलोड और इंस्टॉल हो रहा है..."
+  "plugin.market_downloading": "डाउनलोड और इंस्टॉल हो रहा है...",
+  "plugin.open_folder": "फ़ोल्डर खोलें",
+  "plugin.view_log": "लॉग देखें",
+  "plugin.log_title": "प्लगइन लॉग",
+  "plugin.log_empty": "अभी तक कोई लॉग आउटपुट नहीं।"
 }

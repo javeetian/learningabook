@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Налично обновление",
   "plugin.market_incompatible": "Несъвместим с тази версия на приложението",
   "plugin.market_install": "Инсталиране / Обновяване",
-  "plugin.market_downloading": "Изтегляне и инсталиране..."
+  "plugin.market_downloading": "Изтегляне и инсталиране...",
+  "plugin.open_folder": "Отвори папка",
+  "plugin.view_log": "Преглед на дневник",
+  "plugin.log_title": "Дневник на плъгина",
+  "plugin.log_empty": "Все още няма записи в дневника."
 }

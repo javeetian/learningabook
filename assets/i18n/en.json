@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Update available",
   "plugin.market_incompatible": "Incompatible with this app version",
   "plugin.market_install": "Install / Update",
-  "plugin.market_downloading": "Downloading and installing..."
+  "plugin.market_downloading": "Downloading and installing...",
+  "plugin.open_folder": "Open Folder",
+  "plugin.view_log": "View Log",
+  "plugin.log_title": "Plugin Log",
+  "plugin.log_empty": "No log output yet."
 }

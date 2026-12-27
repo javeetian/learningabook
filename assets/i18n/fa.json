@@ -370,5 +370,9 @@
   "plugin.market_update_available": "به‌روزرسانی موجود است",
   "plugin.market_incompatible": "با این نسخه برنامه ناسازگار است",
   "plugin.market_install": "نصب / به‌روزرسانی",
-  "plugin.market_downloading": "در حال دانلود و نصب..."
+  "plugin.market_downloading": "در حال دانلود و نصب...",
+  "plugin.open_folder": "باز کردن پوشه",
+  "plugin.view_log": "مشاهده گزارش",
+  "plugin.log_title": "گزارش افزونه",
+  "plugin.log_empty": "هنوز خروجی گزارشی وجود ندارد."
 }

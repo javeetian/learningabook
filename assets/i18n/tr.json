@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Güncelleme mevcut",
   "plugin.market_incompatible": "Bu uygulama sürümüyle uyumsuz",
   "plugin.market_install": "Yükle / Güncelle",
-  "plugin.market_downloading": "İndiriliyor ve yükleniyor..."
+  "plugin.market_downloading": "İndiriliyor ve yükleniyor...",
+  "plugin.open_folder": "Klasörü aç",
+  "plugin.view_log": "Günlüğü görüntüle",
+  "plugin.log_title": "Eklenti günlüğü",
+  "plugin.log_empty": "Henüz günlük çıktısı yok."
 }

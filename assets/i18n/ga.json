@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Nuashonrú ar fáil",
   "plugin.market_incompatible": "Neamh-chomhoiriúnach leis an leagan seo den aip",
   "plugin.market_install": "Suiteáil / Nuashonraigh",
-  "plugin.market_downloading": "Á íoslódáil agus á shuiteáil..."
+  "plugin.market_downloading": "Á íoslódáil agus á shuiteáil...",
+  "plugin.open_folder": "Oscail fillteán",
+  "plugin.view_log": "Féach ar loga",
+  "plugin.log_title": "Loga an bhreiseáin",
+  "plugin.log_empty": "Níl aon aschur loga fós."
 }

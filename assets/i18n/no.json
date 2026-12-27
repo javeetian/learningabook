@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Oppdatering tilgjengelig",
   "plugin.market_incompatible": "Ikke kompatibel med denne appversjonen",
   "plugin.market_install": "Installer / Oppdater",
-  "plugin.market_downloading": "Laster ned og installerer..."
+  "plugin.market_downloading": "Laster ned og installerer...",
+  "plugin.open_folder": "Åpne mappe",
+  "plugin.view_log": "Vis logg",
+  "plugin.log_title": "Utvidelseslogg",
+  "plugin.log_empty": "Ingen loggutdata ennå."
 }

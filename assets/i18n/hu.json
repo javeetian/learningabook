@@ -370,5 +370,9 @@
   "plugin.market_update_available": "Frissítés elérhető",
   "plugin.market_incompatible": "Nem kompatibilis ezzel az alkalmazásverzióval",
   "plugin.market_install": "Telepítés / Frissítés",
-  "plugin.market_downloading": "Letöltés és telepítés..."
+  "plugin.market_downloading": "Letöltés és telepítés...",
+  "plugin.open_folder": "Mappa megnyitása",
+  "plugin.view_log": "Napló megtekintése",
+  "plugin.log_title": "Bővítmény naplója",
+  "plugin.log_empty": "Még nincs naplókimenet."
 }
