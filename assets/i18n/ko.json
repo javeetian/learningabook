@@ -376,5 +376,7 @@
   "plugin.log_title": "플러그인 로그",
   "plugin.log_empty": "아직 로그 출력이 없습니다.",
   "plugin.signed": "서명됨",
-  "plugin.unsigned": "서명 안 됨"
+  "plugin.unsigned": "서명 안 됨",
+  "plugin.market_search": "플러그인 검색...",
+  "plugin.reload": "다시 로드"
 }

@@ -376,5 +376,7 @@
   "plugin.log_title": "Dziennik wtyczki",
   "plugin.log_empty": "Brak danych dziennika.",
   "plugin.signed": "Podpisana",
-  "plugin.unsigned": "Niepodpisana"
+  "plugin.unsigned": "Niepodpisana",
+  "plugin.market_search": "Szukaj wtyczek...",
+  "plugin.reload": "Przeładuj"
 }

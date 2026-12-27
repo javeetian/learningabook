@@ -376,5 +376,7 @@
   "plugin.log_title": "プラグインログ",
   "plugin.log_empty": "まだログ出力はありません。",
   "plugin.signed": "署名済み",
-  "plugin.unsigned": "未署名"
+  "plugin.unsigned": "未署名",
+  "plugin.market_search": "プラグインを検索...",
+  "plugin.reload": "再読み込み"
 }

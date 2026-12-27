@@ -376,5 +376,7 @@
   "plugin.log_title": "Záznam pluginu",
   "plugin.log_empty": "Zatiaľ žiadny výstup záznamu.",
   "plugin.signed": "Podpísané",
-  "plugin.unsigned": "Nepodpísané"
+  "plugin.unsigned": "Nepodpísané",
+  "plugin.market_search": "Hľadať pluginy...",
+  "plugin.reload": "Znovu načítať"
 }

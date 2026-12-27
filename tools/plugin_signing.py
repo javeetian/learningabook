@@ -211,6 +211,79 @@ def collect_files(plugin_dir):
     return result
 
 
+def signature_payload_from_files(manifest, files):
+    stripped = {k: v for k, v in manifest.items() if k != "signature"}
+    lines = "".join("%s  %s\n" % (digest, rel) for rel, digest in files)
+    return (
+        SIGNATURE_PREFIX
+        + canonical_json(stripped).encode("utf-8")
+        + b"\n"
+        + lines.encode("utf-8")
+    )
+
+
+def collect_files_zip(zip_path):
+    import zipfile
+    result = []
+    with zipfile.ZipFile(zip_path) as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            name = info.filename.replace("\\", "/")
+            parts = name.split("/")
+            if any(p in SKIP_DIRS for p in parts[:-1]):
+                continue
+            base = parts[-1]
+            if base in SKIP_FILES or base.endswith(".pyc"):
+                continue
+            if name == "manifest.json":
+                continue
+            data = zf.read(info)
+            result.append((name, hashlib.sha256(data).hexdigest()))
+    result.sort(key=lambda item: item[0])
+    return result
+
+
+def _check_signature(manifest, payload):
+    sig = manifest.get("signature")
+    if not isinstance(sig, dict):
+        return ("invalid", "signature must be a JSON object")
+    if sig.get("algorithm") != SIGNATURE_ALGORITHM:
+        return ("invalid", "unsupported signature algorithm")
+    pk_hex = sig.get("public_key", "")
+    value_hex = sig.get("value", "")
+    if not isinstance(pk_hex, str) or not isinstance(value_hex, str):
+        return ("invalid", "signature fields must be strings")
+    try:
+        pk = bytes.fromhex(pk_hex)
+        value = bytes.fromhex(value_hex)
+    except ValueError:
+        return ("invalid", "malformed signature hex")
+    if len(pk) != 32 or len(value) != 64:
+        return ("invalid", "invalid public key or signature length")
+    if verify(pk, payload, value):
+        return ("valid", pk.hex())
+    return ("invalid", "signature does not match plugin contents")
+
+
+def verify_zip(zip_path):
+    import zipfile
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            names = set(zf.namelist())
+            if "manifest.json" not in names:
+                return ("invalid", "manifest.json not found in zip")
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+    except Exception as exc:
+        return ("invalid", "cannot read plugin zip: %s" % exc)
+    if not isinstance(manifest, dict):
+        return ("invalid", "manifest root must be an object")
+    if "signature" not in manifest:
+        return ("unsigned", None)
+    payload = signature_payload_from_files(manifest, collect_files_zip(zip_path))
+    return _check_signature(manifest, payload)
+
+
 def signature_payload(manifest, plugin_dir):
     stripped = {k: v for k, v in manifest.items() if k != "signature"}
     lines = "".join(

@@ -376,5 +376,7 @@
   "plugin.log_title": "Дневник додатка",
   "plugin.log_empty": "Још нема излаза дневника.",
   "plugin.signed": "Потписано",
-  "plugin.unsigned": "Непотписано"
+  "plugin.unsigned": "Непотписано",
+  "plugin.market_search": "Претражи додатке...",
+  "plugin.reload": "Учитај поново"
 }

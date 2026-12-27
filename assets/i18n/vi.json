@@ -376,5 +376,7 @@
   "plugin.log_title": "Nhật ký plugin",
   "plugin.log_empty": "Chưa có nhật ký.",
   "plugin.signed": "Đã ký",
-  "plugin.unsigned": "Chưa ký"
+  "plugin.unsigned": "Chưa ký",
+  "plugin.market_search": "Tìm plugin...",
+  "plugin.reload": "Tải lại"
 }

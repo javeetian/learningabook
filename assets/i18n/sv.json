@@ -376,5 +376,7 @@
   "plugin.log_title": "Tilläggslogg",
   "plugin.log_empty": "Ingen loggutdata än.",
   "plugin.signed": "Signerad",
-  "plugin.unsigned": "Osignerad"
+  "plugin.unsigned": "Osignerad",
+  "plugin.market_search": "Sök tillägg...",
+  "plugin.reload": "Ladda om"
 }

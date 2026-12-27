@@ -376,5 +376,7 @@
   "plugin.log_title": "Дневник на плъгина",
   "plugin.log_empty": "Все още няма записи в дневника.",
   "plugin.signed": "Подписан",
-  "plugin.unsigned": "Неподписан"
+  "plugin.unsigned": "Неподписан",
+  "plugin.market_search": "Търсене на плъгини...",
+  "plugin.reload": "Презареди"
 }

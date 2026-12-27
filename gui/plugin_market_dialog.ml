@@ -3,6 +3,24 @@
 open Ui_dialogs
 open Plugin_market
 
+let pack_rows ~(max_w : int) ~(gap : int)
+    (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
+  let rec loop (cur_w : int) (cur_rev : Bogue.Layout.t list)
+      (rows : Bogue.Layout.t list list)
+      (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
+    match items with
+    | [] ->
+        let rows = if cur_rev = [] then rows else List.rev cur_rev :: rows in
+        List.rev rows
+    | (w, x) :: rest ->
+        if cur_rev <> [] && cur_w + gap + w > max_w then
+          loop w [x] (List.rev cur_rev :: rows) rest
+        else
+          let cur_w' = if cur_rev = [] then w else cur_w + gap + w in
+          loop cur_w' (x :: cur_rev) rows rest
+  in
+  loop 0 [] [] items
+
 type state =
   | Market_loading
   | Market_loaded of entry list
@@ -18,6 +36,9 @@ let show ~(save_setting : string -> string -> unit)
         |> String.trim
   in
   let url_text = ref initial_url in
+  let search_text = ref "" in
+  let search_applied = ref "" in
+  let category_filter = ref "all" in
   let state =
     ref (if initial_url = "" then Market_failed (Locale.tr "plugin.market_no_url")
          else Market_loading)
@@ -80,6 +101,26 @@ let show ~(save_setting : string -> string -> unit)
       Layout.flat ~name:"plugin_market_url_row" ~sep:8 ~margins:0
         ~align:Draw.Min [input_room; refresh_btn]
     in
+    let search_input =
+      Input_field.create ~font_size:13 ~width:content_w ~height:30
+        ~prompt:(Locale.tr "plugin.market_search")
+        ~bg_rgb:c.dc_input_bg ~fg_rgb:c.dc_text
+        ~prompt_rgb:c.dc_muted ~border_rgb:c.dc_input_border
+        ~max_chars:200
+        ~on_change:(fun inp -> search_text := Input_field.get_text inp)
+        ~on_submit:(fun _ ->
+          let s = String.trim !search_text in
+          if s <> !search_applied then begin
+            search_applied := s;
+            render ()
+          end)
+        !search_text
+    in
+    let search_room =
+      match Input_field.layout search_input with
+      | Some r -> r
+      | None -> Layout.empty ~w:content_w ~h:30 ()
+    in
     let status_text =
       match !state with
       | Market_failed msg -> Some msg
@@ -141,6 +182,25 @@ let show ~(save_setting : string -> string -> unit)
               Layout.resident ~w:row_w ~h:24
                 (Widget.label ~size:14 ~align:Draw.Min
                    ~fg:(Draw.opaque c.dc_text) header_text)
+            in
+            let meta_parts = ref [] in
+            if entry.e_category <> "" && entry.e_category <> "other" then
+              meta_parts := !meta_parts @ ["[" ^ entry.e_category ^ "]"];
+            if entry.e_rating > 0.0 then
+              meta_parts := !meta_parts @ [Printf.sprintf "★ %.1f" entry.e_rating];
+            if entry.e_downloads > 0 then
+              meta_parts := !meta_parts
+                @ [Printf.sprintf "↓ %d" entry.e_downloads];
+            if entry.e_signed then
+              meta_parts := !meta_parts @ [Locale.tr "plugin.signed"];
+            List.iter (fun t ->
+              meta_parts := !meta_parts @ ["#" ^ t]) entry.e_tags;
+            let meta_line = String.concat "  " !meta_parts in
+            let meta_rooms =
+              if meta_line = "" then []
+              else
+                wrapped_label_rooms ~w:row_w ~size:11 ~line_h:16
+                  ~fg:c.dc_accent meta_line
             in
             let desc_rooms =
               if String.trim entry.e_description = "" then []
@@ -227,16 +287,109 @@ let show ~(save_setting : string -> string -> unit)
                     btn]]
               end else []
             in
-            let rooms = header :: desc_rooms @ status_rooms @ action_rooms in
+            let rooms =
+              header :: meta_rooms @ desc_rooms @ status_rooms @ action_rooms
+            in
             Layout.tower ~name:("plugin_market_row_" ^ entry.e_id)
               ~sep:3 ~hmargin:0 ~vmargin:5 ~align:Draw.Min rooms
           in
-          let rows = List.map make_entry entries in
-          let content_tower =
-            Layout.tower ~name:"plugin_market_list" ~sep:4 ~margins:2
-              ~align:Draw.Min rows
+          let cats =
+            "all"
+            :: (entries
+                |> List.map (fun (e : entry) -> e.e_category)
+                |> List.filter (fun x -> String.trim x <> "")
+                |> List.sort_uniq String.compare)
           in
-          let approx_h = List.length rows * 110 in
+          let cat_btn_bg = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.14 in
+          let cat_btn_hover = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.24 in
+          let cat_btn_on = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.34 in
+          let cat_btn_press = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
+          let cat_btn_line = Ui_colors.rgb_mix c.dc_accent c.dc_card 0.42 in
+          let cat_buttons =
+            List.map (fun (cat : string) ->
+              let text =
+                if cat = "all" then Locale.tr "notes.filter_all" else cat
+              in
+              let lbl =
+                Label.create ~size:11 ~align:Draw.Center
+                  ~fg:(Draw.opaque c.dc_text) text
+              in
+              let tw, _ = Label.size lbl in
+              let bw = min content_w (max 52 (tw + 20)) in
+              let selected = !category_filter = cat in
+              let btn =
+                Widget.button ~kind:Button.Trigger ~label:lbl
+                  ~bg_on:(Style.opaque_bg cat_btn_press)
+                  ~bg_off:(Style.opaque_bg
+                             (if selected then cat_btn_on else cat_btn_bg))
+                  ~bg_over:(Some (Style.opaque_bg cat_btn_hover))
+                  ~border_color:(Draw.opaque cat_btn_line)
+                  ~action:(fun _ ->
+                    if !category_filter <> cat then begin
+                      category_filter := cat;
+                      render ()
+                    end)
+                  text
+              in
+              (bw, Layout.resident ~w:bw ~h:24 btn)
+            ) cats
+          in
+          let cat_rows =
+            pack_rows ~max_w:content_w ~gap:6 cat_buttons
+            |> List.map (fun row ->
+                 let flat =
+                   Layout.flat ~name:"plugin_market_category_row"
+                     ~sep:6 ~margins:0 ~align:Draw.Min row
+                 in
+                 Layout.disable_resize flat;
+                 flat)
+          in
+          let cat_row =
+            Layout.tower ~name:"plugin_market_categories" ~sep:4
+              ~margins:0 ~align:Draw.Min cat_rows
+          in
+          let needle =
+            String.lowercase_ascii (String.trim !search_applied)
+          in
+          let matches (e : entry) =
+            let text_match =
+              needle = ""
+              || contains_ci_sub e.e_name needle
+              || contains_ci_sub e.e_description needle
+              || contains_ci_sub e.e_author needle
+              || contains_ci_sub e.e_id needle
+              || contains_ci_sub e.e_category needle
+              || List.exists
+                   (fun t -> contains_ci_sub t needle) e.e_tags
+            in
+            let cat_match =
+              !category_filter = "all" || e.e_category = !category_filter
+            in
+            text_match && cat_match
+          in
+          let filtered = List.filter matches entries in
+          let rows = List.map make_entry filtered in
+          let list_part =
+            if rows = [] then
+              let rooms =
+                wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18
+                  ~fg:c.dc_muted (Locale.tr "search.no_match")
+              in
+              let rooms =
+                if rooms = [] then [Layout.empty ~w:content_w ~h:20 ()]
+                else rooms
+              in
+              Layout.tower ~name:"plugin_market_no_match" ~sep:4 ~margins:0
+                ~align:Draw.Min rooms
+            else
+              Layout.tower ~name:"plugin_market_list" ~sep:4 ~margins:2
+                ~align:Draw.Min rows
+          in
+          let content_tower =
+            Layout.tower ~name:"plugin_market_list_filtered" ~sep:6
+              ~margins:0 ~align:Draw.Min [cat_row; list_part]
+          in
+          let approx_h = List.length rows * 110 + 40 in
           if approx_h > 360 then
             Layout.make_clip ~w:content_w ~h:360 ~scrollbar:true content_tower
           else content_tower
@@ -260,6 +413,7 @@ let show ~(save_setting : string -> string -> unit)
         title;
         dialog_separator ~w:content_w ~color:c.dc_line;
         url_row;
+        search_room;
         content_room;
         footer;
       ]
@@ -275,7 +429,9 @@ let show ~(save_setting : string -> string -> unit)
        | Some res ->
            pending_fetch := None;
            state := (match res with
-                     | Ok entries -> Market_loaded entries
+                     | Ok entries ->
+                         category_filter := "all";
+                         Market_loaded entries
                      | Error msg -> Market_failed msg);
            render ()
        | None -> ());

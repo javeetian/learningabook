@@ -376,5 +376,7 @@
   "plugin.log_title": "Utvidelseslogg",
   "plugin.log_empty": "Ingen loggutdata ennå.",
   "plugin.signed": "Signert",
-  "plugin.unsigned": "Usignert"
+  "plugin.unsigned": "Usignert",
+  "plugin.market_search": "Søk etter utvidelser...",
+  "plugin.reload": "Last på nytt"
 }

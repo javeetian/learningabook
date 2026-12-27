@@ -376,5 +376,7 @@
   "plugin.log_title": "Registro del plugin",
   "plugin.log_empty": "Aún no hay salida de registro.",
   "plugin.signed": "Firmado",
-  "plugin.unsigned": "Sin firmar"
+  "plugin.unsigned": "Sin firmar",
+  "plugin.market_search": "Buscar plugins...",
+  "plugin.reload": "Recargar"
 }

@@ -1,0 +1,230 @@
+#!/usr/bin/env node
+"use strict";
+
+// External plugin template (Node.js): host and plugin exchange one JSON
+// object per line over stdin/stdout. Debug logs must go to stderr.
+
+const readline = require("readline");
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + "\n");
+}
+
+let i18n = {};
+let invokes = 0;
+
+function tr(key, fallback) {
+  if (Object.prototype.hasOwnProperty.call(i18n, key)) return i18n[key];
+  return fallback !== undefined ? fallback : key;
+}
+
+function registerMessage() {
+  const panel = {
+    id: "demo",
+    title: tr("panel.title"),
+    title_key: "panel.title",
+    items: [
+      { kind: "heading", text: tr("panel.heading"), text_key: "panel.heading" },
+      { kind: "text", text: tr("panel.hint"), text_key: "panel.hint" },
+      {
+        kind: "kv",
+        label: tr("panel.invokes"),
+        label_key: "panel.invokes",
+        value: String(invokes),
+      },
+      {
+        kind: "progress",
+        label: tr("panel.progress"),
+        label_key: "panel.progress",
+        percent: Math.min(100, invokes * 10),
+        animated: true,
+      },
+      { kind: "separator" },
+      {
+        kind: "table",
+        id: "info",
+        columns: [
+          { label: tr("panel.table.key"), label_key: "panel.table.key" },
+          { label: tr("panel.table.value"), label_key: "panel.table.value" },
+        ],
+        rows: [
+          [
+            { text: tr("panel.table.id"), text_key: "panel.table.id" },
+            { text: "{{ID}}" },
+          ],
+          [
+            { text: tr("panel.table.version"), text_key: "panel.table.version" },
+            { text: "{{VERSION}}" },
+          ],
+        ],
+      },
+      {
+        kind: "button",
+        label: tr("panel.button"),
+        label_key: "panel.button",
+        action: "demo_refresh",
+      },
+    ],
+  };
+  return {
+    type: "register",
+    name: tr("name", "{{NAME}}"),
+    description: tr("description", "{{DESCRIPTION}}"),
+    menu_items: [
+      {
+        id: "demo_open",
+        label: tr("menu.title"),
+        label_key: "menu.title",
+        section: "plugins",
+        order: 60,
+      },
+    ],
+    toolbar_items: [
+      {
+        id: "demo_toolbar",
+        label: tr("toolbar.label"),
+        label_key: "toolbar.label",
+        order: 130,
+      },
+    ],
+    selection_items: [
+      {
+        id: "demo_selection",
+        label: tr("selection.label"),
+        label_key: "selection.label",
+        order: 160,
+      },
+    ],
+    right_sidebar_tabs: [panel],
+  };
+}
+
+function openDialog() {
+  return {
+    cmd: "show_dialog",
+    id: "demo_dialog",
+    title: tr("dialog.title"),
+    title_key: "dialog.title",
+    message: tr("dialog.message"),
+    message_key: "dialog.message",
+    controls: [
+      {
+        kind: "input",
+        id: "note",
+        label: tr("dialog.input_label"),
+        label_key: "dialog.input_label",
+        placeholder: tr("dialog.input_placeholder"),
+        max_chars: 200,
+      },
+      {
+        kind: "checkbox",
+        id: "upper",
+        label: tr("dialog.upper_label"),
+        label_key: "dialog.upper_label",
+        checked: false,
+      },
+      {
+        kind: "select",
+        id: "style",
+        label: tr("dialog.style_label"),
+        label_key: "dialog.style_label",
+        value: "plain",
+        options: [
+          { value: "plain", label: tr("dialog.style_plain"), label_key: "dialog.style_plain" },
+          { value: "brackets", label: tr("dialog.style_brackets"), label_key: "dialog.style_brackets" },
+          { value: "reverse", label: tr("dialog.style_reverse"), label_key: "dialog.style_reverse" },
+        ],
+      },
+    ],
+    buttons: [
+      { id: "ok", label: tr("dialog.ok"), label_key: "dialog.ok", primary: true },
+      { id: "cancel", label: tr("dialog.cancel"), label_key: "dialog.cancel" },
+    ],
+  };
+}
+
+function handleDialogButton(msg) {
+  if (msg.dialog_id !== "demo_dialog" || msg.button_id !== "ok") return null;
+  const values = msg.values || {};
+  let text = values.note !== undefined ? String(values.note) : String(msg.input_value || "");
+  if (values.upper) text = text.toUpperCase();
+  if (values.style === "brackets") text = "[" + text + "]";
+  else if (values.style === "reverse") text = Array.from(text).reverse().join("");
+  const message = tr("dialog.result").replace("{value}", text);
+  return {
+    type: "commands",
+    commands: [
+      {
+        cmd: "show_dialog",
+        id: "demo_result",
+        title: tr("dialog.result_title"),
+        title_key: "dialog.result_title",
+        message: message,
+        buttons: [
+          { id: "ok", label: tr("dialog.ok"), label_key: "dialog.ok", primary: true },
+        ],
+      },
+    ],
+  };
+}
+
+function handleMessage(msg) {
+  const type = msg.type;
+  if (type === "init") {
+    i18n = msg.i18n || {};
+    process.stderr.write("plugin initialized: {{ID}}\n");
+    send(registerMessage());
+  } else if (type === "event") {
+    const name = msg.name || "";
+    if (name === "language_change") {
+      i18n = msg.i18n || {};
+      send(registerMessage());
+    } else if (name === "dialog_button") {
+      const reply = handleDialogButton(msg);
+      if (reply) send(reply);
+    }
+  } else if (type === "invoke") {
+    invokes += 1;
+    const action = msg.id || "";
+    const ctx = msg.context || {};
+    const selection = ctx.selection || {};
+    const selText = selection.text || "";
+    if (action === "demo_open" || action === "demo_toolbar") {
+      send({ type: "commands", commands: [openDialog(), { cmd: "refresh" }] });
+    } else if (action === "demo_selection") {
+      send({
+        type: "commands",
+        commands: [
+          {
+            cmd: "notify",
+            message: tr("notify.selection")
+              .replace("{count}", String(Array.from(selText).length))
+              .replace("{text}", selText),
+          },
+        ],
+      });
+    } else {
+      send(registerMessage());
+    }
+  } else if (type === "shutdown") {
+    return false;
+  }
+  return true;
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (raw) => {
+  const line = raw.trim();
+  if (!line) return;
+  let msg;
+  try {
+    msg = JSON.parse(line);
+  } catch (err) {
+    process.stderr.write("invalid json: " + err.message + "\n");
+    return;
+  }
+  if (!handleMessage(msg)) {
+    rl.close();
+    process.exit(0);
+  }
+});

@@ -376,5 +376,7 @@
   "plugin.log_title": "Plugin Log",
   "plugin.log_empty": "No log output yet.",
   "plugin.signed": "Signed",
-  "plugin.unsigned": "Unsigned"
+  "plugin.unsigned": "Unsigned",
+  "plugin.market_search": "Search plugins...",
+  "plugin.reload": "Reload"
 }

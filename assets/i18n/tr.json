@@ -376,5 +376,7 @@
   "plugin.log_title": "Eklenti günlüğü",
   "plugin.log_empty": "Henüz günlük çıktısı yok.",
   "plugin.signed": "İmzalı",
-  "plugin.unsigned": "İmzasız"
+  "plugin.unsigned": "İmzasız",
+  "plugin.market_search": "Eklenti ara...",
+  "plugin.reload": "Yeniden yükle"
 }

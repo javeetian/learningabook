@@ -376,5 +376,7 @@
   "plugin.log_title": "Udvidelseslog",
   "plugin.log_empty": "Ingen logoutput endnu.",
   "plugin.signed": "Signeret",
-  "plugin.unsigned": "Usigneret"
+  "plugin.unsigned": "Usigneret",
+  "plugin.market_search": "Søg efter udvidelser...",
+  "plugin.reload": "Genindlæs"
 }

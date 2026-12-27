@@ -376,5 +376,7 @@
   "plugin.log_title": "Log ategyn",
   "plugin.log_empty": "Dim allbwn log eto.",
   "plugin.signed": "Wedi'i lofnodi",
-  "plugin.unsigned": "Heb ei lofnodi"
+  "plugin.unsigned": "Heb ei lofnodi",
+  "plugin.market_search": "Chwilio ategion...",
+  "plugin.reload": "Ail-lwytho"
 }

@@ -376,5 +376,7 @@
   "plugin.log_title": "Spraudņa žurnāls",
   "plugin.log_empty": "Vēl nav žurnāla izvades.",
   "plugin.signed": "Parakstīts",
-  "plugin.unsigned": "Nav parakstīts"
+  "plugin.unsigned": "Nav parakstīts",
+  "plugin.market_search": "Meklēt spraudņus...",
+  "plugin.reload": "Pārlādēt"
 }

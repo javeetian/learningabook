@@ -376,5 +376,7 @@
   "plugin.log_title": "Logi ya programu jalizi",
   "plugin.log_empty": "Hakuna matokeo ya logi bado.",
   "plugin.signed": "Imesainiwa",
-  "plugin.unsigned": "Haijasainiwa"
+  "plugin.unsigned": "Haijasainiwa",
+  "plugin.market_search": "Tafuta programu jalizi...",
+  "plugin.reload": "Pakia upya"
 }

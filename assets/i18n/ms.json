@@ -376,5 +376,7 @@
   "plugin.log_title": "Log pemalam",
   "plugin.log_empty": "Belum ada output log.",
   "plugin.signed": "Ditandatangani",
-  "plugin.unsigned": "Tidak ditandatangani"
+  "plugin.unsigned": "Tidak ditandatangani",
+  "plugin.market_search": "Cari pemalam...",
+  "plugin.reload": "Muat semula"
 }

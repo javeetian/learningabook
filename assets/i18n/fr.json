@@ -376,5 +376,7 @@
   "plugin.log_title": "Journal du plugin",
   "plugin.log_empty": "Aucune sortie de journal pour le moment.",
   "plugin.signed": "Signé",
-  "plugin.unsigned": "Non signé"
+  "plugin.unsigned": "Non signé",
+  "plugin.market_search": "Rechercher des plugins...",
+  "plugin.reload": "Recharger"
 }

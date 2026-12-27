@@ -376,5 +376,7 @@
   "plugin.log_title": "Bővítmény naplója",
   "plugin.log_empty": "Még nincs naplókimenet.",
   "plugin.signed": "Aláírva",
-  "plugin.unsigned": "Aláíratlan"
+  "plugin.unsigned": "Aláíratlan",
+  "plugin.market_search": "Bővítmények keresése...",
+  "plugin.reload": "Újratöltés"
 }

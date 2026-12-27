@@ -376,5 +376,7 @@
   "plugin.log_title": "Plugin-Protokoll",
   "plugin.log_empty": "Noch keine Protokollausgabe.",
   "plugin.signed": "Signiert",
-  "plugin.unsigned": "Nicht signiert"
+  "plugin.unsigned": "Nicht signiert",
+  "plugin.market_search": "Plugins durchsuchen...",
+  "plugin.reload": "Neu laden"
 }

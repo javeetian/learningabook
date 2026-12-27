@@ -376,5 +376,7 @@
   "plugin.log_title": "Loga an bhreiseáin",
   "plugin.log_empty": "Níl aon aschur loga fós.",
   "plugin.signed": "Sínithe",
-  "plugin.unsigned": "Gan sínithe"
+  "plugin.unsigned": "Gan sínithe",
+  "plugin.market_search": "Cuardaigh breiseáin...",
+  "plugin.reload": "Athlódáil"
 }

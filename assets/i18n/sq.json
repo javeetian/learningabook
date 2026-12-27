@@ -376,5 +376,7 @@
   "plugin.log_title": "Regjistri i shtojcës",
   "plugin.log_empty": "Nuk ka ende dalje regjistri.",
   "plugin.signed": "E nënshkruar",
-  "plugin.unsigned": "E panënshkruar"
+  "plugin.unsigned": "E panënshkruar",
+  "plugin.market_search": "Kërko shtojca...",
+  "plugin.reload": "Ringarko"
 }

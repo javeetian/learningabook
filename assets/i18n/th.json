@@ -376,5 +376,7 @@
   "plugin.log_title": "บันทึกปลั๊กอิน",
   "plugin.log_empty": "ยังไม่มีเอาต์พุตบันทึก",
   "plugin.signed": "ลงนามแล้ว",
-  "plugin.unsigned": "ยังไม่ลงนาม"
+  "plugin.unsigned": "ยังไม่ลงนาม",
+  "plugin.market_search": "ค้นหาปลั๊กอิน...",
+  "plugin.reload": "โหลดใหม่"
 }

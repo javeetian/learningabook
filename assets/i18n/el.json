@@ -376,5 +376,7 @@
   "plugin.log_title": "Αρχείο καταγραφής πρόσθετου",
   "plugin.log_empty": "Δεν υπάρχει ακόμη έξοδος καταγραφής.",
   "plugin.signed": "Υπογεγραμμένο",
-  "plugin.unsigned": "Μη υπογεγραμμένο"
+  "plugin.unsigned": "Μη υπογεγραμμένο",
+  "plugin.market_search": "Αναζήτηση πρόσθετων...",
+  "plugin.reload": "Επαναφόρτιση"
 }

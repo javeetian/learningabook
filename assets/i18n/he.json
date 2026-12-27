@@ -376,5 +376,7 @@
   "plugin.log_title": "יומן התוסף",
   "plugin.log_empty": "אין פלט יומן עדיין.",
   "plugin.signed": "חתום",
-  "plugin.unsigned": "לא חתום"
+  "plugin.unsigned": "לא חתום",
+  "plugin.market_search": "חיפוש תוספים...",
+  "plugin.reload": "טעינה מחדש"
 }

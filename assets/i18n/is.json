@@ -376,5 +376,7 @@
   "plugin.log_title": "Viðbótarlisti",
   "plugin.log_empty": "Engin annálsúttak ennþá.",
   "plugin.signed": "Undirritað",
-  "plugin.unsigned": "Óundirritað"
+  "plugin.unsigned": "Óundirritað",
+  "plugin.market_search": "Leita í viðbótum...",
+  "plugin.reload": "Endurhlaða"
 }

@@ -376,5 +376,7 @@
   "plugin.log_title": "Журнал плагіна",
   "plugin.log_empty": "Журнал ще порожній.",
   "plugin.signed": "Підписано",
-  "plugin.unsigned": "Не підписано"
+  "plugin.unsigned": "Не підписано",
+  "plugin.market_search": "Пошук плагінів...",
+  "plugin.reload": "Перезавантажити"
 }

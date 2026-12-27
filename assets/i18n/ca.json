@@ -376,5 +376,7 @@
   "plugin.log_title": "Registre del complement",
   "plugin.log_empty": "Encara no hi ha sortida de registre.",
   "plugin.signed": "Signat",
-  "plugin.unsigned": "No signat"
+  "plugin.unsigned": "No signat",
+  "plugin.market_search": "Cerca complements...",
+  "plugin.reload": "Recarrega"
 }

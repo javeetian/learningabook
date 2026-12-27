@@ -376,5 +376,7 @@
   "plugin.log_title": "प्लगइन लॉग",
   "plugin.log_empty": "अभी तक कोई लॉग आउटपुट नहीं।",
   "plugin.signed": "हस्ताक्षरित",
-  "plugin.unsigned": "अहस्ताक्षरित"
+  "plugin.unsigned": "अहस्ताक्षरित",
+  "plugin.market_search": "प्लगइन खोजें...",
+  "plugin.reload": "पुनः लोड करें"
 }

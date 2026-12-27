@@ -376,5 +376,7 @@
   "plugin.log_title": "سجل الإضافة",
   "plugin.log_empty": "لا توجد مخرجات سجل بعد.",
   "plugin.signed": "موقّع",
-  "plugin.unsigned": "غير موقّع"
+  "plugin.unsigned": "غير موقّع",
+  "plugin.market_search": "ابحث عن الإضافات...",
+  "plugin.reload": "إعادة تحميل"
 }

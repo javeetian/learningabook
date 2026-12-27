@@ -376,5 +376,7 @@
   "plugin.log_title": "گزارش افزونه",
   "plugin.log_empty": "هنوز خروجی گزارشی وجود ندارد.",
   "plugin.signed": "امضاشده",
-  "plugin.unsigned": "امضا نشده"
+  "plugin.unsigned": "امضا نشده",
+  "plugin.market_search": "جستجوی افزونه‌ها...",
+  "plugin.reload": "بارگذاری مجدد"
 }

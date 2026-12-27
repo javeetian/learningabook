@@ -376,5 +376,7 @@
   "plugin.log_title": "Zapisnik dodatka",
   "plugin.log_empty": "Još nema izlaza zapisnika.",
   "plugin.signed": "Potpisano",
-  "plugin.unsigned": "Nepotpisano"
+  "plugin.unsigned": "Nepotpisano",
+  "plugin.market_search": "Pretraži dodatke...",
+  "plugin.reload": "Ponovno učitaj"
 }

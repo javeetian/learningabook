@@ -1319,6 +1319,9 @@ for line in sys.stdin:
      | _ -> false);
   External_plugins.set_enabled_persistent ~save_setting "exttest" true;
   check "external re-enabled registers" (wait_for registered 6.0);
+  External_plugins.get_setting_ref := (fun k -> List.assoc_opt k !saved);
+  check "external reload_plugin" (External_plugins.reload_plugin "exttest");
+  check "external reloaded plugin registers" (wait_for registered 6.0);
   check "external uninstall removes plugin" (External_plugins.uninstall "exttest");
   check "external uninstall removes files" (not (Sys.file_exists pdir));
   eq_int "external list empty after uninstall"
@@ -1740,6 +1743,18 @@ for line in sys.stdin:
     (External_plugins.read_log_tail ~max_bytes:8 log_file) "l3\nl4";
   eq_str "read_log_tail missing file"
     (External_plugins.read_log_tail (Filename.concat base "no_such.log")) "";
+  let stamp_dir = Filename.concat base "stamp_test" in
+  mkdir_p stamp_dir;
+  let stamp_file = Filename.concat stamp_dir "a.txt" in
+  write_file stamp_file "1";
+  let s1 = External_plugins.plugin_dir_stamp stamp_dir in
+  Unix.sleepf 0.05;
+  write_file stamp_file "2";
+  let s2 = External_plugins.plugin_dir_stamp stamp_dir in
+  check "plugin_dir_stamp detects changes" (s2 > s1);
+  write_file (Filename.concat stamp_dir "plugin.log") "log";
+  let s3 = External_plugins.plugin_dir_stamp stamp_dir in
+  check "plugin_dir_stamp ignores plugin.log" (s3 = s2);
   (* 插件脚手架生成器 *)
   let gen_dir = Filename.concat base "generated_plugin" in
   if Sys.file_exists "tools/new-plugin.py" then begin
@@ -1781,7 +1796,30 @@ for line in sys.stdin:
            (Sys.file_exists (Filename.concat gen_dir "plugin.py"))
      | Error msg -> check ("new-plugin manifest parse: " ^ msg) false);
     let rc2 = run_generator [gen_dir; "--id"; "com.test.generated"] in
-    check "new-plugin refuses non-empty target" (rc2 <> 0)
+    check "new-plugin refuses non-empty target" (rc2 <> 0);
+    let gen_node = Filename.concat base "generated_node_plugin" in
+    let rc3 = run_generator
+      [gen_node; "--id"; "com.test.generated_node";
+       "--name"; "Node Generated"; "--template"; "node"]
+    in
+    eq_int "new-plugin node scaffold exit" rc3 0;
+    let node_parsed =
+      try
+        if Sys.file_exists (Filename.concat gen_node "manifest.json") then
+          External_plugins.parse_manifest
+            (Yojson.Basic.from_file (Filename.concat gen_node "manifest.json"))
+        else Error "manifest missing"
+      with exn -> Error (Printexc.to_string exn)
+    in
+    (match node_parsed with
+     | Ok m ->
+         check "new-plugin node manifest args"
+           (m.External_plugins.m_args = ["${plugin_dir}/plugin.js"]);
+         check "new-plugin node plugin.js present"
+           (Sys.file_exists (Filename.concat gen_node "plugin.js"));
+         check "new-plugin node i18n present"
+           (Sys.file_exists (Filename.concat gen_node "i18n/zh-CN.json"))
+     | Error msg -> check ("new-plugin node manifest parse: " ^ msg) false)
   end else check "tools/new-plugin.py exists" false;
   External_plugins.shutdown ();
   rm_rf base
@@ -1835,6 +1873,13 @@ let test_plugin_market () =
             ("download_url", `String "pkg.zip");
             ("sha256", `String sha);
             ("size", `Int 1);
+            ("category", `String "text-tools");
+            ("tags", `List [`String "selection"; `String "stats"]);
+            ("rating", `Float 4.5);
+            ("downloads", `Int 123);
+            ("changelog", `String "Fixes");
+            ("signed", `Bool true);
+            ("signer_public_key", `String (String.make 64 'a'));
           ];
           `Assoc [
             ("id", `String "badsha");
@@ -1869,6 +1914,15 @@ let test_plugin_market () =
               (contains_sub e.Plugin_market.e_download_url "pkg.zip");
             check "market entry compatible"
               (Plugin_market.entry_compatible ~app_version:"1.2.0.0" e);
+            eq_str "market entry category" e.Plugin_market.e_category "text-tools";
+            check "market entry tags"
+              (e.Plugin_market.e_tags = ["selection"; "stats"]);
+            check "market entry rating"
+              (abs_float (e.Plugin_market.e_rating -. 4.5) < 0.001
+               && e.Plugin_market.e_downloads = 123);
+            check "market entry signed"
+              (e.Plugin_market.e_signed
+               && e.Plugin_market.e_signer = Some (String.make 64 'a'));
             (match Plugin_market.download_package
                      ~url:e.Plugin_market.e_download_url ~timeout_ms:5000
                      ~expected_sha256:e.Plugin_market.e_sha256 with

@@ -376,5 +376,7 @@
   "plugin.log_title": "প্লাগইন লগ",
   "plugin.log_empty": "এখনও কোনো লগ আউটপুট নেই।",
   "plugin.signed": "স্বাক্ষরিত",
-  "plugin.unsigned": "অস্বাক্ষরিত"
+  "plugin.unsigned": "অস্বাক্ষরিত",
+  "plugin.market_search": "প্লাগইন খুঁজুন...",
+  "plugin.reload": "পুনরায় লোড করুন"
 }

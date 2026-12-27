@@ -201,7 +201,7 @@ type process_handle = {
 type plugin_state = {
   ps_id : string;
   ps_dir : string;
-  ps_manifest : manifest option;
+  mutable ps_manifest : manifest option;
   mutable ps_enabled : bool;
   mutable ps_status : plugin_status;
   mutable ps_contributions : contributions;
@@ -211,7 +211,8 @@ type plugin_state = {
   mutable ps_display_desc : string option;
   mutable ps_consent_ok : bool;
   mutable ps_signer : string option;  (* 已验证的签名公钥 hex *)
-  ps_i18n : (string, (string, string) Hashtbl.t) Hashtbl.t;
+  mutable ps_watch_stamp : float;     (* 开发监视：插件目录最新修改时间 *)
+  mutable ps_i18n : (string, (string, string) Hashtbl.t) Hashtbl.t;
 }
 
 type plugin_summary = {
@@ -978,6 +979,29 @@ let clear_runtime () =
   Hashtbl.clear plugins;
   plugin_order := []
 
+(** 插件目录最新修改时间（忽略日志/编译缓存等生成文件），用于开发热重载 *)
+let plugin_dir_stamp (dir : string) : float =
+  let rec walk d acc =
+    try
+      Sys.readdir d
+      |> Array.fold_left (fun acc name ->
+           if name = "plugin.log" || name = "__pycache__"
+              || name = ".git" || name = "dist"
+              || Filename.check_suffix name ".pyc"
+           then acc
+           else
+             let full = Filename.concat d name in
+             let is_dir = try Sys.is_directory full with _ -> false in
+             if is_dir then walk full acc
+             else
+               let m =
+                 try (Unix.stat full).Unix.st_mtime with _ -> 0.0
+               in
+               if m > acc then m else acc) acc
+    with _ -> acc
+  in
+  walk dir 0.0
+
 let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
   clear_runtime ();
   data_dir_ref := Some data_dir;
@@ -995,6 +1019,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
     if is_dir then begin
       let manifest_path = Filename.concat dir manifest_filename in
       if Sys.file_exists manifest_path then begin
+        let dir_stamp = plugin_dir_stamp dir in
         let parsed =
           try
             let json = Yojson.Basic.from_file manifest_path in
@@ -1023,6 +1048,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
                    ps_error = Some msg;
                    ps_display_name = None; ps_display_desc = None;
                    ps_consent_ok = false; ps_signer = None;
+                   ps_watch_stamp = dir_stamp;
                    ps_i18n = load_plugin_i18n dir;
                  } in
                  Hashtbl.replace plugins name st;
@@ -1037,6 +1063,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
                      ps_error = Some ("duplicate plugin id: " ^ m.m_id);
                      ps_display_name = None; ps_display_desc = None;
                      ps_consent_ok = false; ps_signer = None;
+                   ps_watch_stamp = dir_stamp;
                      ps_i18n = load_plugin_i18n dir;
                    } in
                    Hashtbl.replace plugins id st;
@@ -1049,6 +1076,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
                      ps_error = None;
                      ps_display_name = None; ps_display_desc = None;
                      ps_consent_ok = false; ps_signer = signer;
+                     ps_watch_stamp = dir_stamp;
                      ps_i18n = load_plugin_i18n dir;
                    } in
                    Hashtbl.replace plugins m.m_id st;
@@ -1062,6 +1090,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
               ps_error = Some msg;
               ps_display_name = None; ps_display_desc = None;
               ps_consent_ok = false; ps_signer = None;
+                   ps_watch_stamp = dir_stamp;
               ps_i18n = load_plugin_i18n dir;
             } in
             Hashtbl.replace plugins name st;
@@ -1324,6 +1353,96 @@ let shutdown () : unit =
   Hashtbl.iter (fun _ st -> stop_plugin st) plugins;
   (try !refresh_ui_ref () with _ -> ())
 
+(* ── 重载与开发热重载 ── *)
+
+let load_validated_manifest (dir : string) :
+    (manifest * string option, string) result =
+  try
+    let json = Yojson.Basic.from_file (Filename.concat dir manifest_filename) in
+    match parse_manifest json with
+    | Error msg -> Error msg
+    | Ok m ->
+        (match m.m_signature_pk with
+         | None -> Ok (m, None)
+         | Some _ ->
+             (match Plugin_signing.verify_dir dir with
+              | Plugin_signing.Valid pk -> Ok (m, Some pk)
+              | Plugin_signing.Invalid msg ->
+                  Error ("invalid plugin signature: " ^ msg)
+              | Plugin_signing.Unsigned ->
+                  Error "invalid plugin signature: missing signature data"))
+  with exn ->
+    Error ("cannot read manifest.json: " ^ Printexc.to_string exn)
+
+let recompute_consent (st : plugin_state) : unit =
+  match st.ps_manifest with
+  | None -> st.ps_consent_ok <- false
+  | Some m ->
+      let sigv = permissions_signature m.m_permissions in
+      let granted =
+        sigv = ""
+        || !get_setting_ref (setting_key_prefix ^ st.ps_id ^ ".consent")
+           = Some sigv
+      in
+      st.ps_consent_ok <- granted;
+      if not granted then st.ps_enabled <- false
+
+(** 重新读取插件 manifest/i18n/签名并重启进程（禁用状态保持禁用） *)
+let reload_plugin (id : string) : bool =
+  match Hashtbl.find_opt plugins id with
+  | None -> false
+  | Some st ->
+      stop_plugin st;
+      st.ps_proc <- None;
+      st.ps_contributions <- empty_contributions;
+      st.ps_display_name <- None;
+      st.ps_display_desc <- None;
+      st.ps_status <- Stopped;
+      st.ps_error <- None;
+      st.ps_signer <- None;
+      st.ps_i18n <- load_plugin_i18n st.ps_dir;
+      let stamp = plugin_dir_stamp st.ps_dir in
+      st.ps_watch_stamp <- stamp;
+      (match load_validated_manifest st.ps_dir with
+       | Ok (m, signer) when m.m_id = st.ps_id ->
+           st.ps_manifest <- Some m;
+           st.ps_signer <- signer;
+           recompute_consent st;
+           if !gui_ready_ref && st.ps_enabled && st.ps_consent_ok then
+             start_plugin st
+       | Ok (m, _) ->
+           st.ps_manifest <- None;
+           st.ps_enabled <- false;
+           st.ps_status <- Failed ("manifest id changed: " ^ m.m_id);
+           st.ps_error <- Some ("manifest id changed: " ^ m.m_id)
+       | Error msg ->
+           st.ps_manifest <- None;
+           st.ps_enabled <- false;
+           st.ps_status <- Failed msg;
+           st.ps_error <- Some msg);
+      (try !refresh_ui_ref () with _ -> ());
+      true
+
+let dev_watch_enabled () : bool =
+  Sys.getenv_opt "LABB_PLUGIN_DEV_WATCH" = Some "1"
+  || !get_setting_ref "plugin.dev_watch" = Some "1"
+
+let dev_watch_tick : int ref = ref 0
+
+let check_dev_watch () : unit =
+  if dev_watch_enabled () && !gui_ready_ref then begin
+    List.iter (fun id ->
+      match Hashtbl.find_opt plugins id with
+      | Some st when st.ps_manifest <> None ->
+          let stamp = plugin_dir_stamp st.ps_dir in
+          if stamp > st.ps_watch_stamp +. 0.001 then begin
+            Printf.eprintf "[Plugins] file change detected, reloading: %s\n%!"
+              id;
+            ignore (reload_plugin id)
+          end
+      | _ -> ()) !plugin_order
+  end
+
 (* ── 消息处理 ── *)
 
 let handle_plugin_line (st : plugin_state) (line : string) : unit =
@@ -1395,6 +1514,9 @@ let handle_eof (id : string) (pid : int) : unit =
        | _ -> ())
 
 let poll_once () : unit =
+  incr dev_watch_tick;
+  if !dev_watch_tick mod 15 = 0 then
+    (try check_dev_watch () with _ -> ());
   let msgs = drain_incoming () in
   List.iter (function
     | Line (id, pid, line) ->

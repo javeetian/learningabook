@@ -14,6 +14,13 @@ type entry = {
   e_sha256 : string;
   e_size : int;
   e_changelog : string;
+  e_category : string;
+  e_tags : string list;
+  e_rating : float;
+  e_downloads : int;
+  e_homepage : string;
+  e_signed : bool;
+  e_signer : string option;
 }
 
 let starts_with ~(prefix : string) (s : string) : bool =
@@ -117,6 +124,30 @@ let entry_of_json ~base_url (json : Yojson.Basic.t) : entry option =
   | `Assoc f ->
       let str k = match List.assoc_opt k f with Some (`String s) -> Some s | _ -> None in
       let int k def = match List.assoc_opt k f with Some (`Int i) -> i | _ -> def in
+      let float_field k def =
+        match List.assoc_opt k f with
+        | Some (`Float x) -> x
+        | Some (`Int i) -> float_of_int i
+        | Some (`String s) ->
+            Option.value ~default:def (float_of_string_opt (String.trim s))
+        | _ -> def
+      in
+      let bool_field k def =
+        match List.assoc_opt k f with
+        | Some (`Bool b) -> b
+        | _ -> def
+      in
+      let string_list k =
+        match List.assoc_opt k f with
+        | Some (`List xs) ->
+            List.filter_map
+              (function `String s -> Some (String.trim s) | _ -> None) xs
+        | Some (`String s) ->
+            String.split_on_char ',' s
+            |> List.map String.trim
+            |> List.filter (fun x -> x <> "")
+        | _ -> []
+      in
       let id = Option.map String.trim (str "id") in
       let name = Option.map String.trim (str "name") in
       let version = Option.map String.trim (str "version") in
@@ -143,6 +174,20 @@ let entry_of_json ~base_url (json : Yojson.Basic.t) : entry option =
              e_sha256 = sha;
              e_size = int "size" 0;
              e_changelog = Option.value ~default:"" (str "changelog");
+             e_category =
+               (match str "category" with
+                | Some s when String.trim s <> "" -> String.trim s
+                | _ -> "other");
+             e_tags = string_list "tags";
+             e_rating = max 0.0 (min 5.0 (float_field "rating" 0.0));
+             e_downloads = max 0 (int "downloads" 0);
+             e_homepage =
+               Option.value ~default:"" (str "homepage") |> String.trim;
+             e_signed = bool_field "signed" false;
+             e_signer =
+               (match str "signer_public_key" with
+                | Some s when String.trim s <> "" -> Some (String.trim s)
+                | _ -> None);
            }
        | _ -> None)
   | _ -> None

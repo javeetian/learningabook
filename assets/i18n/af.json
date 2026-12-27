@@ -376,5 +376,7 @@
   "plugin.log_title": "Inprop-log",
   "plugin.log_empty": "Nog geen loguitsette nie.",
   "plugin.signed": "Onderteken",
-  "plugin.unsigned": "Nie onderteken nie"
+  "plugin.unsigned": "Nie onderteken nie",
+  "plugin.market_search": "Deursoek inproppe...",
+  "plugin.reload": "Herlaai"
 }

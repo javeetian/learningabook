@@ -376,5 +376,7 @@
   "plugin.log_title": "Lisandmooduli logi",
   "plugin.log_empty": "Logi väljundit veel pole.",
   "plugin.signed": "Allkirjastatud",
-  "plugin.unsigned": "Allkirjastamata"
+  "plugin.unsigned": "Allkirjastamata",
+  "plugin.market_search": "Otsi lisandmooduleid...",
+  "plugin.reload": "Laadi uuesti"
 }

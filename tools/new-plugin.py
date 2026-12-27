@@ -5,10 +5,14 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATE_DIR = os.path.join(ROOT, "tools", "plugin-template")
+TEMPLATE_DIRS = {
+    "python": os.path.join(ROOT, "tools", "plugin-template"),
+    "node": os.path.join(ROOT, "tools", "plugin-template-node"),
+}
 ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 PLACEHOLDER_RE = re.compile(r"\{\{([A-Z_]+)\}\}")
 
@@ -69,9 +73,15 @@ def main(argv=None):
         help="minimum app version (default 1.2.0.0)",
     )
     parser.add_argument(
-        "--entrypoint",
+        "--template",
+        choices=sorted(TEMPLATE_DIRS.keys()),
         default="python",
-        help="manifest entrypoint (default: python)",
+        help="plugin template language (default: python)",
+    )
+    parser.add_argument(
+        "--entrypoint",
+        default=None,
+        help="manifest entrypoint (default: python or node depending on template)",
     )
     parser.add_argument(
         "--use-current-python",
@@ -79,9 +89,14 @@ def main(argv=None):
         help="use the current Python interpreter path as manifest entrypoint",
     )
     parser.add_argument(
+        "--use-current-node",
+        action="store_true",
+        help="use the resolved node executable path as manifest entrypoint",
+    )
+    parser.add_argument(
         "--args",
         default=None,
-        help="entrypoint arguments separated by '|' (default: ${plugin_dir}/plugin.py)",
+        help="entrypoint arguments separated by '|' (default: ${plugin_dir}/plugin.py or plugin.js)",
     )
     parser.add_argument(
         "--permissions",
@@ -104,6 +119,18 @@ def main(argv=None):
         return 1
 
     name = args.name or default_name(args.id)
+    template = args.template
+    template_dir = TEMPLATE_DIRS[template]
+    if args.use_current_python and template != "python":
+        print("error: --use-current-python requires --template python",
+              file=sys.stderr)
+        return 1
+    if args.use_current_node and template != "node":
+        print("error: --use-current-node requires --template node",
+              file=sys.stderr)
+        return 1
+    plugin_filename = "plugin.py" if template == "python" else "plugin.js"
+    template_plugin = "plugin.py.tmpl" if template == "python" else "plugin.js.tmpl"
     values = {
         "ID": args.id,
         "NAME": name,
@@ -111,9 +138,16 @@ def main(argv=None):
         "AUTHOR": args.author or "Plugin Author",
         "VERSION": args.version,
     }
-    entrypoint = sys.executable if args.use_current_python else args.entrypoint
+    if args.entrypoint is not None:
+        entrypoint = args.entrypoint
+    elif args.use_current_python:
+        entrypoint = sys.executable
+    elif args.use_current_node:
+        entrypoint = shutil.which("node") or "node"
+    else:
+        entrypoint = "python" if template == "python" else "node"
     if args.args is None:
-        plugin_args = ["${plugin_dir}/plugin.py"]
+        plugin_args = ["${plugin_dir}/" + plugin_filename]
     else:
         plugin_args = [a for a in args.args.split("|") if a != ""]
     perms_raw = args.permissions.strip()
@@ -147,26 +181,27 @@ def main(argv=None):
     write_text(os.path.join(target, "manifest.json"), manifest_text)
 
     files = [
-        ("plugin.py.tmpl", "plugin.py", json_escape),
+        (template_plugin, plugin_filename, json_escape),
         ("i18n/en.json.tmpl", os.path.join("i18n", "en.json"), json_escape),
         ("i18n/zh-CN.json.tmpl", os.path.join("i18n", "zh-CN.json"), json_escape),
         ("README.md.tmpl", "README.md", lambda s: s),
     ]
     for src_name, dst_name, escape in files:
-        src_path = os.path.join(TEMPLATE_DIR, src_name)
+        src_path = os.path.join(template_dir, src_name)
         with open(src_path, encoding="utf-8", newline="") as fh:
             template_text = fh.read()
         rendered = render_template(template_text, values, escape)
         write_text(os.path.join(target, dst_name), rendered)
 
-    print("Created plugin %s (%s) at %s" % (args.id, name, target))
+    print("Created plugin %s (%s, %s template) at %s"
+          % (args.id, name, template, target))
     print("Files:")
     print("  manifest.json")
-    print("  plugin.py")
+    print("  " + plugin_filename)
     print("  i18n/en.json, i18n/zh-CN.json")
     print("  README.md")
     print("Next steps:")
-    print("  1. Edit %s" % os.path.join(target, "plugin.py"))
+    print("  1. Edit %s" % os.path.join(target, plugin_filename))
     print(
         '  2. Package: python tools/pack-plugin.py "%s"' % target
     )

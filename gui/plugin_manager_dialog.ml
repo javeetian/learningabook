@@ -303,6 +303,7 @@ let rec show ~(kernel : Kernel.t option)
     in
     let folder_label = Locale.tr "plugin.open_folder" in
     let log_label = Locale.tr "plugin.view_log" in
+    let reload_label = Locale.tr "plugin.reload" in
     let uninstall_label = Locale.tr "plugin.uninstall" in
     let folder_w, folder_room =
       make_small folder_label (fun _ ->
@@ -310,6 +311,13 @@ let rec show ~(kernel : Kernel.t option)
     in
     let log_w, log_room =
       make_small log_label (fun _ -> show_log_dialog p)
+    in
+    let reload_w, reload_room =
+      make_small reload_label (fun _ ->
+        ignore (External_plugins.reload_plugin p.External_plugins.s_id);
+        (try on_change () with _ -> ());
+        close_modal ();
+        show ~kernel ~save_setting ~on_change ())
     in
     let uninstall_w, uninstall_room =
       make_small uninstall_label (fun _ ->
@@ -320,12 +328,13 @@ let rec show ~(kernel : Kernel.t option)
         end)
     in
     let gap = 6 in
-    let used = folder_w + log_w + uninstall_w + gap * 2 in
+    let used = folder_w + log_w + reload_w + uninstall_w + gap * 3 in
     let uninstall_row =
       Layout.flat ~name:("plugin_external_actions_" ^ p.External_plugins.s_id)
         ~sep:gap ~margins:0 [
         folder_room;
         log_room;
+        reload_room;
         Layout.empty ~w:(max 0 (row_w - used)) ~h:24 ();
         uninstall_room;
       ]

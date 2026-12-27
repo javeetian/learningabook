@@ -376,5 +376,7 @@
   "plugin.log_title": "Papildinio žurnalas",
   "plugin.log_empty": "Žurnalo išvesties dar nėra.",
   "plugin.signed": "Pasirašyta",
-  "plugin.unsigned": "Nepasirašyta"
+  "plugin.unsigned": "Nepasirašyta",
+  "plugin.market_search": "Ieškoti papildinių...",
+  "plugin.reload": "Įkelti iš naujo"
 }

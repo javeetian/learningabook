@@ -376,5 +376,7 @@
   "plugin.log_title": "Jurnal plugin",
   "plugin.log_empty": "Încă nu există ieșire în jurnal.",
   "plugin.signed": "Semnat",
-  "plugin.unsigned": "Nesemnat"
+  "plugin.unsigned": "Nesemnat",
+  "plugin.market_search": "Caută pluginuri...",
+  "plugin.reload": "Reîncarcă"
 }

@@ -376,5 +376,7 @@
   "plugin.log_title": "Protokol pluginu",
   "plugin.log_empty": "Zatím žádný výstup protokolu.",
   "plugin.signed": "Podepsáno",
-  "plugin.unsigned": "Nepodepsáno"
+  "plugin.unsigned": "Nepodepsáno",
+  "plugin.market_search": "Hledat pluginy...",
+  "plugin.reload": "Znovu načíst"
 }

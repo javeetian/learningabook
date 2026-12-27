@@ -376,5 +376,7 @@
   "plugin.log_title": "Liitännäisen loki",
   "plugin.log_empty": "Lokia ei vielä ole.",
   "plugin.signed": "Allekirjoitettu",
-  "plugin.unsigned": "Allekirjoittamaton"
+  "plugin.unsigned": "Allekirjoittamaton",
+  "plugin.market_search": "Hae liitännäisiä...",
+  "plugin.reload": "Lataa uudelleen"
 }

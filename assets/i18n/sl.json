@@ -376,5 +376,7 @@
   "plugin.log_title": "Dnevnik vtičnika",
   "plugin.log_empty": "Dnevnika še ni.",
   "plugin.signed": "Podpisano",
-  "plugin.unsigned": "Nepodpisano"
+  "plugin.unsigned": "Nepodpisano",
+  "plugin.market_search": "Iskanje vtičnikov...",
+  "plugin.reload": "Znova naloži"
 }

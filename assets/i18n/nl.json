@@ -376,5 +376,7 @@
   "plugin.log_title": "Plug-inlogboek",
   "plugin.log_empty": "Nog geen logboekuitvoer.",
   "plugin.signed": "Ondertekend",
-  "plugin.unsigned": "Niet ondertekend"
+  "plugin.unsigned": "Niet ondertekend",
+  "plugin.market_search": "Plug-ins zoeken...",
+  "plugin.reload": "Herladen"
 }

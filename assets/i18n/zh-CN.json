@@ -376,5 +376,7 @@
   "plugin.log_title": "插件日志",
   "plugin.log_empty": "暂无日志",
   "plugin.signed": "已签名",
-  "plugin.unsigned": "未签名"
+  "plugin.unsigned": "未签名",
+  "plugin.market_search": "搜索插件...",
+  "plugin.reload": "重新加载"
 }
