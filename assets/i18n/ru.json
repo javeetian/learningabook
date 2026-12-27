@@ -374,5 +374,7 @@
   "plugin.open_folder": "Открыть папку",
   "plugin.view_log": "Просмотреть журнал",
   "plugin.log_title": "Журнал плагина",
-  "plugin.log_empty": "Журнал пока пуст."
+  "plugin.log_empty": "Журнал пока пуст.",
+  "plugin.signed": "Подписан",
+  "plugin.unsigned": "Не подписан"
 }

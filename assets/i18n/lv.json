@@ -374,5 +374,7 @@
   "plugin.open_folder": "Atvērt mapi",
   "plugin.view_log": "Skatīt žurnālu",
   "plugin.log_title": "Spraudņa žurnāls",
-  "plugin.log_empty": "Vēl nav žurnāla izvades."
+  "plugin.log_empty": "Vēl nav žurnāla izvades.",
+  "plugin.signed": "Parakstīts",
+  "plugin.unsigned": "Nav parakstīts"
 }

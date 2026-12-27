@@ -374,5 +374,7 @@
   "plugin.open_folder": "Otvori mapu",
   "plugin.view_log": "Prikaži zapisnik",
   "plugin.log_title": "Zapisnik dodatka",
-  "plugin.log_empty": "Još nema izlaza zapisnika."
+  "plugin.log_empty": "Još nema izlaza zapisnika.",
+  "plugin.signed": "Potpisano",
+  "plugin.unsigned": "Nepotpisano"
 }

@@ -374,5 +374,7 @@
   "plugin.open_folder": "Klasörü aç",
   "plugin.view_log": "Günlüğü görüntüle",
   "plugin.log_title": "Eklenti günlüğü",
-  "plugin.log_empty": "Henüz günlük çıktısı yok."
+  "plugin.log_empty": "Henüz günlük çıktısı yok.",
+  "plugin.signed": "İmzalı",
+  "plugin.unsigned": "İmzasız"
 }

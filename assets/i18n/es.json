@@ -374,5 +374,7 @@
   "plugin.open_folder": "Abrir carpeta",
   "plugin.view_log": "Ver registro",
   "plugin.log_title": "Registro del plugin",
-  "plugin.log_empty": "Aún no hay salida de registro."
+  "plugin.log_empty": "Aún no hay salida de registro.",
+  "plugin.signed": "Firmado",
+  "plugin.unsigned": "Sin firmar"
 }

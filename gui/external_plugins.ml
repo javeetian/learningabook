@@ -22,6 +22,9 @@ let api_version = 1
 let manifest_filename = "manifest.json"
 let setting_key_prefix = "plugin.external."
 
+external job_attach_pid : int -> int64 = "caml_job_attach_pid"
+external job_close : int64 -> unit = "caml_job_close"
+
 (* ── 数据结构 ── *)
 
 type manifest = {
@@ -37,6 +40,7 @@ type manifest = {
   m_args : string list;
   m_permissions : string list;
   m_sha256 : string option;
+  m_signature_pk : string option;  (* 声明了签名时的公钥 hex，校验由 Plugin_signing 完成 *)
 }
 
 type menu_contribution = {
@@ -191,6 +195,7 @@ type process_handle = {
   ph_out : out_channel;     (* 宿主 -> 插件 stdin *)
   ph_in : in_channel;       (* 插件 stdout -> 宿主 *)
   mutable ph_stopping : bool;
+  ph_job : int64;           (* Windows Job Object 句柄，0 表示未启用 *)
 }
 
 type plugin_state = {
@@ -205,6 +210,7 @@ type plugin_state = {
   mutable ps_display_name : string option;
   mutable ps_display_desc : string option;
   mutable ps_consent_ok : bool;
+  mutable ps_signer : string option;  (* 已验证的签名公钥 hex *)
   ps_i18n : (string, (string, string) Hashtbl.t) Hashtbl.t;
 }
 
@@ -221,6 +227,8 @@ type plugin_summary = {
   s_valid : bool;
   s_permissions : string list;
   s_consent_ok : bool;
+  s_signed : bool;
+  s_signer : string option;
 }
 
 (* ── 全局状态 ── *)
@@ -236,6 +244,61 @@ let refresh_ui_ref : (unit -> unit) ref = ref (fun () -> ())
 let execute_commands_ref : (string -> Yojson.Basic.t list -> unit) ref =
   ref (fun _ _ -> ())
 let get_setting_ref : (string -> string option) ref = ref (fun _ -> None)
+
+(* ── 权限模型 ── *)
+
+let known_permissions = [
+  "reader.books";
+  "reader.selection";
+  "ui.menu";
+  "ui.toolbar";
+  "ui.shortcut";
+  "ui.selection_menu";
+  "ui.panel";
+  "ui.dialog";
+  "network";
+]
+
+(** 空权限列表视为旧版无限制插件；声明了权限的插件只拥有列出的能力 *)
+let manifest_has_permission (m : manifest) (perm : string) : bool =
+  m.m_permissions = [] || List.mem perm m.m_permissions
+
+let state_has_permission (st : plugin_state) (perm : string) : bool =
+  match st.ps_manifest with
+  | Some m -> manifest_has_permission m perm
+  | None -> false
+
+let plugin_has_permission (id : string) (perm : string) : bool =
+  match Hashtbl.find_opt plugins id with
+  | Some st -> state_has_permission st perm
+  | None -> false
+
+let permissions_allow_command (perms : string list) (cmd : string) : bool =
+  let all = perms = [] in
+  match String.lowercase_ascii (String.trim cmd) with
+  | "notify" | "show_dialog" -> all || List.mem "ui.dialog" perms
+  | _ -> true
+
+let plugin_allows_command (id : string) (cmd : string) : bool =
+  match Hashtbl.find_opt plugins id with
+  | Some st ->
+      (match st.ps_manifest with
+       | Some m -> permissions_allow_command m.m_permissions cmd
+       | None -> false)
+  | None -> false
+
+(** 按 manifest 声明的权限裁剪贡献点：非空权限列表只保留对应能力 *)
+let filter_contributions (permissions : string list)
+    (c : contributions) : contributions =
+  let ok perm = permissions = [] || List.mem perm permissions in
+  {
+    menu = if ok "ui.menu" then c.menu else [];
+    toolbar = if ok "ui.toolbar" then c.toolbar else [];
+    shortcuts = if ok "ui.shortcut" then c.shortcuts else [];
+    selection = if ok "ui.selection_menu" then c.selection else [];
+    left_sidebar = if ok "ui.panel" then c.left_sidebar else None;
+    right_tabs = if ok "ui.panel" then c.right_tabs else [];
+  }
 
 type incoming =
   | Line of string * int * string
@@ -356,18 +419,43 @@ let parse_manifest (json : Yojson.Basic.t) : (manifest, string) result =
         min_app_version !host_version_ref;
     let args = string_list_field "args" fields in
     let permissions = string_list_field "permissions" fields in
+    let is_hex_string s =
+      (let ok = ref true in
+       String.iter (fun c ->
+         if not ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) then
+           ok := false) s;
+       !ok)
+    in
     let sha256 =
       match List.assoc_opt "sha256" fields with
       | None -> None
       | Some (`String s) ->
           let h = String.lowercase_ascii (String.trim s) in
-          let is_hex c =
-            (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-          in
-          if String.length h <> 64 || not (String.for_all is_hex h) then
+          if String.length h <> 64 || not (is_hex_string h) then
             fail_manifest "invalid sha256 field (expected 64 hex characters)";
           Some h
       | Some _ -> fail_manifest "sha256 field must be a string"
+    in
+    let signature_pk =
+      match List.assoc_opt "signature" fields with
+      | None -> None
+      | Some (`Assoc sf) ->
+          let req_sig_str k =
+            match List.assoc_opt k sf with
+            | Some (`String s) -> String.trim s
+            | _ -> fail_manifest "signature.%s must be a string" k
+          in
+          let alg = String.lowercase_ascii (req_sig_str "algorithm") in
+          if alg <> "ed25519" then
+            fail_manifest "unsupported signature algorithm: %s" alg;
+          let pk = String.lowercase_ascii (req_sig_str "public_key") in
+          let value = String.lowercase_ascii (req_sig_str "value") in
+          if String.length pk <> 64 || not (is_hex_string pk) then
+            fail_manifest "invalid signature.public_key (expected 64 hex chars)";
+          if String.length value <> 128 || not (is_hex_string value) then
+            fail_manifest "invalid signature.value (expected 128 hex chars)";
+          Some pk
+      | Some _ -> fail_manifest "signature field must be an object"
     in
     Ok {
       m_id = id;
@@ -382,6 +470,7 @@ let parse_manifest (json : Yojson.Basic.t) : (manifest, string) result =
       m_args = args;
       m_permissions = permissions;
       m_sha256 = sha256;
+      m_signature_pk = signature_pk;
     }
   with Manifest_error msg -> Error msg
 
@@ -914,32 +1003,57 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
         in
         match parsed with
         | Ok m ->
-            if Hashtbl.mem plugins m.m_id then begin
-              let id = name in
-              let st = {
-                ps_id = id; ps_dir = dir; ps_manifest = None;
-                ps_enabled = false; ps_status = Failed "duplicate plugin id";
-                ps_contributions = empty_contributions; ps_proc = None;
-                ps_error = Some ("duplicate plugin id: " ^ m.m_id);
-                ps_display_name = None; ps_display_desc = None;
-                ps_consent_ok = false;
-                ps_i18n = load_plugin_i18n dir;
-              } in
-              Hashtbl.replace plugins id st;
-              plugin_order := !plugin_order @ [id]
-            end else begin
-              let st = {
-                ps_id = m.m_id; ps_dir = dir; ps_manifest = Some m;
-                ps_enabled = true; ps_status = Stopped;
-                ps_contributions = empty_contributions; ps_proc = None;
-                ps_error = None;
-                ps_display_name = None; ps_display_desc = None;
-                ps_consent_ok = false;
-                ps_i18n = load_plugin_i18n dir;
-              } in
-              Hashtbl.replace plugins m.m_id st;
-              plugin_order := !plugin_order @ [m.m_id]
-            end
+            let sig_check =
+              match m.m_signature_pk with
+              | None -> Ok None
+              | Some _ ->
+                  (match Plugin_signing.verify_dir dir with
+                   | Plugin_signing.Valid pk -> Ok (Some pk)
+                   | Plugin_signing.Invalid msg ->
+                       Error ("invalid plugin signature: " ^ msg)
+                   | Plugin_signing.Unsigned ->
+                       Error "invalid plugin signature: missing signature data")
+            in
+            (match sig_check with
+             | Error msg ->
+                 let st = {
+                   ps_id = name; ps_dir = dir; ps_manifest = None;
+                   ps_enabled = false; ps_status = Failed msg;
+                   ps_contributions = empty_contributions; ps_proc = None;
+                   ps_error = Some msg;
+                   ps_display_name = None; ps_display_desc = None;
+                   ps_consent_ok = false; ps_signer = None;
+                   ps_i18n = load_plugin_i18n dir;
+                 } in
+                 Hashtbl.replace plugins name st;
+                 plugin_order := !plugin_order @ [name]
+             | Ok signer ->
+                 if Hashtbl.mem plugins m.m_id then begin
+                   let id = name in
+                   let st = {
+                     ps_id = id; ps_dir = dir; ps_manifest = None;
+                     ps_enabled = false; ps_status = Failed "duplicate plugin id";
+                     ps_contributions = empty_contributions; ps_proc = None;
+                     ps_error = Some ("duplicate plugin id: " ^ m.m_id);
+                     ps_display_name = None; ps_display_desc = None;
+                     ps_consent_ok = false; ps_signer = None;
+                     ps_i18n = load_plugin_i18n dir;
+                   } in
+                   Hashtbl.replace plugins id st;
+                   plugin_order := !plugin_order @ [id]
+                 end else begin
+                   let st = {
+                     ps_id = m.m_id; ps_dir = dir; ps_manifest = Some m;
+                     ps_enabled = true; ps_status = Stopped;
+                     ps_contributions = empty_contributions; ps_proc = None;
+                     ps_error = None;
+                     ps_display_name = None; ps_display_desc = None;
+                     ps_consent_ok = false; ps_signer = signer;
+                     ps_i18n = load_plugin_i18n dir;
+                   } in
+                   Hashtbl.replace plugins m.m_id st;
+                   plugin_order := !plugin_order @ [m.m_id]
+                 end)
         | Error msg ->
             let st = {
               ps_id = name; ps_dir = dir; ps_manifest = None;
@@ -947,7 +1061,7 @@ let scan_plugins ~(data_dir : string) ~(host_version : string) : unit =
               ps_contributions = empty_contributions; ps_proc = None;
               ps_error = Some msg;
               ps_display_name = None; ps_display_desc = None;
-              ps_consent_ok = false;
+              ps_consent_ok = false; ps_signer = None;
               ps_i18n = load_plugin_i18n dir;
             } in
             Hashtbl.replace plugins name st;
@@ -1056,6 +1170,15 @@ let resolve_entry (dir : string) (entrypoint : string) : string =
 let spawn_plugin (st : plugin_state) (m : manifest) : bool =
   try
     let exe = resolve_entry st.ps_dir m.m_entrypoint in
+    (match m.m_signature_pk with
+     | None -> ()
+     | Some _ ->
+         (match Plugin_signing.verify_dir st.ps_dir with
+          | Plugin_signing.Valid _ -> ()
+          | Plugin_signing.Invalid msg ->
+              failwith ("plugin signature invalid: " ^ msg)
+          | Plugin_signing.Unsigned ->
+              failwith "plugin signature missing"));
     (match m.m_sha256 with
      | None -> ()
      | Some expected ->
@@ -1073,10 +1196,21 @@ let spawn_plugin (st : plugin_state) (m : manifest) : bool =
         m.m_args
     in
     let argv = Array.of_list (exe :: args) in
+    let plugin_data_dir =
+      let base =
+        match !data_dir_ref with Some d -> d | None -> "."
+      in
+      let d =
+        Filename.concat (Filename.concat base "plugin-data") st.ps_id
+      in
+      (try mkdir_p d with _ -> ());
+      d
+    in
     let env =
       Array.append (Unix.environment ())
         [| "LABB_PLUGIN_ID=" ^ st.ps_id;
            "LABB_PLUGIN_DIR=" ^ st.ps_dir;
+           "LABB_PLUGIN_DATA=" ^ plugin_data_dir;
            "LABB_API_VERSION=" ^ string_of_int api_version |]
     in
     let in_r, in_w = Unix.pipe () in
@@ -1103,7 +1237,11 @@ let spawn_plugin (st : plugin_state) (m : manifest) : bool =
     let ic = Unix.in_channel_of_descr out_r in
     (try set_binary_mode_out oc true with _ -> ());
     (try set_binary_mode_in ic true with _ -> ());
-    let handle = { ph_pid = pid; ph_out = oc; ph_in = ic; ph_stopping = false } in
+    let job = try job_attach_pid pid with _ -> 0L in
+    let handle =
+      { ph_pid = pid; ph_out = oc; ph_in = ic; ph_stopping = false;
+        ph_job = job }
+    in
     st.ps_proc <- Some handle;
     st.ps_status <- Running;
     st.ps_error <- None;
@@ -1135,22 +1273,27 @@ let process_alive (pid : int) : bool =
   | Unix.Unix_error (Unix.ECHILD, _, _) -> false
   | _ -> false
 
-(* 优雅退出宽限期：先发送 shutdown + 关闭 stdin；超过 1 秒仍未退出则强制结束 *)
-let watch_and_reap_process (pid : int) : unit =
+(* 优雅退出宽限期：先发送 shutdown + 关闭 stdin；超过 1 秒仍未退出则强制结束。
+   进程结束/强杀后关闭 Windows Job Object，确保插件派生的子进程一并清理。 *)
+let watch_and_reap_process (pid : int) (job : int64) : unit =
   ignore (Thread.create (fun () ->
-    let deadline = Unix.gettimeofday () +. 1.0 in
-    let rec loop () =
-      if process_alive pid then begin
-        if Unix.gettimeofday () < deadline then begin
-          Unix.sleepf 0.05;
-          loop ()
-        end else begin
-          (try Unix.kill pid Sys.sigkill with _ -> ());
-          (try ignore (Unix.waitpid [] pid) with _ -> ())
-        end
-      end
-    in
-    try loop () with _ -> ()) ())
+    (try
+       let deadline = Unix.gettimeofday () +. 1.0 in
+       let rec loop () =
+         if process_alive pid then begin
+           if Unix.gettimeofday () < deadline then begin
+             Unix.sleepf 0.05;
+             loop ()
+           end else begin
+             (try Unix.kill pid Sys.sigkill with _ -> ());
+             (try ignore (Unix.waitpid [] pid) with _ -> ())
+           end
+         end
+       in
+       loop ()
+     with _ -> ());
+    if job <> 0L then
+      (try job_close job with _ -> ())) ())
 
 let stop_plugin (st : plugin_state) : unit =
   match st.ps_proc with
@@ -1164,7 +1307,7 @@ let stop_plugin (st : plugin_state) : unit =
          flush p.ph_out
        with _ -> ());
       (try close_out p.ph_out with _ -> ());
-      watch_and_reap_process p.ph_pid;
+      watch_and_reap_process p.ph_pid p.ph_job;
       st.ps_proc <- None;
       st.ps_status <- Stopped;
       st.ps_contributions <- empty_contributions
@@ -1192,7 +1335,15 @@ let handle_plugin_line (st : plugin_state) (line : string) : unit =
   | Some (`Assoc fields) ->
       (match List.assoc_opt "type" fields with
        | Some (`String "register") ->
-           let contribs = parse_contributions (`Assoc fields) in
+           let perms =
+             match st.ps_manifest with
+             | Some m -> m.m_permissions
+             | None -> []
+           in
+           let contribs =
+             parse_contributions (`Assoc fields)
+             |> filter_contributions perms
+           in
            st.ps_contributions <- contribs;
            (match List.assoc_opt "name" fields with
             | Some (`String s) when String.trim s <> "" ->
@@ -1204,15 +1355,26 @@ let handle_plugin_line (st : plugin_state) (line : string) : unit =
             | _ -> ());
            (try !refresh_ui_ref () with _ -> ())
        | Some (`String ("commands" | "response")) ->
-           let commands =
+           let raw_commands =
              match List.assoc_opt "commands" fields with
              | Some (`List xs) -> xs
              | _ -> []
            in
-           (try !execute_commands_ref st.ps_id commands
-            with exn ->
-              Printf.eprintf "[Plugins] command error: %s\n%!"
-                (Printexc.to_string exn))
+           let allowed cmd =
+             match cmd with
+             | `Assoc f ->
+                 (match List.assoc_opt "cmd" f with
+                  | Some (`String name) ->
+                      plugin_allows_command st.ps_id name
+                  | _ -> false)
+             | _ -> false
+           in
+           let commands = List.filter allowed raw_commands in
+           if commands <> [] then
+             (try !execute_commands_ref st.ps_id commands
+              with exn ->
+                Printf.eprintf "[Plugins] command error: %s\n%!"
+                  (Printexc.to_string exn))
        | _ -> ())
   | Some _ -> ()
 
@@ -1258,16 +1420,31 @@ let has_running_plugins () : bool =
 
 (* ── 宿主 -> 插件事件 ── *)
 
-let send_event (name : string) (fields : (string * Yojson.Basic.t) list) : unit =
+let send_event_where (pred : plugin_state -> bool) (name : string)
+    (fields : (string * Yojson.Basic.t) list) : unit =
   let base = [("type", `String "event"); ("name", `String name)] in
   let json = `Assoc (base @ fields) in
   Hashtbl.iter (fun _ st ->
-    if st.ps_manifest <> None && st.ps_enabled then send_json st json
+    if st.ps_manifest <> None && st.ps_enabled && pred st then
+      send_json st json
   ) plugins
+
+let send_event (name : string) (fields : (string * Yojson.Basic.t) list) : unit =
+  send_event_where (fun _ -> true) name fields
+
+(** 仅向指定插件发送事件（例如弹窗按钮回调，避免广播给其他插件） *)
+let send_event_to (plugin_id : string) (name : string)
+    (fields : (string * Yojson.Basic.t) list) : unit =
+  match Hashtbl.find_opt plugins plugin_id with
+  | Some st when st.ps_manifest <> None && st.ps_enabled ->
+      let base = [("type", `String "event"); ("name", `String name)] in
+      send_json st (`Assoc (base @ fields))
+  | _ -> ()
 
 let dispatch_book_open ~(id : string) ~(title : string) ~(author : string)
     ~(file_path : string) ~(total_pages : int) : unit =
-  send_event "book_open" [
+  send_event_where (fun st -> state_has_permission st "reader.books")
+    "book_open" [
     ("book_id", `String id);
     ("title", `String title);
     ("author", `String author);
@@ -1275,10 +1452,13 @@ let dispatch_book_open ~(id : string) ~(title : string) ~(author : string)
     ("total_pages", `Int total_pages);
   ]
 
-let dispatch_book_close () : unit = send_event "book_close" []
+let dispatch_book_close () : unit =
+  send_event_where (fun st -> state_has_permission st "reader.books")
+    "book_close" []
 
 let dispatch_page_change ~(page : int) ~(total_pages : int) : unit =
-  send_event "page_change" [
+  send_event_where (fun st -> state_has_permission st "reader.books")
+    "page_change" [
     ("page", `Int page);
     ("total_pages", `Int total_pages);
   ]
@@ -1307,7 +1487,8 @@ let dispatch_selection_change ~(text : string)
       | Some (ch, s, e) -> `List [`Int ch; `Int s; `Int e]
       | None -> `Null);
   ] in
-  send_event "selection_change" fields
+  send_event_where (fun st -> state_has_permission st "reader.selection")
+    "selection_change" fields
 
 let invoke (id : string) (action_id : string) (context : Yojson.Basic.t) : unit =
   match Hashtbl.find_opt plugins id with
@@ -1362,6 +1543,8 @@ let list_plugins () : plugin_summary list =
           s_valid = valid;
           s_permissions = perms;
           s_consent_ok = st.ps_consent_ok;
+          s_signed = st.ps_signer <> None;
+          s_signer = st.ps_signer;
         }) !plugin_order
 
 let grant_permissions ~(save_setting : string -> string -> unit)
@@ -1544,7 +1727,23 @@ let install_zip (zip_path : string) : (string * string, string) result =
                              "entrypoint sha256 mismatch: expected %s, got %s"
                              expected actual)
               in
-              match hash_check with
+              let signature_check =
+                match m.m_signature_pk with
+                | None -> Ok ()
+                | Some _ ->
+                    (match Plugin_signing.verify_dir temp with
+                     | Plugin_signing.Valid _ -> Ok ()
+                     | Plugin_signing.Invalid msg ->
+                         Error ("invalid plugin signature: " ^ msg)
+                     | Plugin_signing.Unsigned ->
+                         Error "invalid plugin signature: missing signature data")
+              in
+              let verify_result =
+                match signature_check with
+                | Error _ as e -> e
+                | Ok () -> hash_check
+              in
+              match verify_result with
               | Error msg ->
                   ignore (remove_dir_rec temp);
                   Error msg
@@ -1636,19 +1835,7 @@ let read_log_tail ?(max_lines = 200) ?(max_bytes = 262144) (path : string) :
       String.concat "\n" tail)
   with _ -> ""
 
-(* ── 权限与远程图片缓存 ── *)
-
-(** 空权限列表视为旧版无限制插件；声明了权限的插件只拥有列出的能力 *)
-let manifest_has_permission (m : manifest) (perm : string) : bool =
-  m.m_permissions = [] || List.mem perm m.m_permissions
-
-let plugin_has_permission (id : string) (perm : string) : bool =
-  match Hashtbl.find_opt plugins id with
-  | Some st ->
-      (match st.ps_manifest with
-       | Some m -> manifest_has_permission m perm
-       | None -> false)
-  | None -> false
+(* ── 远程图片缓存 ── *)
 
 let valid_http_url (url : string) : bool =
   let url = String.trim url in

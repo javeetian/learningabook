@@ -374,5 +374,7 @@
   "plugin.open_folder": "Öppna mapp",
   "plugin.view_log": "Visa logg",
   "plugin.log_title": "Tilläggslogg",
-  "plugin.log_empty": "Ingen loggutdata än."
+  "plugin.log_empty": "Ingen loggutdata än.",
+  "plugin.signed": "Signerad",
+  "plugin.unsigned": "Osignerad"
 }

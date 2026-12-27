@@ -374,5 +374,7 @@
   "plugin.open_folder": "Отвори папка",
   "plugin.view_log": "Прикажи дневник",
   "plugin.log_title": "Дневник на додатокот",
-  "plugin.log_empty": "Сè уште нема излез од дневник."
+  "plugin.log_empty": "Сè уште нема излез од дневник.",
+  "plugin.signed": "Потпишано",
+  "plugin.unsigned": "Непотпишано"
 }

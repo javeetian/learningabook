@@ -9,5 +9,5 @@
   "runtime": "process",
   "entrypoint": "python",
   "args": ["${plugin_dir}/plugin.py"],
-  "permissions": ["reader.selection", "ui.menu", "ui.toolbar", "ui.dialog"]
+  "permissions": ["reader.selection", "ui.menu", "ui.toolbar", "ui.shortcut", "ui.selection_menu", "ui.panel", "ui.dialog"]
 }

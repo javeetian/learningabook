@@ -374,5 +374,7 @@
   "plugin.open_folder": "Open Folder",
   "plugin.view_log": "View Log",
   "plugin.log_title": "Plugin Log",
-  "plugin.log_empty": "No log output yet."
+  "plugin.log_empty": "No log output yet.",
+  "plugin.signed": "Signed",
+  "plugin.unsigned": "Unsigned"
 }

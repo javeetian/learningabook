@@ -374,5 +374,7 @@
   "plugin.open_folder": "Odpri mapo",
   "plugin.view_log": "Prikaži dnevnik",
   "plugin.log_title": "Dnevnik vtičnika",
-  "plugin.log_empty": "Dnevnika še ni."
+  "plugin.log_empty": "Dnevnika še ni.",
+  "plugin.signed": "Podpisano",
+  "plugin.unsigned": "Nepodpisano"
 }

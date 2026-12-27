@@ -374,5 +374,7 @@
   "plugin.open_folder": "Fungua folda",
   "plugin.view_log": "Tazama logi",
   "plugin.log_title": "Logi ya programu jalizi",
-  "plugin.log_empty": "Hakuna matokeo ya logi bado."
+  "plugin.log_empty": "Hakuna matokeo ya logi bado.",
+  "plugin.signed": "Imesainiwa",
+  "plugin.unsigned": "Haijasainiwa"
 }

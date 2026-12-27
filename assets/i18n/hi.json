@@ -374,5 +374,7 @@
   "plugin.open_folder": "फ़ोल्डर खोलें",
   "plugin.view_log": "लॉग देखें",
   "plugin.log_title": "प्लगइन लॉग",
-  "plugin.log_empty": "अभी तक कोई लॉग आउटपुट नहीं।"
+  "plugin.log_empty": "अभी तक कोई लॉग आउटपुट नहीं।",
+  "plugin.signed": "हस्ताक्षरित",
+  "plugin.unsigned": "अहस्ताक्षरित"
 }

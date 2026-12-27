@@ -374,5 +374,7 @@
   "plugin.open_folder": "Opna möppu",
   "plugin.view_log": "Skoða annál",
   "plugin.log_title": "Viðbótarlisti",
-  "plugin.log_empty": "Engin annálsúttak ennþá."
+  "plugin.log_empty": "Engin annálsúttak ennþá.",
+  "plugin.signed": "Undirritað",
+  "plugin.unsigned": "Óundirritað"
 }

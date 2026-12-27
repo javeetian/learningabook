@@ -374,5 +374,7 @@
   "plugin.open_folder": "Avaa kansio",
   "plugin.view_log": "Näytä loki",
   "plugin.log_title": "Liitännäisen loki",
-  "plugin.log_empty": "Lokia ei vielä ole."
+  "plugin.log_empty": "Lokia ei vielä ole.",
+  "plugin.signed": "Allekirjoitettu",
+  "plugin.unsigned": "Allekirjoittamaton"
 }

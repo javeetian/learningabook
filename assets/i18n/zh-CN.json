@@ -374,5 +374,7 @@
   "plugin.open_folder": "打开目录",
   "plugin.view_log": "查看日志",
   "plugin.log_title": "插件日志",
-  "plugin.log_empty": "暂无日志"
+  "plugin.log_empty": "暂无日志",
+  "plugin.signed": "已签名",
+  "plugin.unsigned": "未签名"
 }

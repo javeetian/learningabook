@@ -374,5 +374,7 @@
   "plugin.open_folder": "폴더 열기",
   "plugin.view_log": "로그 보기",
   "plugin.log_title": "플러그인 로그",
-  "plugin.log_empty": "아직 로그 출력이 없습니다."
+  "plugin.log_empty": "아직 로그 출력이 없습니다.",
+  "plugin.signed": "서명됨",
+  "plugin.unsigned": "서명 안 됨"
 }

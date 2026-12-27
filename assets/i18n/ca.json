@@ -374,5 +374,7 @@
   "plugin.open_folder": "Obre la carpeta",
   "plugin.view_log": "Mostra el registre",
   "plugin.log_title": "Registre del complement",
-  "plugin.log_empty": "Encara no hi ha sortida de registre."
+  "plugin.log_empty": "Encara no hi ha sortida de registre.",
+  "plugin.signed": "Signat",
+  "plugin.unsigned": "No signat"
 }

@@ -22,6 +22,9 @@ import os
 import sys
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plugin_signing
+
 SKIP_DIRS = {"__pycache__", ".git", "dist", ".idea", ".vscode"}
 SKIP_FILES = {"plugin.log", ".DS_Store"}
 
@@ -46,7 +49,9 @@ def main():
     ap.add_argument("--output", "-o", default=None,
                     help="output zip path (default: dist/<id>-<version>.zip)")
     ap.add_argument("--write-manifest", action="store_true",
-                    help="also update manifest.json in plugin_dir with computed sha256")
+                    help="also update manifest.json in plugin_dir with computed sha256/signature")
+    ap.add_argument("--key", default=None,
+                    help="Ed25519 signing key JSON (from tools/plugin_signing.py keygen); signs the packaged manifest")
     args = ap.parse_args()
 
     plugin_dir = os.path.abspath(args.plugin_dir)
@@ -94,6 +99,26 @@ def main():
             manifest.pop("sha256", None)
         print(f"WARNING: entrypoint '{entrypoint}' is not a file inside the plugin directory; sha256 skipped",
               file=sys.stderr)
+
+    if args.key:
+        try:
+            manifest = plugin_signing.sign_manifest(manifest, plugin_dir, args.key)
+        except Exception as exc:
+            sys.exit(f"ERROR: cannot sign plugin package: {exc}")
+        pk_hex = manifest["signature"]["public_key"]
+        print(
+            f"signed package: public_key={pk_hex} "
+            f"fingerprint={plugin_signing.key_fingerprint(pk_hex)}"
+        )
+    elif "signature" in manifest:
+        status, detail = plugin_signing.verify_manifest(manifest, plugin_dir)
+        if status != "valid":
+            print(
+                f"WARNING: existing signature is not valid ({detail}); "
+                "removing it from the packaged manifest",
+                file=sys.stderr,
+            )
+            manifest.pop("signature", None)
 
     if args.write_manifest:
         with open(manifest_path, "w", encoding="utf-8") as f:

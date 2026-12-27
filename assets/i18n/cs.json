@@ -374,5 +374,7 @@
   "plugin.open_folder": "Otevřít složku",
   "plugin.view_log": "Zobrazit protokol",
   "plugin.log_title": "Protokol pluginu",
-  "plugin.log_empty": "Zatím žádný výstup protokolu."
+  "plugin.log_empty": "Zatím žádný výstup protokolu.",
+  "plugin.signed": "Podepsáno",
+  "plugin.unsigned": "Nepodepsáno"
 }

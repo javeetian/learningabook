@@ -374,5 +374,7 @@
   "plugin.open_folder": "Mappa megnyitása",
   "plugin.view_log": "Napló megtekintése",
   "plugin.log_title": "Bővítmény naplója",
-  "plugin.log_empty": "Még nincs naplókimenet."
+  "plugin.log_empty": "Még nincs naplókimenet.",
+  "plugin.signed": "Aláírva",
+  "plugin.unsigned": "Aláíratlan"
 }

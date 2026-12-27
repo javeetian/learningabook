@@ -374,5 +374,7 @@
   "plugin.open_folder": "Hap dosjen",
   "plugin.view_log": "Shiko regjistrin",
   "plugin.log_title": "Regjistri i shtojcës",
-  "plugin.log_empty": "Nuk ka ende dalje regjistri."
+  "plugin.log_empty": "Nuk ka ende dalje regjistri.",
+  "plugin.signed": "E nënshkruar",
+  "plugin.unsigned": "E panënshkruar"
 }

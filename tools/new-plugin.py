@@ -85,7 +85,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--permissions",
-        default="reader.selection,ui.menu,ui.toolbar,ui.dialog",
+        default="reader.selection,ui.menu,ui.toolbar,ui.selection_menu,ui.panel,ui.dialog",
         help="comma-separated permissions; empty or 'none' for no permissions",
     )
     parser.add_argument(

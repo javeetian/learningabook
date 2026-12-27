@@ -374,5 +374,7 @@
   "plugin.open_folder": "Atidaryti aplanką",
   "plugin.view_log": "Rodyti žurnalą",
   "plugin.log_title": "Papildinio žurnalas",
-  "plugin.log_empty": "Žurnalo išvesties dar nėra."
+  "plugin.log_empty": "Žurnalo išvesties dar nėra.",
+  "plugin.signed": "Pasirašyta",
+  "plugin.unsigned": "Nepasirašyta"
 }

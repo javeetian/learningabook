@@ -1028,6 +1028,50 @@ let test_external_plugins () =
   check "sha256 test vector empty"
     (Sha256.digest_string_hex ""
      = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  (* SHA-512 与 Ed25519 RFC 8032 测试向量 *)
+  eq_str "sha512 test vector abc"
+    (Sha512.digest_string_hex "abc")
+    "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+     2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+  let hex_bytes h =
+    match Ed25519.string_of_hex h with
+    | Some s -> s
+    | None -> failwith ("invalid hex in test: " ^ h)
+  in
+  let seed1 =
+    hex_bytes
+      "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+  in
+  let pk1 = Ed25519.public_key_of_seed seed1 in
+  eq_str "ed25519 public key vector 1"
+    (Ed25519.hex_of_string pk1)
+    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+  let sig1 = Ed25519.sign ~seed:seed1 ~msg:"" in
+  eq_str "ed25519 signature vector 1"
+    (Ed25519.hex_of_string sig1)
+    "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
+     5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+  check "ed25519 verify vector 1"
+    (Ed25519.verify ~public_key:pk1 ~signature:sig1 ~msg:"");
+  check "ed25519 verify rejects tampered message"
+    (not (Ed25519.verify ~public_key:pk1 ~signature:sig1 ~msg:"x"));
+  let seed2 =
+    hex_bytes
+      "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+  in
+  let pk2 = Ed25519.public_key_of_seed seed2 in
+  eq_str "ed25519 public key vector 2"
+    (Ed25519.hex_of_string pk2)
+    "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c";
+  let sig2 = Ed25519.sign ~seed:seed2 ~msg:"\x72" in
+  eq_str "ed25519 signature vector 2"
+    (Ed25519.hex_of_string sig2)
+    "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da\
+     085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00";
+  check "ed25519 verify vector 2"
+    (Ed25519.verify ~public_key:pk2 ~signature:sig2 ~msg:"\x72");
+  check "ed25519 reject bad signature"
+    (not (Ed25519.verify ~public_key:pk2 ~signature:sig1 ~msg:"\x72"));
   rm_rf base;
   let pdir = Filename.concat base "plugins/exttest" in
   mkdir_p pdir;
@@ -1053,6 +1097,15 @@ let test_external_plugins () =
       if s = "" then "python" else s
     else "python"
   in
+  let run_cmd prog args =
+    let argv = Array.of_list (prog :: args) in
+    let pid =
+      Unix.create_process prog argv Unix.stdin Unix.stdout Unix.stderr
+    in
+    match snd (Unix.waitpid [] pid) with
+    | Unix.WEXITED c -> c
+    | _ -> -1
+  in
   let manifest_json =
     Yojson.Basic.to_string
       (`Assoc [
@@ -1065,7 +1118,11 @@ let test_external_plugins () =
         ("runtime", `String "process");
         ("entrypoint", `String python_exe);
         ("args", `List [`String "${plugin_dir}/plugin.py"]);
-        ("permissions", `List [`String "reader.selection"; `String "ui.menu"]);
+        ("permissions", `List [
+          `String "reader.selection"; `String "ui.menu";
+          `String "ui.toolbar"; `String "ui.shortcut";
+          `String "ui.selection_menu"; `String "ui.panel";
+          `String "ui.dialog";]);
       ])
   in
   write_file (Filename.concat pdir "manifest.json") manifest_json;
@@ -1145,7 +1202,10 @@ for line in sys.stdin:
        check "external plugin disabled until permission consent"
          (not p.External_plugins.s_enabled && not p.External_plugins.s_consent_ok);
        eq_int "external plugin permissions parsed"
-         (List.length p.External_plugins.s_permissions) 2;
+         (List.length p.External_plugins.s_permissions) 7;
+       check "external plugin permissions query"
+         (External_plugins.plugin_has_permission "exttest" "ui.menu"
+          && not (External_plugins.plugin_has_permission "exttest" "network"));
        check "external plugin valid" p.External_plugins.s_valid
    | _ -> check "external plugin scanned list" false);
   External_plugins.set_enabled_persistent ~save_setting "exttest" true;
@@ -1276,6 +1336,32 @@ for line in sys.stdin:
    | Error msg -> check "external manifest rejects bad sha256"
        (contains_sub msg "sha256")
    | Ok _ -> check "external manifest rejects bad sha256" false);
+  (match
+     External_plugins.parse_manifest
+       (`Assoc [
+          ("id", `String "badsig");
+          ("api_version", `Int 1);
+          ("entrypoint", `String "x");
+          ("signature", `Assoc [
+             ("algorithm", `String "rsa");
+             ("public_key", `String (String.make 64 'a'));
+             ("value", `String (String.make 128 'b'));
+           ]);
+        ])
+   with
+   | Error msg -> check "external manifest rejects unsupported signature algorithm"
+       (contains_sub msg "signature")
+   | Ok _ -> check "external manifest rejects unsupported signature algorithm" false);
+  check "plugin signing canonical json"
+    (Plugin_signing.canonical_json
+       (`Assoc [
+          ("b", `List [`Int 1; `String "x\ny"]);
+          ("a", `Assoc [
+             ("z", `Bool true);
+             ("k", `String "q\"\\");
+           ]);
+        ])
+     = {|{"a":{"k":"q\"\\","z":true},"b":[1,"x\ny"]}|});
   let make_zip ~src ~dst =
     try
       let z = Zip.open_out dst in
@@ -1352,6 +1438,62 @@ for line in sys.stdin:
     (not (List.exists (fun (p : External_plugins.plugin_summary) ->
           p.External_plugins.s_id = "zipbad")
         (External_plugins.list_plugins ())));
+  (* 签名包：keygen -> pack-plugin --key -> install -> 验证；篡改拒绝 *)
+  let key_path = Filename.concat base "signing_key.json" in
+  let key_rc = run_cmd python_exe
+    ["tools/plugin_signing.py"; "keygen"; "-o"; key_path; "--force"]
+  in
+  eq_int "plugin signing keygen exit" key_rc 0;
+  let pubkey_hex =
+    try
+      match Yojson.Basic.from_file key_path with
+      | `Assoc f ->
+          (match List.assoc_opt "public_key" f with
+           | Some (`String s) -> s
+           | _ -> "")
+      | _ -> ""
+    with _ -> ""
+  in
+  check "plugin signing keygen public key" (String.length pubkey_hex = 64);
+  let sign_src = Filename.concat base "sign_src" in
+  let sign_zip = Filename.concat base "signtest.zip" in
+  make_src sign_src "signtest" py_sha;
+  let pack_rc = run_cmd python_exe
+    ["tools/pack-plugin.py"; sign_src; "-o"; sign_zip; "--key"; key_path]
+  in
+  eq_int "plugin signing pack exit" pack_rc 0;
+  (match External_plugins.install_zip sign_zip with
+   | Ok (pid, _name) -> eq_str "signed plugin installed id" pid "signtest"
+   | Error msg -> check ("signed plugin install ok: " ^ msg) false);
+  (match List.find_opt (fun (p : External_plugins.plugin_summary) ->
+       p.External_plugins.s_id = "signtest")
+       (External_plugins.list_plugins ()) with
+   | Some p ->
+       check "signed plugin marked signed"
+         (p.External_plugins.s_signed
+          && p.External_plugins.s_signer = Some pubkey_hex)
+   | None -> check "signed plugin listed" false);
+  check "plugin_signing verify dir valid"
+    (match Plugin_signing.verify_dir
+             (Filename.concat base "plugins/signtest") with
+     | Plugin_signing.Valid pk -> pk = pubkey_hex
+     | _ -> false);
+  let bad_sign_src = Filename.concat base "sign_src_bad" in
+  let bad_sign_zip = Filename.concat base "signtest_bad.zip" in
+  mkdir_p bad_sign_src;
+  write_file (Filename.concat bad_sign_src "manifest.json")
+    (read_text (Filename.concat base "plugins/signtest/manifest.json"));
+  write_file (Filename.concat bad_sign_src "plugin.py") "tampered = True\n";
+  check "signed make tamper zip"
+    (make_zip ~src:bad_sign_src ~dst:bad_sign_zip);
+  (match External_plugins.install_zip bad_sign_zip with
+   | Error msg ->
+       check "signed install rejects tampered package"
+         (contains_sub msg "signature")
+   | Ok _ -> check "signed install rejects tampered package" false);
+  ignore (External_plugins.uninstall "signtest");
+  check "signed plugin uninstall removed"
+    (not (Sys.file_exists (Filename.concat base "plugins/signtest")));
   let bad_dir = Filename.concat base "plugins/badext" in
   mkdir_p bad_dir;
   write_file (Filename.concat bad_dir "manifest.json")
@@ -1545,6 +1687,50 @@ for line in sys.stdin:
     (External_plugins.looks_like_image "\137PNG\r\n\026\nrest"
      && not (External_plugins.looks_like_image "<html></html>")
      && External_plugins.looks_like_image "<svg xmlns=\"x\"></svg>");
+  (* 权限裁剪与指令权限 *)
+  let full_contrib =
+    External_plugins.parse_contributions (`Assoc [
+      ("menu_items", `List [`Assoc [("id", `String "m")]]);
+      ("toolbar_items", `List [`Assoc [("id", `String "t")]]);
+      ("shortcuts", `List [
+        `Assoc [("id", `String "k"); ("key", `String "F4");
+                ("ctrl", `Bool true)]]);
+      ("selection_items", `List [`Assoc [("id", `String "s")]]);
+      ("left_sidebar", `Assoc [("id", `String "l")]);
+      ("right_sidebar_tabs", `List [`Assoc [("id", `String "r")]]);
+    ])
+  in
+  let c_menu_only =
+    External_plugins.filter_contributions ["ui.menu"] full_contrib
+  in
+  check "permission filter keeps ui.menu only"
+    (List.length c_menu_only.External_plugins.menu = 1
+     && c_menu_only.External_plugins.toolbar = []
+     && c_menu_only.External_plugins.shortcuts = []
+     && c_menu_only.External_plugins.selection = []
+     && c_menu_only.External_plugins.left_sidebar = None
+     && c_menu_only.External_plugins.right_tabs = []);
+  let c_all = External_plugins.filter_contributions [] full_contrib in
+  check "legacy empty permissions keep all contributions"
+    (List.length c_all.External_plugins.menu = 1
+     && List.length c_all.External_plugins.toolbar = 1
+     && List.length c_all.External_plugins.shortcuts = 1
+     && List.length c_all.External_plugins.selection = 1
+     && c_all.External_plugins.left_sidebar <> None
+     && List.length c_all.External_plugins.right_tabs = 1);
+  let c_panel =
+    External_plugins.filter_contributions ["ui.panel"] full_contrib
+  in
+  check "permission filter keeps ui.panel only"
+    (c_panel.External_plugins.menu = []
+     && c_panel.External_plugins.left_sidebar <> None
+     && List.length c_panel.External_plugins.right_tabs = 1);
+  check "permission command rules"
+    (External_plugins.permissions_allow_command [] "show_dialog"
+     && External_plugins.permissions_allow_command ["ui.dialog"] "show_dialog"
+     && not (External_plugins.permissions_allow_command ["ui.menu"] "show_dialog")
+     && not (External_plugins.permissions_allow_command ["ui.menu"] "notify")
+     && External_plugins.permissions_allow_command ["ui.menu"] "refresh");
   (* 日志末尾读取 *)
   let log_file = Filename.concat base "tail.log" in
   write_file log_file "l1\r\nl2\nl3\nl4\n";
@@ -1588,7 +1774,7 @@ for line in sys.stdin:
          check "new-plugin manifest args"
            (m.External_plugins.m_args = ["${plugin_dir}/plugin.py"]);
          check "new-plugin manifest permissions"
-           (List.length m.External_plugins.m_permissions = 4);
+           (List.length m.External_plugins.m_permissions = 6);
          check "new-plugin i18n en present"
            (Sys.file_exists (Filename.concat gen_dir "i18n/en.json"));
          check "new-plugin plugin.py present"

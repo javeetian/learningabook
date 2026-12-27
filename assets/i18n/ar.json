@@ -374,5 +374,7 @@
   "plugin.open_folder": "فتح المجلد",
   "plugin.view_log": "عرض السجل",
   "plugin.log_title": "سجل الإضافة",
-  "plugin.log_empty": "لا توجد مخرجات سجل بعد."
+  "plugin.log_empty": "لا توجد مخرجات سجل بعد.",
+  "plugin.signed": "موقّع",
+  "plugin.unsigned": "غير موقّع"
 }

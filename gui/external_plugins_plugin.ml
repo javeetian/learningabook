@@ -38,54 +38,73 @@ let book_json (ctx : gui_context) : Yojson.Basic.t =
         ("total_pages", `Int b.Plugin_intf.total_pages);
       ]
 
-let make_context (ctx : gui_context) : Yojson.Basic.t =
+let make_context (ctx : gui_context) (plugin_id : string) : Yojson.Basic.t =
   let text, range = ctx.current_selection () in
+  let sel_ok =
+    External_plugins.plugin_has_permission plugin_id "reader.selection"
+  in
+  let book_ok =
+    External_plugins.plugin_has_permission plugin_id "reader.books"
+  in
   let sel =
-    `Assoc [
-      ("text", `String text);
-      ("range", match range with
-        | Some (s, e) -> `List [`Int s; `Int e]
-        | None -> `Null);
-    ]
+    if sel_ok then
+      `Assoc [
+        ("text", `String text);
+        ("range", match range with
+          | Some (s, e) -> `List [`Int s; `Int e]
+          | None -> `Null);
+      ]
+    else `Assoc [("text", `String ""); ("range", `Null)]
   in
   `Assoc [
-    ("book", book_json ctx);
-    ("page", `Int (ctx.current_page ()));
-    ("total_pages", `Int (ctx.total_pages ()));
-    ("fixed_layout", `Bool (ctx.is_fixed_layout ()));
+    ("book", if book_ok then book_json ctx else `Null);
+    ("page", `Int (if book_ok then ctx.current_page () else 0));
+    ("total_pages", `Int (if book_ok then ctx.total_pages () else 0));
+    ("fixed_layout", `Bool (if book_ok then ctx.is_fixed_layout () else false));
     ("selection", sel);
   ]
 
-let selection_context_json (ctx : gui_context) (sel : selection_menu_context) :
-    Yojson.Basic.t =
+let selection_context_json (ctx : gui_context) (plugin_id : string)
+    (sel : selection_menu_context) : Yojson.Basic.t =
+  let sel_ok =
+    External_plugins.plugin_has_permission plugin_id "reader.selection"
+    || External_plugins.plugin_has_permission plugin_id "ui.selection_menu"
+  in
+  let book_ok =
+    External_plugins.plugin_has_permission plugin_id "reader.books"
+  in
   let highlight =
-    match sel.smc_highlight with
-    | Some h ->
-        `Assoc [
-          ("id", `Int h.Db.h_id);
-          ("color", `String h.Db.h_color);
-          ("style", `String h.Db.h_style);
-        ]
-    | None -> `Null
+    if not sel_ok then `Null
+    else
+      match sel.smc_highlight with
+      | Some h ->
+          `Assoc [
+            ("id", `Int h.Db.h_id);
+            ("color", `String h.Db.h_color);
+            ("style", `String h.Db.h_style);
+          ]
+      | None -> `Null
   in
   let note =
-    match sel.smc_note with
-    | Some n ->
-        `Assoc [
-          ("id", `Int n.Db.n_id);
-          ("content", `String n.Db.n_content);
-        ]
-    | None -> `Null
+    if not sel_ok then `Null
+    else
+      match sel.smc_note with
+      | Some n ->
+          `Assoc [
+            ("id", `Int n.Db.n_id);
+            ("content", `String n.Db.n_content);
+          ]
+      | None -> `Null
   in
   let ch, s, e = sel.smc_range in
   `Assoc [
-    ("book", book_json ctx);
-    ("page", `Int (ctx.current_page ()));
-    ("total_pages", `Int (ctx.total_pages ()));
-    ("fixed_layout", `Bool (ctx.is_fixed_layout ()));
+    ("book", if book_ok then book_json ctx else `Null);
+    ("page", `Int (if book_ok then ctx.current_page () else 0));
+    ("total_pages", `Int (if book_ok then ctx.total_pages () else 0));
+    ("fixed_layout", `Bool (if book_ok then ctx.is_fixed_layout () else false));
     ("selection", `Assoc [
-       ("text", `String sel.smc_text);
-       ("range", `List [`Int ch; `Int s; `Int e]);
+       ("text", `String (if sel_ok then sel.smc_text else ""));
+       ("range", if sel_ok then `List [`Int ch; `Int s; `Int e] else `Null);
        ("highlight", highlight);
        ("note", note);
      ]);
@@ -107,12 +126,12 @@ let json_list_field k fields =
   | _ -> []
 
 let invoke_action (ctx : gui_context) (plugin_id : string) (id : string) =
-  External_plugins.invoke plugin_id id (make_context ctx)
+  External_plugins.invoke plugin_id id (make_context ctx plugin_id)
 
 let invoke_action_extra (ctx : gui_context) (plugin_id : string) (id : string)
     (extra_fields : (string * Yojson.Basic.t) list) =
   let base =
-    match make_context ctx with `Assoc fields -> fields | _ -> []
+    match make_context ctx plugin_id with `Assoc fields -> fields | _ -> []
   in
   External_plugins.invoke plugin_id id (`Assoc (base @ extra_fields))
 
@@ -934,7 +953,7 @@ let show_external_dialog (plugin_id : string)
               | Some v -> event_fields @ [("input_value", `String v)]
               | None -> event_fields
             in
-            External_plugins.send_event "dialog_button" event_fields)
+            External_plugins.send_event_to plugin_id "dialog_button" event_fields)
       in
       let actual_w, _ = Layout.get_size btn in
       (actual_w, btn)) buttons
@@ -1125,7 +1144,7 @@ let selection_menu_items (_ctx : gui_context)
               smi_enabled = None;
               smi_action = (fun ctx sel_ctx ->
                 External_plugins.invoke plugin_id sc.selc_id
-                  (selection_context_json ctx sel_ctx));
+                  (selection_context_json ctx plugin_id sel_ctx));
             }))
 
 let sidebar_widget (ctx : gui_context) : Bogue.Layout.t option =

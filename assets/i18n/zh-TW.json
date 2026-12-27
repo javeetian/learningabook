@@ -374,5 +374,7 @@
   "plugin.open_folder": "開啟資料夾",
   "plugin.view_log": "檢視日誌",
   "plugin.log_title": "外掛日誌",
-  "plugin.log_empty": "尚無日誌"
+  "plugin.log_empty": "尚無日誌",
+  "plugin.signed": "已簽署",
+  "plugin.unsigned": "未簽署"
 }

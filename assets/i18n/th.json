@@ -374,5 +374,7 @@
   "plugin.open_folder": "เปิดโฟลเดอร์",
   "plugin.view_log": "ดูบันทึก",
   "plugin.log_title": "บันทึกปลั๊กอิน",
-  "plugin.log_empty": "ยังไม่มีเอาต์พุตบันทึก"
+  "plugin.log_empty": "ยังไม่มีเอาต์พุตบันทึก",
+  "plugin.signed": "ลงนามแล้ว",
+  "plugin.unsigned": "ยังไม่ลงนาม"
 }

@@ -374,5 +374,7 @@
   "plugin.open_folder": "Åbn mappe",
   "plugin.view_log": "Vis log",
   "plugin.log_title": "Udvidelseslog",
-  "plugin.log_empty": "Ingen logoutput endnu."
+  "plugin.log_empty": "Ingen logoutput endnu.",
+  "plugin.signed": "Signeret",
+  "plugin.unsigned": "Usigneret"
 }

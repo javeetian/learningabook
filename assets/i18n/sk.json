@@ -374,5 +374,7 @@
   "plugin.open_folder": "Otvoriť priečinok",
   "plugin.view_log": "Zobraziť záznam",
   "plugin.log_title": "Záznam pluginu",
-  "plugin.log_empty": "Zatiaľ žiadny výstup záznamu."
+  "plugin.log_empty": "Zatiaľ žiadny výstup záznamu.",
+  "plugin.signed": "Podpísané",
+  "plugin.unsigned": "Nepodpísané"
 }

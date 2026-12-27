@@ -257,6 +257,17 @@ let rec show ~(kernel : Kernel.t option)
         parts := !parts @ [p.External_plugins.s_description];
       if String.trim p.External_plugins.s_author <> "" then
         parts := !parts @ ["by " ^ p.External_plugins.s_author];
+      if p.External_plugins.s_signed then begin
+        let fp =
+          match p.External_plugins.s_signer with
+          | Some pk -> Plugin_signing.fingerprint pk
+          | None -> ""
+        in
+        parts := !parts @
+          [Locale.tr "plugin.signed"
+           ^ (if fp = "" then "" else " (" ^ fp ^ ")")]
+      end else
+        parts := !parts @ [Locale.tr "plugin.unsigned"];
       if p.External_plugins.s_permissions <> [] then begin
         parts := !parts @
           [Locale.tr "plugin.permissions" ^ ": "

@@ -374,5 +374,7 @@
   "plugin.open_folder": "Deschide folderul",
   "plugin.view_log": "Vezi jurnalul",
   "plugin.log_title": "Jurnal plugin",
-  "plugin.log_empty": "Încă nu există ieșire în jurnal."
+  "plugin.log_empty": "Încă nu există ieșire în jurnal.",
+  "plugin.signed": "Semnat",
+  "plugin.unsigned": "Nesemnat"
 }
