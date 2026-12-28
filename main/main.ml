@@ -162,6 +162,7 @@ let () =
   let db = Db.init db_path in
 
   init_i18n data_dir db;
+  Network_proxy.load_from_setting (Db.load_setting db "proxy_url");
 
   let kernel = Kernel.create () in
   let plugin_dir = Filename.concat data_dir "plugins" in

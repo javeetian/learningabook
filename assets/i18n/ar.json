@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "عنوان URL للمرحّل غير صالح (استخدم ws://host:port/path)",
   "classroom.ca_file": "ملف شهادة CA (اختياري)",
   "classroom.ca_file_hint": "ملف PEM يحتوي على شهادات CA إضافية لـ wss:// TLS (فارغ = مخزن ثقة النظام + حزمة CA المضمنة)",
-  "classroom.ca_file_invalid": "ملف شهادة CA غير صالح (يجب أن يكون PEM يحتوي على شهادات)"
+  "classroom.ca_file_invalid": "ملف شهادة CA غير صالح (يجب أن يكون PEM يحتوي على شهادات)",
+  "proxy.title": "وكيل الشبكة",
+  "proxy.hint": "وكيل HTTP اختياري لـ HTTP/HTTPS/WSS، مثل http://127.0.0.1:7890 أو http://user:pass@host:port (يستخدم HTTPS/WSS اتصال HTTP CONNECT). اتركه فارغًا للاتصال المباشر.",
+  "proxy.save": "حفظ",
+  "proxy.clear": "مسح",
+  "proxy.invalid": "عنوان URL للوكيل غير صالح (المتوقع http://host:port أو http://user:pass@host:port)"
 }

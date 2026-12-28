@@ -19,6 +19,7 @@ open Ui_dialogs
 open Font_dialog
 open Theme_dialog
 open Translate_ui
+open Proxy_settings_dialog
 open Export_ui
 open Bogue
 
@@ -609,6 +610,7 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
     on_show_font_chooser = (fun () -> show_font_chooser ());
     on_show_translate_settings = (fun () -> show_translate_settings_dialog ());
     on_show_translate_history = (fun () -> show_translate_history_dialog ());
+    on_show_proxy_settings = (fun () -> show_proxy_settings_dialog ());
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
     on_mode_reading = (fun () -> Classroom_plugin.on_mode_reading_clicked ());

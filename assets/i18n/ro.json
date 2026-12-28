@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL de releu invalid (folosiți ws://host:port/path)",
   "classroom.ca_file": "Fișier certificat CA (opțional)",
   "classroom.ca_file_hint": "Fișier PEM cu certificate CA suplimentare pentru wss:// TLS (gol = magazinul de încredere al sistemului + pachetul CA inclus)",
-  "classroom.ca_file_invalid": "Fișier certificat CA invalid (trebuie să fie PEM cu certificate)"
+  "classroom.ca_file_invalid": "Fișier certificat CA invalid (trebuie să fie PEM cu certificate)",
+  "proxy.title": "Proxy de rețea",
+  "proxy.hint": "Proxy HTTP opțional pentru HTTP/HTTPS/WSS, de ex. http://127.0.0.1:7890 sau http://user:pass@host:port (HTTPS/WSS folosește HTTP CONNECT). Lăsați gol pentru conexiune directă.",
+  "proxy.save": "Salvează",
+  "proxy.clear": "Șterge",
+  "proxy.invalid": "URL de proxy invalid (așteptat http://host:port sau http://user:pass@host:port)"
 }

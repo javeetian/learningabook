@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "نشانی URL رله نامعتبر است (از ws://host:port/path استفاده کنید)",
   "classroom.ca_file": "فایل گواهی CA (اختیاری)",
   "classroom.ca_file_hint": "فایل PEM با گواهی‌های CA اضافی برای wss:// TLS (خالی = مخزن اعتماد سیستم + بسته CA همراه)",
-  "classroom.ca_file_invalid": "فایل گواهی CA نامعتبر است (باید PEM دارای گواهی باشد)"
+  "classroom.ca_file_invalid": "فایل گواهی CA نامعتبر است (باید PEM دارای گواهی باشد)",
+  "proxy.title": "پروکسی شبکه",
+  "proxy.hint": "پروکسی HTTP اختیاری برای HTTP/HTTPS/WSS، مثلاً http://127.0.0.1:7890 یا http://user:pass@host:port (HTTPS/WSS از HTTP CONNECT استفاده می‌کند). برای اتصال مستقیم خالی بگذارید.",
+  "proxy.save": "ذخیره",
+  "proxy.clear": "پاک کردن",
+  "proxy.invalid": "نشانی URL پروکسی نامعتبر است (مورد انتظار http://host:port یا http://user:pass@host:port)"
 }

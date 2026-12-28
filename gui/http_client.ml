@@ -537,7 +537,7 @@ let read_chunked (conn : conn) (buf : string) (deadline : float option) :
 
 let perform_request (conn : conn) ~(method_ : string) ~(url : parsed_url)
     ~(headers : (string * string) list) ~(body : string option)
-    ~(deadline : float option) :
+    ~(deadline : float option) ~(proxy : Network_proxy.t option) :
     ((int * (string * string) list * string), string) result =
   let default_port = if url.pu_secure then 443 else 80 in
   let host_hdr =
@@ -566,6 +566,15 @@ let perform_request (conn : conn) ~(method_ : string) ~(url : parsed_url)
     @ (if has_header headers "accept-encoding" then []
        else [("Accept-Encoding", "identity")])
   in
+  let proxy_headers =
+    match proxy with
+    | Some p ->
+        (match p.Network_proxy.auth_header with
+         | Some auth when not (has_header headers "proxy-authorization") ->
+             [("Proxy-Authorization", auth)]
+         | _ -> [])
+    | None -> []
+  in
   let body_headers =
     match body with
     | None -> []
@@ -573,7 +582,7 @@ let perform_request (conn : conn) ~(method_ : string) ~(url : parsed_url)
         (if has_header headers "content-length" then []
          else [("Content-Length", string_of_int (String.length b))])
   in
-  let all_headers = defaults @ headers @ body_headers in
+  let all_headers = defaults @ proxy_headers @ headers @ body_headers in
   let clean_header (k, v) =
     let bad_char c =
       c = '\r' || c = '\n' || c = '\000'
@@ -588,8 +597,13 @@ let perform_request (conn : conn) ~(method_ : string) ~(url : parsed_url)
     |> List.map (fun (k, v) -> k ^ ": " ^ v ^ "\r\n")
     |> String.concat ""
   in
+  let request_target =
+    match proxy with
+    | Some _ -> origin_of_url url ^ url.pu_path
+    | None -> url.pu_path
+  in
   let req =
-    Printf.sprintf "%s %s HTTP/1.1\r\n%s\r\n" method_ url.pu_path
+    Printf.sprintf "%s %s HTTP/1.1\r\n%s\r\n" method_ request_target
       header_lines
     ^ (match body with Some b -> b | None -> "")
   in
@@ -645,10 +659,29 @@ let request_with_redirects ~(method_ : string) ~(url : string)
             | Some d -> max 0.1 (min (d -. now ()) 10.0)
             | None -> 10.0
           in
-          (match connect_socket ~host:u.pu_host ~port:u.pu_port
-                   ~timeout:connect_timeout with
+          let proxy_cfg = Network_proxy.get_config () in
+          let sock_res, proxy_for_request =
+            match proxy_cfg with
+            | None ->
+                ( connect_socket ~host:u.pu_host ~port:u.pu_port
+                    ~timeout:connect_timeout,
+                  None )
+            | Some p ->
+                if u.pu_secure then
+                  ( Network_proxy.open_tunnel ~proxy:p ~host:u.pu_host
+                      ~port:u.pu_port ~timeout:connect_timeout,
+                    None )
+                else
+                  ( Network_proxy.connect_tcp
+                      ~host:p.Network_proxy.host
+                      ~port:p.Network_proxy.port
+                      ~timeout:connect_timeout,
+                    Some p )
+          in
+          (match sock_res with
            | Error _ as e -> e
            | Ok sock ->
+               (try Unix.set_nonblock sock with _ -> ());
                let transport_res =
                  if u.pu_secure then
                    match
@@ -669,7 +702,7 @@ let request_with_redirects ~(method_ : string) ~(url : string)
                     let res =
                       try
                         perform_request conn ~method_ ~url:u ~headers
-                          ~body ~deadline
+                          ~body ~deadline ~proxy:proxy_for_request
                       with exn ->
                         Error ("HTTP request error: " ^ Printexc.to_string exn)
                     in

@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "כתובת URL של ממסר שגויה (השתמש ב-ws://host:port/path)",
   "classroom.ca_file": "קובץ אישור CA (אופציונלי)",
   "classroom.ca_file_hint": "קובץ PEM עם אישורי CA נוספים עבור wss:// TLS (ריק = מאגר האמון של המערכת + חבילת CA מובנית)",
-  "classroom.ca_file_invalid": "קובץ אישור CA לא תקין (חייב להיות PEM עם אישורים)"
+  "classroom.ca_file_invalid": "קובץ אישור CA לא תקין (חייב להיות PEM עם אישורים)",
+  "proxy.title": "פרוקסי רשת",
+  "proxy.hint": "פרוקסי HTTP אופציונלי עבור HTTP/HTTPS/WSS, למשל http://127.0.0.1:7890 או http://user:pass@host:port (HTTPS/WSS משתמש ב-HTTP CONNECT). השאר ריק לחיבור ישיר.",
+  "proxy.save": "שמור",
+  "proxy.clear": "נקה",
+  "proxy.invalid": "כתובת URL של פרוקסי שגויה (נדרש http://host:port או http://user:pass@host:port)"
 }

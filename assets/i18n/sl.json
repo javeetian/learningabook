@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Neveljaven URL releja (uporabite ws://host:port/path)",
   "classroom.ca_file": "Datoteka potrdila CA (neobvezno)",
   "classroom.ca_file_hint": "Datoteka PEM z dodatnimi potrdili CA za wss:// TLS (prazno = sistemsko skladišče zaupanja + priložen paket CA)",
-  "classroom.ca_file_invalid": "Neveljavna datoteka potrdila CA (biti mora PEM s potrdili)"
+  "classroom.ca_file_invalid": "Neveljavna datoteka potrdila CA (biti mora PEM s potrdili)",
+  "proxy.title": "Omrežni posrednik",
+  "proxy.hint": "Neobvezen HTTP posrednik za HTTP/HTTPS/WSS, npr. http://127.0.0.1:7890 ali http://user:pass@host:port (HTTPS/WSS uporablja HTTP CONNECT). Pustite prazno za neposredno povezavo.",
+  "proxy.save": "Shrani",
+  "proxy.clear": "Počisti",
+  "proxy.invalid": "Neveljaven URL posrednika (pričakovano http://host:port ali http://user:pass@host:port)"
 }

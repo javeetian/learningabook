@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL rasglwr annilys (defnyddiwch ws://host:port/path)",
   "classroom.ca_file": "Ffeil tystysgrif CA (dewisol)",
   "classroom.ca_file_hint": "Ffeil PEM gyda thystysgrifau CA ychwanegol ar gyfer wss:// TLS (gwag = storfa ymddiriedaeth y system + bwndel CA wedi'i gynnwys)",
-  "classroom.ca_file_invalid": "Ffeil tystysgrif CA annilys (rhaid iddi fod yn PEM gyda thystysgrifau)"
+  "classroom.ca_file_invalid": "Ffeil tystysgrif CA annilys (rhaid iddi fod yn PEM gyda thystysgrifau)",
+  "proxy.title": "Dirprwy Rhwydwaith",
+  "proxy.hint": "Dirprwy HTTP dewisol ar gyfer HTTP/HTTPS/WSS, e.e. http://127.0.0.1:7890 neu http://user:pass@host:port (mae HTTPS/WSS yn defnyddio HTTP CONNECT). Gadewch yn wag i gysylltu'n uniongyrchol.",
+  "proxy.save": "Cadw",
+  "proxy.clear": "Clirio",
+  "proxy.invalid": "URL dirprwy annilys (disgwylir http://host:port neu http://user:pass@host:port)"
 }

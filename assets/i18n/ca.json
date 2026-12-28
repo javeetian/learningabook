@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL del repetidor no vàlida (fes servir ws://host:port/path)",
   "classroom.ca_file": "Fitxer de certificat CA (opcional)",
   "classroom.ca_file_hint": "Fitxer PEM amb certificats CA addicionals per a wss:// TLS (buit = magatzem de confiança del sistema + paquet CA inclòs)",
-  "classroom.ca_file_invalid": "Fitxer de certificat CA no vàlid (ha de ser PEM amb certificats)"
+  "classroom.ca_file_invalid": "Fitxer de certificat CA no vàlid (ha de ser PEM amb certificats)",
+  "proxy.title": "Proxy de xarxa",
+  "proxy.hint": "Proxy HTTP opcional per a HTTP/HTTPS/WSS, p. ex. http://127.0.0.1:7890 o http://user:pass@host:port (HTTPS/WSS fa servir HTTP CONNECT). Deixa-ho buit per connectar directament.",
+  "proxy.save": "Desa",
+  "proxy.clear": "Esborra",
+  "proxy.invalid": "URL de proxy no vàlida (s'espera http://host:port o http://user:pass@host:port)"
 }

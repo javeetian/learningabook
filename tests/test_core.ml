@@ -2370,6 +2370,241 @@ let test_classroom () =
             Unix.sleepf 0.2));
   rm_rf base
 
+(** 测试用本地 HTTP 代理：明文代理请求直接返回固定响应；CONNECT 建立真实 TCP 隧道。 *)
+let start_test_http_proxy ?(require_auth = false) () =
+  let lsock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  (try Unix.setsockopt lsock Unix.SO_REUSEADDR true with _ -> ());
+  Unix.bind lsock (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen lsock 16;
+  let port =
+    match Unix.getsockname lsock with
+    | Unix.ADDR_INET (_, p) -> p
+    | _ -> 0
+  in
+  let stop = ref false in
+  let requests = ref [] in
+  let req_mutex = Mutex.create () in
+  let record s =
+    Mutex.lock req_mutex;
+    requests := s :: !requests;
+    Mutex.unlock req_mutex
+  in
+  let get_requests () =
+    Mutex.lock req_mutex;
+    let r = List.rev !requests in
+    Mutex.unlock req_mutex;
+    r
+  in
+  let write_all fd data =
+    let len = String.length data in
+    let rec loop off =
+      if off < len then
+        try
+          let n = Unix.write_substring fd data off (len - off) in
+          if n > 0 then loop (off + n)
+        with _ -> ()
+    in
+    loop 0
+  in
+  let find_end s =
+    let len = String.length s in
+    let rec loop i =
+      if i + 3 >= len then None
+      else if s.[i] = '\r' && s.[i + 1] = '\n' && s.[i + 2] = '\r'
+              && s.[i + 3] = '\n'
+      then Some i
+      else loop (i + 1)
+    in
+    loop 0
+  in
+  let read_head fd =
+    let buf = Buffer.create 512 in
+    let tmp = Bytes.create 4096 in
+    let rec loop () =
+      let s = Buffer.contents buf in
+      match find_end s with
+      | Some idx ->
+          let head = String.sub s 0 idx in
+          let rest =
+            String.sub s (idx + 4) (String.length s - idx - 4)
+          in
+          (head, rest)
+      | None ->
+          let n = Unix.recv fd tmp 0 4096 [] in
+          if n <= 0 then failwith "eof";
+          Buffer.add_string buf (Bytes.sub_string tmp 0 n);
+          loop ()
+    in
+    loop ()
+  in
+  let content_length head =
+    String.split_on_char '\n' head
+    |> List.fold_left (fun acc line ->
+         let l = String.lowercase_ascii (String.trim line) in
+         if String.length l >= 15
+            && String.sub l 0 15 = "content-length:"
+         then
+           (match int_of_string_opt
+                    (String.trim (String.sub l 15 (String.length l - 15)))
+            with
+            | Some n -> n
+            | None -> acc)
+         else acc) 0
+  in
+  let read_body fd rest cl =
+    if cl <= 0 then ""
+    else if String.length rest >= cl then String.sub rest 0 cl
+    else begin
+      let b = Buffer.create cl in
+      Buffer.add_string b rest;
+      let tmp = Bytes.create 4096 in
+      while Buffer.length b < cl do
+        let n = Unix.recv fd tmp 0 (min 4096 (cl - Buffer.length b)) [] in
+        if n <= 0 then failwith "eof body";
+        Buffer.add_string b (Bytes.sub_string tmp 0 n)
+      done;
+      Buffer.contents b
+    end
+  in
+  let connect_target host port_s =
+    let port = int_of_string port_s in
+    let addrs =
+      Unix.getaddrinfo host (string_of_int port)
+        [Unix.AI_SOCKTYPE Unix.SOCK_STREAM]
+    in
+    let rec try_addrs = function
+      | [] -> failwith "target resolve failed"
+      | ai :: rest ->
+          let s =
+            Unix.socket ai.Unix.ai_family ai.Unix.ai_socktype
+              ai.Unix.ai_protocol
+          in
+          (try
+             Unix.connect s ai.Unix.ai_addr;
+             s
+           with _ ->
+             (try Unix.close s with _ -> ());
+             try_addrs rest)
+    in
+    try_addrs addrs
+  in
+  let relay a b =
+    let pump src dst =
+      try
+        let buf = Bytes.create 16384 in
+        let rec loop () =
+          let n = Unix.recv src buf 0 16384 [] in
+          if n > 0 then begin
+            let data = Bytes.sub_string buf 0 n in
+            let len = String.length data in
+            let rec wr off =
+              if off < len then
+                try
+                  let w = Unix.write_substring dst data off (len - off) in
+                  if w > 0 then wr (off + w)
+                with _ -> ()
+            in
+            wr 0;
+            loop ()
+          end
+        in
+        loop ()
+      with _ -> ()
+    in
+    let done_side src dst =
+      pump src dst;
+      (try Unix.shutdown src Unix.SHUTDOWN_ALL with _ -> ());
+      (try Unix.shutdown dst Unix.SHUTDOWN_ALL with _ -> ())
+    in
+    ignore (Thread.create (fun () -> done_side a b) ());
+    ignore (Thread.create (fun () -> done_side b a) ())
+  in
+  let handle fd =
+    try
+      let head, rest = read_head fd in
+      let first_line =
+        match String.split_on_char '\n' head with
+        | l :: _ -> String.trim l
+        | [] -> ""
+      in
+      let lower_head = String.lowercase_ascii head in
+      let auth_ok =
+        (not require_auth)
+        || contains_sub lower_head
+             "proxy-authorization: basic dxnlcjpwyxnz"
+      in
+      let is_connect =
+        String.length first_line >= 8
+        && String.sub (String.uppercase_ascii first_line) 0 8 = "CONNECT "
+      in
+      if not auth_ok then begin
+        write_all fd
+          "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        (try Unix.close fd with _ -> ())
+      end else if is_connect then begin
+        record head;
+        let target =
+          match String.split_on_char ' ' first_line with
+          | _ :: t :: _ -> t
+          | _ -> ""
+        in
+        (match String.rindex_opt target ':' with
+         | None ->
+             write_all fd
+               "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+             (try Unix.close fd with _ -> ())
+         | Some i ->
+             let host = String.sub target 0 i in
+             let port_s =
+               String.sub target (i + 1)
+                 (String.length target - i - 1)
+             in
+             (try
+                let target_sock = connect_target host port_s in
+                write_all fd
+                  "HTTP/1.1 200 Connection Established\r\n\r\n";
+                relay fd target_sock
+              with _ ->
+                (try
+                   write_all fd
+                     "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"
+                 with _ -> ());
+                (try Unix.close fd with _ -> ())))
+      end else begin
+        let cl = content_length head in
+        let body = read_body fd rest cl in
+        record (head ^ body);
+        let resp_body = "proxied-plain" in
+        let resp =
+          Printf.sprintf
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+            (String.length resp_body) resp_body
+        in
+        write_all fd resp;
+        (try Unix.close fd with _ -> ())
+      end
+    with _ -> (try Unix.close fd with _ -> ())
+  in
+  let server () =
+    while not !stop do
+      let r, _, _ =
+        try Unix.select [lsock] [] [] 0.2 with _ -> ([], [], [])
+      in
+      if r <> [] then
+        try
+          let fd, _ = Unix.accept lsock in
+          handle fd
+        with _ -> ()
+    done
+  in
+  let th = Thread.create server () in
+  let stop_fn () =
+    stop := true;
+    (try Thread.join th with _ -> ());
+    (try Unix.close lsock with _ -> ())
+  in
+  (port, get_requests, stop_fn)
+
 let test_http_client () =
   let lsock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   (try Unix.setsockopt lsock Unix.SO_REUSEADDR true with _ -> ());
@@ -2535,6 +2770,75 @@ let test_http_client () =
   stop := true;
   (try Thread.join th with _ -> ());
   (try Unix.close lsock with _ -> ())
+
+let test_proxy () =
+  check "proxy parse host port"
+    (match Network_proxy.parse_url "http://127.0.0.1:7890" with
+     | Ok p ->
+         p.Network_proxy.host = "127.0.0.1"
+         && p.Network_proxy.port = 7890
+         && p.Network_proxy.auth_header = None
+     | Error _ -> false);
+  check "proxy parse credentials percent decoding"
+    (match
+       Network_proxy.parse_url
+         "http://user:p%40ss@proxy.local:8080"
+     with
+     | Ok p ->
+         p.Network_proxy.host = "proxy.local"
+         && p.Network_proxy.port = 8080
+         && p.Network_proxy.auth_header
+            = Some ("Basic " ^ Network_proxy.base64_encode "user:p@ss")
+     | Error _ -> false);
+  check "proxy parse rejects unsupported or invalid urls"
+    (match Network_proxy.parse_url "https://127.0.0.1:7890",
+           Network_proxy.parse_url "http://127.0.0.1",
+           Network_proxy.parse_url "http://:7890" with
+     | Error _, Error _, Error _ -> true
+     | _ -> false);
+  ignore (Network_proxy.set_url "http://127.0.0.1:7890");
+  check "proxy set url"
+    (match Network_proxy.get_config () with
+     | Some p -> p.Network_proxy.host = "127.0.0.1" && p.Network_proxy.port = 7890
+     | None -> false);
+  check "proxy invalid url preserves configuration"
+    ((match Network_proxy.set_url "https://bad" with
+      | Error _ -> true
+      | Ok () -> false)
+     &&
+     match Network_proxy.get_config () with
+     | Some p -> p.Network_proxy.port = 7890
+     | None -> false);
+  ignore (Network_proxy.set_url "");
+  check "proxy clear" (Network_proxy.get_config () = None);
+  let proxy_port, get_requests, stop_proxy =
+    start_test_http_proxy ~require_auth:true ()
+  in
+  check "proxy plain set"
+    (match
+       Network_proxy.set_url
+         (Printf.sprintf "http://user:pass@127.0.0.1:%d" proxy_port)
+     with
+     | Ok () -> true
+     | Error _ -> false);
+  (match
+     Http_client.request ~method_:"GET"
+       ~url:"http://example.invalid/test?a=1" ~headers:[] ~body:None
+       ~timeout_ms:5000
+   with
+   | Ok (status, body) ->
+       check "proxy plain http status" (status = 200);
+       check "proxy plain http body" (body = "proxied-plain");
+       let reqs = get_requests () in
+       let req = match reqs with x :: _ -> x | [] -> "" in
+       check "proxy plain absolute uri"
+         (contains_sub req "GET http://example.invalid/test?a=1 HTTP/1.1");
+       check "proxy plain auth header"
+         (contains_sub (String.lowercase_ascii req)
+            "proxy-authorization: basic dxnlcjpwyxnz")
+   | Error msg -> check ("proxy plain http: " ^ msg) false);
+  stop_proxy ();
+  ignore (Network_proxy.set_url "")
 
 let test_classroom_relay () =
   let module P = Classroom_protocol in
@@ -2954,6 +3258,33 @@ let test_classroom_relay_tls () =
                check ("classroom tls https health fetch: " ^ msg) false;
                false);
       let url = Printf.sprintf "wss://localhost:%d/ws" port in
+      let proxy_port, get_proxy_requests, stop_proxy =
+        start_test_http_proxy ~require_auth:true ()
+      in
+      ignore
+        (Network_proxy.set_url
+           (Printf.sprintf "http://user:pass@127.0.0.1:%d" proxy_port));
+      check "classroom tls https through http proxy"
+        (if not started then false
+         else
+           match
+             Http_client.fetch
+               ~url:(Printf.sprintf "https://localhost:%d/health" port)
+               ~timeout_ms:5000
+           with
+           | Ok body ->
+               let reqs = get_proxy_requests () in
+               let req = match reqs with x :: _ -> x | [] -> "" in
+               contains_sub body "\"status\": \"ok\""
+               && contains_sub req
+                    (Printf.sprintf "CONNECT localhost:%d HTTP/1.1" port)
+               && contains_sub (String.lowercase_ascii req)
+                    "proxy-authorization: basic dxnlcjpwyxnz"
+           | Error msg ->
+               check ("classroom tls https through http proxy: " ^ msg) false;
+               false);
+      ignore (Network_proxy.set_url "");
+      stop_proxy ();
       let book =
         { P.bi_hash = "tlshash"; bi_title = "TLS Book"; bi_author = "Author" }
       in
@@ -3167,6 +3498,7 @@ let () =
   test_native_plugins ();
   test_tls_deps ();
   test_http_client ();
+  test_proxy ();
   test_classroom ();
   test_classroom_relay ();
   test_classroom_relay_tls ();

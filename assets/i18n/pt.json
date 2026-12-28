@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL do relay inválida (use ws://host:port/path)",
   "classroom.ca_file": "Arquivo de certificado CA (opcional)",
   "classroom.ca_file_hint": "Arquivo PEM com certificados CA adicionais para wss:// TLS (vazio = armazenamento de confiança do sistema + pacote CA incluído)",
-  "classroom.ca_file_invalid": "Arquivo de certificado CA inválido (deve ser PEM com certificados)"
+  "classroom.ca_file_invalid": "Arquivo de certificado CA inválido (deve ser PEM com certificados)",
+  "proxy.title": "Proxy de rede",
+  "proxy.hint": "Proxy HTTP opcional para HTTP/HTTPS/WSS, ex.: http://127.0.0.1:7890 ou http://user:pass@host:port (HTTPS/WSS usa HTTP CONNECT). Deixe em branco para conexão direta.",
+  "proxy.save": "Salvar",
+  "proxy.clear": "Limpar",
+  "proxy.invalid": "URL de proxy inválida (esperado http://host:port ou http://user:pass@host:port)"
 }

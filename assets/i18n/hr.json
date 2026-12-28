@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Neispravan URL releja (koristite ws://host:port/path)",
   "classroom.ca_file": "Datoteka CA certifikata (neobavezno)",
   "classroom.ca_file_hint": "PEM datoteka s dodatnim CA certifikatima za wss:// TLS (prazno = sustavno spremište povjerenja + priloženi CA paket)",
-  "classroom.ca_file_invalid": "Neispravna datoteka CA certifikata (mora biti PEM s certifikatima)"
+  "classroom.ca_file_invalid": "Neispravna datoteka CA certifikata (mora biti PEM s certifikatima)",
+  "proxy.title": "Mrežni proxy",
+  "proxy.hint": "Neobavezni HTTP proxy za HTTP/HTTPS/WSS, npr. http://127.0.0.1:7890 ili http://user:pass@host:port (HTTPS/WSS koristi HTTP CONNECT). Ostavite prazno za izravnu vezu.",
+  "proxy.save": "Spremi",
+  "proxy.clear": "Očisti",
+  "proxy.invalid": "Neispravan URL proxyja (očekuje se http://host:port ili http://user:pass@host:port)"
 }

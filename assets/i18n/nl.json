@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Ongeldige relay-URL (gebruik ws://host:port/path)",
   "classroom.ca_file": "CA-certificaatbestand (optioneel)",
   "classroom.ca_file_hint": "PEM-bestand met extra CA-certificaten voor wss:// TLS (leeg = systeemtruststore + meegeleverde CA-bundel)",
-  "classroom.ca_file_invalid": "Ongeldig CA-certificaatbestand (moet PEM met certificaten zijn)"
+  "classroom.ca_file_invalid": "Ongeldig CA-certificaatbestand (moet PEM met certificaten zijn)",
+  "proxy.title": "Netwerkproxy",
+  "proxy.hint": "Optionele HTTP-proxy voor HTTP/HTTPS/WSS, bijv. http://127.0.0.1:7890 of http://user:pass@host:port (HTTPS/WSS gebruikt HTTP CONNECT). Laat leeg voor directe verbinding.",
+  "proxy.save": "Opslaan",
+  "proxy.clear": "Wissen",
+  "proxy.invalid": "Ongeldige proxy-URL (verwacht http://host:port of http://user:pass@host:port)"
 }

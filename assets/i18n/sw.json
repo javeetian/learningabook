@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL ya relaye si sahihi (tumia ws://host:port/path)",
   "classroom.ca_file": "Faili ya cheti cha CA (si lazima)",
   "classroom.ca_file_hint": "Faili ya PEM yenye vyeti vya CA vya ziada kwa wss:// TLS (tupu = hifadhi ya uaminifu ya mfumo + kifurushi cha CA kilichoambatanishwa)",
-  "classroom.ca_file_invalid": "Faili ya cheti cha CA si sahihi (lazima iwe PEM yenye vyeti)"
+  "classroom.ca_file_invalid": "Faili ya cheti cha CA si sahihi (lazima iwe PEM yenye vyeti)",
+  "proxy.title": "Proksi ya Mtandao",
+  "proxy.hint": "Proksi ya HTTP ya hiari kwa HTTP/HTTPS/WSS, mf. http://127.0.0.1:7890 au http://user:pass@host:port (HTTPS/WSS hutumia HTTP CONNECT). Acha wazi kwa muunganisho wa moja kwa moja.",
+  "proxy.save": "Hifadhi",
+  "proxy.clear": "Futa",
+  "proxy.invalid": "URL ya proksi si sahihi (inatarajiwa http://host:port au http://user:pass@host:port)"
 }

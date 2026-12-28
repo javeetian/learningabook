@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Ongeldige herleier-URL (gebruik ws://host:port/path)",
   "classroom.ca_file": "CA-sertifikaatlêer (opsioneel)",
   "classroom.ca_file_hint": "PEM-lêer met ekstra CA-sertifikate vir wss:// TLS (leeg = stelselvertrouenswinkel + ingeslote CA-bondel)",
-  "classroom.ca_file_invalid": "Ongeldige CA-sertifikaatlêer (moet PEM met sertifikate wees)"
+  "classroom.ca_file_invalid": "Ongeldige CA-sertifikaatlêer (moet PEM met sertifikate wees)",
+  "proxy.title": "Netwerkvolmag",
+  "proxy.hint": "Opsionele HTTP-volmag vir HTTP/HTTPS/WSS, bv. http://127.0.0.1:7890 of http://user:pass@host:port (HTTPS/WSS gebruik HTTP CONNECT). Laat leeg om direk te verbind.",
+  "proxy.save": "Stoor",
+  "proxy.clear": "Vee uit",
+  "proxy.invalid": "Ongeldige volmag-URL (verwag http://host:port of http://user:pass@host:port)"
 }

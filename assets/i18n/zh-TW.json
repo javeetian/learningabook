@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "中繼位址無效（請使用 ws://主機:連接埠/路徑）",
   "classroom.ca_file": "CA 憑證檔案（可選）",
   "classroom.ca_file_hint": "用於 wss:// TLS 的附加 CA 憑證 PEM 檔案（留空 = 系統信任庫 + 內建 CA 憑證包）",
-  "classroom.ca_file_invalid": "CA 憑證檔案無效（必須是包含憑證的 PEM 檔案）"
+  "classroom.ca_file_invalid": "CA 憑證檔案無效（必須是包含憑證的 PEM 檔案）",
+  "proxy.title": "網路代理",
+  "proxy.hint": "可選的 HTTP 代理，用於 HTTP/HTTPS/WSS，例如 http://127.0.0.1:7890 或 http://user:pass@host:port（HTTPS/WSS 使用 HTTP CONNECT）。留空表示直連。",
+  "proxy.save": "儲存",
+  "proxy.clear": "清除",
+  "proxy.invalid": "代理位址無效（應為 http://host:port 或 http://user:pass@host:port）"
 }

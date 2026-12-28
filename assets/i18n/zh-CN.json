@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "中继地址无效（请使用 ws://主机:端口/路径）",
   "classroom.ca_file": "CA 证书文件（可选）",
   "classroom.ca_file_hint": "用于 wss:// TLS 的附加 CA 证书 PEM 文件（留空 = 系统信任库 + 内置 CA 证书包）",
-  "classroom.ca_file_invalid": "CA 证书文件无效（必须是包含证书的 PEM 文件）"
+  "classroom.ca_file_invalid": "CA 证书文件无效（必须是包含证书的 PEM 文件）",
+  "proxy.title": "网络代理",
+  "proxy.hint": "可选的 HTTP 代理，用于 HTTP/HTTPS/WSS，例如 http://127.0.0.1:7890 或 http://user:pass@host:port（HTTPS/WSS 使用 HTTP CONNECT）。留空表示直连。",
+  "proxy.save": "保存",
+  "proxy.clear": "清除",
+  "proxy.invalid": "代理地址无效（应为 http://host:port 或 http://user:pass@host:port）"
 }

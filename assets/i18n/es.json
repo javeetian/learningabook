@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL de repetidor no válida (usa ws://host:port/path)",
   "classroom.ca_file": "Archivo de certificado CA (opcional)",
   "classroom.ca_file_hint": "Archivo PEM con certificados CA adicionales para wss:// TLS (vacío = almacén de confianza del sistema + paquete CA incluido)",
-  "classroom.ca_file_invalid": "Archivo de certificado CA no válido (debe ser PEM con certificados)"
+  "classroom.ca_file_invalid": "Archivo de certificado CA no válido (debe ser PEM con certificados)",
+  "proxy.title": "Proxy de red",
+  "proxy.hint": "Proxy HTTP opcional para HTTP/HTTPS/WSS, p. ej. http://127.0.0.1:7890 o http://user:pass@host:port (HTTPS/WSS usa HTTP CONNECT). Déjalo vacío para conectar directamente.",
+  "proxy.save": "Guardar",
+  "proxy.clear": "Borrar",
+  "proxy.invalid": "URL de proxy no válida (se espera http://host:port o http://user:pass@host:port)"
 }

@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "अमान्य रिले URL (ws://host:port/path का उपयोग करें)",
   "classroom.ca_file": "CA प्रमाणपत्र फ़ाइल (वैकल्पिक)",
   "classroom.ca_file_hint": "wss:// TLS के लिए अतिरिक्त CA प्रमाणपत्रों वाली PEM फ़ाइल (खाली = सिस्टम ट्रस्ट स्टोर + बंडल किया गया CA बंडल)",
-  "classroom.ca_file_invalid": "अमान्य CA प्रमाणपत्र फ़ाइल (प्रमाणपत्रों वाली PEM होनी चाहिए)"
+  "classroom.ca_file_invalid": "अमान्य CA प्रमाणपत्र फ़ाइल (प्रमाणपत्रों वाली PEM होनी चाहिए)",
+  "proxy.title": "नेटवर्क प्रॉक्सी",
+  "proxy.hint": "HTTP/HTTPS/WSS के लिए वैकल्पिक HTTP प्रॉक्सी, जैसे http://127.0.0.1:7890 या http://user:pass@host:port (HTTPS/WSS HTTP CONNECT का उपयोग करता है)। सीधे कनेक्शन के लिए खाली छोड़ें।",
+  "proxy.save": "सहेजें",
+  "proxy.clear": "साफ़ करें",
+  "proxy.invalid": "अमान्य प्रॉक्सी URL (अपेक्षित http://host:port या http://user:pass@host:port)"
 }

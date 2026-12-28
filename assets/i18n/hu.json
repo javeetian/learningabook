@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Érvénytelen relé URL (használja: ws://host:port/path)",
   "classroom.ca_file": "CA-tanúsítványfájl (opcionális)",
   "classroom.ca_file_hint": "PEM-fájl további CA-tanúsítványokkal a wss:// TLS-hez (üres = rendszer megbízhatósági tárolója + mellékelt CA-csomag)",
-  "classroom.ca_file_invalid": "Érvénytelen CA-tanúsítványfájl (PEM formátumú, tanúsítványokat tartalmazó fájlnak kell lennie)"
+  "classroom.ca_file_invalid": "Érvénytelen CA-tanúsítványfájl (PEM formátumú, tanúsítványokat tartalmazó fájlnak kell lennie)",
+  "proxy.title": "Hálózati proxy",
+  "proxy.hint": "Opcionális HTTP proxy HTTP/HTTPS/WSS-hez, pl. http://127.0.0.1:7890 vagy http://user:pass@host:port (a HTTPS/WSS HTTP CONNECT-et használ). Hagyja üresen a közvetlen kapcsolathoz.",
+  "proxy.save": "Mentés",
+  "proxy.clear": "Törlés",
+  "proxy.invalid": "Érvénytelen proxy URL (várt: http://host:port vagy http://user:pass@host:port)"
 }

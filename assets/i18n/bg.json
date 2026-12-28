@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Невалиден URL на ретранслатора (използвайте ws://host:port/path)",
   "classroom.ca_file": "Файл със CA сертификат (по избор)",
   "classroom.ca_file_hint": "PEM файл с допълнителни CA сертификати за wss:// TLS (празно = системно хранилище + вграден CA пакет)",
-  "classroom.ca_file_invalid": "Невалиден файл със CA сертификат (трябва да е PEM със сертификати)"
+  "classroom.ca_file_invalid": "Невалиден файл със CA сертификат (трябва да е PEM със сертификати)",
+  "proxy.title": "Мрежов прокси",
+  "proxy.hint": "По избор HTTP прокси за HTTP/HTTPS/WSS, напр. http://127.0.0.1:7890 или http://user:pass@host:port (HTTPS/WSS използва HTTP CONNECT). Оставете празно за директна връзка.",
+  "proxy.save": "Запази",
+  "proxy.clear": "Изчисти",
+  "proxy.invalid": "Невалиден URL на прокси (очаква се http://host:port или http://user:pass@host:port)"
 }

@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL geganti tidak sah (gunakan ws://host:port/path)",
   "classroom.ca_file": "Fail sijil CA (pilihan)",
   "classroom.ca_file_hint": "Fail PEM dengan sijil CA tambahan untuk wss:// TLS (kosong = stor kepercayaan sistem + himpunan CA terbundel)",
-  "classroom.ca_file_invalid": "Fail sijil CA tidak sah (mesti PEM dengan sijil)"
+  "classroom.ca_file_invalid": "Fail sijil CA tidak sah (mesti PEM dengan sijil)",
+  "proxy.title": "Proksi Rangkaian",
+  "proxy.hint": "Proksi HTTP pilihan untuk HTTP/HTTPS/WSS, cth. http://127.0.0.1:7890 atau http://user:pass@host:port (HTTPS/WSS menggunakan HTTP CONNECT). Biarkan kosong untuk sambungan terus.",
+  "proxy.save": "Simpan",
+  "proxy.clear": "Kosongkan",
+  "proxy.invalid": "URL proksi tidak sah (dijangka http://host:port atau http://user:pass@host:port)"
 }

@@ -591,7 +591,16 @@ let connect ~(url : string) ?(timeout : float = 10.0) () :
   | Error _ as e -> e
   | Ok u ->
       let connect_timeout = max 0.5 (min timeout 10.0) in
-      (match connect_socket ~host:u.pu_host ~port:u.pu_port ~timeout:connect_timeout with
+      let sock_res =
+        match Network_proxy.get_config () with
+        | None ->
+            connect_socket ~host:u.pu_host ~port:u.pu_port
+              ~timeout:connect_timeout
+        | Some proxy ->
+            Network_proxy.open_tunnel ~proxy ~host:u.pu_host
+              ~port:u.pu_port ~timeout:connect_timeout
+      in
+      (match sock_res with
        | Error _ as e -> e
        | Ok sock ->
            let transport_res =

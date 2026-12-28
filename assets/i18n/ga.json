@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL sealaíochta neamhbhailí (úsáid ws://host:port/path)",
   "classroom.ca_file": "Comhad teastais CA (roghnach)",
   "classroom.ca_file_hint": "Comhad PEM le teastais CA breise le haghaidh wss:// TLS (folamh = stóras iontaobhais an chórais + beart CA san áireamh)",
-  "classroom.ca_file_invalid": "Comhad teastais CA neamhbhailí (caithfidh sé a bheith ina PEM le teastais)"
+  "classroom.ca_file_invalid": "Comhad teastais CA neamhbhailí (caithfidh sé a bheith ina PEM le teastais)",
+  "proxy.title": "Seachfhreastalaí Líonra",
+  "proxy.hint": "Seachfhreastalaí HTTP roghnach le haghaidh HTTP/HTTPS/WSS, m.sh. http://127.0.0.1:7890 nó http://user:pass@host:port (úsáideann HTTPS/WSS HTTP CONNECT). Fág folamh chun ceangal go díreach.",
+  "proxy.save": "Sábháil",
+  "proxy.clear": "Glan",
+  "proxy.invalid": "URL seachfhreastalaí neamhbhailí (ag súil le http://host:port nó http://user:pass@host:port)"
 }

@@ -381,6 +381,7 @@ type menu_callbacks = {
   on_show_font_chooser : unit -> unit;
   on_show_translate_settings : unit -> unit;
   on_show_translate_history : unit -> unit;
+  on_show_proxy_settings : unit -> unit;
   on_show_help : unit -> unit;
   on_show_about : unit -> unit;
   on_mode_reading : unit -> unit;
@@ -558,6 +559,10 @@ let build_menubar (callbacks : menu_callbacks) : Bogue.Layout.t =
     (40, { Menu.label = Menu.Text (Locale.tr "menu.language" ^ "...");
            Menu.content =
              Menu.Action (fun () -> callbacks.on_show_language_chooser ()) });
+  ] @ [
+    (35, { Menu.label = Menu.Text (Locale.tr "proxy.title" ^ "...");
+           Menu.content =
+             Menu.Action (fun () -> callbacks.on_show_proxy_settings ()) });
   ] in
   let help_entries_ordered : (int * Menu.entry) list = [
     (10, { Menu.label = Menu.Text (Locale.tr "menu.help_guide");

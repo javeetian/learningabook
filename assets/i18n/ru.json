@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Недопустимый URL ретранслятора (используйте ws://host:port/path)",
   "classroom.ca_file": "Файл сертификата CA (необязательно)",
   "classroom.ca_file_hint": "PEM-файл с дополнительными сертификатами CA для wss:// TLS (пусто = системное хранилище доверия + встроенный набор CA)",
-  "classroom.ca_file_invalid": "Недопустимый файл сертификата CA (должен быть PEM с сертификатами)"
+  "classroom.ca_file_invalid": "Недопустимый файл сертификата CA (должен быть PEM с сертификатами)",
+  "proxy.title": "Сетевой прокси",
+  "proxy.hint": "Необязательный HTTP-прокси для HTTP/HTTPS/WSS, например http://127.0.0.1:7890 или http://user:pass@host:port (HTTPS/WSS использует HTTP CONNECT). Оставьте пустым для прямого подключения.",
+  "proxy.save": "Сохранить",
+  "proxy.clear": "Очистить",
+  "proxy.invalid": "Недопустимый URL прокси (ожидается http://host:port или http://user:pass@host:port)"
 }

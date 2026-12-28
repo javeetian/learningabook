@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Μη έγκυρο URL αναμεταδότη (χρησιμοποιήστε ws://host:port/path)",
   "classroom.ca_file": "Αρχείο πιστοποιητικού CA (προαιρετικό)",
   "classroom.ca_file_hint": "Αρχείο PEM με πρόσθετα πιστοποιητικά CA για wss:// TLS (κενό = αποθήκη εμπιστοσύνης συστήματος + ενσωματωμένη δέσμη CA)",
-  "classroom.ca_file_invalid": "Μη έγκυρο αρχείο πιστοποιητικού CA (πρέπει να είναι PEM με πιστοποιητικά)"
+  "classroom.ca_file_invalid": "Μη έγκυρο αρχείο πιστοποιητικού CA (πρέπει να είναι PEM με πιστοποιητικά)",
+  "proxy.title": "Διακομιστής μεσολάβησης δικτύου",
+  "proxy.hint": "Προαιρετικός διακομιστής μεσολάβησης HTTP για HTTP/HTTPS/WSS, π.χ. http://127.0.0.1:7890 ή http://user:pass@host:port (HTTPS/WSS χρησιμοποιεί HTTP CONNECT). Αφήστε κενό για άμεση σύνδεση.",
+  "proxy.save": "Αποθήκευση",
+  "proxy.clear": "Καθαρισμός",
+  "proxy.invalid": "Μη έγκυρο URL διακομιστή μεσολάβησης (αναμένεται http://host:port ή http://user:pass@host:port)"
 }

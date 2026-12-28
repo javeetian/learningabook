@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "অবৈধ রিলে URL (ws://host:port/path ব্যবহার করুন)",
   "classroom.ca_file": "CA সার্টিফিকেট ফাইল (ঐচ্ছিক)",
   "classroom.ca_file_hint": "wss:// TLS-এর জন্য অতিরিক্ত CA সার্টিফিকেটসহ PEM ফাইল (খালি = সিস্টেম ট্রাস্ট স্টোর + বান্ডল করা CA বান্ডেল)",
-  "classroom.ca_file_invalid": "অবৈধ CA সার্টিফিকেট ফাইল (সার্টিফিকেটসহ PEM হতে হবে)"
+  "classroom.ca_file_invalid": "অবৈধ CA সার্টিফিকেট ফাইল (সার্টিফিকেটসহ PEM হতে হবে)",
+  "proxy.title": "নেটওয়ার্ক প্রক্সি",
+  "proxy.hint": "HTTP/HTTPS/WSS-এর জন্য ঐচ্ছিক HTTP প্রক্সি, যেমন http://127.0.0.1:7890 বা http://user:pass@host:port (HTTPS/WSS HTTP CONNECT ব্যবহার করে)। সরাসরি সংযোগের জন্য খালি রাখুন।",
+  "proxy.save": "সংরক্ষণ",
+  "proxy.clear": "মুছুন",
+  "proxy.invalid": "অবৈধ প্রক্সি URL (প্রত্যাশিত http://host:port বা http://user:pass@host:port)"
 }

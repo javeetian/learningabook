@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL releu e pavlefshme (përdorni ws://host:port/path)",
   "classroom.ca_file": "Skedar certifikate CA (opsionale)",
   "classroom.ca_file_hint": "Skedar PEM me certifikata CA shtesë për wss:// TLS (bosh = ruajtësja e besimit të sistemit + paketa CA e përfshirë)",
-  "classroom.ca_file_invalid": "Skedar certifikate CA i pavlefshëm (duhet të jetë PEM me certifikata)"
+  "classroom.ca_file_invalid": "Skedar certifikate CA i pavlefshëm (duhet të jetë PEM me certifikata)",
+  "proxy.title": "Proksi i Rrjetit",
+  "proxy.hint": "Proksi HTTP opsional për HTTP/HTTPS/WSS, p.sh. http://127.0.0.1:7890 ose http://user:pass@host:port (HTTPS/WSS përdor HTTP CONNECT). Lëreni bosh për lidhje të drejtpërdrejtë.",
+  "proxy.save": "Ruaj",
+  "proxy.clear": "Pastro",
+  "proxy.invalid": "URL proksi e pavlefshme (pritet http://host:port ose http://user:pass@host:port)"
 }

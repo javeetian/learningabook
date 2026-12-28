@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Ugyldig relay-URL (brug ws://host:port/path)",
   "classroom.ca_file": "CA-certifikatfil (valgfri)",
   "classroom.ca_file_hint": "PEM-fil med ekstra CA-certifikater til wss:// TLS (tom = systemets tillidslager + medfølgende CA-bundt)",
-  "classroom.ca_file_invalid": "Ugyldig CA-certifikatfil (skal være PEM med certifikater)"
+  "classroom.ca_file_invalid": "Ugyldig CA-certifikatfil (skal være PEM med certifikater)",
+  "proxy.title": "Netværksproxy",
+  "proxy.hint": "Valgfri HTTP-proxy til HTTP/HTTPS/WSS, f.eks. http://127.0.0.1:7890 eller http://user:pass@host:port (HTTPS/WSS bruger HTTP CONNECT). Lad stå tom for direkte forbindelse.",
+  "proxy.save": "Gem",
+  "proxy.clear": "Ryd",
+  "proxy.invalid": "Ugyldig proxy-URL (forventet http://host:port eller http://user:pass@host:port)"
 }

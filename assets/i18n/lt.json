@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Neteisingas relio URL (naudokite ws://host:port/path)",
   "classroom.ca_file": "CA sertifikato failas (neprivaloma)",
   "classroom.ca_file_hint": "PEM failas su papildomais CA sertifikatais, skirtas wss:// TLS (tuščia = sistemos patikėjimo saugykla + pridėtas CA paketas)",
-  "classroom.ca_file_invalid": "Neteisingas CA sertifikato failas (turi būti PEM su sertifikatais)"
+  "classroom.ca_file_invalid": "Neteisingas CA sertifikato failas (turi būti PEM su sertifikatais)",
+  "proxy.title": "Tinklo tarpinis serveris",
+  "proxy.hint": "Neprivalomas HTTP tarpinis serveris HTTP/HTTPS/WSS, pvz. http://127.0.0.1:7890 arba http://user:pass@host:port (HTTPS/WSS naudoja HTTP CONNECT). Palikite tuščią tiesioginiam ryšiui.",
+  "proxy.save": "Išsaugoti",
+  "proxy.clear": "Išvalyti",
+  "proxy.invalid": "Neteisingas tarpinio serverio URL (tikimasi http://host:port arba http://user:pass@host:port)"
 }

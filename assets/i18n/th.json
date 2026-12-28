@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL รีเลย์ไม่ถูกต้อง (ใช้ ws://host:port/path)",
   "classroom.ca_file": "ไฟล์ใบรับรอง CA (ไม่บังคับ)",
   "classroom.ca_file_hint": "ไฟล์ PEM ที่มีใบรับรอง CA เพิ่มเติมสำหรับ wss:// TLS (เว้นว่าง = ที่เก็บความเชื่อถือของระบบ + ชุด CA ที่มาพร้อม)",
-  "classroom.ca_file_invalid": "ไฟล์ใบรับรอง CA ไม่ถูกต้อง (ต้องเป็น PEM ที่มีใบรับรอง)"
+  "classroom.ca_file_invalid": "ไฟล์ใบรับรอง CA ไม่ถูกต้อง (ต้องเป็น PEM ที่มีใบรับรอง)",
+  "proxy.title": "พร็อกซีเครือข่าย",
+  "proxy.hint": "พร็อกซี HTTP เสริมสำหรับ HTTP/HTTPS/WSS เช่น http://127.0.0.1:7890 หรือ http://user:pass@host:port (HTTPS/WSS ใช้ HTTP CONNECT) เว้นว่างเพื่อเชื่อมต่อโดยตรง",
+  "proxy.save": "บันทึก",
+  "proxy.clear": "ล้าง",
+  "proxy.invalid": "URL พร็อกซีไม่ถูกต้อง (ต้องเป็น http://host:port หรือ http://user:pass@host:port)"
 }

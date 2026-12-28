@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Неважећи URL релеја (користите ws://host:port/path)",
   "classroom.ca_file": "Датотека CA сертификата (опционално)",
   "classroom.ca_file_hint": "PEM датотека са додатним CA сертификатима за wss:// TLS (празно = системско складиште поверења + приложени CA пакет)",
-  "classroom.ca_file_invalid": "Неважећа датотека CA сертификата (мора бити PEM са сертификатима)"
+  "classroom.ca_file_invalid": "Неважећа датотека CA сертификата (мора бити PEM са сертификатима)",
+  "proxy.title": "Мрежни прокси",
+  "proxy.hint": "Опционални HTTP прокси за HTTP/HTTPS/WSS, нпр. http://127.0.0.1:7890 или http://user:pass@host:port (HTTPS/WSS користи HTTP CONNECT). Оставите празно за директну везу.",
+  "proxy.save": "Сачувај",
+  "proxy.clear": "Очисти",
+  "proxy.invalid": "Неважећи URL проксија (очекује се http://host:port или http://user:pass@host:port)"
 }

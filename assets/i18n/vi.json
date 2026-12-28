@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL chuyển tiếp không hợp lệ (dùng ws://host:port/path)",
   "classroom.ca_file": "Tệp chứng chỉ CA (tùy chọn)",
   "classroom.ca_file_hint": "Tệp PEM chứa chứng chỉ CA bổ sung cho wss:// TLS (trống = kho tin cậy hệ thống + bộ CA đi kèm)",
-  "classroom.ca_file_invalid": "Tệp chứng chỉ CA không hợp lệ (phải là PEM có chứng chỉ)"
+  "classroom.ca_file_invalid": "Tệp chứng chỉ CA không hợp lệ (phải là PEM có chứng chỉ)",
+  "proxy.title": "Proxy mạng",
+  "proxy.hint": "Proxy HTTP tùy chọn cho HTTP/HTTPS/WSS, ví dụ http://127.0.0.1:7890 hoặc http://user:pass@host:port (HTTPS/WSS dùng HTTP CONNECT). Để trống để kết nối trực tiếp.",
+  "proxy.save": "Lưu",
+  "proxy.clear": "Xóa",
+  "proxy.invalid": "URL proxy không hợp lệ (cần http://host:port hoặc http://user:pass@host:port)"
 }

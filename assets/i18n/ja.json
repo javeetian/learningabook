@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "リレーURLが無効です（ws://host:port/path を使用してください）",
   "classroom.ca_file": "CA 証明書ファイル（任意）",
   "classroom.ca_file_hint": "wss:// TLS 用の追加 CA 証明書を含む PEM ファイル（空欄 = システムの信頼ストア + 同梱 CA バンドル）",
-  "classroom.ca_file_invalid": "CA 証明書ファイルが無効です（証明書を含む PEM である必要があります）"
+  "classroom.ca_file_invalid": "CA 証明書ファイルが無効です（証明書を含む PEM である必要があります）",
+  "proxy.title": "ネットワークプロキシ",
+  "proxy.hint": "HTTP/HTTPS/WSS 用の任意の HTTP プロキシ（例: http://127.0.0.1:7890 または http://user:pass@host:port、HTTPS/WSS は HTTP CONNECT を使用）。空欄で直接接続します。",
+  "proxy.save": "保存",
+  "proxy.clear": "クリア",
+  "proxy.invalid": "プロキシURLが無効です（http://host:port または http://user:pass@host:port を指定してください）"
 }

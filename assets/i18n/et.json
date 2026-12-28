@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Vigane vahendusserveri URL (kasutage ws://host:port/path)",
   "classroom.ca_file": "CA-sertifikaadifail (valikuline)",
   "classroom.ca_file_hint": "PEM-fail täiendavate CA-sertifikaatidega wss:// TLS jaoks (tühi = süsteemi usaldushoidla + kaasasolev CA-pakett)",
-  "classroom.ca_file_invalid": "Vigane CA-sertifikaadifail (peab olema sertifikaatidega PEM)"
+  "classroom.ca_file_invalid": "Vigane CA-sertifikaadifail (peab olema sertifikaatidega PEM)",
+  "proxy.title": "Võrguproksi",
+  "proxy.hint": "Valikuline HTTP-proksi HTTP/HTTPS/WSS jaoks, nt http://127.0.0.1:7890 või http://user:pass@host:port (HTTPS/WSS kasutab HTTP CONNECTi). Otseseks ühenduseks jäta tühjaks.",
+  "proxy.save": "Salvesta",
+  "proxy.clear": "Tühjenda",
+  "proxy.invalid": "Vigane proksi URL (oodatakse http://host:port või http://user:pass@host:port)"
 }

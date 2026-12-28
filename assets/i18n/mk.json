@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Невалиден URL на релето (користете ws://host:port/path)",
   "classroom.ca_file": "Датотека за CA сертификат (опционално)",
   "classroom.ca_file_hint": "PEM датотека со дополнителни CA сертификати за wss:// TLS (празно = системско складиште на доверба + вклучен CA пакет)",
-  "classroom.ca_file_invalid": "Невалидна датотека за CA сертификат (мора да биде PEM со сертификати)"
+  "classroom.ca_file_invalid": "Невалидна датотека за CA сертификат (мора да биде PEM со сертификати)",
+  "proxy.title": "Мрежен прокси",
+  "proxy.hint": "Опционален HTTP прокси за HTTP/HTTPS/WSS, на пр. http://127.0.0.1:7890 или http://user:pass@host:port (HTTPS/WSS користи HTTP CONNECT). Оставете празно за директна врска.",
+  "proxy.save": "Зачувај",
+  "proxy.clear": "Исчисти",
+  "proxy.invalid": "Невалиден URL на прокси (се очекува http://host:port или http://user:pass@host:port)"
 }

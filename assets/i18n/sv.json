@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Ogiltig relay-URL (använd ws://host:port/path)",
   "classroom.ca_file": "CA-certifikatfil (valfritt)",
   "classroom.ca_file_hint": "PEM-fil med extra CA-certifikat för wss:// TLS (tom = systemets förtroendelager + medföljande CA-paket)",
-  "classroom.ca_file_invalid": "Ogiltig CA-certifikatfil (måste vara PEM med certifikat)"
+  "classroom.ca_file_invalid": "Ogiltig CA-certifikatfil (måste vara PEM med certifikat)",
+  "proxy.title": "Nätverksproxy",
+  "proxy.hint": "Valfri HTTP-proxy för HTTP/HTTPS/WSS, t.ex. http://127.0.0.1:7890 eller http://user:pass@host:port (HTTPS/WSS använder HTTP CONNECT). Lämna tomt för direkt anslutning.",
+  "proxy.save": "Spara",
+  "proxy.clear": "Rensa",
+  "proxy.invalid": "Ogiltig proxy-URL (förväntat http://host:port eller http://user:pass@host:port)"
 }

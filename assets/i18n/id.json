@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "URL relai tidak valid (gunakan ws://host:port/path)",
   "classroom.ca_file": "Berkas sertifikat CA (opsional)",
   "classroom.ca_file_hint": "Berkas PEM dengan sertifikat CA tambahan untuk wss:// TLS (kosong = penyimpanan kepercayaan sistem + bundel CA bawaan)",
-  "classroom.ca_file_invalid": "Berkas sertifikat CA tidak valid (harus PEM berisi sertifikat)"
+  "classroom.ca_file_invalid": "Berkas sertifikat CA tidak valid (harus PEM berisi sertifikat)",
+  "proxy.title": "Proxy Jaringan",
+  "proxy.hint": "Proxy HTTP opsional untuk HTTP/HTTPS/WSS, mis. http://127.0.0.1:7890 atau http://user:pass@host:port (HTTPS/WSS menggunakan HTTP CONNECT). Kosongkan untuk koneksi langsung.",
+  "proxy.save": "Simpan",
+  "proxy.clear": "Hapus",
+  "proxy.invalid": "URL proxy tidak valid (diharapkan http://host:port atau http://user:pass@host:port)"
 }

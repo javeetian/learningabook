@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Virheellinen välittäjän URL (käytä muotoa ws://host:port/path)",
   "classroom.ca_file": "CA-varmenteen tiedosto (valinnainen)",
   "classroom.ca_file_hint": "PEM-tiedosto lisä-CA-varmenteilla wss:// TLS:ää varten (tyhjä = järjestelmän luottamusvarasto + mukana tuleva CA-nippu)",
-  "classroom.ca_file_invalid": "Virheellinen CA-varmenteen tiedosto (täytyy olla PEM, jossa on varmenteita)"
+  "classroom.ca_file_invalid": "Virheellinen CA-varmenteen tiedosto (täytyy olla PEM, jossa on varmenteita)",
+  "proxy.title": "Verkkovälityspalvelin",
+  "proxy.hint": "Valinnainen HTTP-välityspalvelin HTTP/HTTPS/WSS:lle, esim. http://127.0.0.1:7890 tai http://user:pass@host:port (HTTPS/WSS käyttää HTTP CONNECTia). Jätä tyhjäksi suoraa yhteyttä varten.",
+  "proxy.save": "Tallenna",
+  "proxy.clear": "Tyhjennä",
+  "proxy.invalid": "Virheellinen välityspalvelimen URL (odotetaan http://host:port tai http://user:pass@host:port)"
 }

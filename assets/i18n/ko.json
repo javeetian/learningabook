@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "릴레이 URL이 잘못되었습니다 (ws://host:port/path 사용)",
   "classroom.ca_file": "CA 인증서 파일 (선택 사항)",
   "classroom.ca_file_hint": "wss:// TLS용 추가 CA 인증서가 포함된 PEM 파일 (비워 두면 시스템 신뢰 저장소 + 번들 CA 번들 사용)",
-  "classroom.ca_file_invalid": "CA 인증서 파일이 잘못되었습니다 (인증서가 포함된 PEM이어야 함)"
+  "classroom.ca_file_invalid": "CA 인증서 파일이 잘못되었습니다 (인증서가 포함된 PEM이어야 함)",
+  "proxy.title": "네트워크 프록시",
+  "proxy.hint": "HTTP/HTTPS/WSS용 선택적 HTTP 프록시(예: http://127.0.0.1:7890 또는 http://user:pass@host:port, HTTPS/WSS는 HTTP CONNECT 사용). 비워 두면 직접 연결합니다.",
+  "proxy.save": "저장",
+  "proxy.clear": "지우기",
+  "proxy.invalid": "프록시 URL이 잘못되었습니다 (http://host:port 또는 http://user:pass@host:port 형식 필요)"
 }

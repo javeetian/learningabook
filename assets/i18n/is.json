@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Ógild slóð endursendingar (notaðu ws://host:port/path)",
   "classroom.ca_file": "CA-vottorðaskrá (valfrjálst)",
   "classroom.ca_file_hint": "PEM-skrá með viðbótar CA-vottorðum fyrir wss:// TLS (tómt = kerfistraustarsafn + meðfylgjandi CA-pakki)",
-  "classroom.ca_file_invalid": "Ógild CA-vottorðaskrá (verður að vera PEM með vottorðum)"
+  "classroom.ca_file_invalid": "Ógild CA-vottorðaskrá (verður að vera PEM með vottorðum)",
+  "proxy.title": "Netbeinarfulltrúi",
+  "proxy.hint": "Valfrjáls HTTP-fulltrúi fyrir HTTP/HTTPS/WSS, t.d. http://127.0.0.1:7890 eða http://user:pass@host:port (HTTPS/WSS notar HTTP CONNECT). Skildu eftir tómt fyrir beina tengingu.",
+  "proxy.save": "Vista",
+  "proxy.clear": "Hreinsa",
+  "proxy.invalid": "Ógild slóð fulltrúa (vænst http://host:port eða http://user:pass@host:port)"
 }

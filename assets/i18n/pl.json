@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Nieprawidłowy URL przekaźnika (użyj ws://host:port/path)",
   "classroom.ca_file": "Plik certyfikatu CA (opcjonalnie)",
   "classroom.ca_file_hint": "Plik PEM z dodatkowymi certyfikatami CA dla wss:// TLS (puste = systemowy magazyn zaufania + dołączony pakiet CA)",
-  "classroom.ca_file_invalid": "Nieprawidłowy plik certyfikatu CA (musi być plikiem PEM z certyfikatami)"
+  "classroom.ca_file_invalid": "Nieprawidłowy plik certyfikatu CA (musi być plikiem PEM z certyfikatami)",
+  "proxy.title": "Proxy sieciowe",
+  "proxy.hint": "Opcjonalny proxy HTTP dla HTTP/HTTPS/WSS, np. http://127.0.0.1:7890 lub http://user:pass@host:port (HTTPS/WSS używa HTTP CONNECT). Pozostaw puste dla połączenia bezpośredniego.",
+  "proxy.save": "Zapisz",
+  "proxy.clear": "Wyczyść",
+  "proxy.invalid": "Nieprawidłowy URL proxy (oczekiwano http://host:port lub http://user:pass@host:port)"
 }

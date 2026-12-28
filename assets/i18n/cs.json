@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Neplatná URL relé (použijte ws://host:port/path)",
   "classroom.ca_file": "Soubor CA certifikátu (volitelné)",
   "classroom.ca_file_hint": "Soubor PEM s dalšími CA certifikáty pro wss:// TLS (prázdné = systémové úložiště + přibalený CA balíček)",
-  "classroom.ca_file_invalid": "Neplatný soubor CA certifikátu (musí být PEM s certifikáty)"
+  "classroom.ca_file_invalid": "Neplatný soubor CA certifikátu (musí být PEM s certifikáty)",
+  "proxy.title": "Síťový proxy",
+  "proxy.hint": "Volitelný HTTP proxy pro HTTP/HTTPS/WSS, např. http://127.0.0.1:7890 nebo http://user:pass@host:port (HTTPS/WSS používá HTTP CONNECT). Prázdné = přímé připojení.",
+  "proxy.save": "Uložit",
+  "proxy.clear": "Vymazat",
+  "proxy.invalid": "Neplatná URL proxy (očekáváno http://host:port nebo http://user:pass@host:port)"
 }

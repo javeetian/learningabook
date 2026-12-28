@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Geçersiz röle URL'si (ws://host:port/path kullanın)",
   "classroom.ca_file": "CA sertifika dosyası (isteğe bağlı)",
   "classroom.ca_file_hint": "wss:// TLS için ek CA sertifikaları içeren PEM dosyası (boş = sistem güven deposu + paketlenmiş CA paketi)",
-  "classroom.ca_file_invalid": "Geçersiz CA sertifika dosyası (sertifikalar içeren PEM olmalıdır)"
+  "classroom.ca_file_invalid": "Geçersiz CA sertifika dosyası (sertifikalar içeren PEM olmalıdır)",
+  "proxy.title": "Ağ Proxy'si",
+  "proxy.hint": "HTTP/HTTPS/WSS için isteğe bağlı HTTP proxy, örn. http://127.0.0.1:7890 veya http://user:pass@host:port (HTTPS/WSS, HTTP CONNECT kullanır). Doğrudan bağlantı için boş bırakın.",
+  "proxy.save": "Kaydet",
+  "proxy.clear": "Temizle",
+  "proxy.invalid": "Geçersiz proxy URL'si (http://host:port veya http://user:pass@host:port bekleniyor)"
 }

@@ -431,5 +431,10 @@
   "classroom.relay_invalid": "Nederīgs retranslatora URL (izmantojiet ws://host:port/path)",
   "classroom.ca_file": "CA sertifikāta fails (neobligāts)",
   "classroom.ca_file_hint": "PEM fails ar papildu CA sertifikātiem wss:// TLS vajadzībām (tukšs = sistēmas uzticamības krātuve + iekļautais CA komplekts)",
-  "classroom.ca_file_invalid": "Nederīgs CA sertifikāta fails (jābūt PEM ar sertifikātiem)"
+  "classroom.ca_file_invalid": "Nederīgs CA sertifikāta fails (jābūt PEM ar sertifikātiem)",
+  "proxy.title": "Tīkla starpniekserveris",
+  "proxy.hint": "Neobligāts HTTP starpniekserveris HTTP/HTTPS/WSS, piem. http://127.0.0.1:7890 vai http://user:pass@host:port (HTTPS/WSS izmanto HTTP CONNECT). Atstājiet tukšu tiešam savienojumam.",
+  "proxy.save": "Saglabāt",
+  "proxy.clear": "Notīrīt",
+  "proxy.invalid": "Nederīgs starpniekservera URL (gaidīts http://host:port vai http://user:pass@host:port)"
 }
