@@ -613,8 +613,6 @@ let make ~(kernel : Kernel.t) ~(state : window_state)
     on_show_proxy_settings = (fun () -> show_proxy_settings_dialog ());
     on_show_help = (fun () -> show_help_dialog ());
     on_show_about = (fun () -> show_about_dialog ());
-    on_mode_reading = (fun () -> Classroom_plugin.on_mode_reading_clicked ());
-    on_mode_classroom = (fun () -> Classroom_plugin.on_mode_classroom_clicked ());
     on_toggle_menubar = (fun () -> !toggle_menubar_ref ());
     on_toggle_fullscreen = (fun () -> !toggle_fullscreen_ref ());
     on_toggle_toc = (fun () -> !toggle_sidebar_ref `Left);

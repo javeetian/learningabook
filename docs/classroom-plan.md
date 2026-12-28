@@ -14,12 +14,14 @@
 
 ## 二、界面与模式切换
 
-### 2.1 模式菜单
+### 2.1 课堂入口
 
-- 模式菜单保留「阅读」与「课堂」两项：
-  - 「阅读」：如果当前在课堂中则离开课堂并恢复阅读布局；
-  - 「课堂」：打开课堂入口弹窗（创建课堂 / 加入课堂 / 取消）。
-- 课堂模式进入时保存阅读布局快照（左右栏可见性、当前右侧页签），退出课堂或切回阅读模式时恢复。
+- 不再单独提供顶部“模式”菜单；课堂入口统一由内置 GUI 插件 `Classroom` 提供：
+  - 顶部「插件」菜单中的「课堂模式」：打开课堂入口弹窗（创建课堂 / 加入课堂 / 取消）；若已在课堂中则切回课堂布局与右侧课堂页签；
+  - 工具栏「课堂模式」按钮（工具栏显示时）；
+  - 右侧栏「课堂模式」页签：未连接时直接显示创建/加入按钮；
+- 离开课堂通过「插件」菜单「离开课堂」或右侧课堂页签「离开课堂」按钮，恢复进入前的阅读布局。
+- 课堂模式进入时保存阅读布局快照（左右栏可见性、当前右侧页签），退出课堂时恢复。
 - 课堂模式布局：
   - 左侧栏：按需自动展开，保留目录/书签/插件页签；课堂成员、讨论、测验等集中在右侧「课堂」页签；
   - 右侧栏：自动展开并选中「课堂」页签（`Classroom:classroom`）；
@@ -250,14 +252,14 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
 - `gui/window_view_controller.ml`：实现阅读/课堂布局快照切换（显示左右栏、选中课堂右侧页签、退出恢复）；
 - `gui/right_sidebar.ml`：新增 `select_tab`（及 `Runtime_state.select_right_tab_ref`）；
 - `gui/annotation_model.ml`：追加课堂远端高亮到 `current_underlines`；
-- `gui/menubar.ml` / `gui/window_commands.ml`：模式菜单回调从“敬请期待”改为真实课堂入口；
+- `gui/menubar.ml` / `gui/window_commands.ml`：移除独立“模式”菜单，课堂入口统一由内置 Classroom 插件菜单/工具栏/右侧页签提供；
 - `main/main.ml`：注册 `Classroom` 内置 GUI 插件；
-- `gui/classroom_plugin.ml` 需要 i18n 键（48 种语言同步）；复用已有键（`mode.reading`、`mode.classroom`、`classroom.title`、`font.close`、`font.cancel`、`notes.save` 等）。
+- `gui/classroom_plugin.ml` 需要 i18n 键（48 种语言同步）；复用已有键（`classroom.title`、`font.close`、`font.cancel`、`notes.save` 等）。
 
 ## 七、实施阶段
 
 1. **阶段 1：模式切换与课堂骨架（已完成）**
-   - `layout_mode` 接入布局与快照恢复；模式菜单替换“敬请期待”；
+   - `layout_mode` 接入布局与快照恢复；独立模式菜单已移除，插件入口接入课堂；
    - `Classroom` 插件骨架：右侧课堂页签、创建/加入弹窗、会话状态（本地自测）；
    - `Classroom_protocol` 类型/编解码/房间码/指纹/测验判分与单测。
 2. **阶段 2：局域网同步 MVP（已完成）**
@@ -276,7 +278,7 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
 
 - 代码落点：`gui/classroom_protocol.ml`、`gui/classroom_session.ml`、`gui/classroom_plugin.ml`；`Runtime_state` 增加 `layout_mode_ref`/`apply_layout_mode_ref`/`select_right_tab_ref`/`classroom_highlights_ref`/`redraw_highlights_ref`；`window_view_controller` 实现进入课堂自动展开左右栏并选中 `Classroom:classroom`、退出恢复阅读布局快照；`annotation_model.current_underlines` 追加课堂远端高亮；`file_dialog` 增加 JSON 题库选择器；`main.ml` 注册内置 `Classroom` 插件；
 - 课堂右侧页签：连接状态、房间码、教师地址（本机多网卡 IP 列表）/教师名、当前教材、学生数量与名单、跟随按钮/回到老师页面、教师锁定跟随按钮、讨论消息（最近 8 条显示，内存保留最近 100 条）与输入框、测验导入/开始/统计/结束、学生答题入口与得分、离开课堂；
-- 内置 GUI 插件 `Classroom` 在「插件 → 内置...」中可启停；模式菜单「阅读/课堂」已替换“敬请期待”；
+- 内置 GUI 插件 `Classroom` 在「插件 → 内置...」中可启停；独立“模式”菜单已移除，课堂入口通过「插件 → 课堂模式」、工具栏与右侧课堂页签提供；
 - i18n 新增 25 个课堂键（48 种语言同步）；
 - 核心测试 `tests/test_core.ml` 新增 `test_classroom`：房间码、教材指纹、全部协议消息编解码往返、测验题库解析/判分/统计、本机回环教师 + 两名学生（加入、beacon/锁定、讨论、测验提交与统计、结果保存、结束、离开）；
 - UI 冒烟已实测：创建/加入课堂弹窗、课堂布局与右侧页签、跟随翻页（多页文本）、教师高亮浮层、课堂讨论发送/接收、学生答题弹窗（单选/判断/填空）、提交结果弹窗。
@@ -299,7 +301,7 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
   - 手动代理（`test_proxy`）：代理 URL/认证解析、明文 HTTP 绝对 URI 与 `Proxy-Authorization`、HTTPS 经 CONNECT 隧道；
   - TLS 回环与 HTTP 栈：`test_tls_deps`（TLS 引擎/CA 信任策略/无效自定义 CA 拒绝）、`test_http_client`（纯 OCaml HTTP POST/请求头/Content-Length/chunked/重定向/404/URL 解析）、`test_classroom_relay_tls`（纯 OCaml 生成测试 CA 与服务器证书，真实中继 `wss://` 教师+学生回环与 HTTP/HTTPS `/health` 请求，验证自定义 CA 设置）。
 - UI 冒烟：
-  - 模式菜单创建课堂/加入课堂、左右栏与右侧页签自动切换/恢复；
+  - 插件菜单「课堂模式」创建/加入课堂、左右栏与右侧页签自动切换/恢复；
   - 教师翻页学生跳页、暂停/恢复跟随；
   - 教师高亮浮层显示在阅读区且不写数据库；
   - 讨论消息与测验答题弹窗/结果弹窗截图验证；

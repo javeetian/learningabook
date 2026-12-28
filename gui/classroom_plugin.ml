@@ -1950,12 +1950,6 @@ let show_classroom_mode () =
       end else
         show_entry_dialog ()
 
-let on_mode_classroom_clicked () = show_classroom_mode ()
-
-let on_mode_reading_clicked () =
-  if !session_ref <> None then leave_classroom ()
-  else (try !apply_layout_mode_ref Reading with _ -> ())
-
 let on_gui_load (ctx : gui_context) =
   context_ref := Some ctx;
   (match load_setting "tls_ca_file" with
