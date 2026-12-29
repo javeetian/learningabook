@@ -3027,7 +3027,10 @@ let test_classroom_relay () =
          ~url:(Printf.sprintf "http://127.0.0.1:%d/health" port)
          ~timeout_ms:5000
      with
-     | Ok body -> contains_sub body "\"status\": \"ok\""
+     | Ok body ->
+         contains_sub body "\"status\": \"ok\""
+         && contains_sub body "\"students\":"
+         && contains_sub body "\"connections\":"
      | Error msg ->
          check ("classroom relay http health fetch: " ^ msg) false;
          false);
@@ -3725,6 +3728,58 @@ let test_plugin_market () =
    | Ok _ -> check "market invalid json rejected" false);
   rm_rf base
 
+let test_relay_presets () =
+  let module R = Relay_presets in
+  check "relay preset valid url"
+    (R.valid_relay_url "wss://relay.example.com/ws"
+     && R.valid_relay_url "ws://127.0.0.1:8766/ws"
+     && not (R.valid_relay_url "http://relay.example.com/ws")
+     && not (R.valid_relay_url "wss://")
+     && not (R.valid_relay_url "wss://relay example.com/ws"));
+  let json =
+    {|{"presets":[
+       {"label_key":"classroom.relay_region_hk","url":"wss://relay-hk.example.com/ws"},
+       {"label":"My Node","url":" ws://127.0.0.1:8766/ws "},
+       "wss://relay-string.example.com/ws",
+       {"label":"bad","url":"https://bad.example.com/ws"},
+       {"label":"dup","url":"wss://relay-hk.example.com/ws"}
+    ]}|}
+  in
+  let ps = R.parse_string json in
+  eq_int "relay preset parse count" (List.length ps) 4;
+  (match ps with
+   | a :: b :: c :: _ ->
+       eq_str "relay preset label key" a.R.rp_label
+         (Locale.tr "classroom.relay_region_hk");
+       eq_str "relay preset label explicit" b.R.rp_label "My Node";
+       eq_str "relay preset url trimmed" b.R.rp_url "ws://127.0.0.1:8766/ws";
+       eq_str "relay preset string entry" c.R.rp_url
+         "wss://relay-string.example.com/ws"
+   | _ -> check "relay preset parse shape" false);
+  eq_int "relay preset load dedup" (List.length (R.load ~override:(Some json) ())) 3;
+  check "relay preset invalid json empty" (R.parse_string "{bad" = []);
+  let bundled = R.read_file "assets/relay_presets.json" in
+  eq_int "relay bundled preset count" (List.length bundled) 4;
+  check "relay bundled preset urls"
+    (List.for_all (fun (p : R.preset) -> R.valid_relay_url p.R.rp_url) bundled);
+  let many =
+    String.concat ","
+      (List.init 15 (fun i -> Printf.sprintf {|"wss://r%d.example.com/ws"|} i))
+    ^ {|,"wss://r0.example.com/ws"|}
+  in
+  let loaded = R.load ~override:(Some ("[" ^ many ^ "]")) () in
+  check "relay presets dedup and limit" (List.length loaded = 12);
+  let tmp =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "lab_relay_presets_%d.json" (Unix.getpid ()))
+  in
+  let oc = open_out_bin tmp in
+  output_string oc json;
+  close_out oc;
+  let loaded_file = R.load ~override:(Some tmp) () in
+  eq_int "relay presets file override" (List.length loaded_file) 3;
+  (try Sys.remove tmp with _ -> ())
+
 let () =
   test_db ();
   test_translate ();
@@ -3744,6 +3799,7 @@ let () =
   test_classroom ();
   test_classroom_relay ();
   test_classroom_relay_tls ();
+  test_relay_presets ();
   test_plugin_market ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

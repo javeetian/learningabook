@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Mod kelas hanya menyampaikan mesej langsung dan tidak pernah menghantar fail buku teks atau teks buku. Guru dan pelajar masing-masing mesti memiliki salinan buku teks yang sah. Jangan kongsi bahan berhak cipta tanpa kebenaran. Kandungan yang dihantar pengguna disampaikan dalam masa nyata dan tidak disimpan oleh relay.",
   "classroom.compliance_terms": "Terma Perkhidmatan",
   "classroom.compliance_privacy": "Dasar Privasi",
-  "classroom.compliance_report": "Laporkan Pelanggaran Hak Cipta"
+  "classroom.compliance_report": "Laporkan Pelanggaran Hak Cipta",
+  "classroom.relay_presets": "Nod pratetap",
+  "classroom.relay_region_hk": "Hong Kong / Asia",
+  "classroom.relay_region_sg": "Singapura / Asia",
+  "classroom.relay_region_eu": "Eropah",
+  "classroom.relay_region_us": "Amerika Utara"
 }

@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Hali ya darasa husambaza ujumbe wa moja kwa moja pekee na haiwahi kutuma faili za vitabu vya kiada au maandishi ya kitabu. Walimu na wanafunzi kila mmoja lazima awe na nakala halali ya kitabu. Usishiriki maudhui yenye hakimiliki bila ruhusa. Maudhui yaliyotumwa na watumiaji husambazwa kwa wakati halisi na hayahifadhiwi na relay.",
   "classroom.compliance_terms": "Masharti ya Huduma",
   "classroom.compliance_privacy": "Sera ya Faragha",
-  "classroom.compliance_report": "Ripoti Ukiukaji wa Hakimiliki"
+  "classroom.compliance_report": "Ripoti Ukiukaji wa Hakimiliki",
+  "classroom.relay_presets": "Nodi zilizowekwa mapema",
+  "classroom.relay_region_hk": "Hong Kong / Asia",
+  "classroom.relay_region_sg": "Singapore / Asia",
+  "classroom.relay_region_eu": "Ulaya",
+  "classroom.relay_region_us": "Amerika ya Kaskazini"
 }

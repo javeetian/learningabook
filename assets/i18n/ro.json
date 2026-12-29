@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Modul clasă retransmite doar mesaje live și nu transmite niciodată fișiere de manuale sau textul cărții. Profesorii și elevii trebuie să dețină fiecare o copie legală a manualului. Nu partajați material protejat de drepturile de autor fără permisiune. Conținutul trimis de utilizatori este retransmis în timp real și nu este stocat de releu.",
   "classroom.compliance_terms": "Termeni și condiții",
   "classroom.compliance_privacy": "Politica de confidențialitate",
-  "classroom.compliance_report": "Raportează încălcarea drepturilor de autor"
+  "classroom.compliance_report": "Raportează încălcarea drepturilor de autor",
+  "classroom.relay_presets": "Noduri prestabilite",
+  "classroom.relay_region_hk": "Hong Kong / Asia",
+  "classroom.relay_region_sg": "Singapore / Asia",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "America de Nord"
 }

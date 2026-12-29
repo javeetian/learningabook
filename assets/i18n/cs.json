@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Režim učebny přeposílá pouze živé zprávy a nikdy nepřenáší soubory učebnic ani text knihy. Učitelé a studenti musí každý vlastnit legální kopii učebnice. Nesdílejte autorsky chráněný obsah bez povolení. Obsah odeslaný uživateli je přeposílán v reálném čase a přenašeč jej neukládá.",
   "classroom.compliance_terms": "Podmínky služby",
   "classroom.compliance_privacy": "Zásady ochrany osobních údajů",
-  "classroom.compliance_report": "Nahlásit porušení autorských práv"
+  "classroom.compliance_report": "Nahlásit porušení autorských práv",
+  "classroom.relay_presets": "Předvolené uzly",
+  "classroom.relay_region_hk": "Hongkong / Asie",
+  "classroom.relay_region_sg": "Singapur / Asie",
+  "classroom.relay_region_eu": "Evropa",
+  "classroom.relay_region_us": "Severní Amerika"
 }

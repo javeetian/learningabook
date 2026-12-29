@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "El mode d'aula només retransmet missatges en directe i mai no transmet fitxers de llibres de text ni el text del llibre. Professors i alumnes han de tenir cadascun una còpia legal del llibre. No comparteixis material protegit per drets d'autor sense permís. El contingut enviat pels usuaris es retransmet en temps real i el relé no l'emmagatzema.",
   "classroom.compliance_terms": "Condicions del servei",
   "classroom.compliance_privacy": "Política de privadesa",
-  "classroom.compliance_report": "Denuncia una infracció de drets d'autor"
+  "classroom.compliance_report": "Denuncia una infracció de drets d'autor",
+  "classroom.relay_presets": "Nodes predefinits",
+  "classroom.relay_region_hk": "Hong Kong / Àsia",
+  "classroom.relay_region_sg": "Singapur / Àsia",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Amèrica del Nord"
 }

@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Klassläget vidarebefordrar endast live-meddelanden och överför aldrig läroboksfiler eller boktext. Lärare och elever måste var och en ha en laglig kopia av läroboken. Dela inte upphovsrättsskyddat material utan tillstånd. Innehåll som skickas av användare vidarebefordras i realtid och lagras inte av reläet.",
   "classroom.compliance_terms": "Användarvillkor",
   "classroom.compliance_privacy": "Integritetspolicy",
-  "classroom.compliance_report": "Rapportera upphovsrättsintrång"
+  "classroom.compliance_report": "Rapportera upphovsrättsintrång",
+  "classroom.relay_presets": "Förinställda noder",
+  "classroom.relay_region_hk": "Hongkong / Asien",
+  "classroom.relay_region_sg": "Singapore / Asien",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Nordamerika"
 }

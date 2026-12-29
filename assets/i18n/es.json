@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "El modo aula solo retransmite mensajes en vivo y nunca transmite archivos de libros de texto ni el texto del libro. Profesores y estudiantes deben poseer cada uno una copia legal del libro. No compartas material protegido por derechos de autor sin permiso. El contenido enviado por los usuarios se reenvía en tiempo real y el relé no lo almacena.",
   "classroom.compliance_terms": "Términos del servicio",
   "classroom.compliance_privacy": "Política de privacidad",
-  "classroom.compliance_report": "Denunciar infracción de derechos de autor"
+  "classroom.compliance_report": "Denunciar infracción de derechos de autor",
+  "classroom.relay_presets": "Nodos predefinidos",
+  "classroom.relay_region_hk": "Hong Kong / Asia",
+  "classroom.relay_region_sg": "Singapur / Asia",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "América del Norte"
 }

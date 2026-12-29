@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "교실 모드는 실시간 메시지만 중계하며 교재 파일이나 교재 본문을 전송하지 않습니다. 교사와 학생은 각각 합법적인 교재 사본을 보유해야 합니다. 허가 없이 저작권이 있는 자료를 공유하지 마세요. 사용자가 보낸 내용은 실시간으로 전달되며 중계 서버에 저장되지 않습니다.",
   "classroom.compliance_terms": "서비스 약관",
   "classroom.compliance_privacy": "개인정보 처리방침",
-  "classroom.compliance_report": "저작권 침해 신고"
+  "classroom.compliance_report": "저작권 침해 신고",
+  "classroom.relay_presets": "사전 설정 노드",
+  "classroom.relay_region_hk": "홍콩 / 아시아",
+  "classroom.relay_region_sg": "싱가포르 / 아시아",
+  "classroom.relay_region_eu": "유럽",
+  "classroom.relay_region_us": "북아메리카"
 }

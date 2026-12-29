@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "ক্লাসরুম মোড শুধুমাত্র লাইভ বার্তা রিলে করে এবং কখনও পাঠ্যবইয়ের ফাইল বা বইয়ের লেখা প্রেরণ করে না। শিক্ষক ও শিক্ষার্থীদের প্রত্যেকের কাছে পাঠ্যবইয়ের বৈধ কপি থাকতে হবে। অনুমতি ছাড়া কপিরাইটযুক্ত উপাদান শেয়ার করবেন না। ব্যবহারকারীর পাঠানো বিষয়বস্তু রিয়েল টাইমে প্রেরিত হয় এবং রিলে সেটি সংরক্ষণ করে না।",
   "classroom.compliance_terms": "পরিষেবার শর্তাবলী",
   "classroom.compliance_privacy": "গোপনীয়তা নীতি",
-  "classroom.compliance_report": "কপিরাইট লঙ্ঘনের রিপোর্ট করুন"
+  "classroom.compliance_report": "কপিরাইট লঙ্ঘনের রিপোর্ট করুন",
+  "classroom.relay_presets": "প্রিসেট নোড",
+  "classroom.relay_region_hk": "হংকং / এশিয়া",
+  "classroom.relay_region_sg": "সিঙ্গাপুর / এশিয়া",
+  "classroom.relay_region_eu": "ইউরোপ",
+  "classroom.relay_region_us": "উত্তর আমেরিকা"
 }

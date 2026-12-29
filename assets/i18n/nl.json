@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "De klasmodus geeft alleen liveberichten door en verzendt nooit leerboekbestanden of boektekst. Docenten en leerlingen moeten elk een rechtmatige kopie van het leerboek bezitten. Deel geen auteursrechtelijk beschermd materiaal zonder toestemming. Door gebruikers verzonden inhoud wordt in realtime doorgestuurd en niet door de relay opgeslagen.",
   "classroom.compliance_terms": "Servicevoorwaarden",
   "classroom.compliance_privacy": "Privacybeleid",
-  "classroom.compliance_report": "Auteursrechtinbreuk melden"
+  "classroom.compliance_report": "Auteursrechtinbreuk melden",
+  "classroom.relay_presets": "Vooraf ingestelde knooppunten",
+  "classroom.relay_region_hk": "Hongkong / Azië",
+  "classroom.relay_region_sg": "Singapore / Azië",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Noord-Amerika"
 }

@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Mode kelas hanya meneruskan pesan langsung dan tidak pernah mengirim file buku teks atau teks buku. Guru dan siswa masing-masing harus memiliki salinan buku teks yang sah. Jangan membagikan materi berhak cipta tanpa izin. Konten yang dikirim pengguna diteruskan secara real time dan tidak disimpan oleh relay.",
   "classroom.compliance_terms": "Ketentuan Layanan",
   "classroom.compliance_privacy": "Kebijakan Privasi",
-  "classroom.compliance_report": "Laporkan Pelanggaran Hak Cipta"
+  "classroom.compliance_report": "Laporkan Pelanggaran Hak Cipta",
+  "classroom.relay_presets": "Node preset",
+  "classroom.relay_region_hk": "Hong Kong / Asia",
+  "classroom.relay_region_sg": "Singapura / Asia",
+  "classroom.relay_region_eu": "Eropa",
+  "classroom.relay_region_us": "Amerika Utara"
 }

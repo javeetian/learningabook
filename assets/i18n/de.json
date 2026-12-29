@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Der Klassenraummodus leitet nur Live-Nachrichten weiter und überträgt niemals Lehrbuchdateien oder Buchtexte. Lehrkräfte und Schüler müssen jeweils rechtmäßige Kopien des Lehrbuchs besitzen. Teilen Sie urheberrechtlich geschützte Inhalte nicht ohne Genehmigung. Von Nutzern gesendete Inhalte werden in Echtzeit weitergeleitet und nicht auf dem Relay gespeichert.",
   "classroom.compliance_terms": "Nutzungsbedingungen",
   "classroom.compliance_privacy": "Datenschutzerklärung",
-  "classroom.compliance_report": "Urheberrechtsverletzung melden"
+  "classroom.compliance_report": "Urheberrechtsverletzung melden",
+  "classroom.relay_presets": "Voreingestellte Knoten",
+  "classroom.relay_region_hk": "Hongkong / Asien",
+  "classroom.relay_region_sg": "Singapur / Asien",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Nordamerika"
 }

@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "課堂模式只即時轉發課堂訊息，不會傳輸教材檔案或教材正文。教師和學生應各自持有合法教材副本。未經授權請勿分享受版權保護的內容。使用者傳送的內容僅即時轉發，中繼不會儲存。",
   "classroom.compliance_terms": "使用者協議",
   "classroom.compliance_privacy": "隱私權政策",
-  "classroom.compliance_report": "版權投訴"
+  "classroom.compliance_report": "版權投訴",
+  "classroom.relay_presets": "預設節點",
+  "classroom.relay_region_hk": "香港 / 亞洲",
+  "classroom.relay_region_sg": "新加坡 / 亞洲",
+  "classroom.relay_region_eu": "歐洲",
+  "classroom.relay_region_us": "北美洲"
 }

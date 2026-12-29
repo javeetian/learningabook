@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Tryb klasy przekazuje tylko wiadomości na żywo i nigdy nie przesyła plików podręcznika ani tekstu książki. Nauczyciele i uczniowie muszą każdy posiadać legalną kopię podręcznika. Nie udostępniaj materiałów chronionych prawem autorskim bez zgody. Treści wysłane przez użytkowników są przekazywane w czasie rzeczywistym i nie są przechowywane przez przekaźnik.",
   "classroom.compliance_terms": "Warunki korzystania z usługi",
   "classroom.compliance_privacy": "Polityka prywatności",
-  "classroom.compliance_report": "Zgłoś naruszenie praw autorskich"
+  "classroom.compliance_report": "Zgłoś naruszenie praw autorskich",
+  "classroom.relay_presets": "Gotowe węzły",
+  "classroom.relay_region_hk": "Hongkong / Azja",
+  "classroom.relay_region_sg": "Singapur / Azja",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Ameryka Północna"
 }

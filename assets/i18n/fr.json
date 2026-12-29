@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Le mode classe ne relaie que des messages en direct et ne transmet jamais de fichiers de manuel ni le texte du livre. Enseignants et élèves doivent chacun détenir une copie légale du manuel. Ne partagez pas de contenu protégé par le droit d'auteur sans autorisation. Le contenu envoyé par les utilisateurs est relayé en temps réel et n'est pas stocké par le relais.",
   "classroom.compliance_terms": "Conditions d'utilisation",
   "classroom.compliance_privacy": "Politique de confidentialité",
-  "classroom.compliance_report": "Signaler une infraction au droit d'auteur"
+  "classroom.compliance_report": "Signaler une infraction au droit d'auteur",
+  "classroom.relay_presets": "Nœuds prédéfinis",
+  "classroom.relay_region_hk": "Hong Kong / Asie",
+  "classroom.relay_region_sg": "Singapour / Asie",
+  "classroom.relay_region_eu": "Europe",
+  "classroom.relay_region_us": "Amérique du Nord"
 }

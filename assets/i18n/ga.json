@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Ní sheolann mód an tseomra ranga ach teachtaireachtaí beo agus ní tharchuireann sé comhaid téacsleabhair ná téacs an leabhair riamh. Caithfidh múinteoirí agus mic léinn cóip dhleathach den téacsleabhar a bheith ag gach duine acu. Ná roinn ábhar faoi chóipcheart gan chead. Seoltar ábhar a sheolann úsáideoirí ar aghaidh i bhfíor-am agus ní stórálann an t-athsheachadóir é.",
   "classroom.compliance_terms": "Téarmaí Seirbhíse",
   "classroom.compliance_privacy": "Beartas Príobháideachais",
-  "classroom.compliance_report": "Tuairiscigh Sárú Cóipchirt"
+  "classroom.compliance_report": "Tuairiscigh Sárú Cóipchirt",
+  "classroom.relay_presets": "Nóid réamhshocraithe",
+  "classroom.relay_region_hk": "Hong Cong / An Áise",
+  "classroom.relay_region_sg": "Singeapór / An Áise",
+  "classroom.relay_region_eu": "An Eoraip",
+  "classroom.relay_region_us": "Meiriceá Thuaidh"
 }

@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Chế độ lớp học chỉ chuyển tiếp tin nhắn trực tiếp và không bao giờ truyền tệp giáo trình hoặc nội dung sách. Giáo viên và học sinh mỗi người phải sở hữu bản sao giáo trình hợp pháp. Không chia sẻ tài liệu có bản quyền khi chưa được phép. Nội dung người dùng gửi được chuyển tiếp theo thời gian thực và không được máy chủ trung chuyển lưu trữ.",
   "classroom.compliance_terms": "Điều khoản dịch vụ",
   "classroom.compliance_privacy": "Chính sách quyền riêng tư",
-  "classroom.compliance_report": "Báo cáo vi phạm bản quyền"
+  "classroom.compliance_report": "Báo cáo vi phạm bản quyền",
+  "classroom.relay_presets": "Nút đặt sẵn",
+  "classroom.relay_region_hk": "Hồng Kông / Châu Á",
+  "classroom.relay_region_sg": "Singapore / Châu Á",
+  "classroom.relay_region_eu": "Châu Âu",
+  "classroom.relay_region_us": "Bắc Mỹ"
 }

@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Način učilnice posreduje samo živa sporočila in nikoli ne prenaša datotek učbenikov ali besedila knjige. Učitelji in učenci morajo vsak imeti zakonito kopijo učbenika. Ne delite avtorsko zaščitenih vsebin brez dovoljenja. Vsebina, ki jo pošljejo uporabniki, se posreduje v realnem času in je posredovalnik ne shrani.",
   "classroom.compliance_terms": "Pogoji storitve",
   "classroom.compliance_privacy": "Izjava o zasebnosti",
-  "classroom.compliance_report": "Prijavi kršitev avtorskih pravic"
+  "classroom.compliance_report": "Prijavi kršitev avtorskih pravic",
+  "classroom.relay_presets": "Prednastavljena vozlišča",
+  "classroom.relay_region_hk": "Hongkong / Azija",
+  "classroom.relay_region_sg": "Singapur / Azija",
+  "classroom.relay_region_eu": "Evropa",
+  "classroom.relay_region_us": "Severna Amerika"
 }

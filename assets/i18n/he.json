@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "מצב הכיתה מעביר רק הודעות חיות ולעולם אינו מעביר קבצי ספרי לימוד או טקסט של הספר. מורים ותלמידים חייבים להחזיק כל אחד עותק חוקי של ספר הלימוד. אין לשתף חומר המוגן בזכויות יוצרים ללא רשות. תוכן שנשלח על ידי משתמשים מועבר בזמן אמת ואינו נשמר בממסר.",
   "classroom.compliance_terms": "תנאי שימוש",
   "classroom.compliance_privacy": "מדיניות פרטיות",
-  "classroom.compliance_report": "דיווח על הפרת זכויות יוצרים"
+  "classroom.compliance_report": "דיווח על הפרת זכויות יוצרים",
+  "classroom.relay_presets": "צמתים מוגדרים מראש",
+  "classroom.relay_region_hk": "הונג קונג / אסיה",
+  "classroom.relay_region_sg": "סינגפור / אסיה",
+  "classroom.relay_region_eu": "אירופה",
+  "classroom.relay_region_us": "צפון אמריקה"
 }

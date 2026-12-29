@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Klasseromsmodus videresender bare direktemeldinger og overfører aldri lærebokfiler eller boktekst. Lærere og elever må hver for seg ha en lovlig kopi av læreboken. Ikke del opphavsrettsbeskyttet materiale uten tillatelse. Innhold sendt av brukere videresendes i sanntid og lagres ikke av reléet.",
   "classroom.compliance_terms": "Tjenestevilkår",
   "classroom.compliance_privacy": "Personvernerklæring",
-  "classroom.compliance_report": "Rapporter opphavsrettskrenkelse"
+  "classroom.compliance_report": "Rapporter opphavsrettskrenkelse",
+  "classroom.relay_presets": "Forhåndsinnstilte noder",
+  "classroom.relay_region_hk": "Hongkong / Asia",
+  "classroom.relay_region_sg": "Singapore / Asia",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Nord-Amerika"
 }

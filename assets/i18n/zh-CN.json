@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "课堂模式只实时转发课堂消息，不会传输教材文件或教材正文。教师和学生应各自持有合法教材副本。未经授权请勿分享受版权保护的内容。用户发送的内容仅实时转发，中继不会存储。",
   "classroom.compliance_terms": "用户协议",
   "classroom.compliance_privacy": "隐私政策",
-  "classroom.compliance_report": "版权投诉"
+  "classroom.compliance_report": "版权投诉",
+  "classroom.relay_presets": "预设节点",
+  "classroom.relay_region_hk": "中国香港 / 亚洲",
+  "classroom.relay_region_sg": "新加坡 / 亚洲",
+  "classroom.relay_region_eu": "欧洲",
+  "classroom.relay_region_us": "北美"
 }

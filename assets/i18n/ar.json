@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "يرسل وضع الفصل الرسائل المباشرة فقط ولا ينقل أبدًا ملفات الكتب المدرسية أو نص الكتاب. يجب أن يمتلك المعلمون والطلاب كل منهم نسخة قانونية من الكتاب. لا تشارك مواد محمية بحقوق النشر دون إذن. يتم تمرير المحتوى الذي يرسله المستخدمون في الوقت الفعلي ولا يخزنه المرحّل.",
   "classroom.compliance_terms": "شروط الخدمة",
   "classroom.compliance_privacy": "سياسة الخصوصية",
-  "classroom.compliance_report": "الإبلاغ عن انتهاك حقوق النشر"
+  "classroom.compliance_report": "الإبلاغ عن انتهاك حقوق النشر",
+  "classroom.relay_presets": "عقد مُعدّة مسبقًا",
+  "classroom.relay_region_hk": "هونغ كونغ / آسيا",
+  "classroom.relay_region_sg": "سنغافورة / آسيا",
+  "classroom.relay_region_eu": "أوروبا",
+  "classroom.relay_region_us": "أمريكا الشمالية"
 }

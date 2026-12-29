@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Luokkatila välittää vain live-viestejä eikä koskaan siirrä oppikirjatiedostoja tai kirjan tekstiä. Opettajilla ja opiskelijoilla on kullakin oltava laillinen kopio oppikirjasta. Älä jaa tekijänoikeudella suojattua sisältöä ilman lupaa. Käyttäjien lähettämä sisältö välitetään reaaliajassa, eikä välityspalvelin tallenna sitä.",
   "classroom.compliance_terms": "Käyttöehdot",
   "classroom.compliance_privacy": "Tietosuojakäytäntö",
-  "classroom.compliance_report": "Ilmoita tekijänoikeusloukkauksesta"
+  "classroom.compliance_report": "Ilmoita tekijänoikeusloukkauksesta",
+  "classroom.relay_presets": "Esiasetetut solmut",
+  "classroom.relay_region_hk": "Hongkong / Aasia",
+  "classroom.relay_region_sg": "Singapore / Aasia",
+  "classroom.relay_region_eu": "Eurooppa",
+  "classroom.relay_region_us": "Pohjois-Amerikka"
 }

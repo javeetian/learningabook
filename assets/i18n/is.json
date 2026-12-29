@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Bekkjarhamur sendir aðeins lifandi skilaboð og sendir aldrei kennslubókaskrár eða bókartexta. Kennarar og nemendur verða hver um sig að eiga löglegt eintak af kennslubókinni. Ekki deila efni sem er varið af höfundarrétti án leyfis. Efni sem notendur senda er sent í rauntíma og endursendarinn geymir það ekki.",
   "classroom.compliance_terms": "Þjónustuskilmálar",
   "classroom.compliance_privacy": "Persónuverndarstefna",
-  "classroom.compliance_report": "Tilkynna höfundarréttarbrot"
+  "classroom.compliance_report": "Tilkynna höfundarréttarbrot",
+  "classroom.relay_presets": "Forstilltir hnútar",
+  "classroom.relay_region_hk": "Hong Kong / Asía",
+  "classroom.relay_region_sg": "Singapúr / Asía",
+  "classroom.relay_region_eu": "Evrópa",
+  "classroom.relay_region_us": "Norður-Amerika"
 }

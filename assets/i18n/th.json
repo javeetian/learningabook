@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "โหมดห้องเรียนส่งต่อเฉพาะข้อความสดและไม่ส่งไฟล์ตำราหรือข้อความในหนังสือ ครูและนักเรียนแต่ละคนต้องมีสำเนาตำราที่ถูกต้องตามกฎหมาย อย่าแชร์เนื้อหาที่มีลิขสิทธิ์โดยไม่ได้รับอนุญาต เนื้อหาที่ผู้ใช้ส่งจะถูกส่งต่อแบบเรียลไทม์และรีเลย์จะไม่เก็บไว้",
   "classroom.compliance_terms": "ข้อกำหนดการให้บริการ",
   "classroom.compliance_privacy": "นโยบายความเป็นส่วนตัว",
-  "classroom.compliance_report": "รายงานการละเมิดลิขสิทธิ์"
+  "classroom.compliance_report": "รายงานการละเมิดลิขสิทธิ์",
+  "classroom.relay_presets": "โหนดที่ตั้งไว้ล่วงหน้า",
+  "classroom.relay_region_hk": "ฮ่องกง / เอเชีย",
+  "classroom.relay_region_sg": "สิงคโปร์ / เอเชีย",
+  "classroom.relay_region_eu": "ยุโรป",
+  "classroom.relay_region_us": "อเมริกาเหนือ"
 }

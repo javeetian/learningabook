@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Sınıf modu yalnızca canlı mesajları iletir ve hiçbir zaman ders kitabı dosyalarını veya kitap metnini aktarmaz. Öğretmenler ve öğrenciler ayrı ayrı yasal ders kitabı kopyasına sahip olmalıdır. Telif hakkıyla korunan materyalleri izinsiz paylaşmayın. Kullanıcıların gönderdiği içerik gerçek zamanlı iletilir ve aktarıcı tarafından saklanmaz.",
   "classroom.compliance_terms": "Hizmet Şartları",
   "classroom.compliance_privacy": "Gizlilik Politikası",
-  "classroom.compliance_report": "Telif Hakkı İhlali Bildir"
+  "classroom.compliance_report": "Telif Hakkı İhlali Bildir",
+  "classroom.relay_presets": "Ön ayarlı düğümler",
+  "classroom.relay_region_hk": "Hong Kong / Asya",
+  "classroom.relay_region_sg": "Singapur / Asya",
+  "classroom.relay_region_eu": "Avrupa",
+  "classroom.relay_region_us": "Kuzey Amerika"
 }

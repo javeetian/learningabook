@@ -1,6 +1,6 @@
 # 课堂长期公网运营、版权合规与实时语音计划
 
-**状态**：阶段 0（版权与合规）已实施（2026-12-29）；阶段 1–4（多地区运营骨架、实时语音、音质与规模、公开运营收尾）规划中。本文档记录课堂模式从“局域网 / 单中继演示”升级为“长期多地区公网服务 + 真实课堂语音互动”的目标、风险、技术方案与实施阶段。
+**状态**：阶段 0（版权与合规）与阶段 1 的代码/运营骨架（节点预设、健康指标、Docker/Compose 示例、压测脚本与部署文档）已实施（2026-12-29）；实际云服务器采购部署、阶段 2–4（实时语音 MVP、音质与规模、公开运营收尾）待实施。本文档记录课堂模式从“局域网 / 单中继演示”升级为“长期多地区公网服务 + 真实课堂语音互动”的目标、风险、技术方案与实施阶段。
 **相关代码**：`gui/classroom_protocol.ml`、`gui/classroom_session.ml`、`gui/classroom_plugin.ml`、`gui/ws_client.ml`、`gui/tls_support.ml`、`gui/http_client.ml`、`tools/classroom-relay.py`、`docs/classroom-plan.md`、`docs/tls-plan.md`
 
 ## 一、目标与原则
@@ -117,6 +117,14 @@
   - 监控：连接数、房间数、错误率、CPU/内存/带宽；
 - 建议补充：`tools/classroom-relay.service`、`Caddyfile.example`、Dockerfile/docker-compose（可选）和 `docs/relay-deploy.md` 部署文档。
 
+### 3.5 阶段 1 运营骨架实施记录（2026-12-29，代码已完成；实际节点采购/部署待做）
+
+- **App 中继节点预设**：新增 `gui/relay_presets.ml`，从设置 `classroom_relay_presets` → 环境变量 `LABB_RELAY_PRESETS` → 内置 `assets/relay_presets.json` 加载预设（支持 `{presets:[...]}`、字符串数组、`label_key`/`label`/`url`，校验 ws/wss、去重、最多 12 项）；创建/加入课堂弹窗在地址输入框下方显示「预设节点」按钮，点击只填入 URL，输入框仍可手动编辑任意中继地址；新增 5 个 i18n 键（`classroom.relay_presets` 与 4 个区域名，48 种语言，共 448 键）；MSI/MSIX 打包复制 `assets/relay_presets.json`（MSI 新增 `RelayPresetsComponent`）；默认文件使用 `relay-*.example.com` 占位域名，正式发布前需替换为实际节点。
+- **健康指标**：中继 `/health` 扩展为匿名聚合计数 `{"status":"ok","rooms":N,"students":M,"connections":K}`（不含房间码/昵称/消息内容），便于监控接入。
+- **Docker / Compose**：新增 `tools/Dockerfile.classroom-relay`（python:3.12-slim、非 root、默认加固参数）与 `tools/docker-compose.example.yml`（只绑定宿主机 `127.0.0.1:8766`、read_only、healthcheck），部署文档补充 Docker 章节。
+- **压测脚本与基线**：新增 `tools/relay-loadtest.py`（纯 Python 标准库 asyncio，多教室/多学生并发加入、教师广播与学生消息双向投递统计、延迟分位数、`--json` 输出）；开发机 Windows 回环、明文 ws、关闭每 IP 限流下的参考结果：100 连接/990+990 条 100% 投递/p95 5.16ms、303 连接/1500+1500 条 100% 投递/p95 13.97ms、505 连接/2000+2000 条 100% 投递/p95 29.54ms、101 连接高频（间隔 0.1s）/2800+2800 条 100% 投递/~1527 msg/s；均为 0 错误/0 失败。该数字仅用于验证脚本和趋势，不代表云服务器或公网 TLS 容量。
+- **仍需人工完成**：购买/部署实际地区节点（建议 2 核 4G 起），替换 `assets/relay_presets.json` 占位域名；在真实节点用 `wss://` 重新压测 100/300/500 连接并记录 CPU/内存/延迟；确定正式支持邮箱/隐私联系方式与大陆备案策略。
+
 ## 四、实时语音（像真实课堂一样）
 
 ### 4.1 功能目标
@@ -214,10 +222,8 @@ UDP 音频帧建议二进制固定头（小端/网络序）：
 - 仍需人工：法务复核、托管/部署协议与隐私页面、官方节点与备案选择；完成前不公开宣传/开放公众使用。
 
 ### 阶段 1：多地区中继与运营骨架（P1）
-- 部署 1 个长期节点（建议新加坡/香港/东京 2 核 4G），后续按地区加节点；
-- 增加 systemd/Caddy/Docker 示例、`/health` 监控、备份/升级说明；
-- App 创建/加入弹窗支持节点预设（保留手动 URL）；
-- 做基础压测并记录容量数字。
+- 代码/文档骨架已完成（2026-12-29）：systemd/Caddy/Docker/Compose 示例、`/health` 匿名指标（rooms/students/connections）、App 节点预设（设置/环境变量/内置 JSON，占位域名）、`tools/relay-loadtest.py` 与本地回环 100/303/505 连接压测基线，详见 3.5 节；
+- 剩余人工：购买 1 个长期节点（建议新加坡/香港/东京 2 核 4G）并部署、替换预设中的 `example.com` 为真实域名、在真实节点上 wss 压测记录容量、按地区增加节点。
 
 ### 阶段 2：语音 MVP（P1）
 - 新增 `audio_*` 控制消息与 UDP 音频转发；

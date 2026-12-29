@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Klasmodus stuur slegs regstreekse boodskappe aan en stuur nooit handboeklêers of boekteks nie. Onderwysers en studente moet elkeen 'n wettige kopie van die handboek hê. Moenie outeursregbeskermde materiaal sonder toestemming deel nie. Inhoud wat deur gebruikers gestuur word, word intyds aangestuur en word nie deur die herleier gestoor nie.",
   "classroom.compliance_terms": "Diensvoorwaardes",
   "classroom.compliance_privacy": "Privaatheidsbeleid",
-  "classroom.compliance_report": "Rapporteer outeursregskending"
+  "classroom.compliance_report": "Rapporteer outeursregskending",
+  "classroom.relay_presets": "Vooraf ingestelde nodusse",
+  "classroom.relay_region_hk": "Hong Kong / Asië",
+  "classroom.relay_region_sg": "Singapoer / Asië",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Noord-Amerika"
 }

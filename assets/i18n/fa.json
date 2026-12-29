@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "حالت کلاس فقط پیام‌های زنده را ارسال می‌کند و هرگز فایل‌های کتاب درسی یا متن کتاب را منتقل نمی‌کند. معلمان و دانش‌آموزان باید هر کدام نسخه قانونی کتاب را داشته باشند. محتوای دارای حق نشر را بدون اجازه به اشتراک نگذارید. محتوای ارسالی کاربران به‌صورت زنده منتقل می‌شود و در رله ذخیره نمی‌شود.",
   "classroom.compliance_terms": "شرایط خدمات",
   "classroom.compliance_privacy": "سیاست حفظ حریم خصوصی",
-  "classroom.compliance_report": "گزارش نقض حق نشر"
+  "classroom.compliance_report": "گزارش نقض حق نشر",
+  "classroom.relay_presets": "گره‌های پیش‌فرض",
+  "classroom.relay_region_hk": "هنگ‌کنگ / آسیا",
+  "classroom.relay_region_sg": "سنگاپور / آسیا",
+  "classroom.relay_region_eu": "اروپا",
+  "classroom.relay_region_us": "آمریکای شمالی"
 }

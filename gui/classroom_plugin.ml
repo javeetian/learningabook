@@ -281,6 +281,61 @@ let label_rooms c ~w text =
   if String.trim text = "" then []
   else wrapped_label_rooms ~w ~size:12 ~line_h:18 ~fg:c.dc_text text
 
+let pack_rows ~(max_w : int) ~(gap : int)
+    (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
+  let rec loop (cur_w : int) (cur_rev : Bogue.Layout.t list)
+      (rows : Bogue.Layout.t list list)
+      (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
+    match items with
+    | [] ->
+        let rows = if cur_rev = [] then rows else List.rev cur_rev :: rows in
+        List.rev rows
+    | (w, x) :: rest ->
+        if cur_rev <> [] && cur_w + gap + w > max_w then
+          loop w [x] (List.rev cur_rev :: rows) rest
+        else
+          let cur_w' = if cur_rev = [] then w else cur_w + gap + w in
+          loop cur_w' (x :: cur_rev) rows rest
+  in
+  loop 0 [] [] items
+
+(** 中继节点预设按钮行：点击把预设 URL 填入输入框，仍可手动编辑。
+    预设来自设置 classroom_relay_presets / 环境变量 LABB_RELAY_PRESETS / assets/relay_presets.json。 *)
+let relay_preset_buttons (c : dialog_colors) ~(label_w : int)
+    ~(on_pick : Relay_presets.preset -> unit) : Bogue.Layout.t list =
+  let presets =
+    Relay_presets.load ~override:(load_setting "classroom_relay_presets") ()
+  in
+  if presets = [] then []
+  else begin
+    let open Bogue in
+    let items =
+      List.map (fun (p : Relay_presets.preset) ->
+        let text = p.Relay_presets.rp_label in
+        let bw = min label_w (max 80 (dialog_button_width ~min_w:80 text)) in
+        (bw, make_dialog_button ~w:bw ~h:26 ~text ~primary:false
+           ~action:(fun () -> on_pick p))
+      ) presets
+    in
+    let rows =
+      pack_rows ~max_w:label_w ~gap:6 items
+      |> List.map (fun row ->
+           let flat =
+             Layout.flat ~name:"classroom_relay_presets_row" ~sep:6
+               ~margins:0 ~align:Draw.Min row
+           in
+           Layout.disable_resize flat;
+           flat)
+    in
+    let heading =
+      Layout.resident ~w:label_w ~h:18
+        (Widget.label ~size:11 ~align:Draw.Min
+           ~fg:(Draw.opaque (Ui_colors.rgb_mix c.dc_text c.dc_card 0.55))
+           (Locale.tr "classroom.relay_presets"))
+    in
+    heading :: rows
+  end
+
 let show_create_dialog () =
   let open Bogue in
   let c = dialog_colors () in
@@ -312,9 +367,15 @@ let show_create_dialog () =
     make_input_row c ~width:label_w ~initial:port_default ~max_chars:6
       ~on_change:(fun i -> port_ref := Input_field.get_text i)
   in
-  let _relay_inp, relay_room =
+  let relay_inp, relay_room =
     make_input_row c ~width:label_w ~initial:relay_default ~max_chars:240
       ~on_change:(fun i -> relay_ref := Input_field.get_text i)
+  in
+  let relay_preset_rooms =
+    relay_preset_buttons c ~label_w
+      ~on_pick:(fun (p : Relay_presets.preset) ->
+        relay_ref := p.rp_url;
+        Input_field.set_text relay_inp p.rp_url)
   in
   let relay_hint_rooms =
     wrapped_label_rooms ~w:label_w ~size:11 ~line_h:16
@@ -403,6 +464,7 @@ let show_create_dialog () =
        @ [port_room]
        @ label_rooms c ~w:label_w (Locale.tr "classroom.relay_url")
        @ [relay_room]
+       @ relay_preset_rooms
        @ relay_hint_rooms
        @ label_rooms c ~w:label_w (Locale.tr "classroom.ca_file")
        @ [ca_room]
@@ -472,9 +534,15 @@ let show_join_dialog () =
     make_input_row c ~width:label_w ~initial:name_default ~max_chars:60
       ~on_change:(fun i -> name_ref := Input_field.get_text i)
   in
-  let _addr_inp, addr_room =
+  let addr_inp, addr_room =
     make_input_row c ~width:label_w ~initial:addr_default ~max_chars:120
       ~on_change:(fun i -> addr_ref := Input_field.get_text i)
+  in
+  let addr_preset_rooms =
+    relay_preset_buttons c ~label_w
+      ~on_pick:(fun (p : Relay_presets.preset) ->
+        addr_ref := p.rp_url;
+        Input_field.set_text addr_inp p.rp_url)
   in
   let _room_inp, room_room =
     make_input_row c ~width:label_w ~initial:room_default ~max_chars:12
@@ -562,6 +630,7 @@ let show_join_dialog () =
        @ [name_room]
        @ label_rooms c ~w:label_w (Locale.tr "classroom.address")
        @ [addr_room]
+       @ addr_preset_rooms
        @ address_hint_rooms
        @ label_rooms c ~w:label_w (Locale.tr "classroom.room_code")
        @ [room_room]
@@ -572,24 +641,6 @@ let show_join_dialog () =
   in
   show_modal popup;
   Sync.push (fun () -> (try Input_field.focus name_inp with _ -> ()))
-
-let pack_rows ~(max_w : int) ~(gap : int)
-    (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
-  let rec loop (cur_w : int) (cur_rev : Bogue.Layout.t list)
-      (rows : Bogue.Layout.t list list)
-      (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
-    match items with
-    | [] ->
-        let rows = if cur_rev = [] then rows else List.rev cur_rev :: rows in
-        List.rev rows
-    | (w, x) :: rest ->
-        if cur_rev <> [] && cur_w + gap + w > max_w then
-          loop w [x] (List.rev cur_rev :: rows) rest
-        else
-          let cur_w' = if cur_rev = [] then w else cur_w + gap + w in
-          loop cur_w' (x :: cur_rev) rows rest
-  in
-  loop 0 [] [] items
 
 (* ── 版权与合规入口 ── *)
 

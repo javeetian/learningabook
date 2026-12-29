@@ -1,0 +1,20 @@
+{
+  "presets": [
+    {
+      "label_key": "classroom.relay_region_hk",
+      "url": "wss://relay-hk.example.com/ws"
+    },
+    {
+      "label_key": "classroom.relay_region_sg",
+      "url": "wss://relay-sg.example.com/ws"
+    },
+    {
+      "label_key": "classroom.relay_region_eu",
+      "url": "wss://relay-eu.example.com/ws"
+    },
+    {
+      "label_key": "classroom.relay_region_us",
+      "url": "wss://relay-us.example.com/ws"
+    }
+  ]
+}

@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "クラスルームモードはライブメッセージのみを中継し、教科書ファイルや本文を送信することはありません。教師と学生はそれぞれ合法的な教科書のコピーを所持する必要があります。許可なく著作権で保護された素材を共有しないでください。ユーザーが送信した内容はリアルタイムで転送され、リレーには保存されません。",
   "classroom.compliance_terms": "利用規約",
   "classroom.compliance_privacy": "プライバシーポリシー",
-  "classroom.compliance_report": "著作権侵害の報告"
+  "classroom.compliance_report": "著作権侵害の報告",
+  "classroom.relay_presets": "プリセットノード",
+  "classroom.relay_region_hk": "香港 / アジア",
+  "classroom.relay_region_sg": "シンガポール / アジア",
+  "classroom.relay_region_eu": "ヨーロッパ",
+  "classroom.relay_region_us": "北アメリカ"
 }

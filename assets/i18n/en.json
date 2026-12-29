@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Classroom mode relays live messages only and never transmits textbook files or book text. Teachers and students must each hold lawful copies of the textbook. Do not share copyrighted material without permission. User-sent content is forwarded in real time and not stored by the relay.",
   "classroom.compliance_terms": "Terms of Service",
   "classroom.compliance_privacy": "Privacy Policy",
-  "classroom.compliance_report": "Report Copyright"
+  "classroom.compliance_report": "Report Copyright",
+  "classroom.relay_presets": "Preset nodes",
+  "classroom.relay_region_hk": "Hong Kong / Asia",
+  "classroom.relay_region_sg": "Singapore / Asia",
+  "classroom.relay_region_eu": "Europe",
+  "classroom.relay_region_us": "North America"
 }

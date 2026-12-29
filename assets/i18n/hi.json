@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "कक्षा मोड केवल लाइव संदेशों को रिले करता है और कभी भी पाठ्यपुस्तक फ़ाइलें या पुस्तक पाठ नहीं भेजता। शिक्षकों और छात्रों के पास पाठ्यपुस्तक की वैध प्रति अलग-अलग होनी चाहिए। अनुमति के बिना कॉपीराइट-संरक्षित सामग्री साझा न करें। उपयोगकर्ताओं द्वारा भेजी गई सामग्री वास्तविक समय में भेजी जाती है और रिले द्वारा संग्रहीत नहीं की जाती।",
   "classroom.compliance_terms": "सेवा की शर्तें",
   "classroom.compliance_privacy": "गोपनीयता नीति",
-  "classroom.compliance_report": "कॉपीराइट उल्लंघन की रिपोर्ट करें"
+  "classroom.compliance_report": "कॉपीराइट उल्लंघन की रिपोर्ट करें",
+  "classroom.relay_presets": "प्रीसेट नोड",
+  "classroom.relay_region_hk": "हांगकांग / एशिया",
+  "classroom.relay_region_sg": "सिंगापुर / एशिया",
+  "classroom.relay_region_eu": "यूरोप",
+  "classroom.relay_region_us": "उत्तरी अमेरिका"
 }

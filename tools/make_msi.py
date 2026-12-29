@@ -111,6 +111,15 @@ def collect_components(stage_dir):
                 "keyfile": names[0],
             })
 
+    relay_presets = os.path.join(stage_dir, "assets", "relay_presets.json")
+    if os.path.isfile(relay_presets):
+        components.append({
+            "id": "RelayPresetsComponent",
+            "directory": "ASSETSDIR",
+            "files": [relay_presets],
+            "keyfile": "relay_presets.json",
+        })
+
     extra_dirs = []
 
     # Bogue theme/config asset tree has nested directories (themes/default,
@@ -141,11 +150,13 @@ def collect_components(stage_dir):
 
     # Detect unexpected files under assets/ so nothing is silently omitted.
     assets_dir = os.path.join(stage_dir, "assets")
-    allowed_top = {"fonts", "i18n", "icons", "bogue", "ca"}
+    allowed_top = {"fonts", "i18n", "icons", "bogue", "ca", "relay_presets.json"}
     if os.path.isdir(assets_dir):
         for name in os.listdir(assets_dir):
             full = os.path.join(assets_dir, name)
-            if os.path.isdir(full) and name not in allowed_top:
+            if name in allowed_top:
+                continue
+            if os.path.isdir(full):
                 raise RuntimeError("unexpected asset directory in stage: %s" % full)
             if os.path.isfile(full):
                 raise RuntimeError("unexpected asset file in stage: %s" % full)

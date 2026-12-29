@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Klassiruumi režiim edastab ainult reaalajasõnumeid ega saada kunagi õpikufaile ega raamatu teksti. Õpetajatel ja õpilastel peab kõigil olema seaduslik õpiku koopia. Ärge jagage autoriõigusega kaitstud materjale ilma loata. Kasutajate saadetud sisu edastatakse reaalajas ja vahendaja ei salvesta seda.",
   "classroom.compliance_terms": "Teenuse tingimused",
   "classroom.compliance_privacy": "Privaatsuspoliitika",
-  "classroom.compliance_report": "Teata autoriõiguse rikkumisest"
+  "classroom.compliance_report": "Teata autoriõiguse rikkumisest",
+  "classroom.relay_presets": "Eelseadistatud sõlmed",
+  "classroom.relay_region_hk": "Hongkong / Aasia",
+  "classroom.relay_region_sg": "Singapur / Aasia",
+  "classroom.relay_region_eu": "Euroopa",
+  "classroom.relay_region_us": "Põhja-Ameerika"
 }

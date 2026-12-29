@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Klasės režimas perduoda tik tiesioginius pranešimus ir niekada neperduoda vadovėlių failų ar knygos teksto. Mokytojai ir mokiniai kiekvienas turi turėti teisėtą vadovėlio kopiją. Nedarinkitės autorių teisių saugomos medžiagos be leidimo. Naudotojų siunčiamas turinys perduodamas realiuoju laiku ir relė jo nesaugo.",
   "classroom.compliance_terms": "Paslaugų sąlygos",
   "classroom.compliance_privacy": "Privatumo politika",
-  "classroom.compliance_report": "Pranešti apie autorių teisių pažeidimą"
+  "classroom.compliance_report": "Pranešti apie autorių teisių pažeidimą",
+  "classroom.relay_presets": "Iš anksto nustatyti mazgai",
+  "classroom.relay_region_hk": "Honkongas / Azija",
+  "classroom.relay_region_sg": "Singapūras / Azija",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Šiaurės Amerika"
 }

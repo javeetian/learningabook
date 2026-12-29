@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "La modalità aula inoltra solo messaggi in tempo reale e non trasmette mai file di libri di testo né il testo del libro. Insegnanti e studenti devono possedere ciascuno una copia legale del libro. Non condividere materiale protetto da copyright senza autorizzazione. I contenuti inviati dagli utenti vengono inoltrati in tempo reale e non vengono archiviati dal relay.",
   "classroom.compliance_terms": "Termini di servizio",
   "classroom.compliance_privacy": "Informativa sulla privacy",
-  "classroom.compliance_report": "Segnala violazione di copyright"
+  "classroom.compliance_report": "Segnala violazione di copyright",
+  "classroom.relay_presets": "Nodi preimpostati",
+  "classroom.relay_region_hk": "Hong Kong / Asia",
+  "classroom.relay_region_sg": "Singapore / Asia",
+  "classroom.relay_region_eu": "Europa",
+  "classroom.relay_region_us": "Nord America"
 }

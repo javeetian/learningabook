@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Режим учионице преноси само поруке уживо и никада не шаље датотеке уџбеника ни текст књиге. Наставници и ученици морају сваки имати закониту копију уџбеника. Не делите садржај заштићен ауторским правом без дозволе. Садржај који шаљу корисници преноси се у реалном времену и посредник га не чува.",
   "classroom.compliance_terms": "Услови коришћења",
   "classroom.compliance_privacy": "Политика приватности",
-  "classroom.compliance_report": "Пријави кршење ауторских права"
+  "classroom.compliance_report": "Пријави кршење ауторских права",
+  "classroom.relay_presets": "Унапред подешени чворови",
+  "classroom.relay_region_hk": "Хонг Конг / Азија",
+  "classroom.relay_region_sg": "Сингапур / Азија",
+  "classroom.relay_region_eu": "Европа",
+  "classroom.relay_region_us": "Северна Америка"
 }

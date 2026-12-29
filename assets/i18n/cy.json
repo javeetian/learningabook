@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Mae modd dosbarth yn trosglwyddo negeseuon byw yn unig ac nid yw byth yn anfon ffeiliau gwerslyfrau na thestun llyfr. Rhaid i athrawon a myfyrwyr bob un feddu ar gopi cyfreithlon o'r gwerslyfr. Peidiwch â rhannu deunydd sy'n destun hawlfraint heb ganiatâd. Mae cynnwys a anfonir gan ddefnyddwyr yn cael ei drosglwyddo mewn amser real ac nid yw'r trosglwyddydd yn ei storio.",
   "classroom.compliance_terms": "Telerau Gwasanaeth",
   "classroom.compliance_privacy": "Polisi Preifatrwydd",
-  "classroom.compliance_report": "Adrodd am Dorri Hawlfraint"
+  "classroom.compliance_report": "Adrodd am Dorri Hawlfraint",
+  "classroom.relay_presets": "Nodau rhagosodedig",
+  "classroom.relay_region_hk": "Hong Kong / Asia",
+  "classroom.relay_region_sg": "Singapore / Asia",
+  "classroom.relay_region_eu": "Ewrop",
+  "classroom.relay_region_us": "Gogledd America"
 }

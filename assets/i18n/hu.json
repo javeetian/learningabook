@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Az osztálytermi mód csak élő üzeneteket továbbít, és soha nem küld tankönyvfájlokat vagy könyvszöveget. A tanároknak és a diákoknak egyaránt jogszerű példánnyal kell rendelkezniük a tankönyvből. Ne osszon meg szerzői jogi védelem alatt álló tartalmat engedély nélkül. A felhasználók által küldött tartalom valós időben továbbítódik, és a továbbító nem tárolja.",
   "classroom.compliance_terms": "Felhasználási feltételek",
   "classroom.compliance_privacy": "Adatvédelmi irányelvek",
-  "classroom.compliance_report": "Szerzői jogi jogsértés bejelentése"
+  "classroom.compliance_report": "Szerzői jogi jogsértés bejelentése",
+  "classroom.relay_presets": "Előre beállított csomópontok",
+  "classroom.relay_region_hk": "Hongkong / Ázsia",
+  "classroom.relay_region_sg": "Szingapúr / Ázsia",
+  "classroom.relay_region_eu": "Európa",
+  "classroom.relay_region_us": "Észak-Amerika"
 }

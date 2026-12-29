@@ -1,0 +1,49 @@
+# 课堂公网中继 Docker Compose 示例。
+# 在仓库根目录执行：
+#   docker compose -f tools/docker-compose.example.yml up -d --build
+# 注意：
+#   1. 中继只映射到宿主机 127.0.0.1:8766，由宿主机 Caddy/Nginx 终止 TLS 并反代 443；
+#   2. 生产环境若不使用 TLS 反向代理，请勿把明文 8766 暴露到公网；
+#   3. 如果要进行本地压测，请把 command 中的限流参数改为 0 或使用更大的上限。
+services:
+  classroom-relay:
+    build:
+      context: ..
+      dockerfile: tools/Dockerfile.classroom-relay
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8766:8766"
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8766"
+      - --quiet
+      - --max-students
+      - "100"
+      - --max-conn-per-ip
+      - "30"
+      - --max-rooms-per-ip
+      - "10"
+      - --room-create-limit
+      - "20"
+      - --room-create-window
+      - "60"
+      - --max-rooms
+      - "1000"
+      - --max-msg-bytes
+      - "1048576"
+      - --idle-timeout
+      - "120"
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3

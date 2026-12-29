@@ -292,6 +292,16 @@ class Hub:
         with self.lock:
             return len(self.rooms)
 
+    def stats(self):
+        """匿名聚合指标（不包含房间码/昵称/消息内容），供 /health 监控使用。"""
+        with self.lock:
+            return {
+                "status": "ok",
+                "rooms": len(self.rooms),
+                "students": sum(len(r.students) for r in self.rooms.values()),
+                "connections": sum(self.ip_conns.values()),
+            }
+
     def acquire_ip_conn(self, ip):
         with self.lock:
             n = self.ip_conns.get(ip, 0)
@@ -479,7 +489,7 @@ class Hub:
 
 
 def handle_http_non_ws(conn, method, path, hub):
-    body = json.dumps({"status": "ok", "rooms": hub.room_count()}).encode("utf-8")
+    body = json.dumps(hub.stats()).encode("utf-8")
     if path.startswith("/health"):
         status = "200 OK"
         ctype = "application/json"

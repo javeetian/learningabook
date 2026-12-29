@@ -441,5 +441,10 @@
   "classroom.compliance_notice": "Mënyra e klasës përcjell vetëm mesazhe të drejtpërdrejta dhe nuk transmeton kurrë skedarë tekstesh shkollore ose tekstin e librit. Mësuesit dhe studentët duhet të kenë secili një kopje të ligjshme të tekstit shkollor. Mos ndani material të mbrojtur nga e drejta e autorit pa leje. Përmbajtja e dërguar nga përdoruesit përcillet në kohë reale dhe nuk ruhet nga përcjellësi.",
   "classroom.compliance_terms": "Kushtet e Shërbimit",
   "classroom.compliance_privacy": "Politika e Privatësisë",
-  "classroom.compliance_report": "Raportoni shkelje të së drejtës së autorit"
+  "classroom.compliance_report": "Raportoni shkelje të së drejtës së autorit",
+  "classroom.relay_presets": "Nyje të paracaktuara",
+  "classroom.relay_region_hk": "Hong Kong / Azia",
+  "classroom.relay_region_sg": "Singapor / Azia",
+  "classroom.relay_region_eu": "Evropa",
+  "classroom.relay_region_us": "Amerika e Veriut"
 }
