@@ -33,7 +33,7 @@
 
 > 主分支最新功能：Microsoft Store（MSIX）打包链路、划词 + 右键菜单（高亮/笔记/翻译）、点状下划线标记、稳定位置锚点、应用内离屏截图。
 
-**总体结论**：阶段一的主线（打开 EPUB → 排版 → 阅读 → 翻页 → 目录跳转 → 保存进度）已经可运行；阅读区支持鼠标划词，选中后右键弹出“高亮/笔记/翻译/取消”菜单；已有高亮和从选区创建的笔记用点状下划线标记。阅读进度、笔记和高亮都锚定到 (章节, 字符偏移)，窗口缩放/改字号后仍对齐原文；笔记/高亮支持导出与导入 Markdown。笔记面板已改为 GUI 插件贡献点、核心阅读/搜索/缩略图服务不再作为可启停插件、格式插件已统一接入内核插件框架；外部插件系统阶段 1–4（进程外 JSON-RPC、声明式 UI/i18n/权限裁剪、Ed25519 签名与安全安装/市场、打包脚手架与开发热重载、原生 `.cmxs` SDK）与课堂模式阶段 1–3 及阶段 4（局域网课堂同步、跟随翻页、教师高亮浮层、课堂讨论、随堂测验、举手、课堂记录导出、课堂投票、连线/排序/数值题型、AI 助手示例插件、WebSocket 公网中继）与跨平台 TLS/HTTP 栈（ocaml-tls wss://、CA 信任策略、纯 OCaml HTTP 客户端、手动 HTTP 代理）已实现，详见 [plugin-system-plan.md](plugin-system-plan.md) 与 [classroom-plan.md](classroom-plan.md)。仍未完成的是插件操作系统级沙箱/公钥信任库/市场服务端托管、跨平台打包与 Microsoft Store 正式提交（TLS/HTTP 的 macOS/Linux 实机需在对应平台 CI 复验，自动读取系统代理/SOCKS 代理与 gzip 解压为可选后续）。
+**总体结论**：阶段一的主线（打开 EPUB → 排版 → 阅读 → 翻页 → 目录跳转 → 保存进度）已经可运行；阅读区支持鼠标划词，选中后右键弹出“高亮/笔记/翻译/取消”菜单；已有高亮和从选区创建的笔记用点状下划线标记。阅读进度、笔记和高亮都锚定到 (章节, 字符偏移)，窗口缩放/改字号后仍对齐原文；笔记/高亮支持导出与导入 Markdown。笔记面板已改为 GUI 插件贡献点、核心阅读/搜索/缩略图服务不再作为可启停插件、格式插件已统一接入内核插件框架；外部插件系统阶段 1–4（进程外 JSON-RPC、声明式 UI/i18n/权限裁剪、Ed25519 签名与安全安装/市场、打包脚手架与开发热重载、原生 `.cmxs` SDK）与课堂模式阶段 1–3 及阶段 4（局域网课堂同步、跟随翻页、教师高亮浮层、课堂讨论、随堂测验、举手、课堂记录导出、课堂投票、连线/排序/数值题型、AI 助手示例插件、WebSocket 公网中继）与跨平台 TLS/HTTP 栈（ocaml-tls wss://、CA 信任策略、纯 OCaml HTTP 客户端、手动 HTTP 代理）已实现，详见 [plugin-system-plan.md](plugin-system-plan.md) 与 [classroom-plan.md](classroom-plan.md)。仍未完成的是插件操作系统级沙箱/公钥信任库/市场服务端托管、跨平台打包与 Microsoft Store 正式提交（TLS/HTTP 的 macOS/Linux 实机需在对应平台 CI 复验，自动读取系统代理/SOCKS 代理与 gzip 解压为可选后续；课堂长期公网运营、版权合规与实时语音见 [classroom-production-plan.md](classroom-production-plan.md)）。
 
 ### 已完成
 
@@ -108,6 +108,7 @@
 - 网络可选后续：自动读取系统代理与 SOCKS 代理、OCaml 侧 gzip 解压支持（已支持手动 HTTP 代理与 HTTP CONNECT）
 - 跨平台打包（macOS `.app`、Linux AppImage）
 - 正式提交 Microsoft Store（需 Partner Center 账号：保留应用名、填入 App identity 后上传 MSIX，见 [store-publish.md](store-publish.md)）
+- 课堂长期公网运营、版权合规与实时语音（多地区中继部署、高亮正文网络传输移除、用户协议/隐私/投诉流程、UDP 中继语音广播/学生发言/静音/Opus 等，见 [classroom-production-plan.md](classroom-production-plan.md)）
 
 ### 阶段一验证清单当前结果
 
@@ -135,6 +136,7 @@
 1. **课堂公网中继与 TLS/HTTP 栈（已完成）**：课堂模式阶段 1–3 及阶段 4（举手、记录导出、投票、连线/排序/数值题型、AI 助手示例插件、WebSocket 公网中继）与跨平台 TLS/HTTP 栈（`ws://`/`wss://`、ocaml-tls、CA 信任策略、纯 OCaml HTTP 客户端、手动 HTTP 代理）已实现（[classroom-plan.md](classroom-plan.md)、[tls-plan.md](tls-plan.md)），后续仅需 macOS/Linux 实机 CI 复验；同时准备跨平台打包与 Microsoft Store 正式提交。
 2. **插件系统后续（可选）**：核心插件系统（进程外 JSON-RPC、原生 .cmxs SDK、声明式 UI/布局 DSL、权限裁剪、Ed25519 签名、插件市场、打包脚手架与开发热重载）已完成；可按需推进 OS 级沙箱、公钥信任库、市场服务端与更多语言 SDK 模板。
 3. Windows 构建脚本已由 [tools/build-windows.sh](../tools/build-windows.sh) 覆盖，MSIX/MSI 打包已就绪（[store-publish.md](store-publish.md)）；在 Partner Center 填入 App identity 后即可上传提交；之后可推进跨平台打包。
+4. **课堂长期公网运营与实时语音**：按 [classroom-production-plan.md](classroom-production-plan.md) 先做阶段 0 版权合规改造（移除 `hl_text` 网络传输、日志/隐私/侵权投诉流程），再做多地区中继部署与实时语音 MVP（UDP 音频中继 + μ-law/PCM 教师广播与学生发言控制，后续 Opus/AEC）。
 
 ---
 
