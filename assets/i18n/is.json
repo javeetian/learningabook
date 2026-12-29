@@ -436,5 +436,10 @@
   "proxy.hint": "Valfrjáls HTTP-fulltrúi fyrir HTTP/HTTPS/WSS, t.d. http://127.0.0.1:7890 eða http://user:pass@host:port (HTTPS/WSS notar HTTP CONNECT). Skildu eftir tómt fyrir beina tengingu.",
   "proxy.save": "Vista",
   "proxy.clear": "Hreinsa",
-  "proxy.invalid": "Ógild slóð fulltrúa (vænst http://host:port eða http://user:pass@host:port)"
+  "proxy.invalid": "Ógild slóð fulltrúa (vænst http://host:port eða http://user:pass@host:port)",
+  "classroom.compliance": "Samræmi og höfundarréttur",
+  "classroom.compliance_notice": "Bekkjarhamur sendir aðeins lifandi skilaboð og sendir aldrei kennslubókaskrár eða bókartexta. Kennarar og nemendur verða hver um sig að eiga löglegt eintak af kennslubókinni. Ekki deila efni sem er varið af höfundarrétti án leyfis. Efni sem notendur senda er sent í rauntíma og endursendarinn geymir það ekki.",
+  "classroom.compliance_terms": "Þjónustuskilmálar",
+  "classroom.compliance_privacy": "Persónuverndarstefna",
+  "classroom.compliance_report": "Tilkynna höfundarréttarbrot"
 }

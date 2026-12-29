@@ -436,5 +436,10 @@
   "proxy.hint": "Voliteľný HTTP proxy pre HTTP/HTTPS/WSS, napr. http://127.0.0.1:7890 alebo http://user:pass@host:port (HTTPS/WSS používa HTTP CONNECT). Prázdne = priame pripojenie.",
   "proxy.save": "Uložiť",
   "proxy.clear": "Vymazať",
-  "proxy.invalid": "Neplatná URL proxy (očakáva sa http://host:port alebo http://user:pass@host:port)"
+  "proxy.invalid": "Neplatná URL proxy (očakáva sa http://host:port alebo http://user:pass@host:port)",
+  "classroom.compliance": "Súlad a autorské práva",
+  "classroom.compliance_notice": "Režim učebne preposiela iba živé správy a nikdy neprenáša súbory učebníc ani text knihy. Učitelia a študenti musia každý vlastniť legálnu kópiu učebnice. Nezdieľajte autorsky chránený obsah bez povolenia. Obsah odoslaný používateľmi je preposielaný v reálnom čase a prenosový server ho neukladá.",
+  "classroom.compliance_terms": "Podmienky služby",
+  "classroom.compliance_privacy": "Zásady ochrany osobných údajov",
+  "classroom.compliance_report": "Nahlásiť porušenie autorských práv"
 }

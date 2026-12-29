@@ -436,5 +436,10 @@
   "proxy.hint": "Neobvezen HTTP posrednik za HTTP/HTTPS/WSS, npr. http://127.0.0.1:7890 ali http://user:pass@host:port (HTTPS/WSS uporablja HTTP CONNECT). Pustite prazno za neposredno povezavo.",
   "proxy.save": "Shrani",
   "proxy.clear": "Počisti",
-  "proxy.invalid": "Neveljaven URL posrednika (pričakovano http://host:port ali http://user:pass@host:port)"
+  "proxy.invalid": "Neveljaven URL posrednika (pričakovano http://host:port ali http://user:pass@host:port)",
+  "classroom.compliance": "Skladnost in avtorske pravice",
+  "classroom.compliance_notice": "Način učilnice posreduje samo živa sporočila in nikoli ne prenaša datotek učbenikov ali besedila knjige. Učitelji in učenci morajo vsak imeti zakonito kopijo učbenika. Ne delite avtorsko zaščitenih vsebin brez dovoljenja. Vsebina, ki jo pošljejo uporabniki, se posreduje v realnem času in je posredovalnik ne shrani.",
+  "classroom.compliance_terms": "Pogoji storitve",
+  "classroom.compliance_privacy": "Izjava o zasebnosti",
+  "classroom.compliance_report": "Prijavi kršitev avtorskih pravic"
 }

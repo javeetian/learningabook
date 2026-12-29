@@ -436,5 +436,10 @@
   "proxy.hint": "Proksi ya HTTP ya hiari kwa HTTP/HTTPS/WSS, mf. http://127.0.0.1:7890 au http://user:pass@host:port (HTTPS/WSS hutumia HTTP CONNECT). Acha wazi kwa muunganisho wa moja kwa moja.",
   "proxy.save": "Hifadhi",
   "proxy.clear": "Futa",
-  "proxy.invalid": "URL ya proksi si sahihi (inatarajiwa http://host:port au http://user:pass@host:port)"
+  "proxy.invalid": "URL ya proksi si sahihi (inatarajiwa http://host:port au http://user:pass@host:port)",
+  "classroom.compliance": "Uzingatiaji na Hakimiliki",
+  "classroom.compliance_notice": "Hali ya darasa husambaza ujumbe wa moja kwa moja pekee na haiwahi kutuma faili za vitabu vya kiada au maandishi ya kitabu. Walimu na wanafunzi kila mmoja lazima awe na nakala halali ya kitabu. Usishiriki maudhui yenye hakimiliki bila ruhusa. Maudhui yaliyotumwa na watumiaji husambazwa kwa wakati halisi na hayahifadhiwi na relay.",
+  "classroom.compliance_terms": "Masharti ya Huduma",
+  "classroom.compliance_privacy": "Sera ya Faragha",
+  "classroom.compliance_report": "Ripoti Ukiukaji wa Hakimiliki"
 }

@@ -436,5 +436,10 @@
   "proxy.hint": "Valgfri HTTP-proxy til HTTP/HTTPS/WSS, f.eks. http://127.0.0.1:7890 eller http://user:pass@host:port (HTTPS/WSS bruger HTTP CONNECT). Lad stå tom for direkte forbindelse.",
   "proxy.save": "Gem",
   "proxy.clear": "Ryd",
-  "proxy.invalid": "Ugyldig proxy-URL (forventet http://host:port eller http://user:pass@host:port)"
+  "proxy.invalid": "Ugyldig proxy-URL (forventet http://host:port eller http://user:pass@host:port)",
+  "classroom.compliance": "Overholdelse og ophavsret",
+  "classroom.compliance_notice": "Klassemodus videresender kun livemeldinger og transmitterer aldrig lærebogsfiler eller bogtekst. Lærere og elever skal hver især have en lovlig kopi af lærebogen. Del ikke ophavsretligt beskyttet materiale uden tilladelse. Indhold sendt af brugere videresendes i realtid og gemmes ikke af relæet.",
+  "classroom.compliance_terms": "Servicevilkår",
+  "classroom.compliance_privacy": "Privatlivspolitik",
+  "classroom.compliance_report": "Rapportér ophavsretskrænkelse"
 }

@@ -38,15 +38,46 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 ROOM_RE = re.compile(r"^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$")
 MAX_HTTP_HEADER = 16 * 1024
 MAX_FRAME_PAYLOAD = 1024 * 1024
+MAX_NAME_CHARS = 100
 
 
 class ProtocolError(Exception):
     pass
 
 
+def sanitize_log(text, limit=300):
+    """日志脱敏：去掉控制字符/换行并截断，避免把用户内容或伪造换行写入日志。"""
+    s = str(text)
+    out = []
+    for ch in s:
+        o = ord(ch)
+        if o < 32 or o == 127:
+            out.append(" ")
+        else:
+            out.append(ch)
+    s = "".join(out)
+    if len(s) > limit:
+        s = s[:limit] + "..."
+    return s
+
+
+def truncate_utf8_bytes(text, max_bytes):
+    data = str(text).encode("utf-8", errors="replace")
+    if len(data) <= max_bytes:
+        return data
+    return data[:max_bytes].decode("utf-8", errors="ignore").encode("utf-8")
+
+
+def addr_ip(addr):
+    try:
+        return addr[0]
+    except Exception:
+        return "?"
+
+
 def log(msg):
     if not QUIET:
-        sys.stderr.write("[relay] %s\n" % msg)
+        sys.stderr.write("[relay] %s\n" % sanitize_log(msg, 300))
         sys.stderr.flush()
 
 
@@ -56,9 +87,10 @@ QUIET = False
 class WsConn:
     """RFC 6455 服务端连接：负责握手后的帧编解码。"""
 
-    def __init__(self, sock, addr):
+    def __init__(self, sock, addr, max_payload=MAX_FRAME_PAYLOAD):
         self.sock = sock
         self.addr = addr
+        self.max_payload = max_payload
         self.buf = bytearray()
         self.send_lock = threading.Lock()
         self.closed = False
@@ -72,6 +104,8 @@ class WsConn:
     def _recv_some(self):
         try:
             data = self.sock.recv(65536)
+        except socket.timeout:
+            raise ProtocolError("idle timeout")
         except (OSError, ssl.SSLError):
             return b""
         if data:
@@ -145,7 +179,7 @@ class WsConn:
     def send_close(self, code=1000, reason=""):
         if self.closed:
             return
-        body = struct.pack(">H", code) + reason.encode("utf-8")[:123]
+        body = struct.pack(">H", code) + truncate_utf8_bytes(reason, 123)
         self.send_frame(0x8, body)
         with self.send_lock:
             self.closed = True
@@ -170,7 +204,7 @@ class WsConn:
                 length = struct.unpack(">H", self.read_exact(2))[0]
             elif length == 127:
                 length = struct.unpack(">Q", self.read_exact(8))[0]
-            if length > MAX_FRAME_PAYLOAD:
+            if length > self.max_payload:
                 raise ProtocolError("frame too large")
             if not masked:
                 raise ProtocolError("client frame not masked")
@@ -180,11 +214,10 @@ class WsConn:
                 payload[i] ^= mask[i & 3]
             if opcode == 0x8:  # close
                 code = 1000
-                reason = ""
                 if len(payload) >= 2:
                     code = struct.unpack(">H", payload[:2])[0]
-                    reason = bytes(payload[2:]).decode("utf-8", errors="replace")
-                log("close frame from %s: %d %s" % (self.client_id or self.addr, code, reason))
+                # 不记录关闭原因内容，避免用户文本进入日志
+                log("close frame from %s: code=%d" % (self.client_id or self.addr, code))
                 self.send_close(1000)
                 return None
             if opcode == 0x9:  # ping
@@ -206,7 +239,7 @@ class WsConn:
                 if self.frag_opcode is None:
                     raise ProtocolError("unexpected continuation frame")
                 self.frag.extend(payload)
-                if len(self.frag) > MAX_FRAME_PAYLOAD:
+                if len(self.frag) > self.max_payload:
                     raise ProtocolError("message too large")
                 if fin:
                     if self.frag_opcode == 0x2:
@@ -238,30 +271,92 @@ class Room:
 
 
 class Hub:
-    def __init__(self, max_students):
+    def __init__(self, max_students, max_msg_bytes=MAX_FRAME_PAYLOAD,
+                 max_conn_per_ip=30, max_rooms_per_ip=10,
+                 room_create_limit=20, room_create_window=60,
+                 max_rooms=1000):
         self.max_students = max_students
+        self.max_msg_bytes = max_msg_bytes
+        self.max_conn_per_ip = max_conn_per_ip
+        self.max_rooms_per_ip = max_rooms_per_ip
+        self.room_create_limit = room_create_limit
+        self.room_create_window = max(1, room_create_window)
+        self.max_rooms = max_rooms
         self.lock = threading.RLock()
         self.rooms = {}
+        self.ip_conns = {}
+        self.ip_rooms = {}
+        self.room_create_history = {}
 
     def room_count(self):
         with self.lock:
             return len(self.rooms)
 
+    def acquire_ip_conn(self, ip):
+        with self.lock:
+            n = self.ip_conns.get(ip, 0)
+            if self.max_conn_per_ip > 0 and n >= self.max_conn_per_ip:
+                return False
+            self.ip_conns[ip] = n + 1
+            return True
+
+    def release_ip_conn(self, ip):
+        with self.lock:
+            n = self.ip_conns.get(ip, 0) - 1
+            if n > 0:
+                self.ip_conns[ip] = n
+            else:
+                self.ip_conns.pop(ip, None)
+
+    def _prune_room_history(self, ip, now):
+        cutoff = now - self.room_create_window
+        hist = [t for t in self.room_create_history.get(ip, []) if now - t < cutoff]
+        if hist:
+            self.room_create_history[ip] = hist
+        else:
+            self.room_create_history.pop(ip, None)
+        return hist
+
     def join(self, client, role, room_raw, name):
         room_code = str(room_raw or "").strip().upper()
         if not ROOM_RE.match(room_code):
             return None, "invalid room code"
+        if name is None:
+            name = ""
+        if not isinstance(name, str):
+            return None, "invalid name"
+        name = name.strip()
+        if len(name) > MAX_NAME_CHARS:
+            return None, "name too long"
+        ip = addr_ip(client.conn.addr)
         if role == "teacher":
             with self.lock:
                 if room_code in self.rooms:
                     return None, "room already exists"
+                if self.max_rooms > 0 and len(self.rooms) >= self.max_rooms:
+                    return None, "relay is full"
+                if self.max_rooms_per_ip > 0 and self.ip_rooms.get(ip, 0) >= self.max_rooms_per_ip:
+                    return None, "too many rooms from this address"
+                if self.room_create_limit > 0:
+                    now = time.time()
+                    hist = self._prune_room_history(ip, now)
+                    if len(hist) >= self.room_create_limit:
+                        return None, "room creation rate limited"
+                    hist.append(now)
+                    self.room_create_history[ip] = hist
+                    # 防止大量一次性 IP 让历史表无限增长
+                    if len(self.room_create_history) > 4096:
+                        for other in list(self.room_create_history.keys()):
+                            if other != ip:
+                                self._prune_room_history(other, now)
                 client.role = "teacher"
                 client.client_id = "teacher"
                 client.room = room_code
-                client.name = str(name or "")
+                client.name = name
                 room = Room(room_code, client)
                 self.rooms[room_code] = room
-                log("room %s created by %s" % (room_code, client.conn.addr))
+                self.ip_rooms[ip] = self.ip_rooms.get(ip, 0) + 1
+                log("room %s created by %s" % (room_code, ip))
                 return {
                     "type": "relay_ok",
                     "role": "teacher",
@@ -283,7 +378,7 @@ class Hub:
                 client.role = "student"
                 client.client_id = sid
                 client.room = room_code
-                client.name = str(name or "")
+                client.name = name
                 room.students[sid] = client
                 teacher = room.teacher
                 log("student %s joined room %s" % (sid, room_code))
@@ -333,7 +428,7 @@ class Hub:
                 target.conn.send_json(payload)
         elif mtype == "relay_close":
             to = msg.get("to")
-            reason = str(msg.get("reason") or "closed")
+            reason = str(msg.get("reason") or "closed")[:200]
             if isinstance(to, str):
                 self.kick(client, to, reason)
         else:
@@ -347,7 +442,8 @@ class Hub:
             target = room.students.pop(target_id, None)
             teacher = room.teacher
         if target is not None:
-            log("student %s kicked from room %s: %s" % (target_id, teacher_client.room, reason))
+            # 不记录 reason 文本，避免教师端任意文本进入日志
+            log("student %s kicked from room %s" % (target_id, teacher_client.room))
             target.conn.send_json({"type": "relay_closed", "message": reason})
             target.conn.send_close(1000, reason[:120])
             teacher.conn.send_json({"type": "relay_left", "from": target_id})
@@ -364,6 +460,12 @@ class Hub:
                 del self.rooms[client.room]
                 students_to_close = list(room.students.values())
                 room.students.clear()
+                ip = addr_ip(client.conn.addr)
+                n = self.ip_rooms.get(ip, 0) - 1
+                if n > 0:
+                    self.ip_rooms[ip] = n
+                else:
+                    self.ip_rooms.pop(ip, None)
                 log("room %s closed (teacher left)" % client.room)
             elif client.role == "student":
                 if room.students.get(client.client_id) is client:
@@ -397,14 +499,16 @@ def handle_http_non_ws(conn, method, path, hub):
         pass
 
 
-def handle_connection(raw_sock, addr, hub, ssl_context):
+def handle_connection(raw_sock, addr, hub, ssl_context, idle_timeout):
     conn = None
     client = None
     try:
+        if idle_timeout > 0:
+            raw_sock.settimeout(idle_timeout)
         sock = raw_sock
         if ssl_context is not None:
             sock = ssl_context.wrap_socket(raw_sock, server_side=True)
-        conn = WsConn(sock, addr)
+        conn = WsConn(sock, addr, max_payload=hub.max_msg_bytes)
         method, path, headers = conn.read_http_request()
         upgrade = headers.get("upgrade", "").lower()
         if upgrade != "websocket":
@@ -491,6 +595,13 @@ def handle_connection(raw_sock, addr, hub, ssl_context):
                 pass
 
 
+def run_connection(raw_sock, addr, hub, ssl_context, idle_timeout):
+    try:
+        handle_connection(raw_sock, addr, hub, ssl_context, idle_timeout)
+    finally:
+        hub.release_ip_conn(addr_ip(addr))
+
+
 def main():
     global QUIET
     parser = argparse.ArgumentParser(description="Learning A Book classroom WebSocket relay")
@@ -499,6 +610,20 @@ def main():
     parser.add_argument("--cert", default="", help="TLS certificate PEM (enables wss://)")
     parser.add_argument("--key", default="", help="TLS private key PEM")
     parser.add_argument("--max-students", type=int, default=100)
+    parser.add_argument("--max-conn-per-ip", type=int, default=30,
+                        help="max concurrent connections per IP address (0 = unlimited)")
+    parser.add_argument("--max-rooms-per-ip", type=int, default=10,
+                        help="max concurrent classrooms created per IP address (0 = unlimited)")
+    parser.add_argument("--room-create-limit", type=int, default=20,
+                        help="max classrooms created per IP within the window (0 = unlimited)")
+    parser.add_argument("--room-create-window", type=int, default=60,
+                        help="window in seconds for --room-create-limit")
+    parser.add_argument("--max-rooms", type=int, default=1000,
+                        help="max concurrent classrooms on this relay (0 = unlimited)")
+    parser.add_argument("--max-msg-bytes", type=int, default=1024 * 1024,
+                        help="max WebSocket message/frame bytes (default 1 MiB)")
+    parser.add_argument("--idle-timeout", type=int, default=120,
+                        help="close idle connections after this many seconds (0 = disabled)")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--pid-file", default="", help="write the relay process id to this file")
     args = parser.parse_args()
@@ -515,7 +640,16 @@ def main():
             parser.error("--cert and --key must be provided together")
         ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ssl_context.load_cert_chain(args.cert, args.key)
-    hub = Hub(max(1, args.max_students))
+    hub = Hub(
+        max(1, args.max_students),
+        max_msg_bytes=max(1024, args.max_msg_bytes),
+        max_conn_per_ip=max(0, args.max_conn_per_ip),
+        max_rooms_per_ip=max(0, args.max_rooms_per_ip),
+        room_create_limit=max(0, args.room_create_limit),
+        room_create_window=max(1, args.room_create_window),
+        max_rooms=max(0, args.max_rooms),
+    )
+    idle_timeout = max(0, args.idle_timeout)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))
@@ -531,10 +665,18 @@ def main():
                 raw_sock, addr = srv.accept()
             except OSError:
                 break
+            ip = addr_ip(addr)
+            if not hub.acquire_ip_conn(ip):
+                log("connection limit reached for %s" % ip)
+                try:
+                    raw_sock.close()
+                except OSError:
+                    pass
+                continue
             raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             t = threading.Thread(
-                target=handle_connection,
-                args=(raw_sock, addr, hub, ssl_context),
+                target=run_connection,
+                args=(raw_sock, addr, hub, ssl_context, idle_timeout),
                 daemon=True,
             )
             t.start()

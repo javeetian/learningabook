@@ -1,0 +1,8 @@
+# Caddy 反向代理示例：由 Caddy 自动申请 HTTPS 证书并转发 WebSocket 到本机中继。
+# 使用方法见 docs/relay-deploy.md；把 relay-hk.example.com 替换为实际域名。
+# 中继进程只监听 127.0.0.1:8766，不要直接暴露到公网。
+
+relay-hk.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8766
+}

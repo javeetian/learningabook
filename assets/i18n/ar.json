@@ -436,5 +436,10 @@
   "proxy.hint": "وكيل HTTP اختياري لـ HTTP/HTTPS/WSS، مثل http://127.0.0.1:7890 أو http://user:pass@host:port (يستخدم HTTPS/WSS اتصال HTTP CONNECT). اتركه فارغًا للاتصال المباشر.",
   "proxy.save": "حفظ",
   "proxy.clear": "مسح",
-  "proxy.invalid": "عنوان URL للوكيل غير صالح (المتوقع http://host:port أو http://user:pass@host:port)"
+  "proxy.invalid": "عنوان URL للوكيل غير صالح (المتوقع http://host:port أو http://user:pass@host:port)",
+  "classroom.compliance": "الامتثال وحقوق النشر",
+  "classroom.compliance_notice": "يرسل وضع الفصل الرسائل المباشرة فقط ولا ينقل أبدًا ملفات الكتب المدرسية أو نص الكتاب. يجب أن يمتلك المعلمون والطلاب كل منهم نسخة قانونية من الكتاب. لا تشارك مواد محمية بحقوق النشر دون إذن. يتم تمرير المحتوى الذي يرسله المستخدمون في الوقت الفعلي ولا يخزنه المرحّل.",
+  "classroom.compliance_terms": "شروط الخدمة",
+  "classroom.compliance_privacy": "سياسة الخصوصية",
+  "classroom.compliance_report": "الإبلاغ عن انتهاك حقوق النشر"
 }

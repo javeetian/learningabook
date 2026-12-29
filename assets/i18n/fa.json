@@ -436,5 +436,10 @@
   "proxy.hint": "پروکسی HTTP اختیاری برای HTTP/HTTPS/WSS، مثلاً http://127.0.0.1:7890 یا http://user:pass@host:port (HTTPS/WSS از HTTP CONNECT استفاده می‌کند). برای اتصال مستقیم خالی بگذارید.",
   "proxy.save": "ذخیره",
   "proxy.clear": "پاک کردن",
-  "proxy.invalid": "نشانی URL پروکسی نامعتبر است (مورد انتظار http://host:port یا http://user:pass@host:port)"
+  "proxy.invalid": "نشانی URL پروکسی نامعتبر است (مورد انتظار http://host:port یا http://user:pass@host:port)",
+  "classroom.compliance": "انطباق و حق نشر",
+  "classroom.compliance_notice": "حالت کلاس فقط پیام‌های زنده را ارسال می‌کند و هرگز فایل‌های کتاب درسی یا متن کتاب را منتقل نمی‌کند. معلمان و دانش‌آموزان باید هر کدام نسخه قانونی کتاب را داشته باشند. محتوای دارای حق نشر را بدون اجازه به اشتراک نگذارید. محتوای ارسالی کاربران به‌صورت زنده منتقل می‌شود و در رله ذخیره نمی‌شود.",
+  "classroom.compliance_terms": "شرایط خدمات",
+  "classroom.compliance_privacy": "سیاست حفظ حریم خصوصی",
+  "classroom.compliance_report": "گزارش نقض حق نشر"
 }

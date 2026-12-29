@@ -1,0 +1,17 @@
+[Unit]
+Description=Learning A Book classroom WebSocket relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/learningabook/classroom-relay.py --host 127.0.0.1 --port 8766 --quiet --max-students 100 --max-conn-per-ip 30 --max-rooms-per-ip 10 --room-create-limit 20 --room-create-window 60 --max-rooms 1000 --max-msg-bytes 1048576 --idle-timeout 120
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

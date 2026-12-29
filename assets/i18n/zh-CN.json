@@ -436,5 +436,10 @@
   "proxy.hint": "可选的 HTTP 代理，用于 HTTP/HTTPS/WSS，例如 http://127.0.0.1:7890 或 http://user:pass@host:port（HTTPS/WSS 使用 HTTP CONNECT）。留空表示直连。",
   "proxy.save": "保存",
   "proxy.clear": "清除",
-  "proxy.invalid": "代理地址无效（应为 http://host:port 或 http://user:pass@host:port）"
+  "proxy.invalid": "代理地址无效（应为 http://host:port 或 http://user:pass@host:port）",
+  "classroom.compliance": "版权与合规",
+  "classroom.compliance_notice": "课堂模式只实时转发课堂消息，不会传输教材文件或教材正文。教师和学生应各自持有合法教材副本。未经授权请勿分享受版权保护的内容。用户发送的内容仅实时转发，中继不会存储。",
+  "classroom.compliance_terms": "用户协议",
+  "classroom.compliance_privacy": "隐私政策",
+  "classroom.compliance_report": "版权投诉"
 }

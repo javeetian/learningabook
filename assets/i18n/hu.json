@@ -436,5 +436,10 @@
   "proxy.hint": "Opcionális HTTP proxy HTTP/HTTPS/WSS-hez, pl. http://127.0.0.1:7890 vagy http://user:pass@host:port (a HTTPS/WSS HTTP CONNECT-et használ). Hagyja üresen a közvetlen kapcsolathoz.",
   "proxy.save": "Mentés",
   "proxy.clear": "Törlés",
-  "proxy.invalid": "Érvénytelen proxy URL (várt: http://host:port vagy http://user:pass@host:port)"
+  "proxy.invalid": "Érvénytelen proxy URL (várt: http://host:port vagy http://user:pass@host:port)",
+  "classroom.compliance": "Megfelelés és szerzői jog",
+  "classroom.compliance_notice": "Az osztálytermi mód csak élő üzeneteket továbbít, és soha nem küld tankönyvfájlokat vagy könyvszöveget. A tanároknak és a diákoknak egyaránt jogszerű példánnyal kell rendelkezniük a tankönyvből. Ne osszon meg szerzői jogi védelem alatt álló tartalmat engedély nélkül. A felhasználók által küldött tartalom valós időben továbbítódik, és a továbbító nem tárolja.",
+  "classroom.compliance_terms": "Felhasználási feltételek",
+  "classroom.compliance_privacy": "Adatvédelmi irányelvek",
+  "classroom.compliance_report": "Szerzői jogi jogsértés bejelentése"
 }

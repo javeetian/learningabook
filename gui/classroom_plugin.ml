@@ -73,7 +73,7 @@ let current_page_highlights () : highlight list =
         hl_end = h.Db.h_end_offset;
         hl_color = h.Db.h_color;
         hl_style = h.Db.h_style;
-        hl_text = h.Db.h_text;
+        (* 合规：高亮只传位置和样式，不把教材正文片段发到网络 *)
       }
     else None) !page_highlights
 
@@ -163,7 +163,6 @@ let update_student_overlay (ctx : gui_context) (snap : Classroom_session.snapsho
           chl_end = h.hl_end;
           chl_color = h.hl_color;
           chl_style = h.hl_style;
-          chl_text = h.hl_text;
         }) highlights;
     (try !redraw_highlights_ref () with _ -> ())
   end
@@ -574,15 +573,106 @@ let show_join_dialog () =
   show_modal popup;
   Sync.push (fun () -> (try Input_field.focus name_inp with _ -> ()))
 
+let pack_rows ~(max_w : int) ~(gap : int)
+    (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
+  let rec loop (cur_w : int) (cur_rev : Bogue.Layout.t list)
+      (rows : Bogue.Layout.t list list)
+      (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
+    match items with
+    | [] ->
+        let rows = if cur_rev = [] then rows else List.rev cur_rev :: rows in
+        List.rev rows
+    | (w, x) :: rest ->
+        if cur_rev <> [] && cur_w + gap + w > max_w then
+          loop w [x] (List.rev cur_rev :: rows) rest
+        else
+          let cur_w' = if cur_rev = [] then w else cur_w + gap + w in
+          loop cur_w' (x :: cur_rev) rows rest
+  in
+  loop 0 [] [] items
+
+(* ── 版权与合规入口 ── *)
+
+let legal_site_base = "https://javeetian.github.io/learningabook/"
+let copyright_report_url = "https://github.com/javeetian/learningabook/issues"
+
+let terms_url () =
+  if Locale.is_chinese () then legal_site_base ^ "terms-of-service-zh.html"
+  else legal_site_base ^ "terms-of-service.html"
+
+let privacy_url () =
+  if Locale.is_chinese () then legal_site_base ^ "privacy-policy-zh.html"
+  else legal_site_base ^ "privacy-policy.html"
+
+let open_legal_url url = ignore (App_chrome.open_external_url url)
+
+let show_compliance_dialog () =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 540 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.compliance"))
+  in
+  let notice_rooms =
+    wrapped_label_rooms ~w:label_w ~size:12 ~line_h:18
+      ~fg:c.dc_text (Locale.tr "classroom.compliance_notice")
+  in
+  let link_button text action =
+    let bw = min label_w (max 96 (dialog_button_width ~min_w:96 text)) in
+    (bw, make_dialog_button ~w:bw ~h:30 ~text ~primary:false ~action)
+  in
+  let link_items = [
+    link_button (Locale.tr "classroom.compliance_terms")
+      (fun () -> open_legal_url (terms_url ()));
+    link_button (Locale.tr "classroom.compliance_privacy")
+      (fun () -> open_legal_url (privacy_url ()));
+    link_button (Locale.tr "classroom.compliance_report")
+      (fun () -> open_legal_url copyright_report_url);
+  ] in
+  let link_rows =
+    pack_rows ~max_w:label_w ~gap:8 link_items
+    |> List.map (fun row ->
+         Layout.flat ~name:"classroom_compliance_links" ~sep:8 ~margins:0
+           ~align:Draw.Min row)
+  in
+  let close_label = Locale.tr "classroom.close" in
+  let close_w = dialog_button_width ~min_w:96 close_label in
+  let close_btn =
+    make_dialog_button ~w:close_w ~h:30 ~text:close_label ~primary:true
+      ~action:(fun () -> close_modal ())
+  in
+  let close_row =
+    Layout.flat ~name:"classroom_compliance_close" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (label_w - close_w)) ~h:30 ();
+      close_btn;
+    ]
+  in
+  let popup =
+    Layout.tower ~name:"classroom_compliance_popup" ~sep:10 ~hmargin:20 ~vmargin:16
+      ~align:Draw.Min ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ notice_rooms @ link_rows @ [close_row])
+  in
+  show_modal popup
+
 let show_entry_dialog () =
   let open Bogue in
   let c = dialog_colors () in
-  let w = 420 in
+  let w = 480 in
   let content_w = w - 40 in
   let title =
     Layout.resident ~w:content_w ~h:26
       (Widget.label ~size:17 ~align:Draw.Min
          ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.title"))
+  in
+  let notice_rooms =
+    wrapped_label_rooms ~w:content_w ~size:11 ~line_h:16
+      ~fg:(Ui_colors.rgb_mix c.dc_text c.dc_card 0.45)
+      (Locale.tr "classroom.compliance_notice")
   in
   let create_label = Locale.tr "classroom.create" in
   let join_label = Locale.tr "classroom.join" in
@@ -611,32 +701,27 @@ let show_entry_dialog () =
       cancel_btn;
     ]
   in
+  let compliance_label = Locale.tr "classroom.compliance" in
+  let cbw = min content_w (max 140 (dialog_button_width ~min_w:140 compliance_label)) in
+  let compliance_btn =
+    make_dialog_button ~w:cbw ~h:30 ~text:compliance_label ~primary:false
+      ~action:(fun () -> close_modal (); show_compliance_dialog ())
+  in
+  let compliance_row =
+    Layout.flat ~name:"classroom_entry_compliance_row" ~sep:8 ~margins:0 [
+      Layout.empty ~w:(max 0 (content_w - cbw)) ~h:30 ();
+      compliance_btn;
+    ]
+  in
   let popup =
     Layout.tower ~name:"classroom_entry_popup" ~sep:10 ~hmargin:20 ~vmargin:16
       ~align:Draw.Min ~background:(dialog_card_background c)
-      [title; dialog_separator ~w:content_w ~color:c.dc_line; footer]
+      ([title; dialog_separator ~w:content_w ~color:c.dc_line]
+       @ notice_rooms @ [footer; compliance_row])
   in
   show_modal popup
 
 (* ── 测验弹窗 ── *)
-
-let pack_rows ~(max_w : int) ~(gap : int)
-    (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
-  let rec loop (cur_w : int) (cur_rev : Bogue.Layout.t list)
-      (rows : Bogue.Layout.t list list)
-      (items : (int * Bogue.Layout.t) list) : Bogue.Layout.t list list =
-    match items with
-    | [] ->
-        let rows = if cur_rev = [] then rows else List.rev cur_rev :: rows in
-        List.rev rows
-    | (w, x) :: rest ->
-        if cur_rev <> [] && cur_w + gap + w > max_w then
-          loop w [x] (List.rev cur_rev :: rows) rest
-        else
-          let cur_w' = if cur_rev = [] then w else cur_w + gap + w in
-          loop cur_w' (x :: cur_rev) rows rest
-  in
-  loop 0 [] [] items
 
 let make_choice_button ~c ~label_w ~selected ~text ~on_click =
   let open Bogue in
@@ -1455,7 +1540,12 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
           make_button ~primary:false ~w_override:(min panel_w 160)
             join_label (fun () -> show_entry_dialog ())
         in
-        [create_btn; join_btn]
+        let _, compliance_btn =
+          make_button ~primary:false ~w_override:(min panel_w 160)
+            (Locale.tr "classroom.compliance")
+            (fun () -> show_compliance_dialog ())
+        in
+        [create_btn; join_btn; compliance_btn]
     | Some t ->
         let snap = Classroom_session.snapshot t in
         let status_text =
@@ -1860,13 +1950,17 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
         let _, leave_btn =
           make_button ~primary:false leave_label (fun () -> leave_classroom ())
         in
+        let _, compliance_btn =
+          make_button ~primary:false (Locale.tr "classroom.compliance")
+            (fun () -> show_compliance_dialog ())
+        in
         status_rooms @ room_rooms @ identity_rooms @ book_rooms
         @ members_rooms @ mismatch_rooms
         @ student_control_rooms @ teacher_lock_rooms @ teacher_hands_rooms
         @ chat_heading @ chat_rooms @ [chat_row]
         @ quiz_heading @ quiz_rooms
         @ poll_heading @ poll_rooms
-        @ [export_btn; leave_btn]
+        @ [export_btn; leave_btn; compliance_btn]
   in
   let content =
     Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4

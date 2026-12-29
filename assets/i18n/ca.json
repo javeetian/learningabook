@@ -436,5 +436,10 @@
   "proxy.hint": "Proxy HTTP opcional per a HTTP/HTTPS/WSS, p. ex. http://127.0.0.1:7890 o http://user:pass@host:port (HTTPS/WSS fa servir HTTP CONNECT). Deixa-ho buit per connectar directament.",
   "proxy.save": "Desa",
   "proxy.clear": "Esborra",
-  "proxy.invalid": "URL de proxy no vàlida (s'espera http://host:port o http://user:pass@host:port)"
+  "proxy.invalid": "URL de proxy no vàlida (s'espera http://host:port o http://user:pass@host:port)",
+  "classroom.compliance": "Compliment i drets d'autor",
+  "classroom.compliance_notice": "El mode d'aula només retransmet missatges en directe i mai no transmet fitxers de llibres de text ni el text del llibre. Professors i alumnes han de tenir cadascun una còpia legal del llibre. No comparteixis material protegit per drets d'autor sense permís. El contingut enviat pels usuaris es retransmet en temps real i el relé no l'emmagatzema.",
+  "classroom.compliance_terms": "Condicions del servei",
+  "classroom.compliance_privacy": "Política de privadesa",
+  "classroom.compliance_report": "Denuncia una infracció de drets d'autor"
 }

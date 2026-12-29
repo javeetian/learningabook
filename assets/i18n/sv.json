@@ -436,5 +436,10 @@
   "proxy.hint": "Valfri HTTP-proxy för HTTP/HTTPS/WSS, t.ex. http://127.0.0.1:7890 eller http://user:pass@host:port (HTTPS/WSS använder HTTP CONNECT). Lämna tomt för direkt anslutning.",
   "proxy.save": "Spara",
   "proxy.clear": "Rensa",
-  "proxy.invalid": "Ogiltig proxy-URL (förväntat http://host:port eller http://user:pass@host:port)"
+  "proxy.invalid": "Ogiltig proxy-URL (förväntat http://host:port eller http://user:pass@host:port)",
+  "classroom.compliance": "Efterlevnad och upphovsrätt",
+  "classroom.compliance_notice": "Klassläget vidarebefordrar endast live-meddelanden och överför aldrig läroboksfiler eller boktext. Lärare och elever måste var och en ha en laglig kopia av läroboken. Dela inte upphovsrättsskyddat material utan tillstånd. Innehåll som skickas av användare vidarebefordras i realtid och lagras inte av reläet.",
+  "classroom.compliance_terms": "Användarvillkor",
+  "classroom.compliance_privacy": "Integritetspolicy",
+  "classroom.compliance_report": "Rapportera upphovsrättsintrång"
 }

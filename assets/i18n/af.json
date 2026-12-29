@@ -436,5 +436,10 @@
   "proxy.hint": "Opsionele HTTP-volmag vir HTTP/HTTPS/WSS, bv. http://127.0.0.1:7890 of http://user:pass@host:port (HTTPS/WSS gebruik HTTP CONNECT). Laat leeg om direk te verbind.",
   "proxy.save": "Stoor",
   "proxy.clear": "Vee uit",
-  "proxy.invalid": "Ongeldige volmag-URL (verwag http://host:port of http://user:pass@host:port)"
+  "proxy.invalid": "Ongeldige volmag-URL (verwag http://host:port of http://user:pass@host:port)",
+  "classroom.compliance": "Nakoming en outeursreg",
+  "classroom.compliance_notice": "Klasmodus stuur slegs regstreekse boodskappe aan en stuur nooit handboeklêers of boekteks nie. Onderwysers en studente moet elkeen 'n wettige kopie van die handboek hê. Moenie outeursregbeskermde materiaal sonder toestemming deel nie. Inhoud wat deur gebruikers gestuur word, word intyds aangestuur en word nie deur die herleier gestoor nie.",
+  "classroom.compliance_terms": "Diensvoorwaardes",
+  "classroom.compliance_privacy": "Privaatheidsbeleid",
+  "classroom.compliance_report": "Rapporteer outeursregskending"
 }

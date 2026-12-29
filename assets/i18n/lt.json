@@ -436,5 +436,10 @@
   "proxy.hint": "Neprivalomas HTTP tarpinis serveris HTTP/HTTPS/WSS, pvz. http://127.0.0.1:7890 arba http://user:pass@host:port (HTTPS/WSS naudoja HTTP CONNECT). Palikite tuščią tiesioginiam ryšiui.",
   "proxy.save": "Išsaugoti",
   "proxy.clear": "Išvalyti",
-  "proxy.invalid": "Neteisingas tarpinio serverio URL (tikimasi http://host:port arba http://user:pass@host:port)"
+  "proxy.invalid": "Neteisingas tarpinio serverio URL (tikimasi http://host:port arba http://user:pass@host:port)",
+  "classroom.compliance": "Atitiktis ir autorių teisės",
+  "classroom.compliance_notice": "Klasės režimas perduoda tik tiesioginius pranešimus ir niekada neperduoda vadovėlių failų ar knygos teksto. Mokytojai ir mokiniai kiekvienas turi turėti teisėtą vadovėlio kopiją. Nedarinkitės autorių teisių saugomos medžiagos be leidimo. Naudotojų siunčiamas turinys perduodamas realiuoju laiku ir relė jo nesaugo.",
+  "classroom.compliance_terms": "Paslaugų sąlygos",
+  "classroom.compliance_privacy": "Privatumo politika",
+  "classroom.compliance_report": "Pranešti apie autorių teisių pažeidimą"
 }

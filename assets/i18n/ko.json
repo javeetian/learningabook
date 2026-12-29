@@ -436,5 +436,10 @@
   "proxy.hint": "HTTP/HTTPS/WSS용 선택적 HTTP 프록시(예: http://127.0.0.1:7890 또는 http://user:pass@host:port, HTTPS/WSS는 HTTP CONNECT 사용). 비워 두면 직접 연결합니다.",
   "proxy.save": "저장",
   "proxy.clear": "지우기",
-  "proxy.invalid": "프록시 URL이 잘못되었습니다 (http://host:port 또는 http://user:pass@host:port 형식 필요)"
+  "proxy.invalid": "프록시 URL이 잘못되었습니다 (http://host:port 또는 http://user:pass@host:port 형식 필요)",
+  "classroom.compliance": "컴플라이언스 및 저작권",
+  "classroom.compliance_notice": "교실 모드는 실시간 메시지만 중계하며 교재 파일이나 교재 본문을 전송하지 않습니다. 교사와 학생은 각각 합법적인 교재 사본을 보유해야 합니다. 허가 없이 저작권이 있는 자료를 공유하지 마세요. 사용자가 보낸 내용은 실시간으로 전달되며 중계 서버에 저장되지 않습니다.",
+  "classroom.compliance_terms": "서비스 약관",
+  "classroom.compliance_privacy": "개인정보 처리방침",
+  "classroom.compliance_report": "저작권 침해 신고"
 }

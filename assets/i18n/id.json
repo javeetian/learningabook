@@ -436,5 +436,10 @@
   "proxy.hint": "Proxy HTTP opsional untuk HTTP/HTTPS/WSS, mis. http://127.0.0.1:7890 atau http://user:pass@host:port (HTTPS/WSS menggunakan HTTP CONNECT). Kosongkan untuk koneksi langsung.",
   "proxy.save": "Simpan",
   "proxy.clear": "Hapus",
-  "proxy.invalid": "URL proxy tidak valid (diharapkan http://host:port atau http://user:pass@host:port)"
+  "proxy.invalid": "URL proxy tidak valid (diharapkan http://host:port atau http://user:pass@host:port)",
+  "classroom.compliance": "Kepatuhan & Hak Cipta",
+  "classroom.compliance_notice": "Mode kelas hanya meneruskan pesan langsung dan tidak pernah mengirim file buku teks atau teks buku. Guru dan siswa masing-masing harus memiliki salinan buku teks yang sah. Jangan membagikan materi berhak cipta tanpa izin. Konten yang dikirim pengguna diteruskan secara real time dan tidak disimpan oleh relay.",
+  "classroom.compliance_terms": "Ketentuan Layanan",
+  "classroom.compliance_privacy": "Kebijakan Privasi",
+  "classroom.compliance_report": "Laporkan Pelanggaran Hak Cipta"
 }

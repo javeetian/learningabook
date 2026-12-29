@@ -436,5 +436,10 @@
   "proxy.hint": "Valinnainen HTTP-välityspalvelin HTTP/HTTPS/WSS:lle, esim. http://127.0.0.1:7890 tai http://user:pass@host:port (HTTPS/WSS käyttää HTTP CONNECTia). Jätä tyhjäksi suoraa yhteyttä varten.",
   "proxy.save": "Tallenna",
   "proxy.clear": "Tyhjennä",
-  "proxy.invalid": "Virheellinen välityspalvelimen URL (odotetaan http://host:port tai http://user:pass@host:port)"
+  "proxy.invalid": "Virheellinen välityspalvelimen URL (odotetaan http://host:port tai http://user:pass@host:port)",
+  "classroom.compliance": "Vaatimustenmukaisuus ja tekijänoikeus",
+  "classroom.compliance_notice": "Luokkatila välittää vain live-viestejä eikä koskaan siirrä oppikirjatiedostoja tai kirjan tekstiä. Opettajilla ja opiskelijoilla on kullakin oltava laillinen kopio oppikirjasta. Älä jaa tekijänoikeudella suojattua sisältöä ilman lupaa. Käyttäjien lähettämä sisältö välitetään reaaliajassa, eikä välityspalvelin tallenna sitä.",
+  "classroom.compliance_terms": "Käyttöehdot",
+  "classroom.compliance_privacy": "Tietosuojakäytäntö",
+  "classroom.compliance_report": "Ilmoita tekijänoikeusloukkauksesta"
 }

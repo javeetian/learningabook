@@ -436,5 +436,10 @@
   "proxy.hint": "HTTP/HTTPS/WSS için isteğe bağlı HTTP proxy, örn. http://127.0.0.1:7890 veya http://user:pass@host:port (HTTPS/WSS, HTTP CONNECT kullanır). Doğrudan bağlantı için boş bırakın.",
   "proxy.save": "Kaydet",
   "proxy.clear": "Temizle",
-  "proxy.invalid": "Geçersiz proxy URL'si (http://host:port veya http://user:pass@host:port bekleniyor)"
+  "proxy.invalid": "Geçersiz proxy URL'si (http://host:port veya http://user:pass@host:port bekleniyor)",
+  "classroom.compliance": "Uyumluluk ve telif hakkı",
+  "classroom.compliance_notice": "Sınıf modu yalnızca canlı mesajları iletir ve hiçbir zaman ders kitabı dosyalarını veya kitap metnini aktarmaz. Öğretmenler ve öğrenciler ayrı ayrı yasal ders kitabı kopyasına sahip olmalıdır. Telif hakkıyla korunan materyalleri izinsiz paylaşmayın. Kullanıcıların gönderdiği içerik gerçek zamanlı iletilir ve aktarıcı tarafından saklanmaz.",
+  "classroom.compliance_terms": "Hizmet Şartları",
+  "classroom.compliance_privacy": "Gizlilik Politikası",
+  "classroom.compliance_report": "Telif Hakkı İhlali Bildir"
 }

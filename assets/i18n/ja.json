@@ -436,5 +436,10 @@
   "proxy.hint": "HTTP/HTTPS/WSS 用の任意の HTTP プロキシ（例: http://127.0.0.1:7890 または http://user:pass@host:port、HTTPS/WSS は HTTP CONNECT を使用）。空欄で直接接続します。",
   "proxy.save": "保存",
   "proxy.clear": "クリア",
-  "proxy.invalid": "プロキシURLが無効です（http://host:port または http://user:pass@host:port を指定してください）"
+  "proxy.invalid": "プロキシURLが無効です（http://host:port または http://user:pass@host:port を指定してください）",
+  "classroom.compliance": "コンプライアンスと著作権",
+  "classroom.compliance_notice": "クラスルームモードはライブメッセージのみを中継し、教科書ファイルや本文を送信することはありません。教師と学生はそれぞれ合法的な教科書のコピーを所持する必要があります。許可なく著作権で保護された素材を共有しないでください。ユーザーが送信した内容はリアルタイムで転送され、リレーには保存されません。",
+  "classroom.compliance_terms": "利用規約",
+  "classroom.compliance_privacy": "プライバシーポリシー",
+  "classroom.compliance_report": "著作権侵害の報告"
 }

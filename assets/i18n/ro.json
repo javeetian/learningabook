@@ -436,5 +436,10 @@
   "proxy.hint": "Proxy HTTP opțional pentru HTTP/HTTPS/WSS, de ex. http://127.0.0.1:7890 sau http://user:pass@host:port (HTTPS/WSS folosește HTTP CONNECT). Lăsați gol pentru conexiune directă.",
   "proxy.save": "Salvează",
   "proxy.clear": "Șterge",
-  "proxy.invalid": "URL de proxy invalid (așteptat http://host:port sau http://user:pass@host:port)"
+  "proxy.invalid": "URL de proxy invalid (așteptat http://host:port sau http://user:pass@host:port)",
+  "classroom.compliance": "Conformitate și drepturi de autor",
+  "classroom.compliance_notice": "Modul clasă retransmite doar mesaje live și nu transmite niciodată fișiere de manuale sau textul cărții. Profesorii și elevii trebuie să dețină fiecare o copie legală a manualului. Nu partajați material protejat de drepturile de autor fără permisiune. Conținutul trimis de utilizatori este retransmis în timp real și nu este stocat de releu.",
+  "classroom.compliance_terms": "Termeni și condiții",
+  "classroom.compliance_privacy": "Politica de confidențialitate",
+  "classroom.compliance_report": "Raportează încălcarea drepturilor de autor"
 }

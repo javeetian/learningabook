@@ -436,5 +436,10 @@
   "proxy.hint": "Opcjonalny proxy HTTP dla HTTP/HTTPS/WSS, np. http://127.0.0.1:7890 lub http://user:pass@host:port (HTTPS/WSS używa HTTP CONNECT). Pozostaw puste dla połączenia bezpośredniego.",
   "proxy.save": "Zapisz",
   "proxy.clear": "Wyczyść",
-  "proxy.invalid": "Nieprawidłowy URL proxy (oczekiwano http://host:port lub http://user:pass@host:port)"
+  "proxy.invalid": "Nieprawidłowy URL proxy (oczekiwano http://host:port lub http://user:pass@host:port)",
+  "classroom.compliance": "Zgodność i prawa autorskie",
+  "classroom.compliance_notice": "Tryb klasy przekazuje tylko wiadomości na żywo i nigdy nie przesyła plików podręcznika ani tekstu książki. Nauczyciele i uczniowie muszą każdy posiadać legalną kopię podręcznika. Nie udostępniaj materiałów chronionych prawem autorskim bez zgody. Treści wysłane przez użytkowników są przekazywane w czasie rzeczywistym i nie są przechowywane przez przekaźnik.",
+  "classroom.compliance_terms": "Warunki korzystania z usługi",
+  "classroom.compliance_privacy": "Polityka prywatności",
+  "classroom.compliance_report": "Zgłoś naruszenie praw autorskich"
 }

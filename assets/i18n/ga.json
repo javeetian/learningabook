@@ -436,5 +436,10 @@
   "proxy.hint": "Seachfhreastalaí HTTP roghnach le haghaidh HTTP/HTTPS/WSS, m.sh. http://127.0.0.1:7890 nó http://user:pass@host:port (úsáideann HTTPS/WSS HTTP CONNECT). Fág folamh chun ceangal go díreach.",
   "proxy.save": "Sábháil",
   "proxy.clear": "Glan",
-  "proxy.invalid": "URL seachfhreastalaí neamhbhailí (ag súil le http://host:port nó http://user:pass@host:port)"
+  "proxy.invalid": "URL seachfhreastalaí neamhbhailí (ag súil le http://host:port nó http://user:pass@host:port)",
+  "classroom.compliance": "Comhlíonadh ag Cóipcheart",
+  "classroom.compliance_notice": "Ní sheolann mód an tseomra ranga ach teachtaireachtaí beo agus ní tharchuireann sé comhaid téacsleabhair ná téacs an leabhair riamh. Caithfidh múinteoirí agus mic léinn cóip dhleathach den téacsleabhar a bheith ag gach duine acu. Ná roinn ábhar faoi chóipcheart gan chead. Seoltar ábhar a sheolann úsáideoirí ar aghaidh i bhfíor-am agus ní stórálann an t-athsheachadóir é.",
+  "classroom.compliance_terms": "Téarmaí Seirbhíse",
+  "classroom.compliance_privacy": "Beartas Príobháideachais",
+  "classroom.compliance_report": "Tuairiscigh Sárú Cóipchirt"
 }

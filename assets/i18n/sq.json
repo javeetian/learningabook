@@ -436,5 +436,10 @@
   "proxy.hint": "Proksi HTTP opsional për HTTP/HTTPS/WSS, p.sh. http://127.0.0.1:7890 ose http://user:pass@host:port (HTTPS/WSS përdor HTTP CONNECT). Lëreni bosh për lidhje të drejtpërdrejtë.",
   "proxy.save": "Ruaj",
   "proxy.clear": "Pastro",
-  "proxy.invalid": "URL proksi e pavlefshme (pritet http://host:port ose http://user:pass@host:port)"
+  "proxy.invalid": "URL proksi e pavlefshme (pritet http://host:port ose http://user:pass@host:port)",
+  "classroom.compliance": "Pajtueshmëria dhe e drejta e autorit",
+  "classroom.compliance_notice": "Mënyra e klasës përcjell vetëm mesazhe të drejtpërdrejta dhe nuk transmeton kurrë skedarë tekstesh shkollore ose tekstin e librit. Mësuesit dhe studentët duhet të kenë secili një kopje të ligjshme të tekstit shkollor. Mos ndani material të mbrojtur nga e drejta e autorit pa leje. Përmbajtja e dërguar nga përdoruesit përcillet në kohë reale dhe nuk ruhet nga përcjellësi.",
+  "classroom.compliance_terms": "Kushtet e Shërbimit",
+  "classroom.compliance_privacy": "Politika e Privatësisë",
+  "classroom.compliance_report": "Raportoni shkelje të së drejtës së autorit"
 }

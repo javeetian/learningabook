@@ -436,5 +436,10 @@
   "proxy.hint": "Optional HTTP proxy for HTTP/HTTPS/WSS, e.g. http://127.0.0.1:7890 or http://user:pass@host:port (HTTPS/WSS uses HTTP CONNECT). Leave blank to connect directly.",
   "proxy.save": "Save",
   "proxy.clear": "Clear",
-  "proxy.invalid": "Invalid proxy URL (expected http://host:port or http://user:pass@host:port)"
+  "proxy.invalid": "Invalid proxy URL (expected http://host:port or http://user:pass@host:port)",
+  "classroom.compliance": "Compliance & Copyright",
+  "classroom.compliance_notice": "Classroom mode relays live messages only and never transmits textbook files or book text. Teachers and students must each hold lawful copies of the textbook. Do not share copyrighted material without permission. User-sent content is forwarded in real time and not stored by the relay.",
+  "classroom.compliance_terms": "Terms of Service",
+  "classroom.compliance_privacy": "Privacy Policy",
+  "classroom.compliance_report": "Report Copyright"
 }

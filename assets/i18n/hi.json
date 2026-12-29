@@ -436,5 +436,10 @@
   "proxy.hint": "HTTP/HTTPS/WSS के लिए वैकल्पिक HTTP प्रॉक्सी, जैसे http://127.0.0.1:7890 या http://user:pass@host:port (HTTPS/WSS HTTP CONNECT का उपयोग करता है)। सीधे कनेक्शन के लिए खाली छोड़ें।",
   "proxy.save": "सहेजें",
   "proxy.clear": "साफ़ करें",
-  "proxy.invalid": "अमान्य प्रॉक्सी URL (अपेक्षित http://host:port या http://user:pass@host:port)"
+  "proxy.invalid": "अमान्य प्रॉक्सी URL (अपेक्षित http://host:port या http://user:pass@host:port)",
+  "classroom.compliance": "अनुपालन और कॉपीराइट",
+  "classroom.compliance_notice": "कक्षा मोड केवल लाइव संदेशों को रिले करता है और कभी भी पाठ्यपुस्तक फ़ाइलें या पुस्तक पाठ नहीं भेजता। शिक्षकों और छात्रों के पास पाठ्यपुस्तक की वैध प्रति अलग-अलग होनी चाहिए। अनुमति के बिना कॉपीराइट-संरक्षित सामग्री साझा न करें। उपयोगकर्ताओं द्वारा भेजी गई सामग्री वास्तविक समय में भेजी जाती है और रिले द्वारा संग्रहीत नहीं की जाती।",
+  "classroom.compliance_terms": "सेवा की शर्तें",
+  "classroom.compliance_privacy": "गोपनीयता नीति",
+  "classroom.compliance_report": "कॉपीराइट उल्लंघन की रिपोर्ट करें"
 }

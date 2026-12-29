@@ -436,5 +436,10 @@
   "proxy.hint": "פרוקסי HTTP אופציונלי עבור HTTP/HTTPS/WSS, למשל http://127.0.0.1:7890 או http://user:pass@host:port (HTTPS/WSS משתמש ב-HTTP CONNECT). השאר ריק לחיבור ישיר.",
   "proxy.save": "שמור",
   "proxy.clear": "נקה",
-  "proxy.invalid": "כתובת URL של פרוקסי שגויה (נדרש http://host:port או http://user:pass@host:port)"
+  "proxy.invalid": "כתובת URL של פרוקסי שגויה (נדרש http://host:port או http://user:pass@host:port)",
+  "classroom.compliance": "תאימות וזכויות יוצרים",
+  "classroom.compliance_notice": "מצב הכיתה מעביר רק הודעות חיות ולעולם אינו מעביר קבצי ספרי לימוד או טקסט של הספר. מורים ותלמידים חייבים להחזיק כל אחד עותק חוקי של ספר הלימוד. אין לשתף חומר המוגן בזכויות יוצרים ללא רשות. תוכן שנשלח על ידי משתמשים מועבר בזמן אמת ואינו נשמר בממסר.",
+  "classroom.compliance_terms": "תנאי שימוש",
+  "classroom.compliance_privacy": "מדיניות פרטיות",
+  "classroom.compliance_report": "דיווח על הפרת זכויות יוצרים"
 }

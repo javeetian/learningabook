@@ -159,14 +159,13 @@ let layout_mode_ref : layout_mode ref = ref Reading
 let apply_layout_mode_ref : (layout_mode -> unit) ref = ref (fun _ -> ())
 let select_right_tab_ref : (string -> unit) ref = ref (fun _ -> ())
 
-(* 课堂模式：教师广播的远端高亮（仅内存，不写入数据库） *)
+(* 课堂模式：教师广播的远端高亮（仅内存，不写入数据库；仅位置与样式，不携带教材正文） *)
 type classroom_highlight = {
   chl_chapter : int;
   chl_start : int;
   chl_end : int;
   chl_color : string;
   chl_style : string;
-  chl_text : string;
 }
 let classroom_highlights_ref : classroom_highlight list ref = ref []
 let redraw_highlights_ref : (unit -> unit) ref = ref (fun () -> ())

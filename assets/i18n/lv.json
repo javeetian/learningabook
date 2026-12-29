@@ -436,5 +436,10 @@
   "proxy.hint": "Neobligāts HTTP starpniekserveris HTTP/HTTPS/WSS, piem. http://127.0.0.1:7890 vai http://user:pass@host:port (HTTPS/WSS izmanto HTTP CONNECT). Atstājiet tukšu tiešam savienojumam.",
   "proxy.save": "Saglabāt",
   "proxy.clear": "Notīrīt",
-  "proxy.invalid": "Nederīgs starpniekservera URL (gaidīts http://host:port vai http://user:pass@host:port)"
+  "proxy.invalid": "Nederīgs starpniekservera URL (gaidīts http://host:port vai http://user:pass@host:port)",
+  "classroom.compliance": "Atbilstība un autortiesības",
+  "classroom.compliance_notice": "Klases režīms pārsūta tikai tiešraides ziņas un nekad nepārsūta mācību grāmatu failus vai grāmatas tekstu. Skolotājiem un skolēniem katram jābūt likumīgai mācību grāmatas kopijai. Nedalieties ar autortiesībām aizsargātu saturu bez atļaujas. Lietotāju sūtītais saturs tiek pārsūtīts reāllaikā un starpnieks to neuzglabā.",
+  "classroom.compliance_terms": "Pakalpojuma noteikumi",
+  "classroom.compliance_privacy": "Privātuma politika",
+  "classroom.compliance_report": "Ziņot par autortiesību pārkāpumu"
 }

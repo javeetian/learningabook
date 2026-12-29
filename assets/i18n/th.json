@@ -436,5 +436,10 @@
   "proxy.hint": "พร็อกซี HTTP เสริมสำหรับ HTTP/HTTPS/WSS เช่น http://127.0.0.1:7890 หรือ http://user:pass@host:port (HTTPS/WSS ใช้ HTTP CONNECT) เว้นว่างเพื่อเชื่อมต่อโดยตรง",
   "proxy.save": "บันทึก",
   "proxy.clear": "ล้าง",
-  "proxy.invalid": "URL พร็อกซีไม่ถูกต้อง (ต้องเป็น http://host:port หรือ http://user:pass@host:port)"
+  "proxy.invalid": "URL พร็อกซีไม่ถูกต้อง (ต้องเป็น http://host:port หรือ http://user:pass@host:port)",
+  "classroom.compliance": "การปฏิบัติตามกฎและลิขสิทธิ์",
+  "classroom.compliance_notice": "โหมดห้องเรียนส่งต่อเฉพาะข้อความสดและไม่ส่งไฟล์ตำราหรือข้อความในหนังสือ ครูและนักเรียนแต่ละคนต้องมีสำเนาตำราที่ถูกต้องตามกฎหมาย อย่าแชร์เนื้อหาที่มีลิขสิทธิ์โดยไม่ได้รับอนุญาต เนื้อหาที่ผู้ใช้ส่งจะถูกส่งต่อแบบเรียลไทม์และรีเลย์จะไม่เก็บไว้",
+  "classroom.compliance_terms": "ข้อกำหนดการให้บริการ",
+  "classroom.compliance_privacy": "นโยบายความเป็นส่วนตัว",
+  "classroom.compliance_report": "รายงานการละเมิดลิขสิทธิ์"
 }

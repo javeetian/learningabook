@@ -11,13 +11,14 @@ type book_info = {
 
 let empty_book = { bi_hash = ""; bi_title = ""; bi_author = "" }
 
+(* 课堂高亮只传位置与样式，不传教材正文片段。
+   旧协议里的 text 字段仅作兼容：解码时忽略，编码时不再输出。 *)
 type highlight = {
   hl_chapter : int;
   hl_start : int;
   hl_end : int;
   hl_color : string;
   hl_style : string;
-  hl_text : string;
 }
 
 type member = {
@@ -247,6 +248,48 @@ let bool_ k fields default =
 let list_ k fields =
   match List.assoc_opt k fields with Some (`List xs) -> xs | _ -> []
 
+(* ── 用户内容长度限制（版权/隐私合规） ── *)
+
+let max_chat_chars = 500
+let max_quiz_title_chars = 200
+let max_quiz_id_chars = 100
+let max_quiz_prompt_chars = 1000
+let max_quiz_option_chars = 500
+let max_quiz_questions = 200
+let max_quiz_options = 20
+let max_poll_question_chars = 500
+let max_poll_option_chars = 300
+let max_poll_options = 20
+let max_name_chars = 100
+
+(** UTF-8 字符数（按 Unicode 码点计数，不按字节） *)
+let utf8_char_count (s : string) : int =
+  let n = String.length s in
+  let rec loop i count =
+    if i >= n then count
+    else
+      let dec = String.get_utf_8_uchar s i in
+      let len = Uchar.utf_decode_length dec in
+      if len <= 0 then loop (i + 1) (count + 1)
+      else loop (i + len) (count + 1)
+  in
+  loop 0 0
+
+let text_within_limit (limit : int) (s : string) : bool =
+  limit <= 0 || utf8_char_count s <= limit
+
+let chat_text_valid (s : string) : bool =
+  String.trim s <> "" && text_within_limit max_chat_chars s
+
+let poll_within_limits ~(question : string) ~(options : string list) : bool =
+  String.trim question <> ""
+  && text_within_limit max_poll_question_chars question
+  && List.length options >= 2
+  && List.length options <= max_poll_options
+  && List.for_all
+       (fun o -> String.trim o <> "" && text_within_limit max_poll_option_chars o)
+       options
+
 let book_to_json (b : book_info) : Yojson.Basic.t =
   `Assoc [
     ("hash", `String b.bi_hash);
@@ -271,7 +314,6 @@ let highlight_to_json (h : highlight) : Yojson.Basic.t =
     ("end", `Int h.hl_end);
     ("color", `String h.hl_color);
     ("style", `String h.hl_style);
-    ("text", `String h.hl_text);
   ]
 
 let highlight_of_json (j : Yojson.Basic.t) : highlight option =
@@ -287,7 +329,6 @@ let highlight_of_json (j : Yojson.Basic.t) : highlight option =
           hl_end = end_;
           hl_color = str "color" f "#FFE066";
           hl_style = str "style" f "highlight";
-          hl_text = str "text" f "";
         }
   | _ -> None
 
@@ -345,7 +386,7 @@ let chat_of_json (j : Yojson.Basic.t) : chat_message option =
   match j with
   | `Assoc f ->
       let text = str "text" f "" in
-      if text = "" then None
+      if not (chat_text_valid text) then None
       else
         Some {
           c_id = str "id" f "";
@@ -530,6 +571,21 @@ let parse_question (idx : int) (j : Yojson.Basic.t) :
         |> List.filter_map (function `String s -> Some s | _ -> None)
       in
       let tolerance = max 0.0 (float_ "tolerance" f 0.0) in
+      if not (text_within_limit max_quiz_id_chars qid) then
+        Error ("question id too long: q" ^ string_of_int (idx + 1))
+      else if not (text_within_limit max_quiz_prompt_chars prompt) then
+        Error ("question prompt too long: " ^ qid)
+      else if List.length options > max_quiz_options
+              || List.length items > max_quiz_options then
+        Error ("too many options/items: " ^ qid)
+      else if List.exists
+                (fun s -> not (text_within_limit max_quiz_option_chars s))
+                options
+              || List.exists
+                   (fun s -> not (text_within_limit max_quiz_option_chars s))
+                   items
+      then Error ("option/item too long: " ^ qid)
+      else
       (match question_kind_of_string kind_raw with
        | None -> Error ("unsupported question kind: " ^ kind_raw)
        | Some kind ->
@@ -614,9 +670,9 @@ let parse_quiz_json (json : Yojson.Basic.t) : (quiz, string) result =
   | `Assoc f ->
       let title = String.trim (str "title" f "Quiz") in
       let quiz_title = if title = "" then "Quiz" else title in
+      let explicit_id = String.trim (str "id" f "") in
       let quiz_id =
-        let id = String.trim (str "id" f "") in
-        if id <> "" then id
+        if explicit_id <> "" then explicit_id
         else
           let base =
             quiz_title
@@ -625,12 +681,19 @@ let parse_quiz_json (json : Yojson.Basic.t) : (quiz, string) result =
                  if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') then c
                  else '_')
           in
+          let base = String.sub base 0 (min 48 (String.length base)) in
           Printf.sprintf "%s_%d" base
             (int_of_float (Unix.gettimeofday () *. 1000.0) mod 1000000)
       in
       let time_limit = max 0 (int "time_limit" f 0) in
       let raws = list_ "questions" f in
-      if raws = [] then Error "quiz has no questions"
+      if not (text_within_limit max_quiz_title_chars quiz_title) then
+        Error "quiz title too long"
+      else if not (text_within_limit max_quiz_id_chars quiz_id) then
+        Error "quiz id too long"
+      else if raws = [] then Error "quiz has no questions"
+      else if List.length raws > max_quiz_questions then
+        Error "too many quiz questions"
       else
         let rec loop idx acc = function
           | [] -> Ok (List.rev acc)
@@ -780,7 +843,9 @@ let poll_of_json (j : Yojson.Basic.t) : poll option =
                  if s = "" then None else Some s
              | _ -> None)
       in
-      if id = "" || question = "" || List.length options < 2 then None
+      if id = "" || not (text_within_limit max_quiz_id_chars id)
+         || not (poll_within_limits ~question ~options)
+      then None
       else
         Some {
           poll_id = id;
@@ -807,7 +872,9 @@ let poll_stat_of_json (j : Yojson.Basic.t) : poll_stat option =
       let id = String.trim (str "poll_id" f "") in
       let question = str "question" f "" in
       let options = string_list_of_json (`List (list_ "options" f)) in
-      if id = "" || String.trim question = "" || List.length options < 2 then None
+      if id = "" || not (text_within_limit max_quiz_id_chars id)
+         || not (poll_within_limits ~question ~options)
+      then None
       else
         let raw_counts = int_list_of_json
             (match List.assoc_opt "counts" f with
@@ -978,6 +1045,8 @@ let message_of_json (j : Yojson.Basic.t) : (message, string) result =
              let name = str "name" fields "" in
              let room = normalize_room_code (str "room" fields "") in
              if String.trim name = "" then Error "hello missing name"
+             else if not (text_within_limit max_name_chars name) then
+               Error "hello name too long"
              else
                Ok (Hello {
                  h_name = name;
@@ -1026,11 +1095,11 @@ let message_of_json (j : Yojson.Basic.t) : (message, string) result =
               | Some j ->
                   (match chat_of_json j with
                    | Some c -> Ok (Chat c)
-                   | None -> Error "chat message missing text")
+                   | None -> Error "chat message missing text or too long")
               | None ->
                   (match chat_of_json (`Assoc fields) with
                    | Some c -> Ok (Chat c)
-                   | None -> Error "chat message missing text"))
+                   | None -> Error "chat message missing text or too long"))
          | "quiz_start" ->
              (match List.assoc_opt "quiz" fields with
               | Some j ->

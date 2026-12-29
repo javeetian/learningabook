@@ -436,5 +436,10 @@
   "proxy.hint": "HTTP/HTTPS/WSS-এর জন্য ঐচ্ছিক HTTP প্রক্সি, যেমন http://127.0.0.1:7890 বা http://user:pass@host:port (HTTPS/WSS HTTP CONNECT ব্যবহার করে)। সরাসরি সংযোগের জন্য খালি রাখুন।",
   "proxy.save": "সংরক্ষণ",
   "proxy.clear": "মুছুন",
-  "proxy.invalid": "অবৈধ প্রক্সি URL (প্রত্যাশিত http://host:port বা http://user:pass@host:port)"
+  "proxy.invalid": "অবৈধ প্রক্সি URL (প্রত্যাশিত http://host:port বা http://user:pass@host:port)",
+  "classroom.compliance": "সম্মতি ও কপিরাইট",
+  "classroom.compliance_notice": "ক্লাসরুম মোড শুধুমাত্র লাইভ বার্তা রিলে করে এবং কখনও পাঠ্যবইয়ের ফাইল বা বইয়ের লেখা প্রেরণ করে না। শিক্ষক ও শিক্ষার্থীদের প্রত্যেকের কাছে পাঠ্যবইয়ের বৈধ কপি থাকতে হবে। অনুমতি ছাড়া কপিরাইটযুক্ত উপাদান শেয়ার করবেন না। ব্যবহারকারীর পাঠানো বিষয়বস্তু রিয়েল টাইমে প্রেরিত হয় এবং রিলে সেটি সংরক্ষণ করে না।",
+  "classroom.compliance_terms": "পরিষেবার শর্তাবলী",
+  "classroom.compliance_privacy": "গোপনীয়তা নীতি",
+  "classroom.compliance_report": "কপিরাইট লঙ্ঘনের রিপোর্ট করুন"
 }

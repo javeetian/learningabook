@@ -436,5 +436,10 @@
   "proxy.hint": "Dirprwy HTTP dewisol ar gyfer HTTP/HTTPS/WSS, e.e. http://127.0.0.1:7890 neu http://user:pass@host:port (mae HTTPS/WSS yn defnyddio HTTP CONNECT). Gadewch yn wag i gysylltu'n uniongyrchol.",
   "proxy.save": "Cadw",
   "proxy.clear": "Clirio",
-  "proxy.invalid": "URL dirprwy annilys (disgwylir http://host:port neu http://user:pass@host:port)"
+  "proxy.invalid": "URL dirprwy annilys (disgwylir http://host:port neu http://user:pass@host:port)",
+  "classroom.compliance": "Cydymffurfiaeth a Hawlfraint",
+  "classroom.compliance_notice": "Mae modd dosbarth yn trosglwyddo negeseuon byw yn unig ac nid yw byth yn anfon ffeiliau gwerslyfrau na thestun llyfr. Rhaid i athrawon a myfyrwyr bob un feddu ar gopi cyfreithlon o'r gwerslyfr. Peidiwch â rhannu deunydd sy'n destun hawlfraint heb ganiatâd. Mae cynnwys a anfonir gan ddefnyddwyr yn cael ei drosglwyddo mewn amser real ac nid yw'r trosglwyddydd yn ei storio.",
+  "classroom.compliance_terms": "Telerau Gwasanaeth",
+  "classroom.compliance_privacy": "Polisi Preifatrwydd",
+  "classroom.compliance_report": "Adrodd am Dorri Hawlfraint"
 }

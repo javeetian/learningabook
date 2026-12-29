@@ -436,5 +436,10 @@
   "proxy.hint": "Optionaler HTTP-Proxy für HTTP/HTTPS/WSS, z. B. http://127.0.0.1:7890 oder http://user:pass@host:port (HTTPS/WSS verwendet HTTP CONNECT). Leer = Direktverbindung.",
   "proxy.save": "Speichern",
   "proxy.clear": "Leeren",
-  "proxy.invalid": "Ungültige Proxy-URL (erwartet http://host:port oder http://user:pass@host:port)"
+  "proxy.invalid": "Ungültige Proxy-URL (erwartet http://host:port oder http://user:pass@host:port)",
+  "classroom.compliance": "Compliance & Urheberrecht",
+  "classroom.compliance_notice": "Der Klassenraummodus leitet nur Live-Nachrichten weiter und überträgt niemals Lehrbuchdateien oder Buchtexte. Lehrkräfte und Schüler müssen jeweils rechtmäßige Kopien des Lehrbuchs besitzen. Teilen Sie urheberrechtlich geschützte Inhalte nicht ohne Genehmigung. Von Nutzern gesendete Inhalte werden in Echtzeit weitergeleitet und nicht auf dem Relay gespeichert.",
+  "classroom.compliance_terms": "Nutzungsbedingungen",
+  "classroom.compliance_privacy": "Datenschutzerklärung",
+  "classroom.compliance_report": "Urheberrechtsverletzung melden"
 }

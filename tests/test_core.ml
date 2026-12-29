@@ -2039,7 +2039,7 @@ let test_classroom () =
   in
   let hl =
     { P.hl_chapter = 2; hl_start = 10; hl_end = 20;
-      hl_color = "#FFE066"; hl_style = "highlight"; hl_text = "hello" }
+      hl_color = "#FFE066"; hl_style = "highlight" }
   in
   let member =
     { P.m_id = "stu-1"; m_name = "Alice"; m_role = "student";
@@ -2064,6 +2064,84 @@ let test_classroom () =
     { P.poll_id = "poll-1"; poll_question = "Which?";
       poll_options = ["Option A"; "Option B"; "Option C"]; poll_multi = true }
   in
+  (* 版权与合规：高亮不携带正文；旧协议 text 字段解码忽略、编码不输出 *)
+  let legacy_hl_json =
+    Yojson.Basic.from_string
+      {|{"chapter":2,"start":10,"end":20,"color":"#FFE066","style":"highlight","text":"SECRET_BOOK_TEXT"}|}
+  in
+  check "classroom highlight ignores legacy text"
+    (P.highlights_of_json (`List [legacy_hl_json]) = [hl]);
+  let legacy_welcome =
+    P.Welcome { w_teacher = "Teacher"; w_room = rc; w_page = 5;
+                w_total_pages = 10; w_book = book; w_locked = false;
+                w_members = [member]; w_highlights = [hl] }
+  in
+  let legacy_beacon =
+    P.Beacon { b_page = 5; b_total_pages = 10; b_book = book;
+               b_locked = false; b_highlights = [hl] }
+  in
+  let welcome_wire = Yojson.Basic.to_string (P.message_to_json legacy_welcome) in
+  let beacon_wire = Yojson.Basic.to_string (P.message_to_json legacy_beacon) in
+  check "classroom welcome never serializes book text"
+    (not (contains_sub welcome_wire "SECRET_BOOK_TEXT")
+     && not (contains_sub welcome_wire "\"text\""));
+  check "classroom beacon never serializes book text"
+    (not (contains_sub beacon_wire "SECRET_BOOK_TEXT")
+     && not (contains_sub beacon_wire "\"text\""));
+  let utf8_rep s n = String.concat "" (List.init n (fun _ -> s)) in
+  let chat_500 = String.make 500 'a' in
+  let chat_501 = String.make 501 'a' in
+  check "classroom chat length limit"
+    (P.chat_text_valid chat_500
+     && not (P.chat_text_valid chat_501)
+     && P.chat_text_valid (utf8_rep "中" 500)
+     && not (P.chat_text_valid (utf8_rep "中" 501))
+     && not (P.chat_text_valid "   "));
+  check "classroom chat decoder rejects overlong"
+    (match P.message_of_json
+             (P.message_to_json (P.Chat { chat with P.c_text = chat_501 })) with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "classroom quiz rejects long prompt"
+    (match P.parse_quiz_json (Yojson.Basic.from_string
+       (Printf.sprintf
+          {|{"questions":[{"kind":"single","prompt":"%s","options":["a","b"],"answer":0}]}|}
+          (String.make 1001 'a'))) with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "classroom quiz rejects long option"
+    (match P.parse_quiz_json (Yojson.Basic.from_string
+       (Printf.sprintf
+          {|{"questions":[{"kind":"single","prompt":"p","options":["a","%s"],"answer":0}]}|}
+          (String.make 501 'a'))) with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "classroom quiz rejects long title"
+    (match P.parse_quiz_json (Yojson.Basic.from_string
+       (Printf.sprintf
+          {|{"title":"%s","questions":[{"kind":"single","prompt":"p","options":["a","b"],"answer":0}]}|}
+          (String.make 201 'a'))) with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "classroom poll rejects long question"
+    (match P.poll_of_json
+             (Yojson.Basic.from_string
+                (Printf.sprintf
+                   {|{"id":"p1","question":"%s","options":["a","b"]}|}
+                   (String.make 501 'a'))) with
+     | None -> true
+     | Some _ -> false);
+  check "classroom poll rejects long option"
+    (match P.poll_of_json
+             (Yojson.Basic.from_string
+                (Printf.sprintf
+                   {|{"id":"p1","question":"q","options":["a","%s"]}|}
+                   (String.make 301 'a'))) with
+     | None -> true
+     | Some _ -> false);
+  check "classroom poll limits helper"
+    (P.poll_within_limits ~question:"q" ~options:["a"; "b"]
+     && not (P.poll_within_limits ~question:"q" ~options:["a"]));
   (match P.parse_quiz_json quiz_json with
    | Error msg -> check ("classroom quiz parse: " ^ msg) false
    | Ok quiz ->
@@ -2233,6 +2311,13 @@ let test_classroom () =
                  5.0);
             check "classroom teacher chat send"
               (S.add_chat teacher ~page:6 "welcome");
+            check "classroom chat rejects overlong"
+              (not (S.add_chat teacher ~page:6 chat_501));
+            check "classroom poll rejects overlong"
+              (let before = (S.snapshot teacher).S.snap_poll in
+               S.teacher_start_poll teacher
+                 { poll with P.poll_question = String.make 501 'a' };
+               (S.snapshot teacher).S.snap_poll = before);
             check "classroom student receives teacher chat"
               (wait_until (fun () ->
                  List.exists (fun (c : P.chat_message) ->
@@ -2923,7 +3008,7 @@ let test_classroom_relay () =
   let argv =
     [| python_exe; "tools/classroom-relay.py";
        "--host"; "127.0.0.1"; "--port"; string_of_int port;
-       "--pid-file"; pid_path; "--quiet" |]
+       "--pid-file"; pid_path |]
   in
   let pid =
     Unix.create_process python_exe argv Unix.stdin log_fd log_fd
@@ -2951,7 +3036,7 @@ let test_classroom_relay () =
   in
   let hl =
     { P.hl_chapter = 1; hl_start = 5; hl_end = 15;
-      hl_color = "#FFE066"; hl_style = "highlight"; hl_text = "relay" }
+      hl_color = "#FFE066"; hl_style = "highlight" }
   in
   check "classroom ws url parse ws/wss defaults"
     (match Ws_client.parse_url "ws://relay.example.com/ws",
@@ -3059,6 +3144,163 @@ let test_classroom_relay () =
     with _ -> ()
   in
   wait_child ();
+  let relay_log =
+    if Sys.file_exists log_path then read_text log_path else ""
+  in
+  check "classroom relay logs metadata only"
+    (contains_sub relay_log "created by"
+     && not (contains_sub relay_log "relay broadcast")
+     && not (contains_sub relay_log "relay hello"));
+  (* 中继加固：每 IP 连接数/建房数与频率限制、消息大小上限、空闲超时 *)
+  let port2 = free_port () in
+  let log_path2 = Filename.concat base "relay2.log" in
+  let pid_path2 = Filename.concat base "relay2.pid" in
+  let log_fd2 =
+    Unix.openfile log_path2 [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC] 0o644
+  in
+  let argv2 =
+    [| python_exe; "tools/classroom-relay.py";
+       "--host"; "127.0.0.1"; "--port"; string_of_int port2;
+       "--pid-file"; pid_path2; "--quiet";
+       "--max-conn-per-ip"; "4";
+       "--max-rooms-per-ip"; "1";
+       "--room-create-limit"; "1";
+       "--idle-timeout"; "2";
+       "--max-msg-bytes"; "2048" |]
+  in
+  let pid2 =
+    Unix.create_process python_exe argv2 Unix.stdin log_fd2 log_fd2
+  in
+  Unix.close log_fd2;
+  check "classroom relay hardening started" (wait_tcp port2 5.0);
+  Unix.sleepf 0.3;
+  let relay2_pid =
+    if Sys.file_exists pid_path2 then
+      int_of_string_opt (String.trim (read_text pid_path2))
+    else None
+  in
+  let url2 = Printf.sprintf "ws://127.0.0.1:%d/ws" port2 in
+  let join_json role room =
+    Yojson.Basic.to_string (`Assoc [
+      ("type", `String "relay_join");
+      ("role", `String role);
+      ("room", `String room);
+      ("name", `String "T");
+    ])
+  in
+  let ws_connect2 () =
+    match Ws_client.connect ~url:url2 ~timeout:3.0 () with
+    | Ok c -> Some c
+    | Error _ -> None
+  in
+  let ws_reply c =
+    match Ws_client.recv_text ~timeout:3.0 c with
+    | Ws_client.Message s -> s
+    | Ws_client.Timeout -> ""
+    | Ws_client.Closed -> "CLOSED"
+    | Ws_client.Ws_error e -> "ERR:" ^ e
+  in
+  (match ws_connect2 () with
+   | None -> check "classroom relay hardening ws connect" false
+   | Some c1 ->
+       check "classroom relay hardening teacher join"
+         (Ws_client.send_text c1 (join_json "teacher" "AAAAAA")
+          && contains_sub (ws_reply c1) "relay_ok");
+       (match ws_connect2 () with
+        | None -> check "classroom relay hardening second connect" false
+        | Some c2 ->
+            let reply =
+              if Ws_client.send_text c2 (join_json "teacher" "BBBBBB")
+              then ws_reply c2 else ""
+            in
+            check "classroom relay per-ip room limit"
+              (contains_sub reply "relay_error"
+               && contains_sub reply "too many rooms");
+            Ws_client.close c2);
+       Ws_client.close c1;
+       let health_url =
+         Printf.sprintf "http://127.0.0.1:%d/health" port2
+       in
+       let rooms_zero () =
+         match Http_client.fetch ~url:health_url ~timeout_ms:1000 with
+         | Ok body -> contains_sub body "\"rooms\": 0"
+         | Error _ -> false
+       in
+       ignore (wait_until rooms_zero 3.0);
+       (match ws_connect2 () with
+        | None -> check "classroom relay hardening third connect" false
+        | Some c3 ->
+            let reply =
+              if Ws_client.send_text c3 (join_json "teacher" "CCCCCC")
+              then ws_reply c3 else ""
+            in
+            check "classroom relay room creation rate limit"
+              (contains_sub reply "relay_error"
+               && contains_sub reply "rate limited");
+            Ws_client.close c3));
+  (match ws_connect2 () with
+   | None -> check "classroom relay hardening oversize connect" false
+   | Some c4 ->
+       let huge = join_json "teacher" "DDDDDD" ^ String.make 3000 ' ' in
+       check "classroom relay hardening oversize send"
+         (Ws_client.send_text c4 huge);
+       let reply = ws_reply c4 in
+       check "classroom relay oversize message rejected"
+         (reply = "CLOSED"
+          || (String.length reply >= 4
+              && String.sub reply 0 4 = "ERR:"));
+       Ws_client.close c4);
+  Unix.sleepf 0.3;
+  let open_raw () =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    (try Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port2))
+     with _ -> ());
+    s
+  in
+  let raw_closed s timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      let remain = deadline -. Unix.gettimeofday () in
+      if remain <= 0.0 then false
+      else
+        let r, _, _ = Unix.select [s] [] [] remain in
+        if r = [] then false
+        else
+          try
+            let n = Unix.recv s (Bytes.create 256) 0 256 [] in
+            if n = 0 then true else loop ()
+          with _ -> true
+    in
+    loop ()
+  in
+  let raws = List.init 4 (fun _ -> open_raw ()) in
+  Unix.sleepf 0.2;
+  let extra = open_raw () in
+  check "classroom relay per-ip connection limit" (raw_closed extra 1.5);
+  List.iter (fun s -> (try Unix.close s with _ -> ())) (extra :: raws);
+  Unix.sleepf 0.3;
+  let idle_sock = open_raw () in
+  check "classroom relay idle timeout" (raw_closed idle_sock 4.0);
+  (try Unix.close idle_sock with _ -> ());
+  (match relay2_pid with
+   | Some rpid when Sys.os_type = "Win32" ->
+       ignore (Sys.command
+         (Printf.sprintf "taskkill /F /PID %d >nul 2>nul" rpid))
+   | Some rpid -> (try Unix.kill rpid Sys.sigterm with _ -> ())
+   | None -> (try Unix.kill pid2 Sys.sigterm with _ -> ()));
+  let wait_deadline2 = Unix.gettimeofday () +. 3.0 in
+  let rec wait_child2 () =
+    try
+      match Unix.waitpid [Unix.WNOHANG] pid2 with
+      | (0, _) ->
+          if Unix.gettimeofday () < wait_deadline2 then begin
+            Unix.sleepf 0.05;
+            wait_child2 ()
+          end
+      | _ -> ()
+    with _ -> ()
+  in
+  wait_child2 ();
   rm_rf base
 
 let test_classroom_relay_tls () =

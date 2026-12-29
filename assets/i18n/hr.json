@@ -436,5 +436,10 @@
   "proxy.hint": "Neobavezni HTTP proxy za HTTP/HTTPS/WSS, npr. http://127.0.0.1:7890 ili http://user:pass@host:port (HTTPS/WSS koristi HTTP CONNECT). Ostavite prazno za izravnu vezu.",
   "proxy.save": "Spremi",
   "proxy.clear": "Očisti",
-  "proxy.invalid": "Neispravan URL proxyja (očekuje se http://host:port ili http://user:pass@host:port)"
+  "proxy.invalid": "Neispravan URL proxyja (očekuje se http://host:port ili http://user:pass@host:port)",
+  "classroom.compliance": "Usklađenost i autorska prava",
+  "classroom.compliance_notice": "Način učionice prenosi samo poruke uživo i nikada ne šalje datoteke udžbenika ni tekst knjige. Nastavnici i učenici moraju svaki imati zakonitu kopiju udžbenika. Ne dijelite sadržaja zaštićenog autorskim pravom bez dopuštenja. Sadržaj koji šalju korisnici prenosi se u stvarnom vremenu i posrednik ga ne pohranjuje.",
+  "classroom.compliance_terms": "Uvjeti usluge",
+  "classroom.compliance_privacy": "Politika privatnosti",
+  "classroom.compliance_report": "Prijavi kršenje autorskih prava"
 }

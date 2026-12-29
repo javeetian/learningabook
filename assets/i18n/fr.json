@@ -436,5 +436,10 @@
   "proxy.hint": "Proxy HTTP facultatif pour HTTP/HTTPS/WSS, p. ex. http://127.0.0.1:7890 ou http://user:pass@host:port (HTTPS/WSS utilise HTTP CONNECT). Laisser vide pour une connexion directe.",
   "proxy.save": "Enregistrer",
   "proxy.clear": "Effacer",
-  "proxy.invalid": "URL de proxy invalide (attendu http://host:port ou http://user:pass@host:port)"
+  "proxy.invalid": "URL de proxy invalide (attendu http://host:port ou http://user:pass@host:port)",
+  "classroom.compliance": "Conformité et droits d'auteur",
+  "classroom.compliance_notice": "Le mode classe ne relaie que des messages en direct et ne transmet jamais de fichiers de manuel ni le texte du livre. Enseignants et élèves doivent chacun détenir une copie légale du manuel. Ne partagez pas de contenu protégé par le droit d'auteur sans autorisation. Le contenu envoyé par les utilisateurs est relayé en temps réel et n'est pas stocké par le relais.",
+  "classroom.compliance_terms": "Conditions d'utilisation",
+  "classroom.compliance_privacy": "Politique de confidentialité",
+  "classroom.compliance_report": "Signaler une infraction au droit d'auteur"
 }

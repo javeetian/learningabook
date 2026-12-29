@@ -1481,7 +1481,7 @@ let publish_beacon (t : t) ~(page : int) ~(total_pages : int)
 
 let add_chat (t : t) ~(page : int) (text : string) : bool =
   let text = String.trim text in
-  if text = "" then false
+  if not (chat_text_valid text) then false
   else
     let msg =
       with_lock t (fun () ->
@@ -1601,13 +1601,15 @@ let teacher_start_poll (t : t) (poll : poll) : unit =
       List.map String.trim poll.poll_options
       |> List.filter (fun s -> s <> "")
     in
-    if question <> "" && List.length options >= 2 then begin
+    let raw_id = String.trim poll.poll_id in
+    if poll_within_limits ~question ~options
+       && text_within_limit max_quiz_id_chars raw_id
+    then begin
       with_poll_lock t (fun () ->
         let p, st =
           with_lock t (fun () ->
             let id =
-              let raw = String.trim poll.poll_id in
-              if raw <> "" then raw else next_id t
+              if raw_id <> "" then raw_id else next_id t
             in
             let p = {
               poll with

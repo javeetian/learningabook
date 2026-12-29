@@ -1,6 +1,6 @@
 # 课堂长期公网运营、版权合规与实时语音计划
 
-**状态**：规划中（2026-12-29）。本文档记录课堂模式从“局域网 / 单中继演示”升级为“长期多地区公网服务 + 真实课堂语音互动”的目标、风险、技术方案与实施阶段；代码尚未按本文实施。
+**状态**：阶段 0（版权与合规）已实施（2026-12-29）；阶段 1–4（多地区运营骨架、实时语音、音质与规模、公开运营收尾）规划中。本文档记录课堂模式从“局域网 / 单中继演示”升级为“长期多地区公网服务 + 真实课堂语音互动”的目标、风险、技术方案与实施阶段。
 **相关代码**：`gui/classroom_protocol.ml`、`gui/classroom_session.ml`、`gui/classroom_plugin.ml`、`gui/ws_client.ml`、`gui/tls_support.ml`、`gui/http_client.ml`、`tools/classroom-relay.py`、`docs/classroom-plan.md`、`docs/tls-plan.md`
 
 ## 一、目标与原则
@@ -58,6 +58,15 @@
 - 未完成备案前，大陆用户使用香港/新加坡节点；
 - 海外节点同时注意支付、税务、内容投诉与数据跨境要求；
 - 本文件不构成法律意见，正式对外运营前应由专业人员审核用户协议、隐私政策与侵权处理流程。
+
+### 2.6 阶段 0 实施记录（2026-12-29，已完成）
+
+- **协议与代码**：`Classroom_protocol.highlight` 移除 `hl_text` 字段，`highlight_to_json` 不再输出 `text` 字段，`highlight_of_json` 忽略旧客户端的 `text`；`Runtime_state.classroom_highlight` 同步移除 `chl_text`。`Classroom_plugin.current_page_highlights` 只发送 `chapter/start/end/color/style`；学生端浮层按位置渲染，不依赖远端文本。新增测试确认 `beacon` / `welcome` 序列化结果不包含正文或 `text` 字段。
+- **用户内容长度限制**：聊天消息 500 字符（按 Unicode 码点，含 UTF-8 多字节字符）；昵称 100 字符；测验标题 200、ID 100、题干 1000、选项/匹配项 500、最多 200 题 / 20 个选项；投票问题 500、选项 300、最多 20 项；协议解码与 `Classroom_session` 发送入口双重校验。
+- **用户协议/隐私/投诉入口**：新增 [terms-of-service.md](terms-of-service.md) / [terms-of-service-zh.md](terms-of-service-zh.md) 及其 HTML；更新 [privacy-policy.md](privacy-policy.md) / [privacy-policy-zh.md](privacy-policy-zh.md) 及其 HTML 以准确描述划词翻译、插件市场、AI 助手插件、课堂局域网/中继（内存转发、不存正文、不传教材文件/正文）、将来语音的数据处理；课堂入口弹窗显示合规提示并提供「版权与合规」弹窗（用户协议、隐私政策、版权投诉入口，调用系统浏览器打开）；右侧课堂页签也提供入口。
+- **中继加固与部署文档**：`tools/classroom-relay.py` 新增 `--max-conn-per-ip`、`--max-rooms-per-ip`、`--room-create-limit`/`--room-create-window`、`--max-rooms`、`--max-msg-bytes`、`--idle-timeout`；昵称长度/房间码校验；日志脱敏（去控制字符、截断、不记录聊天/测验内容与关闭原因文本）；新增 [relay-deploy.md](relay-deploy.md)、`tools/classroom-relay.service`、`tools/Caddyfile.example`。
+- **测试**：核心测试新增高亮正文不序列化、旧 `text` 忽略、聊天/测验/投票超长拒绝、中继日志不含聊天内容、每 IP 房间数/建房频率限制、超限消息断开、每 IP 连接数限制、空闲超时断言（824 checks，0 failures）。
+- **仍需人工完成**：用户协议/隐私政策上线前请法务复核并部署到 GitHub Pages（`https://javeetian.github.io/learningabook/terms-of-service*.html`、`privacy-policy*.html`）；决定官方中继节点与联系方式；大陆节点 ICP/公安备案（如提供大陆公开节点）；正式公开运营前按阶段 1–4 推进多地区部署与语音功能。
 
 ## 三、多地区、多教室公网中继部署
 
@@ -201,10 +210,8 @@ UDP 音频帧建议二进制固定头（小端/网络序）：
 ## 五、实施阶段（建议顺序）
 
 ### 阶段 0：版权与合规先行（P0）
-- 移除 `hl_text` 网络传输并补测试；
-- 明确用户协议、隐私政策、版权投诉入口；
-- 中继日志脱敏、限流/连接限制与部署文档；
-- 完成前不公开宣传/开放公众使用。
+- 已完成（2026-12-29）：移除 `hl_text` 网络传输并补测试；聊天/测验/投票长度限制；用户协议、隐私政策、版权投诉入口；中继日志脱敏、限流/连接限制与部署文档；详见 2.6 节。
+- 仍需人工：法务复核、托管/部署协议与隐私页面、官方节点与备案选择；完成前不公开宣传/开放公众使用。
 
 ### 阶段 1：多地区中继与运营骨架（P1）
 - 部署 1 个长期节点（建议新加坡/香港/东京 2 核 4G），后续按地区加节点；

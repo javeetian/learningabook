@@ -436,5 +436,10 @@
   "proxy.hint": "Valikuline HTTP-proksi HTTP/HTTPS/WSS jaoks, nt http://127.0.0.1:7890 või http://user:pass@host:port (HTTPS/WSS kasutab HTTP CONNECTi). Otseseks ühenduseks jäta tühjaks.",
   "proxy.save": "Salvesta",
   "proxy.clear": "Tühjenda",
-  "proxy.invalid": "Vigane proksi URL (oodatakse http://host:port või http://user:pass@host:port)"
+  "proxy.invalid": "Vigane proksi URL (oodatakse http://host:port või http://user:pass@host:port)",
+  "classroom.compliance": "Vastavus ja autoriõigus",
+  "classroom.compliance_notice": "Klassiruumi režiim edastab ainult reaalajasõnumeid ega saada kunagi õpikufaile ega raamatu teksti. Õpetajatel ja õpilastel peab kõigil olema seaduslik õpiku koopia. Ärge jagage autoriõigusega kaitstud materjale ilma loata. Kasutajate saadetud sisu edastatakse reaalajas ja vahendaja ei salvesta seda.",
+  "classroom.compliance_terms": "Teenuse tingimused",
+  "classroom.compliance_privacy": "Privaatsuspoliitika",
+  "classroom.compliance_report": "Teata autoriõiguse rikkumisest"
 }

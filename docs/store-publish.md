@@ -262,30 +262,28 @@ powershell -Command "Add-AppxPackage -Path '$(cygpath -w _build/msix/LearningABo
   21. Document properties, current page image export (fixed-layout), and current page text export
   22. Fully offline; no network access and no collection or upload of personal data
 
-### 隐私政策（将来加入登录/联网学习时）
+### 隐私政策与用户协议（在线功能/课堂模式）
 
-隐私政策已提供英文版（主版本，用于 Partner Center 填写的 URL）和中文版：
+隐私政策与课堂模式用户协议均提供英文版（主版本，用于 Partner Center 填写的 URL）和中文版（生效日期 2026-12-29，已按当前版本的可选在线功能更新：划词翻译、插件市场/外部插件、课堂局域网与公网中继、将来语音）：
 
-| 语言 | Markdown | 可直接托管的 HTML |
-|---|---|---|
-| English | [privacy-policy.md](privacy-policy.md) | [privacy-policy.html](privacy-policy.html) |
-| 中文 | [privacy-policy-zh.md](privacy-policy-zh.md) | [privacy-policy-zh.html](privacy-policy-zh.html) |
+| 文档 | 语言 | Markdown | 可直接托管的 HTML |
+|---|---|---|---|
+| 隐私政策 | English | [privacy-policy.md](privacy-policy.md) | [privacy-policy.html](privacy-policy.html) |
+| 隐私政策 | 中文 | [privacy-policy-zh.md](privacy-policy-zh.md) | [privacy-policy-zh.html](privacy-policy-zh.html) |
+| 用户协议（课堂/在线功能） | English | [terms-of-service.md](terms-of-service.md) | [terms-of-service.html](terms-of-service.html) |
+| 用户协议（课堂/在线功能） | 中文 | [terms-of-service-zh.md](terms-of-service-zh.md) | [terms-of-service-zh.html](terms-of-service-zh.html) |
 
 用 GitHub Pages 托管即可得到公开 URL（仓库是公开的）：
 
 1. GitHub 仓库 **Settings → Pages** → Source 选 **Deploy from a branch**，Branch 选 `main`、目录选 `/docs`，保存
-2. 等待 1–2 分钟后，隐私政策 URL 为：
-   - 英文：`https://javeetian.github.io/learningabook/privacy-policy.html`
-   - 中文：`https://javeetian.github.io/learningabook/privacy-policy-zh.html`
-3. Partner Center **属性 → 隐私策略**：
-   - 当前 1.0.0 版本纯离线，答“否”是准确的；
-   - 如果希望现在就把政策 URL 挂上 / 或将来加入登录、云同步、在线学习时，选“是，我的产品访问、收集或传输个人信息”并填入英文 URL：`https://javeetian.github.io/learningabook/privacy-policy.html`
-4. 政策第 2 节已经写了将来在线功能（账号、云同步、在线学习等）可能收集的数据；真正上线这些功能时按实际实现补充/修改后再更新 GitHub Pages。
-
-注意：
-
-- 如果不想公开 GitHub Issues 作为联系方式，可以在两个版本文件里的“Contact us / 联系我们”补充正式支持邮箱后重新部署。
-- 商店审核通常只检查隐私政策 URL 是否可公开访问、内容是否说明了收集哪些数据；上线在线功能前建议让法务再确认（尤其涉及中国大陆 PIPL 的单独同意、儿童个人信息规则等）。
+2. 等待 1–2 分钟后，公开 URL 为：
+   - 隐私政策（英文）：`https://javeetian.github.io/learningabook/privacy-policy.html`
+   - 隐私政策（中文）：`https://javeetian.github.io/learningabook/privacy-policy-zh.html`
+   - 用户协议（英文）：`https://javeetian.github.io/learningabook/terms-of-service.html`
+   - 用户协议（中文）：`https://javeetian.github.io/learningabook/terms-of-service-zh.html`
+3. Partner Center **属性 → 隐私策略**：应用默认离线但提供可选在线功能（翻译、插件市场、课堂中继），选“是，我的产品访问、收集或传输个人信息”并填入英文 URL：`https://javeetian.github.io/learningabook/privacy-policy.html`
+4. 应用内「课堂 → 版权与合规」弹窗会打开上述 GitHub Pages 页面与 GitHub Issues 版权投诉入口；正式上线前请确认 Pages 已部署并可公开访问。
+5. 正式对外运营前，请让法务复核用户协议、隐私政策与版权投诉流程（尤其涉及中国大陆 PIPL、儿童个人信息及 ICP/公安备案要求）；如有正式支持邮箱，可在协议/隐私政策“联系我们”中补充。
 
 ## 5. 后续版本更新
 

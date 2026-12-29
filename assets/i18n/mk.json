@@ -436,5 +436,10 @@
   "proxy.hint": "Опционален HTTP прокси за HTTP/HTTPS/WSS, на пр. http://127.0.0.1:7890 или http://user:pass@host:port (HTTPS/WSS користи HTTP CONNECT). Оставете празно за директна врска.",
   "proxy.save": "Зачувај",
   "proxy.clear": "Исчисти",
-  "proxy.invalid": "Невалиден URL на прокси (се очекува http://host:port или http://user:pass@host:port)"
+  "proxy.invalid": "Невалиден URL на прокси (се очекува http://host:port или http://user:pass@host:port)",
+  "classroom.compliance": "Усогласеност и авторски права",
+  "classroom.compliance_notice": "Режимот на училница пренесува само пораки во живо и никогаш не пренесува датотеки од учебници или текст од книгата. Наставниците и учениците мора секој да има законска копија од учебникот. Не споделувајте содржина заштитена со авторски права без дозвола. Содржината што ја испраќаат корисниците се пренесува во реално време и релето не ја зачувува.",
+  "classroom.compliance_terms": "Услови за користење",
+  "classroom.compliance_privacy": "Политика за приватност",
+  "classroom.compliance_report": "Пријави кршење на авторски права"
 }
