@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Maikrofoni hutumika kwa sauti ya moja kwa moja darasani. Kwa kawaida hairekodiwi na unaweza kuizima wakati wowote.",
   "classroom.voice_device_error": "Kifaa cha sauti hakipatikani",
   "classroom.voice_level": "Kiwango cha maikrofoni",
-  "classroom.voice_cancel_request": "Ghairi ombi"
+  "classroom.voice_cancel_request": "Ghairi ombi",
+  "classroom.voice_encrypted": "Imesimbwa kutoka mwanzo hadi mwisho",
+  "classroom.voice_waiting_key": "Inaandaa sauti salama...",
+  "classroom.voice_transport_udp": "Usafirishaji wa sauti: UDP",
+  "classroom.voice_transport_wss": "Usafirishaji wa sauti: WSS mbadala"
 }

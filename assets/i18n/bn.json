@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "ক্লাসের লাইভ ভয়েসের জন্য মাইক্রোফোন ব্যবহৃত হয়। ডিফল্টভাবে রেকর্ডিং হয় না এবং যেকোনো সময় বন্ধ করতে পারেন।",
   "classroom.voice_device_error": "অডিও ডিভাইস অনুপলব্ধ",
   "classroom.voice_level": "মাইক্রোফোন লেভেল",
-  "classroom.voice_cancel_request": "অনুরোধ বাতিল করুন"
+  "classroom.voice_cancel_request": "অনুরোধ বাতিল করুন",
+  "classroom.voice_encrypted": "এন্ড-টু-এন্ড এনক্রিপ্টেড",
+  "classroom.voice_waiting_key": "নিরাপদ অডিও স্থাপন করা হচ্ছে...",
+  "classroom.voice_transport_udp": "অডিও ট্রান্সপোর্ট: UDP",
+  "classroom.voice_transport_wss": "অডিও ট্রান্সপোর্ট: WSS ফলব্যাক"
 }

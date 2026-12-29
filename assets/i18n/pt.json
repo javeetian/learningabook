@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "O microfone é usado para voz ao vivo na sala. Não há gravação por padrão e você pode desligá-lo a qualquer momento.",
   "classroom.voice_device_error": "Dispositivo de áudio indisponível",
   "classroom.voice_level": "Nível do microfone",
-  "classroom.voice_cancel_request": "Cancelar pedido"
+  "classroom.voice_cancel_request": "Cancelar pedido",
+  "classroom.voice_encrypted": "Criptografado de ponta a ponta",
+  "classroom.voice_waiting_key": "Estabelecendo áudio seguro...",
+  "classroom.voice_transport_udp": "Transporte de áudio: UDP",
+  "classroom.voice_transport_wss": "Transporte de áudio: fallback WSS"
 }

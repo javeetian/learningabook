@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofon canlı sınıf sesi için kullanılır. Varsayılan olarak kayıt yapılmaz ve istediğin zaman kapatabilirsin.",
   "classroom.voice_device_error": "Ses cihazı kullanılamıyor",
   "classroom.voice_level": "Mikrofon seviyesi",
-  "classroom.voice_cancel_request": "İsteği iptal et"
+  "classroom.voice_cancel_request": "İsteği iptal et",
+  "classroom.voice_encrypted": "Uçtan uca şifreli",
+  "classroom.voice_waiting_key": "Güvenli ses bağlantısı kuruluyor...",
+  "classroom.voice_transport_udp": "Ses aktarımı: UDP",
+  "classroom.voice_transport_wss": "Ses aktarımı: WSS yedeği"
 }

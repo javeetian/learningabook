@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofon on mõeldud klassiruumi reaalajas hääle jaoks. Vaikimisi ei salvestata ja saad selle igal ajal välja lülitada.",
   "classroom.voice_device_error": "Heliseade pole saadaval",
   "classroom.voice_level": "Mikrofoni tase",
-  "classroom.voice_cancel_request": "Tühista taotlus"
+  "classroom.voice_cancel_request": "Tühista taotlus",
+  "classroom.voice_encrypted": "Otsast-otsani krüpteeritud",
+  "classroom.voice_waiting_key": "Turvalise heli loomine...",
+  "classroom.voice_transport_udp": "Heli ülekanne: UDP",
+  "classroom.voice_transport_wss": "Heli ülekanne: WSS varulahendus"
 }

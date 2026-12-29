@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Микрофонът се използва за глас на живо в класа. По подразбиране не се записва и можете да го изключите по всяко време.",
   "classroom.voice_device_error": "Аудио устройството е недостъпно",
   "classroom.voice_level": "Ниво на микрофона",
-  "classroom.voice_cancel_request": "Отмени заявката"
+  "classroom.voice_cancel_request": "Отмени заявката",
+  "classroom.voice_encrypted": "Шифроване от край до край",
+  "classroom.voice_waiting_key": "Установяване на защитено аудио...",
+  "classroom.voice_transport_udp": "Пренос на звук: UDP",
+  "classroom.voice_transport_wss": "Пренос на звук: WSS резерва"
 }

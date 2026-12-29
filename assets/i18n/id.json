@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofon digunakan untuk suara langsung di kelas. Tidak direkam secara default dan bisa dimatikan kapan saja.",
   "classroom.voice_device_error": "Perangkat audio tidak tersedia",
   "classroom.voice_level": "Level mikrofon",
-  "classroom.voice_cancel_request": "Batalkan permintaan"
+  "classroom.voice_cancel_request": "Batalkan permintaan",
+  "classroom.voice_encrypted": "Terenkripsi ujung ke ujung",
+  "classroom.voice_waiting_key": "Menyiapkan audio aman...",
+  "classroom.voice_transport_udp": "Transportasi audio: UDP",
+  "classroom.voice_transport_wss": "Transportasi audio: fallback WSS"
 }

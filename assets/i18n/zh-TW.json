@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "開啟麥克風後音訊會即時傳送到本課堂，預設不錄音，可隨時關閉。",
   "classroom.voice_device_error": "音訊裝置不可用",
   "classroom.voice_level": "麥克風音量",
-  "classroom.voice_cancel_request": "取消申請"
+  "classroom.voice_cancel_request": "取消申請",
+  "classroom.voice_encrypted": "端對端加密",
+  "classroom.voice_waiting_key": "正在建立加密語音...",
+  "classroom.voice_transport_udp": "音訊傳輸：UDP",
+  "classroom.voice_transport_wss": "音訊傳輸：WSS 降級"
 }

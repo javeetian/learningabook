@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Defnyddir y meic ar gyfer llais byw yn y dosbarth. Nid yw'n cael ei recordio yn ôl y rhag osodiad a gallwch ei ddiffodd unrhyw bryd.",
   "classroom.voice_device_error": "Nid yw'r ddyfais sain ar gael",
   "classroom.voice_level": "Lefel y meic",
-  "classroom.voice_cancel_request": "Canslo'r cais"
+  "classroom.voice_cancel_request": "Canslo'r cais",
+  "classroom.voice_encrypted": "Wedi'i amgryptio o ben bwy gilydd",
+  "classroom.voice_waiting_key": "Yn sefydlu sain ddiogel...",
+  "classroom.voice_transport_udp": "Cludiant sain: UDP",
+  "classroom.voice_transport_wss": "Cludiant sain: WSS wrth gefn"
 }

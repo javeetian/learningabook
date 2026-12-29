@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "يُستخدم الميكروفون للصوت المباشر في الفصل. لا يتم التسجيل افتراضيًا ويمكنك إيقافه في أي وقت.",
   "classroom.voice_device_error": "جهاز الصوت غير متاح",
   "classroom.voice_level": "مستوى الميكروفون",
-  "classroom.voice_cancel_request": "إلغاء الطلب"
+  "classroom.voice_cancel_request": "إلغاء الطلب",
+  "classroom.voice_encrypted": "تشفير من طرف إلى طرف",
+  "classroom.voice_waiting_key": "جارٍ إنشاء صوت مشفّر...",
+  "classroom.voice_transport_udp": "نقل الصوت: UDP",
+  "classroom.voice_transport_wss": "نقل الصوت: بديل WSS"
 }

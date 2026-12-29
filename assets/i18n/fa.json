@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "میکروفون برای صدای زنده کلاس استفاده می‌شود. به‌طور پیش‌فرض ضبط نمی‌شود و هر زمان می‌توانید آن را خاموش کنید.",
   "classroom.voice_device_error": "دستگاه صوتی در دسترس نیست",
   "classroom.voice_level": "سطح میکروفون",
-  "classroom.voice_cancel_request": "لغو درخواست"
+  "classroom.voice_cancel_request": "لغو درخواست",
+  "classroom.voice_encrypted": "رمزنگاری سرتاسری",
+  "classroom.voice_waiting_key": "در حال برقراری صدای امن...",
+  "classroom.voice_transport_udp": "انتقال صدا: UDP",
+  "classroom.voice_transport_wss": "انتقال صدا: جایگزین WSS"
 }

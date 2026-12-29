@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Microfonul este folosit pentru vocea live din clasă. Nu se înregistrează implicit și îl poți opri oricând.",
   "classroom.voice_device_error": "Dispozitiv audio indisponibil",
   "classroom.voice_level": "Nivel microfon",
-  "classroom.voice_cancel_request": "Anulează cererea"
+  "classroom.voice_cancel_request": "Anulează cererea",
+  "classroom.voice_encrypted": "Criptat end-to-end",
+  "classroom.voice_waiting_key": "Se stabilește audio securizat...",
+  "classroom.voice_transport_udp": "Transport audio: UDP",
+  "classroom.voice_transport_wss": "Transport audio: WSS fallback"
 }

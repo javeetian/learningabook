@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Микрофон используется для голосовой связи в классе. По умолчанию запись не ведётся, и вы можете отключить его в любой момент.",
   "classroom.voice_device_error": "Аудиоустройство недоступно",
   "classroom.voice_level": "Уровень микрофона",
-  "classroom.voice_cancel_request": "Отменить запрос"
+  "classroom.voice_cancel_request": "Отменить запрос",
+  "classroom.voice_encrypted": "Сквозное шифрование",
+  "classroom.voice_waiting_key": "Установка защищённого аудио...",
+  "classroom.voice_transport_udp": "Передача аудио: UDP",
+  "classroom.voice_transport_wss": "Передача аудио: резерв WSS"
 }

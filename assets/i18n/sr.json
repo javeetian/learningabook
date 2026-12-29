@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Микрофон се користи за живи глас у учионици. Подразумевано се не снима и можете га искључити у сваком тренутку.",
   "classroom.voice_device_error": "Звучни уређај није доступан",
   "classroom.voice_level": "Ниво микрофона",
-  "classroom.voice_cancel_request": "Откажи захтев"
+  "classroom.voice_cancel_request": "Откажи захтев",
+  "classroom.voice_encrypted": "Енд-то-енд шифровање",
+  "classroom.voice_waiting_key": "Успостављање безбедног звука...",
+  "classroom.voice_transport_udp": "Пренос звука: UDP",
+  "classroom.voice_transport_wss": "Пренос звука: WSS резерва"
 }

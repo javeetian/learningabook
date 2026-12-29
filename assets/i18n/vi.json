@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Micrô được dùng cho giọng nói trực tiếp trong lớp. Mặc định không ghi âm và bạn có thể tắt bất cứ lúc nào.",
   "classroom.voice_device_error": "Thiết bị âm thanh không khả dụng",
   "classroom.voice_level": "Mức micrô",
-  "classroom.voice_cancel_request": "Hủy yêu cầu"
+  "classroom.voice_cancel_request": "Hủy yêu cầu",
+  "classroom.voice_encrypted": "Mã hóa đầu cuối",
+  "classroom.voice_waiting_key": "Đang thiết lập âm thanh bảo mật...",
+  "classroom.voice_transport_udp": "Truyền âm thanh: UDP",
+  "classroom.voice_transport_wss": "Truyền âm thanh: dự phòng WSS"
 }

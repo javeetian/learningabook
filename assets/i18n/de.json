@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Das Mikrofon wird für Live-Klassenstimme verwendet. Standardmäßig wird nichts aufgezeichnet und du kannst es jederzeit ausschalten.",
   "classroom.voice_device_error": "Audiogerät nicht verfügbar",
   "classroom.voice_level": "Mikrofonpegel",
-  "classroom.voice_cancel_request": "Anfrage abbrechen"
+  "classroom.voice_cancel_request": "Anfrage abbrechen",
+  "classroom.voice_encrypted": "Ende-zu-Ende-verschlüsselt",
+  "classroom.voice_waiting_key": "Sichere Audioverbindung wird aufgebaut...",
+  "classroom.voice_transport_udp": "Audioübertragung: UDP",
+  "classroom.voice_transport_wss": "Audioübertragung: WSS-Fallback"
 }

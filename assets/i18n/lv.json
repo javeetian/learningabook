@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofons tiek izmantots klases tiešraides balsij. Pēc noklusējuma neveic ierakstu, un jūs to varat izslēgt jebkurā brīdī.",
   "classroom.voice_device_error": "Audio ierīce nav pieejama",
   "classroom.voice_level": "Mikrofona līmenis",
-  "classroom.voice_cancel_request": "Atcelt pieprasījumu"
+  "classroom.voice_cancel_request": "Atcelt pieprasījumu",
+  "classroom.voice_encrypted": "Šifrēts no gala līdz galam",
+  "classroom.voice_waiting_key": "Notiek drošas skaņas iestatīšana...",
+  "classroom.voice_transport_udp": "Skaņas pārsūtīšana: UDP",
+  "classroom.voice_transport_wss": "Skaņas pārsūtīšana: WSS rezerve"
 }

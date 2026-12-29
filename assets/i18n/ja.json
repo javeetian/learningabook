@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "教室のリアルタイム音声にマイクを使用します。既定では録音せず、いつでもオフにできます。",
   "classroom.voice_device_error": "音声デバイスを利用できません",
   "classroom.voice_level": "マイクレベル",
-  "classroom.voice_cancel_request": "申請をキャンセル"
+  "classroom.voice_cancel_request": "申請をキャンセル",
+  "classroom.voice_encrypted": "エンドツーエンド暗号化",
+  "classroom.voice_waiting_key": "暗号化音声を確立中...",
+  "classroom.voice_transport_udp": "音声転送：UDP",
+  "classroom.voice_transport_wss": "音声転送：WSS フォールバック"
 }

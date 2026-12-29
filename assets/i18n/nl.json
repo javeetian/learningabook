@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "De microfoon wordt gebruikt voor live klasstem. Standaard wordt er niets opgenomen en je kunt hem altijd uitzetten.",
   "classroom.voice_device_error": "Audio-apparaat niet beschikbaar",
   "classroom.voice_level": "Microfoonniveau",
-  "classroom.voice_cancel_request": "Verzoek annuleren"
+  "classroom.voice_cancel_request": "Verzoek annuleren",
+  "classroom.voice_encrypted": "End-to-end versleuteld",
+  "classroom.voice_waiting_key": "Beveiligde audio wordt opgezet...",
+  "classroom.voice_transport_udp": "Audiotransport: UDP",
+  "classroom.voice_transport_wss": "Audiotransport: WSS-terugval"
 }

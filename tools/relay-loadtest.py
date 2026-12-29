@@ -9,6 +9,15 @@
   python tools/relay-loadtest.py --url ws://127.0.0.1:8766/ws \
     --rooms 1 --students 100 --duration 5 --interval 0.5
 
+  # 仅测语音转发（教师广播音频帧，不发送聊天）：
+  python tools/relay-loadtest.py --url ws://127.0.0.1:8766/ws \
+    --rooms 1 --students 100 --duration 5 --no-chat \
+    --audio-mode udp --audio-interval 0.05 --audio-payload 40
+  # WSS 音频降级（中继可不启用 --audio-port）：
+  python tools/relay-loadtest.py --url wss://relay.example.com/ws \
+    --rooms 1 --students 100 --duration 5 --no-chat \
+    --audio-mode wss --audio-interval 0.1
+
 如果每间教室人数超过 100，需要同时提高中继的 --max-students。
 ws:// 仅建议用于本机/内网压测；测试公网节点请使用 wss://。
 """
@@ -20,6 +29,7 @@ import hashlib
 import json
 import os
 import random
+import socket
 import ssl
 import statistics
 import struct
@@ -119,8 +129,8 @@ async def _read_exact(reader, n, timeout):
     return await asyncio.wait_for(reader.readexactly(n), timeout=timeout)
 
 
-async def recv_text(reader, writer, timeout=None):
-    """读取一条完整文本消息；处理服务端 Ping/Pong/Close；连接关闭抛 ConnectionError。"""
+async def recv_event(reader, writer, timeout=None):
+    """读取一条完整消息；返回 ("text", str) 或 ("binary", bytes)。"""
     while True:
         try:
             head = await _read_exact(reader, 2, timeout)
@@ -153,16 +163,89 @@ async def recv_text(reader, writer, timeout=None):
         if opcode == 0x8:
             raise ConnectionError("server sent close")
         if opcode == 0x1:
-            return payload.decode("utf-8", errors="replace")
+            return "text", payload.decode("utf-8", errors="replace")
         if opcode == 0x2:
-            raise RuntimeError("unexpected binary frame")
+            return "binary", payload
         # 其他/分片帧在压测消息中不会出现，忽略继续读取
+
+
+async def recv_text(reader, writer, timeout=None):
+    """读取一条完整文本消息；处理服务端 Ping/Pong/Close；连接关闭抛 ConnectionError。"""
+    kind, data = await recv_event(reader, writer, timeout)
+    if kind == "binary":
+        raise RuntimeError("unexpected binary frame")
+    return data
 
 
 async def send_json(writer, obj):
     data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     writer.write(masked_frame(0x1, data))
     await writer.drain()
+
+
+async def send_binary(writer, data):
+    writer.write(masked_frame(0x2, data))
+    await writer.drain()
+
+
+# ── 课堂语音音频帧压测辅助（格式与 gui/classroom_audio.ml 一致） ──
+
+AUDIO_HEADER_SIZE = 64
+AUDIO_FLAG_HELLO = 1
+AUDIO_CODEC_PCMU = 1
+
+
+def build_audio_frame(token, speaker, seq, ts_ms, payload, flags=0, codec=AUDIO_CODEC_PCMU):
+    token_b = token.encode("ascii")[:16].ljust(16, b"\x00")
+    speaker_raw = speaker.encode("utf-8")[:32]
+    speaker_b = speaker_raw.ljust(32, b"\x00")
+    header = struct.pack(
+        ">4sBBBBII16s32s",
+        b"LABA", 1, codec, flags & 0xFF, len(speaker_raw),
+        seq & 0xFFFFFFFF, int(ts_ms) & 0xFFFFFFFF, token_b, speaker_b,
+    )
+    return header + payload
+
+
+def parse_audio_packet(data):
+    if len(data) < AUDIO_HEADER_SIZE or data[:4] != b"LABA":
+        return None
+    if data[4] != 1 or data[5] not in (1, 2):
+        return None
+    flags = data[6]
+    slen = data[7]
+    if slen < 1 or slen > 32:
+        return None
+    seq, ts = struct.unpack(">II", data[8:16])
+    try:
+        speaker = data[32:32 + slen].decode("utf-8", errors="replace")
+    except Exception:
+        return None
+    return flags, speaker, ts
+
+
+class AudioDatagramProtocol(asyncio.DatagramProtocol):
+    def __init__(self, stats, count_teacher):
+        self.stats = stats
+        self.count_teacher = count_teacher
+        self.transport = None
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, addr):
+        if not self.count_teacher:
+            return
+        pkt = parse_audio_packet(data)
+        if pkt is None:
+            return
+        flags, speaker, ts = pkt
+        if flags & AUDIO_FLAG_HELLO:
+            return
+        if speaker == "teacher":
+            self.stats.recv_audio += 1
+            now_ms = int(time.time() * 1000)
+            self.stats.lat_audio.append(float((now_ms - int(ts)) & 0xFFFFFFFF))
 
 
 class Stats:
@@ -176,6 +259,9 @@ class Stats:
         self.recv_teacher_student = 0
         self.lat_broadcast = []
         self.lat_student = []
+        self.sent_audio = 0
+        self.recv_audio = 0
+        self.lat_audio = []
         self.errors = 0
         self.error_samples = []
 
@@ -213,25 +299,48 @@ async def run_room(parsed, room, n_students, args, stats):
     timeout = args.timeout
     t0 = time.time()
     t_reader, t_writer = await ws_connect(parsed, timeout)
-    await send_json(t_writer, {"type": "relay_join", "role": "teacher", "room": room, "name": "Teacher"})
+    await send_json(t_writer, {
+        "type": "relay_join", "role": "teacher", "room": room,
+        "name": "Teacher", "student_id": "teacher",
+    })
     reply = json.loads(await recv_text(t_reader, t_writer, timeout))
     if reply.get("type") != "relay_ok":
         raise RuntimeError("teacher join failed in room %s: %s" % (room, reply))
+    teacher_token = reply.get("audio_token") or ""
+    audio_port = int(reply.get("audio_port") or 0)
     stats.teachers_ok += 1
 
     joined = {"n": 0}
     stop_readers = {"flag": False}
 
+    async def handle_binary_audio(data):
+        if args.audio_mode != "wss":
+            return
+        pkt = parse_audio_packet(data)
+        if pkt is None:
+            return
+        flags, speaker, ts = pkt
+        if flags & AUDIO_FLAG_HELLO:
+            return
+        if speaker == "teacher":
+            stats.recv_audio += 1
+            now_ms = int(time.time() * 1000)
+            stats.lat_audio.append(float((now_ms - int(ts)) & 0xFFFFFFFF))
+
     async def teacher_reader():
         while True:
             try:
-                txt = await recv_text(t_reader, t_writer, None)
+                kind, data = await recv_event(t_reader, t_writer, None)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 if not stop_readers["flag"]:
                     stats.note_error("teacher reader: %s" % exc)
                 return
+            if kind == "binary":
+                await handle_binary_audio(data)
+                continue
+            txt = data
             try:
                 msg = json.loads(txt)
             except Exception:
@@ -254,16 +363,17 @@ async def run_room(parsed, room, n_students, args, stats):
     t_reader_task = asyncio.create_task(teacher_reader())
 
     async def connect_student(i):
+        sid = "stu_%s_%d" % (room, i)
         r, w = await ws_connect(parsed, timeout)
         await send_json(w, {
             "type": "relay_join", "role": "student", "room": room,
-            "name": "Student%d" % i,
+            "name": "Student%d" % i, "student_id": sid,
         })
         rep = json.loads(await recv_text(r, w, timeout))
         if rep.get("type") != "relay_ok":
             w.close()
             raise RuntimeError("student %d join failed: %s" % (i, rep))
-        return r, w
+        return r, w, sid, (rep.get("audio_token") or "")
 
     pairs = await asyncio.gather(*[connect_student(i) for i in range(n_students)])
     stats.students_ok += len(pairs)
@@ -278,13 +388,17 @@ async def run_room(parsed, room, n_students, args, stats):
     async def student_reader(r, w):
         while True:
             try:
-                txt = await recv_text(r, w, None)
+                kind, data = await recv_event(r, w, None)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 if not stop_readers["flag"]:
                     stats.note_error("student reader: %s" % exc)
                 return
+            if kind == "binary":
+                await handle_binary_audio(data)
+                continue
+            txt = data
             try:
                 msg = json.loads(txt)
             except Exception:
@@ -300,13 +414,52 @@ async def run_room(parsed, room, n_students, args, stats):
             elif typ == "relay_error":
                 stats.note_error("student relay_error: %s" % msg.get("message"))
 
-    for r, w in pairs:
+    for r, w, _sid, _tok in pairs:
         writers.append(w)
         tasks.append(asyncio.create_task(student_reader(r, w)))
+
+    audio_mode = args.audio_mode
+    udp_transports = []
+    udp_dest = None
+    teacher_udp_transport = None
+    if audio_mode == "udp":
+        if audio_port <= 0:
+            raise RuntimeError("relay UDP audio disabled (start relay with --audio-port)")
+        if not teacher_token:
+            raise RuntimeError("relay did not issue audio tokens")
+        udp_dest = (socket.gethostbyname(parsed.host), audio_port)
+        loop = asyncio.get_running_loop()
+
+        async def make_udp(count_teacher):
+            proto = AudioDatagramProtocol(stats, count_teacher)
+            tr, _ = await loop.create_datagram_endpoint(
+                lambda: proto, local_addr=("0.0.0.0", 0)
+            )
+            return tr, proto
+
+        teacher_udp_transport, _ = await make_udp(False)
+        udp_transports.append((teacher_udp_transport, None))
+        teacher_udp_transport.sendto(
+            build_audio_frame(teacher_token, "teacher", 0, 0, b"", flags=AUDIO_FLAG_HELLO),
+            udp_dest,
+        )
+        for _r, _w, sid, tok in pairs:
+            tr, proto = await make_udp(True)
+            udp_transports.append((tr, proto))
+            if tok:
+                tr.sendto(
+                    build_audio_frame(tok, sid, 0, 0, b"", flags=AUDIO_FLAG_HELLO),
+                    udp_dest,
+                )
+        await asyncio.sleep(0.15)
+    elif audio_mode == "wss":
+        if not teacher_token:
+            raise RuntimeError("relay did not issue audio tokens")
 
     start = time.time()
     end = start + args.duration
     seq = {"b": 0, "s": 0}
+    audio_seq = {"n": 0}
 
     async def teacher_sender():
         while True:
@@ -344,16 +497,45 @@ async def run_room(parsed, room, n_students, args, stats):
             stats.sent_student += 1
             await asyncio.sleep(args.interval)
 
+    async def teacher_audio_sender():
+        payload = b"\x55" * max(1, args.audio_payload)
+        while True:
+            now = time.time()
+            if now >= end:
+                break
+            n = audio_seq["n"]
+            audio_seq["n"] += 1
+            frame = build_audio_frame(
+                teacher_token, "teacher", n, now * 1000.0, payload
+            )
+            if audio_mode == "udp":
+                teacher_udp_transport.sendto(frame, udp_dest)
+            elif audio_mode == "wss":
+                await send_binary(t_writer, frame)
+            stats.sent_audio += 1
+            await asyncio.sleep(args.audio_interval)
+
     send_tasks = []
-    for i, (_r, w) in enumerate(pairs):
-        send_tasks.append(asyncio.create_task(student_sender(i, w)))
-    send_tasks.append(asyncio.create_task(teacher_sender()))
-    await asyncio.gather(*send_tasks, return_exceptions=False)
+    if not args.no_chat:
+        for i, (_r, w, _sid, _tok) in enumerate(pairs):
+            send_tasks.append(asyncio.create_task(student_sender(i, w)))
+        send_tasks.append(asyncio.create_task(teacher_sender()))
+    if audio_mode != "none":
+        send_tasks.append(asyncio.create_task(teacher_audio_sender()))
+    if send_tasks:
+        await asyncio.gather(*send_tasks, return_exceptions=False)
+    else:
+        await asyncio.sleep(args.duration)
     await asyncio.sleep(args.drain)
     stop_readers["flag"] = True
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    for tr, _ in udp_transports:
+        try:
+            tr.close()
+        except Exception:
+            pass
     for w in writers:
         try:
             w.close()
@@ -380,6 +562,7 @@ async def main_async(args):
     expected_broadcast = stats.sent_broadcasts * args.students
     expected_student = stats.sent_student
     total_delivered = stats.recv_student_broadcasts + stats.recv_teacher_student
+    expected_audio = stats.sent_audio * args.students if args.audio_mode != "none" else 0
     summary = {
         "url": args.url,
         "rooms": args.rooms,
@@ -409,6 +592,22 @@ async def main_async(args):
         "error_samples": stats.error_samples,
         "failures": failures,
     }
+    if args.audio_mode != "none":
+        summary.update({
+            "audio_mode": args.audio_mode,
+            "audio_interval_s": args.audio_interval,
+            "audio_payload_bytes": args.audio_payload,
+            "audio_frames_sent": stats.sent_audio,
+            "audio_deliveries": stats.recv_audio,
+            "audio_expected": expected_audio,
+            "audio_delivery_ratio": round(
+                stats.recv_audio / expected_audio, 4
+            ) if expected_audio else 1.0,
+            "audio_delivered_per_s": round(
+                stats.recv_audio / elapsed, 1
+            ) if elapsed > 0 else 0.0,
+            "audio_latency": summarize_latency(stats.lat_audio),
+        })
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
@@ -419,23 +618,35 @@ async def main_async(args):
             summary["connections"], summary["duration_s"], summary["interval_s"]))
         print("  joined: %d teachers, %d students (join %.3fs)" % (
             summary["teachers_ok"], summary["students_ok"], summary["join_seconds"]))
-        print("  teacher broadcasts: sent %d, student deliveries %d/%d (%.1f%%)" % (
-            summary["broadcasts_sent"], summary["broadcast_deliveries"],
-            summary["broadcast_expected"], summary["broadcast_delivery_ratio"] * 100.0))
-        print("  student messages: sent %d, teacher deliveries %d/%d (%.1f%%)" % (
-            summary["student_messages_sent"], summary["teacher_deliveries"],
-            summary["student_messages_sent"], summary["teacher_delivery_ratio"] * 100.0))
-        print("  delivered throughput: %.1f msg/s" % summary["delivered_msg_per_s"])
-        lb = summary["broadcast_latency"]
-        ls = summary["student_latency"]
-        print("  broadcast latency ms: p50=%.2f p95=%.2f max=%.2f" % (
-            lb["p50_ms"], lb["p95_ms"], lb["max_ms"]))
-        print("  student->teacher latency ms: p50=%.2f p95=%.2f max=%.2f" % (
-            ls["p50_ms"], ls["p95_ms"], ls["max_ms"]))
+        if not args.no_chat:
+            print("  teacher broadcasts: sent %d, student deliveries %d/%d (%.1f%%)" % (
+                summary["broadcasts_sent"], summary["broadcast_deliveries"],
+                summary["broadcast_expected"], summary["broadcast_delivery_ratio"] * 100.0))
+            print("  student messages: sent %d, teacher deliveries %d/%d (%.1f%%)" % (
+                summary["student_messages_sent"], summary["teacher_deliveries"],
+                summary["student_messages_sent"], summary["teacher_delivery_ratio"] * 100.0))
+            print("  delivered throughput: %.1f msg/s" % summary["delivered_msg_per_s"])
+            lb = summary["broadcast_latency"]
+            ls = summary["student_latency"]
+            print("  broadcast latency ms: p50=%.2f p95=%.2f max=%.2f" % (
+                lb["p50_ms"], lb["p95_ms"], lb["max_ms"]))
+            print("  student->teacher latency ms: p50=%.2f p95=%.2f max=%.2f" % (
+                ls["p50_ms"], ls["p95_ms"], ls["max_ms"]))
+        if args.audio_mode != "none":
+            la = summary["audio_latency"]
+            print("  audio (%s): frames sent %d, deliveries %d/%d (%.1f%%), %.1f deliveries/s" % (
+                summary["audio_mode"], summary["audio_frames_sent"],
+                summary["audio_deliveries"], summary["audio_expected"],
+                summary["audio_delivery_ratio"] * 100.0,
+                summary["audio_delivered_per_s"]))
+            print("  audio latency ms: p50=%.2f p95=%.2f max=%.2f" % (
+                la["p50_ms"], la["p95_ms"], la["max_ms"]))
         print("  errors=%d failures=%d" % (summary["errors"], len(summary["failures"])))
         for f in summary["failures"] + summary["error_samples"]:
             print("  ! %s" % f)
     if failures or stats.errors or stats.teachers_ok != args.rooms or stats.students_ok != args.rooms * args.students:
+        return 1
+    if args.audio_mode != "none" and stats.sent_audio == 0:
         return 1
     return 0
 
@@ -452,12 +663,24 @@ def main():
     parser.add_argument("--drain", type=float, default=0.5,
                         help="seconds to wait for in-flight messages after sending stops")
     parser.add_argument("--timeout", type=float, default=10.0, help="join/handshake timeout")
+    parser.add_argument("--no-chat", action="store_true",
+                        help="skip chat traffic (useful for isolated voice load tests)")
+    parser.add_argument("--audio-mode", choices=["none", "udp", "wss"], default="none",
+                        help="also send teacher audio frames over UDP or WSS binary frames")
+    parser.add_argument("--audio-interval", type=float, default=0.1,
+                        help="seconds between teacher audio frames in audio mode")
+    parser.add_argument("--audio-payload", type=int, default=160,
+                        help="audio payload bytes (160 for mu-law, ~40 for Opus)")
     parser.add_argument("--json", action="store_true", help="print JSON summary")
     args = parser.parse_args()
     if args.rooms < 1 or args.students < 1:
         parser.error("--rooms and --students must be >= 1")
     if args.duration <= 0 or args.interval <= 0:
         parser.error("--duration and --interval must be > 0")
+    if args.audio_interval <= 0:
+        parser.error("--audio-interval must be > 0")
+    if not (1 <= args.audio_payload <= 1000):
+        parser.error("--audio-payload must be 1..1000")
     try:
         rc = asyncio.run(main_async(args))
     except KeyboardInterrupt:

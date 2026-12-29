@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "A mikrofont élő osztálytermi hanghoz használjuk. Alapértelmezés szerint nem rögzítünk, és bármikor kikapcsolható.",
   "classroom.voice_device_error": "A hangeszköz nem érhető el",
   "classroom.voice_level": "Mikrofonszint",
-  "classroom.voice_cancel_request": "Kérés megszakítása"
+  "classroom.voice_cancel_request": "Kérés megszakítása",
+  "classroom.voice_encrypted": "Végponttól végpontig titkosított",
+  "classroom.voice_waiting_key": "Biztonságos hang kapcsolódása...",
+  "classroom.voice_transport_udp": "Hangátvitel: UDP",
+  "classroom.voice_transport_wss": "Hangátvitel: WSS tartalék"
 }

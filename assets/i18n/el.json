@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Το μικρόφωνο χρησιμοποιείται για ζωντανή φωνή στην τάξη. Δεν ηχογραφείται από προεπιλογή και μπορείτε να το απενεργοποιήσετε οποιαδήποτε στιγμή.",
   "classroom.voice_device_error": "Η συσκευή ήχου δεν είναι διαθέσιμη",
   "classroom.voice_level": "Επίπεδο μικροφώνου",
-  "classroom.voice_cancel_request": "Ακύρωση αιτήματος"
+  "classroom.voice_cancel_request": "Ακύρωση αιτήματος",
+  "classroom.voice_encrypted": "Κρυπτογράφηση άκρου προς άκρο",
+  "classroom.voice_waiting_key": "Δημιουργία ασφαλούς ήχου...",
+  "classroom.voice_transport_udp": "Μεταφορά ήχου: UDP",
+  "classroom.voice_transport_wss": "Μεταφορά ήχου: εφεδρική WSS"
 }

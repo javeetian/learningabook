@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofon se uporablja za živi glas v razredu. Privzeto se ne snema in lahko ga kadar koli izklopite.",
   "classroom.voice_device_error": "Zvočna naprava ni na voljo",
   "classroom.voice_level": "Raven mikrofona",
-  "classroom.voice_cancel_request": "Prekliči zahtevo"
+  "classroom.voice_cancel_request": "Prekliči zahtevo",
+  "classroom.voice_encrypted": "Šifriranje od konca do konca",
+  "classroom.voice_waiting_key": "Vzpostavljanje varnega zvoka...",
+  "classroom.voice_transport_udp": "Prenos zvoka: UDP",
+  "classroom.voice_transport_wss": "Prenos zvoka: rezervni WSS"
 }

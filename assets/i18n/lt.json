@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofonas naudojamas gyvam klasės balsui. Pagal numatytuosius nustatymus neįrašoma, o išjungti galite bet kada.",
   "classroom.voice_device_error": "Garso įrenginys nepasiekiamas",
   "classroom.voice_level": "Mikrofono lygis",
-  "classroom.voice_cancel_request": "Atšaukti prašymą"
+  "classroom.voice_cancel_request": "Atšaukti prašymą",
+  "classroom.voice_encrypted": "Šifruota nuo galo iki galo",
+  "classroom.voice_waiting_key": "Kuriamas saugus garsas...",
+  "classroom.voice_transport_udp": "Garso perdavimas: UDP",
+  "classroom.voice_transport_wss": "Garso perdavimas: WSS atsarginis"
 }

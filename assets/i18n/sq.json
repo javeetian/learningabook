@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofoni përdoret për zë të drejtpërdrejtë në klasë. Nuk regjistrohet si parazgjedhje dhe mund ta fikni në çdo moment.",
   "classroom.voice_device_error": "Pajisja audio nuk është e disponueshme",
   "classroom.voice_level": "Niveli i mikrofonit",
-  "classroom.voice_cancel_request": "Anulo kërkesën"
+  "classroom.voice_cancel_request": "Anulo kërkesën",
+  "classroom.voice_encrypted": "E enkriptuar nga fundi në fund",
+  "classroom.voice_waiting_key": "Po vendoset audio e sigurt...",
+  "classroom.voice_transport_udp": "Transporti i audios: UDP",
+  "classroom.voice_transport_wss": "Transporti i audios: WSS rezervë"
 }

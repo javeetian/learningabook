@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofonen brukes til live klasseromsstemme. Det tas ikke opp som standard, og du kan slå den av når som helst.",
   "classroom.voice_device_error": "Lydenhet utilgjengelig",
   "classroom.voice_level": "Mikrofonnivå",
-  "classroom.voice_cancel_request": "Avbryt forespørsel"
+  "classroom.voice_cancel_request": "Avbryt forespørsel",
+  "classroom.voice_encrypted": "Ende-til-ende-kryptert",
+  "classroom.voice_waiting_key": "Etablerer sikker lyd...",
+  "classroom.voice_transport_udp": "Lydtransport: UDP",
+  "classroom.voice_transport_wss": "Lydtransport: WSS-reserve"
 }

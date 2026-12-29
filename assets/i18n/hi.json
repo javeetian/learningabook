@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "माइक्रोफ़ोन का उपयोग कक्षा की लाइव आवाज़ के लिए होता है। डिफ़ॉल्ट रूप से रिकॉर्डिंग नहीं होती और आप इसे कभी भी बंद कर सकते हैं।",
   "classroom.voice_device_error": "ऑडियो डिवाइस उपलब्ध नहीं है",
   "classroom.voice_level": "माइक्रोफ़ोन स्तर",
-  "classroom.voice_cancel_request": "अनुरोध रद्द करें"
+  "classroom.voice_cancel_request": "अनुरोध रद्द करें",
+  "classroom.voice_encrypted": "एंड-टू-एंड एन्क्रिप्टेड",
+  "classroom.voice_waiting_key": "सुरक्षित ऑडियो स्थापित किया जा रहा है...",
+  "classroom.voice_transport_udp": "ऑडियो ट्रांसपोर्ट: UDP",
+  "classroom.voice_transport_wss": "ऑडियो ट्रांसपोर्ट: WSS फ़ॉलबैक"
 }

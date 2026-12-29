@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Úsáidtear an micreafón le haghaidh guth beo sa seomra ranga. Ní dhéantar taifeadadh de réir réamhshocraithe agus is féidir leat é a mhúchadh am ar bith.",
   "classroom.voice_device_error": "Níl an gléas fuaime ar fáil",
   "classroom.voice_level": "Leibhéal an mhicreafóin",
-  "classroom.voice_cancel_request": "Cealaigh an t-iarratas"
+  "classroom.voice_cancel_request": "Cealaigh an t-iarratas",
+  "classroom.voice_encrypted": "Criptithe ó cheann ceann",
+  "classroom.voice_waiting_key": "Ag bunú fuaime slána...",
+  "classroom.voice_transport_udp": "Iompar fuaime: UDP",
+  "classroom.voice_transport_wss": "Iompar fuaime: WSS cúltaca"
 }

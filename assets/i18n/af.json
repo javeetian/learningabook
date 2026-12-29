@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Die mikrofoon word vir lewendige klasklank gebruik. Dit word nie by verstek opgeneem nie en jy kan dit enige tyd afskakel.",
   "classroom.voice_device_error": "Klanktoestel nie beskikbaar nie",
   "classroom.voice_level": "Mikrofoonvlak",
-  "classroom.voice_cancel_request": "Kanselleer versoek"
+  "classroom.voice_cancel_request": "Kanselleer versoek",
+  "classroom.voice_encrypted": "End-tot-end geïnkripteer",
+  "classroom.voice_waiting_key": "Stel veilige klank op...",
+  "classroom.voice_transport_udp": "Klankvervoer: UDP",
+  "classroom.voice_transport_wss": "Klankvervoer: WSS-terugval"
 }

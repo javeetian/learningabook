@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Le micro est utilisé pour la voix en direct en classe. Aucun enregistrement par défaut et vous pouvez le couper à tout moment.",
   "classroom.voice_device_error": "Périphérique audio indisponible",
   "classroom.voice_level": "Niveau du micro",
-  "classroom.voice_cancel_request": "Annuler la demande"
+  "classroom.voice_cancel_request": "Annuler la demande",
+  "classroom.voice_encrypted": "Chiffré de bout en bout",
+  "classroom.voice_waiting_key": "Établissement de l'audio sécurisé...",
+  "classroom.voice_transport_udp": "Transport audio : UDP",
+  "classroom.voice_transport_wss": "Transport audio : repli WSS"
 }

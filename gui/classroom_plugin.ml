@@ -1821,6 +1821,26 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
               text_rooms ~size:11 ~line_h:16 ~color:muted
                 (Locale.tr "classroom.voice_headset_hint")
             in
+            let secure_rooms =
+              if audio.ause_encrypted then
+                if snap.snap_audio_key_ready then
+                  text_rooms ~size:11 ~line_h:16 ~color:muted
+                    (Locale.tr "classroom.voice_encrypted")
+                else
+                  text_rooms ~size:11 ~line_h:16 ~color:muted
+                    (Locale.tr "classroom.voice_waiting_key")
+              else []
+            in
+            let transport_rooms =
+              match snap.snap_audio_transport with
+              | "udp" ->
+                  text_rooms ~size:11 ~line_h:16 ~color:muted
+                    (Locale.tr "classroom.voice_transport_udp")
+              | "wss" ->
+                  text_rooms ~size:11 ~line_h:16 ~color:muted
+                    (Locale.tr "classroom.voice_transport_wss")
+              | _ -> []
+            in
             let controls =
               if snap.snap_role = Classroom_session.Teacher then begin
                 let _, off_btn =
@@ -1985,7 +2005,8 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                 end
               end
             in
-            heading @ speaking_rooms @ controls @ hint_rooms @ err_rooms
+            heading @ speaking_rooms @ controls @ secure_rooms
+            @ transport_rooms @ hint_rooms @ err_rooms
           end
         in
         let student_control_rooms =

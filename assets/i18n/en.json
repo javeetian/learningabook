@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Use the microphone for live classroom voice. Audio is not recorded by default and you can turn it off at any time.",
   "classroom.voice_device_error": "Audio device unavailable",
   "classroom.voice_level": "Mic level",
-  "classroom.voice_cancel_request": "Cancel Request"
+  "classroom.voice_cancel_request": "Cancel Request",
+  "classroom.voice_encrypted": "End-to-end encrypted",
+  "classroom.voice_waiting_key": "Establishing secure audio...",
+  "classroom.voice_transport_udp": "Audio transport: UDP",
+  "classroom.voice_transport_wss": "Audio transport: WSS fallback"
 }

@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "开启麦克风后音频会实时发送到本课堂，默认不录音，可随时关闭。",
   "classroom.voice_device_error": "音频设备不可用",
   "classroom.voice_level": "麦克风音量",
-  "classroom.voice_cancel_request": "取消申请"
+  "classroom.voice_cancel_request": "取消申请",
+  "classroom.voice_encrypted": "端到端加密",
+  "classroom.voice_waiting_key": "正在建立加密语音...",
+  "classroom.voice_transport_udp": "音频传输：UDP",
+  "classroom.voice_transport_wss": "音频传输：WSS 降级"
 }

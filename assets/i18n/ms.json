@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofon digunakan untuk suara langsung dalam kelas. Tidak dirakam secara lalai dan boleh dimatikan bila-bila masa.",
   "classroom.voice_device_error": "Peranti audio tidak tersedia",
   "classroom.voice_level": "Tahap mikrofon",
-  "classroom.voice_cancel_request": "Batalkan permintaan"
+  "classroom.voice_cancel_request": "Batalkan permintaan",
+  "classroom.voice_encrypted": "Disulitkan hujung ke hujung",
+  "classroom.voice_waiting_key": "Menyediakan audio selamat...",
+  "classroom.voice_transport_udp": "Pengangkutan audio: UDP",
+  "classroom.voice_transport_wss": "Pengangkutan audio: sandaran WSS"
 }

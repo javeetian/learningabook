@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofonia käytetään luokan live-ääneen. Oletuksena ääntä ei tallenneta, ja voit kytkeä sen pois milloin tahansa.",
   "classroom.voice_device_error": "Äänilaite ei ole käytettävissä",
   "classroom.voice_level": "Mikrofonin taso",
-  "classroom.voice_cancel_request": "Peru pyyntö"
+  "classroom.voice_cancel_request": "Peru pyyntö",
+  "classroom.voice_encrypted": "Päästä päähän salattu",
+  "classroom.voice_waiting_key": "Muodostetaan suojattua ääntä...",
+  "classroom.voice_transport_udp": "Äänen siirto: UDP",
+  "classroom.voice_transport_wss": "Äänen siirto: WSS-varareitti"
 }

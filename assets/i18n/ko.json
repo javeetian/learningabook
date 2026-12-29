@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "실시간 교실 음성에 마이크를 사용합니다. 기본적으로 녹음하지 않으며 언제든 끌 수 있습니다.",
   "classroom.voice_device_error": "오디오 장치를 사용할 수 없습니다",
   "classroom.voice_level": "마이크 레벨",
-  "classroom.voice_cancel_request": "요청 취소"
+  "classroom.voice_cancel_request": "요청 취소",
+  "classroom.voice_encrypted": "종단간 암호화",
+  "classroom.voice_waiting_key": "암호화 음성 연결 중...",
+  "classroom.voice_transport_udp": "음성 전송: UDP",
+  "classroom.voice_transport_wss": "음성 전송: WSS 대체"
 }

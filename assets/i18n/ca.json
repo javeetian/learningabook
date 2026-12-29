@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "El micròfon s'usa per a la veu en directe a l'aula. No es grava per defecte i el pots desactivar en qualsevol moment.",
   "classroom.voice_device_error": "Dispositiu d'àudio no disponible",
   "classroom.voice_level": "Nivell del micròfon",
-  "classroom.voice_cancel_request": "Cancel·la la sol·licitud"
+  "classroom.voice_cancel_request": "Cancel·la la sol·licitud",
+  "classroom.voice_encrypted": "Xifrat d'extrem a extrem",
+  "classroom.voice_waiting_key": "Establint àudio segur...",
+  "classroom.voice_transport_udp": "Transport d'àudio: UDP",
+  "classroom.voice_transport_wss": "Transport d'àudio: alternativa WSS"
 }

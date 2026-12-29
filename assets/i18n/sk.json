@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofón sa používa na živý hlas v triede. Predvolene sa nenahráva a môžete ho kedykoľvek vypnúť.",
   "classroom.voice_device_error": "Zvukové zariadenie nie je dostupné",
   "classroom.voice_level": "Úroveň mikrofónu",
-  "classroom.voice_cancel_request": "Zrušiť žiadosť"
+  "classroom.voice_cancel_request": "Zrušiť žiadosť",
+  "classroom.voice_encrypted": "End-to-end šifrovanie",
+  "classroom.voice_waiting_key": "Nadväzovanie zabezpečeného zvuku...",
+  "classroom.voice_transport_udp": "Prenos zvuku: UDP",
+  "classroom.voice_transport_wss": "Prenos zvuku: záložné WSS"
 }

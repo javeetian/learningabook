@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Il microfono viene usato per la voce live in classe. Per impostazione predefinita non viene registrato e puoi disattivarlo in qualsiasi momento.",
   "classroom.voice_device_error": "Dispositivo audio non disponibile",
   "classroom.voice_level": "Livello microfono",
-  "classroom.voice_cancel_request": "Annulla richiesta"
+  "classroom.voice_cancel_request": "Annulla richiesta",
+  "classroom.voice_encrypted": "Cifrato end-to-end",
+  "classroom.voice_waiting_key": "Connessione audio sicura in corso...",
+  "classroom.voice_transport_udp": "Trasporto audio: UDP",
+  "classroom.voice_transport_wss": "Trasporto audio: fallback WSS"
 }

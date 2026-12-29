@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Mikrofon służy do rozmów na żywo w klasie. Domyślnie nic nie jest nagrywane i możesz go wyłączyć w każdej chwili.",
   "classroom.voice_device_error": "Urządzenie audio niedostępne",
   "classroom.voice_level": "Poziom mikrofonu",
-  "classroom.voice_cancel_request": "Anuluj prośbę"
+  "classroom.voice_cancel_request": "Anuluj prośbę",
+  "classroom.voice_encrypted": "Szyfrowanie end-to-end",
+  "classroom.voice_waiting_key": "Nawiązywanie bezpiecznego audio...",
+  "classroom.voice_transport_udp": "Transport audio: UDP",
+  "classroom.voice_transport_wss": "Transport audio: WSS (zapasowy)"
 }

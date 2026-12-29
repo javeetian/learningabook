@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "המיקרופון משמש לקול חי בכיתה. כברירת מחדל אין הקלטה ואפשר לכבות אותו בכל רגע.",
   "classroom.voice_device_error": "התקן השמע אינו זמין",
   "classroom.voice_level": "רמת מיקרופון",
-  "classroom.voice_cancel_request": "בטל בקשה"
+  "classroom.voice_cancel_request": "בטל בקשה",
+  "classroom.voice_encrypted": "מוצפן מקצה לקצה",
+  "classroom.voice_waiting_key": "מקים אודיו מאובטח...",
+  "classroom.voice_transport_udp": "העברת שמע: UDP",
+  "classroom.voice_transport_wss": "העברת שמע: גיבוי WSS"
 }

@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "Hljóðneminn er notaður fyrir beint hljóð í bekknum. Ekkert er tekið upp sjálfgefið og þú getur slökkt á honum hvenær sem er.",
   "classroom.voice_device_error": "Hljóðtæki ekki tiltækt",
   "classroom.voice_level": "Hljóðnema styrkur",
-  "classroom.voice_cancel_request": "Hætta við beiðni"
+  "classroom.voice_cancel_request": "Hætta við beiðni",
+  "classroom.voice_encrypted": "Dulkóðað enda-á-enda",
+  "classroom.voice_waiting_key": "Setur upp öruggt hljóð...",
+  "classroom.voice_transport_udp": "Hljóðflutningur: UDP",
+  "classroom.voice_transport_wss": "Hljóðflutningur: WSS varaleið"
 }

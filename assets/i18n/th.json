@@ -473,5 +473,9 @@
   "classroom.voice_mic_notice": "ไมโครโฟนใช้สำหรับเสียงสดในห้องเรียน ระบบไม่บันทึกโดยค่าเริ่มต้นและคุณปิดได้ทุกเมื่อ",
   "classroom.voice_device_error": "อุปกรณ์เสียงไม่พร้อมใช้งาน",
   "classroom.voice_level": "ระดับไมโครโฟน",
-  "classroom.voice_cancel_request": "ยกเลิกคำขอ"
+  "classroom.voice_cancel_request": "ยกเลิกคำขอ",
+  "classroom.voice_encrypted": "เข้ารหัสแบบต้นทางถึงปลายทาง",
+  "classroom.voice_waiting_key": "กำลังสร้างเสียงที่ปลอดภัย...",
+  "classroom.voice_transport_udp": "การส่งเสียง: UDP",
+  "classroom.voice_transport_wss": "การส่งเสียง: WSS สำรอง"
 }
