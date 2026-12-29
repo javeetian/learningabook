@@ -224,4 +224,117 @@ python tools/relay-loadtest.py --json ... > loadtest.json
 - 面向中国大陆公众提供 WebSocket/域名服务可能涉及 ICP 备案、公安备案、实名与安全评估等要求，请以云厂商和当地主管部门要求为准；未完成前可先使用香港/新加坡等节点，并在应用内提示师生遵守当地法律；
 - 更新并托管 [用户协议](terms-of-service-zh.md) 与 [隐私政策](privacy-policy-zh.md)（`docs/*.html` 可由 GitHub Pages 托管），保留版权投诉入口；
 - 安排版权/隐私负责人处理投诉；收到有效通知后及时停止相关房间或服务并留存必要处理记录；
-- 不在中继或应用日志中保存教材正文、聊天/测验全文或语音内容；语音功能上线前另行完成隐私政策更新与开启前提示。
+- 不在中继或应用日志中保存教材正文、聊天/测验全文或语音内容；语音功能已按 [隐私政策](privacy-policy-zh.md) 说明（首次开启麦克风时弹窗提示用途，默认不录音）。
+
+## 12. 本地测试（开发机快速验证）
+
+以下步骤用于开发机/单机回环验证课堂文字与语音，不需要真实云服务器。**本机 `ws://` 与局域网 TCP 模式为明文传输，仅用于本机/可信局域网**；公网请使用 `wss://`。当前文字消息只有传输层 TLS 保护（无端到端加密，中继可读 JSON 做路由但不落盘、不记录内容），语音帧为端到端加密。
+
+### 12.1 构建并启动应用
+
+```bash
+# 项目根目录；Windows 可按 build-windows.md 构建（缺少 libopus-0.dll 时自动回退 G.711 μ-law）
+./tools/build-windows.sh
+./_build/default/main/main.exe
+```
+
+应用必须从项目根目录运行（会读取 `assets/i18n`、`assets/fonts` 等相对路径资源）。
+
+同机模拟教师/学生两个实例时，分别指定不同数据目录，避免共用同一 SQLite 设置/数据：
+
+```bash
+EBOOK_READER_DATA="/c/temp/labb-teacher" ./_build/default/main/main.exe
+EBOOK_READER_DATA="/c/temp/labb-student" ./_build/default/main/main.exe
+```
+
+`EBOOK_READER_DATA` 未设置时，Windows 默认使用 `%LOCALAPPDATA%\LearningABook`（存在旧数据目录时兼容使用，详见 [build-windows.md](build-windows.md) 第 4 节）。
+
+### 12.2 启动本地中继
+
+中继为 [tools/classroom-relay.py](../tools/classroom-relay.py)，纯 Python 3 标准库，无第三方依赖。在项目根目录：
+
+```bash
+# 最简：TCP 8766 + 语音 UDP 8767，仅本机回环
+python tools/classroom-relay.py --host 127.0.0.1 --port 8766 \
+  --audio-host 127.0.0.1 --audio-port 8767
+
+# 若要测试局域网内其他设备加入（教师/学生不在同一台机器），监听所有网卡：
+python tools/classroom-relay.py --host 0.0.0.0 --port 8766 \
+  --audio-host 0.0.0.0 --audio-port 8767
+
+# 本机压测 / 多人回环时关闭每 IP 限流（默认 30 连接/IP；公网节点不要关闭）
+python tools/classroom-relay.py --host 127.0.0.1 --port 8766 \
+  --audio-host 127.0.0.1 --audio-port 8767 \
+  --max-conn-per-ip 0 --max-rooms-per-ip 0 --room-create-limit 0 --max-rooms 0
+```
+
+验证中继状态：
+
+```bash
+curl http://127.0.0.1:8766/health
+# 期望：{"status":"ok","rooms":0,"students":0,"connections":0}
+```
+
+不传 `--audio-port`（默认 0）时中继不提供 UDP 语音端口，客户端会保持使用 WSS 二进制音频降级。Windows 首次运行若弹出防火墙提示，本机回环可选“取消”，局域网测试需允许专用网络。
+
+### 12.3 通过中继测试文字课堂
+
+1. 实例 A（教师）：打开一本书 → 「插件 → 课堂模式」→「创建课堂」；填写「你的名字」；「中继地址（可选）」填 `ws://127.0.0.1:8766/ws`（「CA 证书文件」留空）；点击「创建课堂」。右侧课堂页签应显示 `Connected`、`Relay: ws://127.0.0.1:8766/ws` 与 6 位房间码（`/health` 的 `rooms` 变为 1）。
+2. 实例 B（学生）：打开同一本教材（用于教材指纹匹配）→「插件 → 课堂模式」→「加入课堂」；「地址」填 `ws://127.0.0.1:8766/ws`，填写上述房间码与名字后加入。教师端成员列表出现学生，`/health` 的 `students` 变为 1。
+3. 验证项：
+   - 教师翻页/高亮 → 学生端跳页/浮层高亮（不传教材正文、不写入学生数据库）；
+   - 课堂讨论双向消息、举手/清除举手；
+   - 教师发起投票 → 学生投票/查看统计/结束；教师发起测验 → 学生作答/教师查看统计；
+   - 学生断线或关闭应用 → 教师端移除成员并清理聊天/投票/举手状态；
+   - 学生使用错误地址或错误房间码应被中继拒绝（`relay_error`）。
+4. 也可不填中继地址测局域网模式：教师「中继地址」留空（默认 TCP 端口 8765），同机学生地址填 `127.0.0.1:8765`，跨机填教师局域网 `IP:8765`。
+
+### 12.4 通过中继测试实时语音
+
+1. 中继带 `--audio-port 8767` 启动（见 12.2）；参与测试的两端都打开同一本教材并进入同一课堂。
+2. 教师端右侧「语音」区点击「开启语音」，再点击「打开麦克风」（首次会弹出麦克风用途提示，需确认）；学生端点击「申请发言」，教师在举手/发言列表点击「允许发言」，学生被允许后点击「打开麦克风」。建议双方佩戴耳机（界面会提示）。
+3. 正常状态应显示：
+   - 语音区显示「端到端加密」；
+   - 传输显示「音频传输：UDP」（中继 UDP 8767 的 hello 回显确认后）；
+   - 说话时对方显示「正在发言」与音量条；可用 `ipconfig`/系统音量确认设备正常。
+4. 验证项：
+   - 教师关闭麦克风、「全班静音」或「静音」某个学生 → 对应端立即无声并显示静音提示；「收回发言」后学生端麦克风自动关闭；
+   - 学生离开或断线 → 教师端清理发言权；剩余成员房间密钥轮换后可继续通话；
+   - 停用 UDP 路径（重启中继时去掉 `--audio-port`，或防火墙阻断 8767/udp）→ 客户端收不到 UDP 回显（或已确认路径超过约 12 秒无更新）后自动显示「音频传输：WSS 降级」并继续通话；
+   - WSS 降级时语音帧同样端到端加密，中继只转发密文。
+5. 若听不到声音：先确认系统默认输入/输出设备、音量与系统麦克风权限（应用暂不支持在应用内选择设备）；查看应用 stderr 的设备初始化/错误日志；确认 Windows 防火墙放行 UDP 8767 与 TCP 8766。
+
+### 12.5 本地 WSS（可选）
+
+需要验证 TLS/`wss://` 时，可用 OpenSSL 生成自签证书并让中继直接启用 TLS：
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+  -keyout cert-key.pem -out cert.pem -subj "/CN=127.0.0.1" \
+  -addext "subjectAltName=IP:127.0.0.1,DNS:localhost"
+python tools/classroom-relay.py --host 127.0.0.1 --port 8766 \
+  --cert cert.pem --key cert-key.pem --audio-host 127.0.0.1 --audio-port 8767
+```
+
+客户端创建/加入弹窗的「CA 证书文件（可选）」填 `cert.pem` 的绝对路径（或设置 `tls_ca_file` / 环境变量 `LABB_CA_FILE`），中继地址填 `wss://127.0.0.1:8766/ws`。证书需带匹配的主机名 SAN（如 `IP:127.0.0.1`，上面命令已包含；旧版 OpenSSL 不支持 `-addext` 时改用配置文件），否则客户端会校验证书失败。正式部署请由 Caddy 自动签发证书，不要把自签证书发给用户。
+
+### 12.6 自动化测试与压测
+
+```bash
+# 核心测试（含课堂回环、真实中继进程、语音/加密/Opus/DSP、TLS wss 等）
+./tools/run-tests.sh
+
+# 文本压测（先按 12.2 启动关闭限流的中继）
+python tools/relay-loadtest.py --url ws://127.0.0.1:8766/ws \
+  --rooms 3 --students 100 --duration 5 --interval 1.0
+
+# 语音压测：UDP / WSS 降级（--no-chat 只测音频）
+python tools/relay-loadtest.py --url ws://127.0.0.1:8766/ws \
+  --rooms 3 --students 100 --duration 3 --no-chat \
+  --audio-mode udp --audio-interval 0.1 --audio-payload 40
+python tools/relay-loadtest.py --url ws://127.0.0.1:8766/ws \
+  --rooms 3 --students 100 --duration 3 --no-chat \
+  --audio-mode wss --audio-interval 0.1 --audio-payload 40
+```
+
+预期结果与参考基线见第 9 节与第 9.1 节；真实节点需用 `wss://` 复测，见 [relay-operations.md](relay-operations.md)。测试结束后在终端 Ctrl+C 停止中继，并关闭应用实例。

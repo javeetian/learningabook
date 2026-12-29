@@ -113,7 +113,24 @@
 - 网络可选后续：自动读取系统代理与 SOCKS 代理、OCaml 侧 gzip 解压支持（已支持手动 HTTP 代理与 HTTP CONNECT）
 - 跨平台打包（macOS `.app`、Linux AppImage）
 - 正式提交 Microsoft Store（需 Partner Center 账号：保留应用名、填入 App identity 后上传 MSIX，见 [store-publish.md](store-publish.md)）
-- 课堂长期公网运营与实时语音（阶段 0 版权合规、阶段 1 运营骨架、阶段 2 实时语音 MVP、阶段 3 核心项与阶段 4 可代码化运维收尾已完成：移除 `hl_text`、长度限制、用户协议/隐私/投诉入口、中继限流日志脱敏、节点预设（占位域名）、`/health` 匿名指标、Docker/Compose、`relay-loadtest.py`（文本+音频 UDP/WSS 压测基线）、μ-law/Opus 编解码协商、端到端 AES-256-GCM 音频加密与成员离开密钥轮换、轻量 AEC/降噪/AGC、WSS 二进制音频降级、UDP hello 确认、token 防泄露、抖动缓冲/SDL2 音频、语音 UI 与加密/传输状态显示、[relay-operations.md](relay-operations.md) 运维手册；剩余：法务复核与协议页面托管、购买/部署真实地区节点并替换 `assets/relay_presets.json` 占位域名、真实节点 wss/语音压测、实际声卡听感验收/DSP 调参、可选录音/字幕、非 Windows 平台 libopus 打包验证、大陆 ICP/公安备案与 Microsoft Store 正式提交，见 [classroom-production-plan.md](classroom-production-plan.md)）
+- 课堂长期公网运营与实时语音（阶段 0 版权合规、阶段 1 运营骨架、阶段 2 实时语音 MVP、阶段 3 核心项与阶段 4 可代码化运维收尾已完成：移除 `hl_text`、长度限制、用户协议/隐私/投诉入口、中继限流日志脱敏、节点预设（占位域名）、`/health` 匿名指标、Docker/Compose、`relay-loadtest.py`（文本+音频 UDP/WSS 压测基线）、μ-law/Opus 编解码协商、端到端 AES-256-GCM 音频加密与成员离开密钥轮换、轻量 AEC/降噪/AGC、WSS 二进制音频降级、UDP hello 确认、token 防泄露、抖动缓冲/SDL2 音频、语音 UI 与加密/传输状态显示、[relay-operations.md](relay-operations.md) 运维手册；本地测试步骤见 [relay-deploy.md](relay-deploy.md) 第 12 节；剩余事项见下文「课堂公网运营与实时语音未完成事项」，总览见 [classroom-production-plan.md](classroom-production-plan.md)）
+
+### 课堂公网运营与实时语音未完成事项（2026-12-29）
+
+阶段 0–4 可代码化部分已全部完成（核心测试 944 checks，0 failures），以下为仍需人工、外部账号/资源或产品决策的事项；本地测试方法见 [relay-deploy.md](relay-deploy.md) 第 12 节。
+
+| # | 未完成事项 | 类型 | 说明 / 完成标准 | 参考 |
+|---|---|---|---|---|
+| 1 | 法务复核与协议页面托管 | 人工/法务 | 复核用户协议与隐私政策（中英文及 HTML），确定正式支持/版权投诉联系邮箱，把 `docs/terms-of-service*.html`、`docs/privacy-policy*.html` 部署到 GitHub Pages 并在应用内入口可访问 | [terms-of-service-zh.md](terms-of-service-zh.md)、[privacy-policy-zh.md](privacy-policy-zh.md) |
+| 2 | 真实中继节点采购与部署 | 外部/运维 | 购买地区云服务器（建议先香港/新加坡/东京 2 核 4G 起，按用户增长增加欧洲/北美及大陆节点），按部署文档运行 `classroom-relay.py` + Caddy/systemd 或 Docker，开放 443/tcp 与 8767/udp，配置监控与日志保留 | [relay-deploy.md](relay-deploy.md)、[relay-operations.md](relay-operations.md) |
+| 3 | 替换节点预设占位域名 | 发布前 | 将 `assets/relay_presets.json` 中的 `*.example.com` 替换为真实节点域名（或通过设置 `classroom_relay_presets` / 环境变量 `LABB_RELAY_PRESETS` 下发），并重新打包 MSI/MSIX | [relay-deploy.md](relay-deploy.md) 第 8 节 |
+| 4 | 真实节点文本/语音压测与容量确认 | 验证 | 在真实节点用 `wss://` 复测 100/303/505 连接文本与 UDP/WSS 音频（`tools/relay-loadtest.py`），记录 CPU/内存/延迟/丢包；按结果决定是否升配、重写为 asyncio/Go 或增加地区分片/服务端混音 | [relay-operations.md](relay-operations.md) 第 6 节 |
+| 5 | 大陆合规（如提供大陆节点） | 外部 | 按云厂商与主管部门要求办理 ICP 备案、公安备案、实名与安全评估；未完成前大陆用户使用香港/新加坡节点并在协议中说明 | [relay-deploy.md](relay-deploy.md) 第 11 节 |
+| 6 | 真实声卡听感验收与 DSP 调参 | 人工/验收 | 两台 Windows 实例用真实麦克风/扬声器经本地或公网中继测试教师广播、学生申请/允许发言、静音/收回、断线重连、1%–5% 丢包与 50–200ms 抖动听感；调优 AEC/降噪/AGC 参数；确认是否需要输入/输出设备选择与增益 UI（当前使用系统默认设备） | [classroom-production-plan.md](classroom-production-plan.md) 4.8 节 |
+| 7 | 非 Windows 平台 libopus 与跨平台打包 | 平台/发布 | macOS/Linux 获取并随包发布 libopus（`.dylib`/`.so`，或确认自动回退 μ-law 可接受）；macOS `.app`、Linux AppImage 打包；对应平台真机/CI 复验 TLS、`wss://` 与音频 | [build-windows.md](build-windows.md)、[tools/fetch-opus.sh](../tools/fetch-opus.sh) |
+| 8 | Microsoft Store 正式提交 | 发布 | Partner Center 填写 App identity 后上传 MSIX；正式发版时才按约定提升 `STORE_VERSION`；确认隐私政策与支持链接已上线 | [store-publish.md](store-publish.md) |
+| 9 | 可选：课堂录音/回放/字幕 | 产品/隐私（未排期） | 当前不做；如实施需默认关闭、显式同意、仅本地保存，并同步更新隐私政策、用户协议与界面提示 | [classroom-production-plan.md](classroom-production-plan.md) 4.1/六 |
+| 10 | 可选：文字消息端到端加密 | 安全增强（未排期） | 当前文字消息只靠 `wss://` 传输层 TLS 保护（本机 `ws://`/局域网 TCP 为明文），中继可读 JSON 做路由但不落盘、不记录内容；如需中继不可见，需设计协议层端到端加密与群组密钥分发（语音帧已端到端加密） | [classroom-production-plan.md](classroom-production-plan.md) 2.4 节、[gui/classroom_crypto.ml](../gui/classroom_crypto.ml) |
 
 ### 阶段一验证清单当前结果
 
