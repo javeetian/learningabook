@@ -82,6 +82,9 @@ if [ ! -f "$BUILD/7z.exe" ]; then
     exit 1
 fi
 cp "$BUILD/7z.exe" "$STAGE/"
+if [ -f "$BUILD/libopus-0.dll" ]; then
+    cp "$BUILD/libopus-0.dll" "$STAGE/"
+fi
 cp assets/i18n/*.json "$STAGE/assets/i18n/"
 cp assets/ca/cacert.pem "$STAGE/assets/ca/"
 cp assets/relay_presets.json "$STAGE/assets/"
@@ -89,6 +92,7 @@ cp assets/icons/app.png assets/icons/app.ico assets/icons/app-titlebar.png "$STA
 cp -r assets/bogue "$STAGE/assets/bogue"
 cp licenses/PDFIUM_LICENSE.txt "$STAGE/PDFIUM_LICENSE.txt"
 cp licenses/7ZIP_LICENSE.txt "$STAGE/7ZIP_LICENSE.txt"
+cp licenses/OPUS_LICENSE.txt "$STAGE/OPUS_LICENSE.txt"
 
 # 字体：只打包实际使用的 LXGW（NotoSansSC 在 SDL_ttf 下显示异常且默认未用，省 ~3.3 MB）
 for f in assets/fonts/*; do

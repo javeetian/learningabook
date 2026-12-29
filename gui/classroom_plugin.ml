@@ -34,6 +34,15 @@ let save_setting (k : string) (v : string) : unit =
   | Some ctx -> (try ctx.save_setting k v with _ -> ())
   | None -> ()
 
+let load_voice_dsp_settings () : unit =
+  let enabled k =
+    match load_setting k with Some "0" -> false | _ -> true
+  in
+  Classroom_voice.set_dsp_config
+    ~aec:(enabled "classroom_audio_aec")
+    ~ns:(enabled "classroom_audio_ns")
+    ~agc:(enabled "classroom_audio_agc")
+
 let apply_custom_ca_setting (path : string) : (unit, string) result =
   let p = String.trim path in
   if p = "" then begin
@@ -2416,6 +2425,7 @@ let show_classroom_mode () =
 
 let on_gui_load (ctx : gui_context) =
   context_ref := Some ctx;
+  load_voice_dsp_settings ();
   (match load_setting "tls_ca_file" with
    | Some p when String.trim p <> "" ->
        Tls_support.set_custom_ca_file (Some (String.trim p))

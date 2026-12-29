@@ -46,6 +46,7 @@ MAX_NAME_CHARS = 100
 AUDIO_MAGIC = b"LABA"
 AUDIO_VERSION = 1
 AUDIO_CODEC_PCMU = 1
+AUDIO_CODEC_OPUS = 2
 AUDIO_FLAG_HELLO = 1
 AUDIO_HEADER_SIZE = 64
 AUDIO_MAX_PAYLOAD = 1024
@@ -170,6 +171,9 @@ class WsConn:
         payload = text.encode("utf-8")
         return self.send_frame(0x1, payload)
 
+    def send_binary(self, payload):
+        return self.send_frame(0x2, payload)
+
     def send_json(self, obj):
         return self.send_text(json.dumps(obj, ensure_ascii=False))
 
@@ -204,8 +208,9 @@ class WsConn:
             except OSError:
                 pass
 
-    def recv_message(self):
-        """读取一条完整的文本消息，返回字符串；连接关闭时返回 None。"""
+    def recv_packet(self):
+        """读取一条完整消息，返回 (kind, data)：kind 为 'text' 或 'binary'；
+        连接关闭时返回 (None, None)。"""
         while True:
             b1, b2 = self.read_exact(2)
             fin = bool(b1 & 0x80)
@@ -231,7 +236,7 @@ class WsConn:
                 # 不记录关闭原因内容，避免用户文本进入日志
                 log("close frame from %s: code=%d" % (self.client_id or self.addr, code))
                 self.send_close(1000)
-                return None
+                return None, None
             if opcode == 0x9:  # ping
                 self.send_frame(0xA, bytes(payload))
                 continue
@@ -242,8 +247,11 @@ class WsConn:
                     raise ProtocolError("new message during fragmented message")
                 if fin:
                     if opcode == 0x2:
-                        raise ProtocolError("binary frames not supported")
-                    return bytes(payload).decode("utf-8")
+                        return "binary", bytes(payload)
+                    try:
+                        return "text", bytes(payload).decode("utf-8")
+                    except UnicodeDecodeError:
+                        raise ProtocolError("invalid utf-8 text frame")
                 self.frag_opcode = opcode
                 self.frag = bytearray(payload)
                 continue
@@ -254,12 +262,16 @@ class WsConn:
                 if len(self.frag) > self.max_payload:
                     raise ProtocolError("message too large")
                 if fin:
-                    if self.frag_opcode == 0x2:
-                        raise ProtocolError("binary frames not supported")
-                    msg = bytes(self.frag).decode("utf-8")
+                    op = self.frag_opcode
+                    data = bytes(self.frag)
                     self.frag_opcode = None
                     self.frag = bytearray()
-                    return msg
+                    if op == 0x2:
+                        return "binary", data
+                    try:
+                        return "text", data.decode("utf-8")
+                    except UnicodeDecodeError:
+                        raise ProtocolError("invalid utf-8 text frame")
                 continue
             raise ProtocolError("unsupported opcode %d" % opcode)
 
@@ -353,8 +365,6 @@ class Hub:
         return fallback
 
     def _issue_audio_token(self, client):
-        if self.audio_port <= 0:
-            return None
         token = secrets.token_hex(8)
         while token in self.audio_tokens:
             token = secrets.token_hex(8)
@@ -372,12 +382,10 @@ class Hub:
 
     def _audio_ok_fields(self, client):
         token = self._issue_audio_token(client)
-        if not token:
-            return {}
         return {
             "audio_token": token,
             "audio_port": self.audio_port,
-            "audio_codec": "pcmu",
+            "audio_codec": "opus,pcmu",
         }
 
     def join(self, client, role, room_raw, name, classroom_id_raw=""):
@@ -553,35 +561,53 @@ class Hub:
             s.conn.send_json({"type": "relay_closed", "message": "teacher disconnected"})
             s.conn.send_close(1000, "teacher disconnected")
 
-    def handle_audio_packet(self, data, addr):
-        """校验 UDP 音频帧（token + 说话者 id），并在同一房间内转发给其他成员。"""
-        if self.audio_port <= 0 or len(data) < AUDIO_HEADER_SIZE:
-            return
+    def _parse_audio_packet(self, data):
+        """校验音频帧固定头，返回 (flags, token, speaker_bytes) 或 None。"""
+        if len(data) < AUDIO_HEADER_SIZE:
+            return None
         if data[:4] != AUDIO_MAGIC or data[4] != AUDIO_VERSION:
-            return
-        if data[5] != AUDIO_CODEC_PCMU:
-            return
+            return None
+        if data[5] not in (AUDIO_CODEC_PCMU, AUDIO_CODEC_OPUS):
+            return None
         flags = data[6]
         speaker_len = data[7]
         if speaker_len < 1 or speaker_len > AUDIO_SPEAKER_BYTES:
-            return
+            return None
         payload_len = len(data) - AUDIO_HEADER_SIZE
         if payload_len > AUDIO_MAX_PAYLOAD:
-            return
+            return None
         if (flags & AUDIO_FLAG_HELLO) and payload_len != 0:
-            return
+            return None
         raw_token = data[16:16 + AUDIO_TOKEN_BYTES].split(b"\x00", 1)[0]
         try:
             token = raw_token.decode("ascii")
         except UnicodeDecodeError:
-            return
+            return None
         if not token:
+            return None
+        return flags, token, data[32:32 + speaker_len]
+
+    def _strip_audio_token(self, data):
+        if len(data) < AUDIO_HEADER_SIZE:
+            return data
+        out = bytearray(data)
+        out[16:16 + AUDIO_TOKEN_BYTES] = b"\x00" * AUDIO_TOKEN_BYTES
+        return bytes(out)
+
+    def handle_audio_packet(self, data, addr):
+        """校验 UDP 音频帧（token + 说话者 id），回显 hello 并在同一房间内转发。"""
+        if self.audio_port <= 0:
             return
+        parsed = self._parse_audio_packet(data)
+        if parsed is None:
+            return
+        flags, token, speaker_raw = parsed
         try:
-            speaker = data[32:32 + speaker_len].decode("utf-8", errors="strict")
+            speaker = speaker_raw.decode("utf-8", errors="strict")
         except UnicodeDecodeError:
             return
         targets = []
+        echo = False
         with self.lock:
             client = self.audio_tokens.get(token)
             if client is None or client.room is None or client.role is None:
@@ -595,23 +621,64 @@ class Hub:
             elif client.audio_addr != addr:
                 return
             if flags & AUDIO_FLAG_HELLO:
+                echo = True
+            else:
+                room = self.rooms.get(client.room)
+                if room is None:
+                    return
+                for other in [room.teacher] + list(room.students.values()):
+                    if other is client:
+                        continue
+                    if other.audio_token and other.audio_addr is not None:
+                        targets.append(other.audio_addr)
+            sock = self.audio_sock
+        if sock is None:
+            return
+        if echo:
+            # 仅回显给发送者用于确认 UDP 路径可用；token 原样返回给持有者
+            try:
+                sock.sendto(data, addr)
+            except OSError:
+                pass
+            return
+        forwarded = self._strip_audio_token(data)
+        for target in targets:
+            try:
+                sock.sendto(forwarded, target)
+            except OSError:
+                pass
+
+    def handle_audio_ws(self, client, data):
+        """WSS 二进制音频帧：要求帧 token 属于当前连接，清零 token 后转发给同房间其他成员。"""
+        parsed = self._parse_audio_packet(data)
+        if parsed is None:
+            return
+        flags, token, speaker_raw = parsed
+        try:
+            speaker = speaker_raw.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return
+        if flags & AUDIO_FLAG_HELLO:
+            return
+        with self.lock:
+            if client.audio_token is None or token != client.audio_token:
+                return
+            if client.room is None or client.role is None:
+                return
+            if speaker != client.classroom_id:
                 return
             room = self.rooms.get(client.room)
             if room is None:
                 return
+            targets = []
             for other in [room.teacher] + list(room.students.values()):
                 if other is client:
                     continue
-                if other.audio_token and other.audio_addr is not None:
-                    targets.append(other.audio_addr)
-            sock = self.audio_sock
-        if sock is None:
-            return
-        for target in targets:
-            try:
-                sock.sendto(data, target)
-            except OSError:
-                pass
+                if not other.conn.closed:
+                    targets.append(other.conn)
+        forwarded = self._strip_audio_token(data)
+        for conn in targets:
+            conn.send_binary(forwarded)
 
 
 def audio_loop(hub, sock):
@@ -679,9 +746,12 @@ def handle_connection(raw_sock, addr, hub, ssl_context, idle_timeout):
         )
         conn.sock.sendall(resp.encode("ascii"))
         client = Client(conn, "c%d" % id(conn))
-        # 首条消息必须是 relay_join
-        first = conn.recv_message()
+        # 首条消息必须是 relay_join 文本 JSON
+        first_kind, first = conn.recv_packet()
         if first is None:
+            return
+        if first_kind != "text":
+            conn.send_json({"type": "relay_error", "message": "first message must be relay_join"})
             return
         try:
             join_msg = json.loads(first)
@@ -702,9 +772,13 @@ def handle_connection(raw_sock, addr, hub, ssl_context, idle_timeout):
             return
         conn.send_json(ok_msg)
         while True:
-            text = conn.recv_message()
-            if text is None:
+            kind, data = conn.recv_packet()
+            if data is None:
                 break
+            if kind == "binary":
+                hub.handle_audio_ws(client, data)
+                continue
+            text = data
             try:
                 msg = json.loads(text)
             except Exception:

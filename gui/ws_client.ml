@@ -23,6 +23,16 @@ type recv_result =
   | Closed
   | Ws_error of string
 
+type packet =
+  | Text of string
+  | Binary of string
+
+type packet_result =
+  | Packet of packet
+  | P_timeout
+  | P_closed
+  | P_error of string
+
 type parsed_url = {
   pu_host : string;
   pu_port : int;
@@ -439,6 +449,9 @@ let send_frame (conn : conn) (opcode : int) (payload : string) : bool =
 let send_text (conn : conn) (text : string) : bool =
   send_frame conn 0x1 text
 
+let send_binary (conn : conn) (data : string) : bool =
+  send_frame conn 0x2 data
+
 (* ── 帧读取 ── *)
 
 let parse_frame (conn : conn) (deadline : float option) :
@@ -490,20 +503,20 @@ let parse_frame (conn : conn) (deadline : float option) :
                    drop_bytes conn (header_len + payload_len);
                    Ok (fin, opcode, payload))
 
-(** 读取一条完整文本消息；支持分片和 Ping/Pong/Close。 *)
-let recv_text ?timeout (conn : conn) : recv_result =
+(** 读取一条完整消息（文本或二进制）；支持分片和 Ping/Pong/Close。 *)
+let recv_packet ?timeout (conn : conn) : packet_result =
   let deadline =
     match timeout with
     | None -> None
     | Some t -> Some (Unix.gettimeofday () +. t)
   in
   let rec loop () =
-    if is_closed conn then Closed
+    if is_closed conn then P_closed
     else
       match parse_frame conn deadline with
-      | Error Io_timeout -> Timeout
-      | Error Io_closed -> Closed
-      | Error (Io_error msg) -> Ws_error msg
+      | Error Io_timeout -> P_timeout
+      | Error Io_closed -> P_closed
+      | Error (Io_error msg) -> P_error msg
       | Ok (fin, opcode, payload) ->
           (match opcode with
            | 0x9 ->
@@ -512,14 +525,15 @@ let recv_text ?timeout (conn : conn) : recv_result =
            | 0xA -> loop ()
            | 0x8 ->
                ignore (send_frame conn 0x8 payload);
-               Closed
+               P_closed
            | 0x1 | 0x2 ->
                (match conn.frag with
-                | Some _ -> Ws_error "new websocket message during fragmented message"
+                | Some _ ->
+                    P_error "new websocket message during fragmented message"
                 | None ->
-                    if opcode = 0x2 then
-                      Ws_error "unexpected binary websocket message"
-                    else if fin then Message payload
+                    if fin then
+                      Packet
+                        (if opcode = 0x2 then Binary payload else Text payload)
                     else begin
                       let buf = Buffer.create (String.length payload + 256) in
                       Buffer.add_string buf payload;
@@ -528,24 +542,34 @@ let recv_text ?timeout (conn : conn) : recv_result =
                     end)
            | 0x0 ->
                (match conn.frag with
-                | None -> Ws_error "unexpected websocket continuation frame"
+                | None -> P_error "unexpected websocket continuation frame"
                 | Some (frag_op, buf) ->
                     if Buffer.length buf + String.length payload > max_message_bytes
                     then begin
                       conn.frag <- None;
-                      Ws_error "websocket message too large"
+                      P_error "websocket message too large"
                     end else begin
                       Buffer.add_string buf payload;
                       if fin then begin
                         conn.frag <- None;
-                        if frag_op = 0x2 then
-                          Ws_error "unexpected binary websocket message"
-                        else Message (Buffer.contents buf)
+                        let s = Buffer.contents buf in
+                        Packet (if frag_op = 0x2 then Binary s else Text s)
                       end else loop ()
                     end)
-           | _ -> Ws_error (Printf.sprintf "unsupported websocket opcode %d" opcode))
+           | _ ->
+               P_error
+                 (Printf.sprintf "unsupported websocket opcode %d" opcode))
   in
   loop ()
+
+(** 读取一条完整文本消息；兼容旧调用（二进制帧视为错误）。 *)
+let recv_text ?timeout (conn : conn) : recv_result =
+  match recv_packet ?timeout conn with
+  | Packet (Text s) -> Message s
+  | Packet (Binary _) -> Ws_error "unexpected binary websocket message"
+  | P_timeout -> Timeout
+  | P_closed -> Closed
+  | P_error e -> Ws_error e
 
 (* ── 握手与关闭 ── *)
 

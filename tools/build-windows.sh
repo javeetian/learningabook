@@ -70,6 +70,16 @@ for dll in SDL2_image.dll SDL2_ttf.dll libavif-16.dll libtiff-5.dll libwebp-7.dl
 done
 cp "$CACHE/7z.exe" "$BUILD/"
 
+# Opus is optional at runtime (falls back to G.711 mu-law). Fetch if missing and
+# copy when available so MSI/MSIX packaging can include libopus-0.dll.
+if [ ! -f "$CACHE/libopus-0.dll" ]; then
+    bash "$PWD/tools/fetch-opus.sh" || \
+        echo "WARNING: libopus-0.dll unavailable; building with G.711 mu-law fallback only" >&2
+fi
+if [ -f "$CACHE/libopus-0.dll" ]; then
+    cp "$CACHE/libopus-0.dll" "$BUILD/"
+fi
+
 # Extra MinGW runtime dependencies imported by main.exe (libffi) and by the
 # bundled libjpeg/libfreetype/SDL DLLs (gcc_s, brotli, bz2, harfbuzz, glib...).
 # They exist on the build machine but are NOT present in a clean Store sandbox,

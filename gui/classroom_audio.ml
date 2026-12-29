@@ -5,6 +5,7 @@ let sample_rate = 8000
 let frame_samples = 160          (* 20ms @ 8kHz *)
 let frame_ms = 20
 let codec_pcmu = 1
+let codec_opus = 2
 let protocol_version = 1
 let magic = "LABA"
 let header_size = 64
@@ -15,14 +16,29 @@ let max_payload_bytes = 1024
 let flag_hello = 1
 let flag_vad = 2
 let flag_end = 4
+let flag_encrypted = 8
+
+let codec_to_string c =
+  if c = codec_opus then "opus" else "pcmu"
+
+let codec_of_string s =
+  match String.lowercase_ascii (String.trim s) with
+  | "opus" -> codec_opus
+  | _ -> codec_pcmu
 
 type frame = {
+  af_codec : int;
   af_flags : int;
   af_seq : int;
   af_ts_ms : int;
   af_token : string;
   af_speaker : string;
   af_payload : string;
+}
+
+type audio_packet = {
+  ap_codec : int;
+  ap_payload : string;
 }
 
 let set_u32 (b : bytes) (off : int) (v : int) : unit =
@@ -48,12 +64,13 @@ let encode_frame (f : frame) : string option =
   let payload = f.af_payload in
   if String.length token = 0 || String.length token > token_bytes then None
   else if String.length speaker = 0 || String.length speaker > speaker_bytes then None
+  else if f.af_codec <> codec_pcmu && f.af_codec <> codec_opus then None
   else if String.length payload > max_payload_bytes then None
   else begin
     let b = Bytes.make (header_size + String.length payload) '\000' in
     Bytes.blit_string magic 0 b 0 4;
     Bytes.set b 4 (Char.chr protocol_version);
-    Bytes.set b 5 (Char.chr codec_pcmu);
+    Bytes.set b 5 (Char.chr f.af_codec);
     Bytes.set b 6 (Char.chr (f.af_flags land 0xff));
     Bytes.set b 7 (Char.chr (String.length speaker));
     set_u32 b 8 f.af_seq;
@@ -64,19 +81,28 @@ let encode_frame (f : frame) : string option =
     Some (Bytes.unsafe_to_string b)
   end
 
+(** 中继转发前清除发送者 token，避免泄露给同房间其他成员。 *)
+let strip_token (raw : string) : string =
+  if String.length raw < header_size then raw
+  else
+    let b = Bytes.of_string raw in
+    for i = 16 to 31 do Bytes.set b i '\000' done;
+    Bytes.unsafe_to_string b
+
 let decode_frame (s : string) : frame option =
   if String.length s < header_size then None
   else if String.sub s 0 4 <> magic then None
   else if Char.code s.[4] <> protocol_version then None
-  else if Char.code s.[5] <> codec_pcmu then None
   else
-    let flags = Char.code s.[6] in
-    let speaker_len = Char.code s.[7] in
-    if speaker_len = 0 || speaker_len > speaker_bytes then None
+    let codec = Char.code s.[5] in
+    if codec <> codec_pcmu && codec <> codec_opus then None
     else
-      let token = clean_cstring s 16 token_bytes in
-      if String.length token = 0 then None
+      let flags = Char.code s.[6] in
+      let speaker_len = Char.code s.[7] in
+      if speaker_len = 0 || speaker_len > speaker_bytes then None
       else
+        (* 转发后的帧 token 可被清空；发送端 encode_frame 仍要求非空 token *)
+        let token = clean_cstring s 16 token_bytes in
         let speaker = String.sub s 32 speaker_len in
         let payload =
           String.sub s header_size (String.length s - header_size)
@@ -84,6 +110,7 @@ let decode_frame (s : string) : frame option =
         if String.length payload > max_payload_bytes then None
         else
           Some {
+            af_codec = codec;
             af_flags = flags;
             af_seq = get_u32 s 8;
             af_ts_ms = get_u32 s 12;
@@ -91,6 +118,11 @@ let decode_frame (s : string) : frame option =
             af_speaker = speaker;
             af_payload = payload;
           }
+
+(** 加密帧 AAD：绑定 codec/flags/seq/ts/speaker（不含 token，中继会清零 token）。 *)
+let frame_aad (f : frame) : string =
+  Printf.sprintf "LABA1:%d:%d:%d:%d:%s"
+    f.af_codec f.af_flags f.af_seq f.af_ts_ms f.af_speaker
 
 (* ── G.711 μ-law（PCMU） ── *)
 
@@ -157,17 +189,36 @@ let encode_ulaw_samples (samples : int array) : string =
     Bytes.set out i (Char.chr (encode_ulaw_sample s))) samples;
   Bytes.unsafe_to_string out
 
-(** 混合多路 μ-law 帧（每路 160 采样），返回 160 个 PCM16 采样 *)
-let mix_ulaw_payloads (payloads : string list) : int array =
+let mix_pcm_frames (frames : int array list) : int array =
   let out = Array.make frame_samples 0 in
-  List.iter (fun payload ->
-    let n = min frame_samples (String.length payload) in
+  List.iter (fun a ->
+    let n = min frame_samples (Array.length a) in
     for i = 0 to n - 1 do
-      out.(i) <- out.(i) + decode_ulaw_sample (Char.code payload.[i])
-    done) payloads;
+      out.(i) <- out.(i) + a.(i)
+    done) frames;
   Array.iteri (fun i s ->
     out.(i) <- max (-32768) (min 32767 s)) out;
   out
+
+let decode_pcmu_packet (payload : string) : int array =
+  let out = Array.make frame_samples 0 in
+  let n = min frame_samples (String.length payload) in
+  for i = 0 to n - 1 do
+    out.(i) <- decode_ulaw_sample (Char.code payload.[i])
+  done;
+  out
+
+let encode_pcmu_packet (samples : int array) : string =
+  let out = Bytes.create frame_samples in
+  let n = min frame_samples (Array.length samples) in
+  for i = 0 to n - 1 do
+    Bytes.set out i (Char.chr (encode_ulaw_sample samples.(i)))
+  done;
+  Bytes.unsafe_to_string out
+
+(** 混合多路 μ-law 帧（每路 160 采样），返回 160 个 PCM16 采样 *)
+let mix_ulaw_payloads (payloads : string list) : int array =
+  mix_pcm_frames (List.map decode_pcmu_packet payloads)
 
 (** 把 8kHz 单声道混合帧重采样为输出设备的 PCM16 字节（线性插值 + 声道复制） *)
 let pcm8k_to_output ~(out_freq : int) ~(out_channels : int)
@@ -201,7 +252,7 @@ type jitter_stream = {
   mutable js_next_seq : int;
   mutable js_start_ms : int;
   mutable js_last_arrival_ms : int;
-  js_frames : (int, string) Hashtbl.t;
+  js_frames : (int, audio_packet) Hashtbl.t;
   mutable js_received : int;
   mutable js_lost : int;
   mutable js_duplicates : int;
@@ -233,7 +284,7 @@ let new_stream ~jitter_ms ~now_ms ~seq = {
 
 (** 收到一个音频帧：按序号缓存，拒绝重复/过期/过远跳号；长时间无帧的流重新建立 *)
 let jitter_push (jb : jitter_buffer) ~(speaker : string) ~(seq : int)
-    ~(payload : string) ~(now_ms : int) : unit =
+    ~(packet : audio_packet) ~(now_ms : int) : unit =
   let st =
     match Hashtbl.find_opt jb.jb_streams speaker with
     | None ->
@@ -257,7 +308,7 @@ let jitter_push (jb : jitter_buffer) ~(speaker : string) ~(seq : int)
   else if Hashtbl.mem st.js_frames seq then
     st.js_duplicates <- st.js_duplicates + 1
   else begin
-    Hashtbl.replace st.js_frames seq payload;
+    Hashtbl.replace st.js_frames seq packet;
     st.js_received <- st.js_received + 1
   end
 
@@ -272,10 +323,11 @@ let jitter_stats (jb : jitter_buffer) ~(speaker : string) :
 
 (** 每个 20ms 播放 tick 调用一次：
     - `Inactive：该流不存在/已超时清理
-    - `Silence：尚未到起始延迟，或当前序号缺失（丢包隐藏/静音）
-    - `Audio payload：取出当前应播放的一帧并推进序号 *)
+    - `Silence：尚未到起始抖动延迟
+    - `Lost：当前序号缺失（丢包隐藏/静音）
+    - `Audio packet：取出当前应播放的一帧并推进序号 *)
 let jitter_pull (jb : jitter_buffer) ~(speaker : string) ~(now_ms : int) :
-    [ `Inactive | `Silence | `Audio of string ] =
+    [ `Inactive | `Silence | `Lost | `Audio of audio_packet ] =
   match Hashtbl.find_opt jb.jb_streams speaker with
   | None -> `Inactive
   | Some st ->
@@ -286,18 +338,18 @@ let jitter_pull (jb : jitter_buffer) ~(speaker : string) ~(now_ms : int) :
         `Silence
       else
         match Hashtbl.find_opt st.js_frames st.js_next_seq with
-        | Some payload ->
+        | Some packet ->
             Hashtbl.remove st.js_frames st.js_next_seq;
             st.js_next_seq <- st.js_next_seq + 1;
             let cutoff = st.js_next_seq - 64 in
             let stale = Hashtbl.fold (fun k _ acc ->
               if k < cutoff then k :: acc else acc) st.js_frames [] in
             List.iter (Hashtbl.remove st.js_frames) stale;
-            `Audio payload
+            `Audio packet
         | None ->
             st.js_lost <- st.js_lost + 1;
             st.js_next_seq <- st.js_next_seq + 1;
-            `Silence
+            `Lost
 
 let jitter_prune (jb : jitter_buffer) ~(now_ms : int) : unit =
   let expired =

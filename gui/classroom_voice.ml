@@ -1,4 +1,5 @@
-(** 课堂实时语音设备线程：SDL2 采集/播放、μ-law 8kHz 帧、抖动缓冲与混音。
+(** 课堂实时语音设备线程：SDL2 采集/播放、Opus/μ-law 编码、抖动缓冲、
+    轻量 AEC/降噪/AGC 与本地混音。
     仅由 Classroom 插件在用户开启语音/麦克风时调用；不默认打开麦克风，也不录音。 *)
 
 let active_session : Classroom_session.t option ref = ref None
@@ -16,9 +17,50 @@ let capture_device_open = ref false
 let capture_error : string option ref = ref None
 let mic_level = ref 0
 
+(* 处理开关（由插件从 SQLite 设置加载；默认开启） *)
+let aec_enabled = ref true
+let ns_enabled = ref true
+let agc_enabled = ref true
+
+let set_dsp_config ~(aec : bool) ~(ns : bool) ~(agc : bool) : unit =
+  aec_enabled := aec;
+  ns_enabled := ns;
+  agc_enabled := agc
+
+(* ── 远端播放参考信号（供 AEC 使用） ── *)
+
+let aec_filter_len = 512
+let far_window_len = aec_filter_len + Classroom_audio.frame_samples
+let far_buf = Array.make far_window_len 0.0
+let far_mutex = Mutex.create ()
+
+let push_far_frame (samples : int array) : unit =
+  let n = min (Array.length samples) far_window_len in
+  Mutex.lock far_mutex;
+  let keep = far_window_len - n in
+  for i = 0 to keep - 1 do
+    far_buf.(i) <- far_buf.(i + n)
+  done;
+  for i = 0 to n - 1 do
+    far_buf.(keep + i) <- float_of_int samples.(i)
+  done;
+  Mutex.unlock far_mutex
+
+let read_far_window () : float array =
+  Mutex.lock far_mutex;
+  let a = Array.copy far_buf in
+  Mutex.unlock far_mutex;
+  a
+
+let clear_far_buffer () : unit =
+  Mutex.lock far_mutex;
+  Array.fill far_buf 0 far_window_len 0.0;
+  Mutex.unlock far_mutex
+
 let session_allows_capture (snap : Classroom_session.snapshot) : bool =
   snap.Classroom_session.snap_status = Classroom_session.Connected
   && snap.Classroom_session.snap_audio_available
+  && snap.Classroom_session.snap_audio_key_ready
   && snap.Classroom_session.snap_audio.Classroom_protocol.ause_enabled
   &&
   match snap.Classroom_session.snap_role with
@@ -36,14 +78,67 @@ let session_allows_capture (snap : Classroom_session.snapshot) : bool =
 let playback_wanted (snap : Classroom_session.snapshot) : bool =
   snap.Classroom_session.snap_status = Classroom_session.Connected
   && snap.Classroom_session.snap_audio_available
+  && snap.Classroom_session.snap_audio_key_ready
   && snap.Classroom_session.snap_audio.Classroom_protocol.ause_enabled
+
+(* ── 播放 ── *)
+
+type decoder_state = {
+  mutable ds_codec : int;
+  mutable ds_opus : Opus_codec.decoder option;
+}
 
 let playback_loop (t : Classroom_session.t)
     (info : Sdl_audio.device_info) : unit =
   let jb = Classroom_audio.create_jitter_buffer ~jitter_ms:80 () in
   let big_endian = Sdl_audio.is_big_endian_format info.Sdl_audio.di_format in
+  (* 保持较低播放队列（约 40ms），减小声学回声延迟并让 AEC 参考窗更贴近实际播放 *)
   let queued_limit =
-    max 1024 (info.Sdl_audio.di_freq * info.Sdl_audio.di_channels * 2 * 15 / 100)
+    max 1024 (info.Sdl_audio.di_freq * info.Sdl_audio.di_channels * 2 * 40 / 1000)
+  in
+  let decoders : (string, decoder_state) Hashtbl.t = Hashtbl.create 4 in
+  let zeros () = Array.make Classroom_audio.frame_samples 0 in
+  let decode_packet (speaker : string) (packet : Classroom_audio.audio_packet) :
+      int array =
+    match packet.Classroom_audio.ap_codec with
+    | codec when codec = Classroom_audio.codec_opus ->
+        let ds =
+          match Hashtbl.find_opt decoders speaker with
+          | Some ds -> ds
+          | None ->
+              let ds = { ds_codec = codec; ds_opus = None } in
+              Hashtbl.replace decoders speaker ds;
+              ds
+        in
+        ds.ds_codec <- Classroom_audio.codec_opus;
+        let dec =
+          match ds.ds_opus with
+          | Some d -> Some d
+          | None ->
+              (match Opus_codec.decoder_create () with
+               | Some d -> ds.ds_opus <- Some d; Some d
+               | None -> None)
+        in
+        (match dec with
+         | Some d ->
+             (match Opus_codec.decoder_decode d packet.Classroom_audio.ap_payload with
+              | Some a -> a
+              | None -> zeros ())
+         | None -> zeros ())
+    | _ ->
+        (match Hashtbl.find_opt decoders speaker with
+         | Some ds -> ds.ds_codec <- Classroom_audio.codec_pcmu
+         | None -> ());
+        Classroom_audio.decode_pcmu_packet packet.Classroom_audio.ap_payload
+  in
+  let decode_lost (speaker : string) : int array =
+    match Hashtbl.find_opt decoders speaker with
+    | Some ds when ds.ds_codec = Classroom_audio.codec_opus ->
+        (match ds.ds_opus with
+         | Some d ->
+             (match Opus_codec.decoder_plc d with Some a -> a | None -> zeros ())
+         | None -> zeros ())
+    | _ -> zeros ()
   in
   let next_tick = ref (int_of_float (Unix.gettimeofday () *. 1000.0) + 20) in
   (try
@@ -51,35 +146,32 @@ let playback_loop (t : Classroom_session.t)
        let now_ms = int_of_float (Unix.gettimeofday () *. 1000.0) in
        let frames = Classroom_session.poll_audio_frames t in
        List.iter (fun (fr : Classroom_audio.frame) ->
-         if String.length fr.Classroom_audio.af_payload
-            = Classroom_audio.frame_samples
-         then
-           Classroom_audio.jitter_push jb
-             ~speaker:fr.Classroom_audio.af_speaker
-             ~seq:fr.Classroom_audio.af_seq
-             ~payload:fr.Classroom_audio.af_payload
-             ~now_ms) frames;
+         Classroom_audio.jitter_push jb
+           ~speaker:fr.Classroom_audio.af_speaker
+           ~seq:fr.Classroom_audio.af_seq
+           ~packet:{ Classroom_audio.ap_codec = fr.Classroom_audio.af_codec;
+                     ap_payload = fr.Classroom_audio.af_payload }
+           ~now_ms) frames;
        let guard = ref 0 in
        while now_ms >= !next_tick && !guard < 10 do
          incr guard;
          let speakers = Classroom_audio.jitter_speakers jb in
          let any_active = ref false in
-         let payloads = ref [] in
+         let decoded = ref [] in
          List.iter (fun sp ->
            match
              Classroom_audio.jitter_pull jb ~speaker:sp ~now_ms:!next_tick
            with
-           | `Inactive -> ()
-           | `Silence -> any_active := true
-           | `Audio p ->
+           | `Inactive | `Silence -> ()
+           | `Lost ->
                any_active := true;
-               payloads := p :: !payloads) speakers;
+               decoded := decode_lost sp :: !decoded
+           | `Audio packet ->
+               any_active := true;
+               decoded := decode_packet sp packet :: !decoded) speakers;
          if !any_active then begin
-           let mixed =
-             if !payloads = [] then
-               Array.make Classroom_audio.frame_samples 0
-             else Classroom_audio.mix_ulaw_payloads !payloads
-           in
+           let mixed = Classroom_audio.mix_pcm_frames !decoded in
+           push_far_frame mixed;
            let out =
              Classroom_audio.pcm8k_to_output
                ~out_freq:info.Sdl_audio.di_freq
@@ -111,7 +203,8 @@ let stop_playback () : unit =
     (try Sdl_audio.playback_clear () with _ -> ());
     (try Sdl_audio.close_playback () with _ -> ());
     playback_device_open := false
-  end
+  end;
+  clear_far_buffer ()
 
 let start_playback (t : Classroom_session.t) : unit =
   let now = Unix.gettimeofday () in
@@ -122,11 +215,14 @@ let start_playback (t : Classroom_session.t) : unit =
       let info = Sdl_audio.playback_device_info () in
       playback_error := None;
       playback_stop := false;
+      clear_far_buffer ();
       playback_thread :=
         Some (Thread.create (fun () -> playback_loop t info) ())
     end else
       playback_error := Some (Sdl_audio.error ())
   end
+
+(* ── 采集与处理管线 ── *)
 
 let capture_loop (t : Classroom_session.t)
     (info : Sdl_audio.device_info) : unit =
@@ -140,11 +236,62 @@ let capture_loop (t : Classroom_session.t)
   let phase = ref 0.0 in
   let acc_sum = ref 0.0 in
   let acc_cnt = ref 0 in
-  let out_frame = Bytes.create Classroom_audio.frame_samples in
+  let frame = Array.make Classroom_audio.frame_samples 0 in
   let frame_len = ref 0 in
-  let rms_acc = ref 0.0 in
-  let rms_n = ref 0 in
+  let aec = Classroom_dsp.create_aec ~filter_len:aec_filter_len () in
+  let ns = Classroom_dsp.create_ns () in
+  let agc = Classroom_dsp.create_agc () in
+  let opus_enc : Opus_codec.encoder option ref = ref None in
   let last_level_ms = ref 0.0 in
+  let process_frame () : unit =
+    let near = Array.copy frame in
+    let near =
+      if !aec_enabled then
+        Classroom_dsp.process_aec aec ~near ~far:(read_far_window ())
+      else near
+    in
+    let near = if !ns_enabled then Classroom_dsp.process_ns ns near else near in
+    let near = if !agc_enabled then Classroom_dsp.process_agc agc near else near in
+    let now = Unix.gettimeofday () in
+    if now -. !last_level_ms >= 0.1 then begin
+      let rms = Classroom_dsp.frame_rms near in
+      mic_level :=
+        if rms <= 1.0 then 0
+        else min 100 (int_of_float (rms /. 8000.0 *. 100.0));
+      last_level_ms := now
+    end;
+    let snap = Classroom_session.snapshot t in
+    let want_opus =
+      snap.Classroom_session.snap_audio.Classroom_protocol.ause_codec = "opus"
+      && Opus_codec.available ()
+    in
+    let codec_id, payload =
+      if want_opus then begin
+        let enc =
+          match !opus_enc with
+          | Some e -> Some e
+          | None ->
+              (match Opus_codec.encoder_create () with
+               | Some e -> opus_enc := Some e; Some e
+               | None -> None)
+        in
+        match enc with
+        | Some e ->
+            (match Opus_codec.encoder_encode e near with
+             | Some p -> (Classroom_audio.codec_opus, p)
+             | None ->
+                 (Classroom_audio.codec_pcmu,
+                  Classroom_audio.encode_pcmu_packet near))
+        | None ->
+            (Classroom_audio.codec_pcmu,
+             Classroom_audio.encode_pcmu_packet near)
+      end else
+        (Classroom_audio.codec_pcmu,
+         Classroom_audio.encode_pcmu_packet near)
+    in
+    if not (Classroom_session.send_audio_packet t ~codec_id payload) then
+      capture_stop := true
+  in
   let push_mono (sample : int) : unit =
     acc_sum := !acc_sum +. float_of_int sample;
     incr acc_cnt;
@@ -154,31 +301,11 @@ let capture_loop (t : Classroom_session.t)
       acc_sum := 0.0;
       acc_cnt := 0;
       phase := !phase -. step;
-      Bytes.set out_frame !frame_len
-        (Char.chr (Classroom_audio.encode_ulaw_sample avg));
+      frame.(!frame_len) <- avg;
       incr frame_len;
-      rms_acc := !rms_acc +. float_of_int avg *. float_of_int avg;
-      incr rms_n;
       if !frame_len >= Classroom_audio.frame_samples then begin
-        let payload =
-          Bytes.sub_string out_frame 0 Classroom_audio.frame_samples
-        in
         frame_len := 0;
-        let now = Unix.gettimeofday () in
-        if now -. !last_level_ms >= 0.1 then begin
-          let rms =
-            if !rms_n > 0 then sqrt (!rms_acc /. float_of_int !rms_n)
-            else 0.0
-          in
-          mic_level :=
-            if rms <= 1.0 then 0
-            else min 100 (int_of_float (rms /. 8000.0 *. 100.0));
-          rms_acc := 0.0;
-          rms_n := 0;
-          last_level_ms := now
-        end;
-        if not (Classroom_session.send_audio_frame t payload) then
-          capture_stop := true
+        process_frame ()
       end
     end
   in
@@ -231,6 +358,8 @@ let set_mic (t : Classroom_session.t) (enabled : bool) : (unit, string) result =
     let snap = Classroom_session.snapshot t in
     if not snap.Classroom_session.snap_audio_available then
       Error "audio is unavailable"
+    else if not snap.Classroom_session.snap_audio_key_ready then
+      Error "audio encryption key is not ready"
     else if not snap.Classroom_session.snap_audio.Classroom_protocol.ause_enabled
     then Error "voice is not enabled"
     else if not (session_allows_capture snap) then

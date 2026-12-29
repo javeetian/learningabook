@@ -1,6 +1,6 @@
 # 课堂长期公网运营、版权合规与实时语音计划
 
-**状态**：阶段 0（版权与合规）、阶段 1 运营骨架与 **阶段 2 实时语音 MVP** 已实施（2026-12-29）；实际云服务器采购部署、阶段 3–4（Opus/AEC/WSS 音频降级、音质与规模、公开运营收尾）待实施。本文档记录课堂模式从“局域网 / 单中继演示”升级为“长期多地区公网服务 + 真实课堂语音互动”的目标、风险、技术方案与实施阶段。
+**状态**：阶段 0（版权与合规）、阶段 1 运营骨架、阶段 2 实时语音 MVP 与 **阶段 3 核心项（Opus、轻量 AEC/降噪/AGC、WSS 二进制音频降级、端到端音频加密）** 已实施（2026-12-29）；实际云服务器采购部署、阶段 3 剩余项（可选录音/字幕、真实节点语音压测与规模优化）及阶段 4 公开运营收尾待实施。本文档记录课堂模式从“局域网 / 单中继演示”升级为“长期多地区公网服务 + 真实课堂语音互动”的目标、风险、技术方案与实施阶段。
 **相关代码**：`gui/classroom_protocol.ml`、`gui/classroom_session.ml`、`gui/classroom_plugin.ml`、`gui/ws_client.ml`、`gui/tls_support.ml`、`gui/http_client.ml`、`tools/classroom-relay.py`、`docs/classroom-plan.md`、`docs/tls-plan.md`
 
 ## 一、目标与原则
@@ -226,6 +226,15 @@ UDP 音频帧建议二进制固定头（小端/网络序）：
 - **测试**：核心测试新增 μ-law 回环/混合/重采样、UDP 帧编解码与异常帧拒绝、抖动缓冲顺序/丢包/重复/超时重置、全部 `audio_*` 协议消息往返、LAN 语音 UDP 回环（教师/学生发言、静音、解除、收回、未授权拒绝）、真实中继 UDP 语音测试（relay 分配 token/端口、教师与学生会话经中继双向转发、伪造 token 丢弃、非允许学生拒绝、跨教室隔离、离开清理发言权），总 **905 checks，0 failures**。
 - **当前限制（后续阶段）**：仅 μ-law 8kHz（~8KB/s/路，未上 Opus）；无 AEC/降噪/AGC（建议耳机）；UDP 音频帧未加密；仅支持一个学生发言权；无 WSS 音频降级；无音频设备选择/增益设置 UI；中继语音未做压测与多地区优化；实际声卡采集/播放需在有麦克风/扬声器的机器上手动验收。
 
+### 4.8 阶段 3 核心项实施记录（2026-12-29）
+
+- **Opus 编解码**：新增 `gui/opus_stub.c` + `gui/opus_codec.ml`（动态加载 `libopus-0.dll`/`libopus.so.0`，8kHz 单声道 20ms VOIP 16kbps，启用 VBR/FEC/DTX，提供解码与丢包隐藏 PLC）；`tools/fetch-opus.sh` 下载 MSYS2 Opus 包到缓存（`libopus-0.dll`），`build-windows.sh` 构建时复制、MSI/MSIX 打包随包附带 DLL 与 `licenses/OPUS_LICENSE.txt`；无 libopus 时自动回退 μ-law。`Classroom_audio` 帧头新增 codec 字段（1=pcmu、2=opus、flags bit3=encrypted），支持多编解码帧与 `audio_packet`/`Lost` 抖动缓冲；编解码协商通过 `audio_hello` codecs 完成（教师汇总各成员能力，全部支持 Opus 且本地可用时选 Opus，否则 μ-law；能力变化广播 `audio_state`）。
+- **轻量 DSP**：新增 `gui/classroom_dsp.ml` 纯 OCaml 实现：AGC（目标 RMS 3000、平滑增益、上限 4x）、降噪（一阶高通 + 自适应噪声底 + 噪声门）、AEC（NLMS 自适应滤波、双讲保护与泄漏衰减）；`Classroom_voice` 播放线程把混音后的 8k 远端信号写入参考窗，采集线程按 AEC→NS→AGC→编码顺序处理；默认开启，设置 `classroom_audio_aec`/`classroom_audio_ns`/`classroom_audio_agc` 设为 `0` 可关闭（轻量实现，仍建议佩戴耳机，后续可替换 WebRTC APM）。
+- **端到端音频加密**：新增 `gui/classroom_crypto.ml`（X25519 + HKDF-SHA256 + AES-256-GCM + Base64）；教师开启语音生成随机 256-bit 房间密钥和 X25519 密钥对，通过 `audio_state.pubkey` 广播公钥，并对每名已上报公钥的学生用 X25519 共享密钥 + HKDF 封装房间密钥（`audio_key` 单播，含随机 nonce 与 AAD 绑定房间/学生 ID）；音频帧使用 nonce=SHA-256(speaker) 前 8 字节 + seq，AAD 绑定 codec/flags/seq/ts/speaker；中继只转发密文；关闭语音清空密钥，成员离开时轮换房间密钥并重新封装给剩余学生；关闭/未就绪密钥时拒绝发送，启用加密时拒绝明文音频帧（防降级）。协议新增 `audio_state.encrypted/pubkey`、`audio_hello.pubkey`、`audio_key` 消息；WebSocket 二进制帧与 LAN 转发均清零 token，防止同房间成员获取他人 token 冒充发送。
+- **WSS 音频降级**：`Ws_client` 新增二进制帧发送与 `recv_packet`（文本/二进制统一读取，保留 `recv_text` 兼容），会话 relay 读循环处理二进制音频帧；中继 `recv_packet` 支持二进制帧、`handle_audio_ws` 校验连接 token 与 speaker 后清零 token 转发给同房间其他成员；中继即使未启用 `--audio-port` 也会在 `relay_ok` 下发音频 token，客户端通过 UDP hello 回显确认路径（12 秒无确认/回声自动切换 WSS），WSS 音频同样加密；UDP 转发与回显、中继 token 清理同步完善。
+- **测试**：新增 Base64/AEAD 篡改/X25519 封装解封/audio nonce、Opus 编解码与 PLC（libopus 可用时实际编解码）、AGC/降噪/AEC 合成信号断言、编解码协商（opus）、LAN/中继加密密钥就绪、WSS 音频端到端投递、Opus 帧 codec 透传、WSS 伪造 token 拒绝、成员离开密钥轮换后继续通信等测试，总 **944 checks，0 failures**；`build-windows.sh` 自动复制 `libopus-0.dll`。
+- **剩余**：实际麦克风/扬声器听感验收（AEC/NS/AGC 参数调优）；真实节点多教室语音压测与容量/服务端混音 or asyncio 评估；可选录音/字幕（需单独隐私与同意设计）；移动端/非 Windows 平台音频库打包与实机验证。
+
 ## 五、实施阶段（建议顺序）
 
 ### 阶段 0：版权与合规先行（P0）
@@ -241,10 +250,8 @@ UDP 音频帧建议二进制固定头（小端/网络序）：
 - 仍需手动验收：两台 Windows 实例经本地/公网中继真实听感、静音/收回/断线重连、丢包/抖动听感。
 
 ### 阶段 3：语音质量与规模（P2）
-- Opus、VAD/DTX、PLC、噪声门/AGC/AEC；
-- WSS 音频降级路径；
-- 多地区音频节点、服务端混音或 asyncio/Go 中继评估；
-- 可选录音/字幕（先完成隐私与同意设计）。
+- 已完成（2026-12-29）：Opus 编解码（动态加载 libopus + 无库回退 μ-law + 协商 + DTX/PLC）、轻量 AEC/降噪/AGC（可配置关闭）、端到端音频加密（X25519 + HKDF + AES-256-GCM + 成员离开密钥轮换 + token 防泄露）、WSS 二进制音频降级（UDP 不可用自动切换）、相应核心/回环/中继测试；详见 4.8 节。
+- 剩余：真实声卡听感验收与 DSP 参数调优；多地区音频节点/多教室语音压测、服务端混音或 asyncio/Go 评估；可选录音/字幕（默认关闭、显式同意、本地保存）；非 Windows 平台 libopus 获取与打包验证。
 
 ### 阶段 4：公开运营与合规收尾（P2）
 - 大陆节点如需要，完成 ICP/公安备案；海外节点完善隐私/投诉流程；

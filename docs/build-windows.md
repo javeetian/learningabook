@@ -93,7 +93,7 @@ cp "$CACHE/7z.exe" "$BUILD/"
 ls "$BUILD"/*.dll   # 应看到 14 个（含 pdfium.dll / 7z.dll）
 ```
 
-如果 `$CACHE` 里缺少 SDL2_image / SDL2_ttf 相关文件，先运行一次 `tools/build.sh` 的下载部分，或从 SDL2_image / SDL2_ttf 官方 Windows 包中解压。脚本见 [tools/build.sh](../tools/build.sh)。缺少 `pdfium.dll` 时运行 `bash tools/fetch-pdfium.sh` 自动下载固定版本 PDFium（Chromium 161 / build 8218）并校验 SHA256。CBR 支持需要 `7z.exe` / `7z.dll`（默认从 `C:/Program Files/7-Zip` 复制到 `$CACHE`，`tools/build-windows.sh` 会自动复制到构建目录）。
+如果 `$CACHE` 里缺少 SDL2_image / SDL2_ttf 相关文件，先运行一次 `tools/build.sh` 的下载部分，或从 SDL2_image / SDL2_ttf 官方 Windows 包中解压。脚本见 [tools/build.sh](../tools/build.sh)。缺少 `pdfium.dll` 时运行 `bash tools/fetch-pdfium.sh` 自动下载固定版本 PDFium（Chromium 161 / build 8218）并校验 SHA256。CBR 支持需要 `7z.exe` / `7z.dll`（默认从 `C:/Program Files/7-Zip` 复制到 `$CACHE`，`tools/build-windows.sh` 会自动复制到构建目录）。课堂实时语音的 Opus 编解码器为可选运行时 DLL `libopus-0.dll`：`tools/build-windows.sh` 在缺失时调用 `bash tools/fetch-opus.sh` 从 MSYS2 下载到 `$CACHE` 并复制到构建目录（无该 DLL 时应用自动回退 G.711 μ-law，Opus 测试跳过）。
 
 ## 4. 运行
 

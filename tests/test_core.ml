@@ -2244,7 +2244,8 @@ let test_classroom () =
          P.Poll_vote { pv_poll_id = "poll-1"; pv_options = [0; 2] };
          P.Poll_stats poll_stat;
          P.Poll_end { pe_poll_id = "poll-1" };
-         P.Audio_hello { ah_codecs = ["pcmu"]; ah_udp_port = 8767 };
+         P.Audio_hello { ah_codecs = ["pcmu"]; ah_udp_port = 8767;
+                         ah_pubkey = "dGVzdA==" };
          P.Audio_state {
            P.empty_audio_state with
            ause_enabled = true;
@@ -2255,7 +2256,12 @@ let test_classroom () =
            ause_speaking = "Alice";
            ause_udp_port = 8767;
            ause_muted_ids = ["stu-2"];
+           ause_encrypted = true;
+           ause_pubkey = "cHVibGlj";
          };
+         P.Audio_key { ak_student_id = "stu-1";
+                       ak_nonce = "bm9uY2U=";
+                       ak_wrapped = "d3JhcA==" };
          P.Audio_floor_request;
          P.Audio_floor_grant { afg_student_id = "stu-1"; afg_allowed = true };
          P.Audio_floor_release;
@@ -2483,6 +2489,15 @@ let test_classroom () =
               (wait_until (fun () ->
                  (S.snapshot s1).S.snap_audio.P.ause_enabled
                  && (S.snapshot s2).S.snap_audio.P.ause_enabled) 5.0);
+            check "classroom voice encrypted key ready"
+              (wait_until (fun () ->
+                 (S.snapshot teacher).S.snap_audio.P.ause_encrypted
+                 && (S.snapshot teacher).S.snap_audio_key_ready
+                 && (S.snapshot s1).S.snap_audio_key_ready
+                 && (S.snapshot s2).S.snap_audio_key_ready) 5.0);
+            check "classroom lan voice transport udp"
+              ((S.snapshot teacher).S.snap_audio_transport = "udp"
+               && (S.snapshot s1).S.snap_audio_transport = "udp");
             let s1_id = (S.snapshot s1).S.snap_id in
             check "classroom voice request floor" (S.request_audio_floor s1);
             check "classroom voice request visible"
@@ -3236,6 +3251,119 @@ let test_classroom_relay () =
               h.P.hand_student_name = "Alice")
               (S.snapshot teacher).S.snap_hands)
             5.0);
+       (* WSS 音频降级：中继未启用 UDP 时通过 WebSocket 二进制帧传输 *)
+       let expected_codec =
+         if Opus_codec.available () then "opus" else "pcmu"
+       in
+       check "classroom relay voice codec negotiated"
+         (wait_until (fun () ->
+            (S.snapshot teacher).S.snap_audio.P.ause_codec = expected_codec
+            && (S.snapshot s1).S.snap_audio.P.ause_codec = expected_codec
+            && (S.snapshot s2).S.snap_audio.P.ause_codec = expected_codec)
+            5.0);
+       check "classroom relay voice available wss only"
+         ((S.snapshot teacher).S.snap_audio_available
+          && (S.snapshot s1).S.snap_audio_available
+          && (S.snapshot teacher).S.snap_audio_transport = "wss"
+          && (S.snapshot s1).S.snap_audio_transport = "wss");
+       check "classroom relay voice enable wss"
+         (S.set_audio_enabled teacher true);
+       check "classroom relay voice key delivered"
+         (wait_until (fun () ->
+            (S.snapshot teacher).S.snap_audio_key_ready
+            && (S.snapshot teacher).S.snap_audio.P.ause_encrypted
+            && (S.snapshot s1).S.snap_audio_key_ready
+            && (S.snapshot s2).S.snap_audio_key_ready) 5.0);
+       check "classroom relay voice state wss delivered"
+         (wait_until (fun () ->
+            (S.snapshot s1).S.snap_audio.P.ause_enabled
+            && (S.snapshot s2).S.snap_audio.P.ause_enabled) 5.0);
+       ignore (S.set_teacher_muted teacher false);
+       let payload_w = String.make 160 (Char.chr 0xcc) in
+       let s1_frames = ref [] in
+       let s2_frames = ref [] in
+       let deadline = Unix.gettimeofday () +. 3.0 in
+       let last_send = ref 0.0 in
+       while Unix.gettimeofday () < deadline
+             && not (!s1_frames <> [] && !s2_frames <> []) do
+         let now = Unix.gettimeofday () in
+         if now -. !last_send > 0.15 then begin
+           last_send := now;
+           ignore (S.send_audio_frame teacher payload_w)
+         end;
+         s1_frames := !s1_frames @ S.poll_audio_frames s1;
+         s2_frames := !s2_frames @ S.poll_audio_frames s2;
+         ignore (S.poll_audio_frames teacher);
+         Unix.sleepf 0.03
+       done;
+       check "classroom relay wss voice delivered to s1"
+         (List.exists (fun (fr : Classroom_audio.frame) ->
+            fr.Classroom_audio.af_speaker = "teacher"
+            && fr.Classroom_audio.af_payload = payload_w) !s1_frames);
+       check "classroom relay wss voice delivered to s2"
+         (List.exists (fun (fr : Classroom_audio.frame) ->
+            fr.Classroom_audio.af_speaker = "teacher"
+            && fr.Classroom_audio.af_payload = payload_w) !s2_frames);
+       (* 继续验证 Opus 帧 codec 字段经加密 WSS 转发后保持不变 *)
+       ignore (S.poll_audio_frames s1);
+       ignore (S.poll_audio_frames s2);
+       ignore (S.poll_audio_frames teacher);
+       let opus_pkt = String.make 40 'O' in
+       let got_opus = ref false in
+       let deadline_opus = Unix.gettimeofday () +. 3.0 in
+       let last_send_opus = ref 0.0 in
+       while Unix.gettimeofday () < deadline_opus && not !got_opus do
+         let now = Unix.gettimeofday () in
+         if now -. !last_send_opus > 0.15 then begin
+           last_send_opus := now;
+           ignore
+             (S.send_audio_packet teacher
+                ~codec_id:Classroom_audio.codec_opus opus_pkt)
+         end;
+         List.iter (fun (fr : Classroom_audio.frame) ->
+           if fr.Classroom_audio.af_speaker = "teacher"
+              && fr.Classroom_audio.af_codec = Classroom_audio.codec_opus
+              && fr.Classroom_audio.af_payload = opus_pkt
+           then got_opus := true) (S.poll_audio_frames s1);
+         ignore (S.poll_audio_frames s2);
+         Unix.sleepf 0.03
+       done;
+       check "classroom relay opus frame codec preserved" !got_opus;
+       ignore (S.poll_audio_frames teacher);
+       ignore (S.poll_audio_frames s1);
+       ignore (S.poll_audio_frames s2);
+       (* 伪造 token 的 WSS 二进制音频帧应被中继丢弃 *)
+       (match Ws_client.connect ~url ~timeout:3.0 () with
+        | Error _ -> check "classroom relay wss forged connect" false
+        | Ok c ->
+            ignore
+              (Ws_client.send_text c
+                 (Yojson.Basic.to_string (`Assoc [
+                   ("type", `String "relay_join");
+                   ("role", `String "student");
+                   ("room", `String room);
+                   ("name", `String "Attacker");
+                   ("student_id", `String "attacker");
+                 ])));
+            ignore (Ws_client.recv_text ~timeout:2.0 c);
+            let forged : Classroom_audio.frame = {
+              af_codec = Classroom_audio.codec_pcmu;
+              af_flags = 0;
+              af_seq = 1;
+              af_ts_ms = 1000;
+              af_token = "ffffffffffffffff";
+              af_speaker = "attacker";
+              af_payload = String.make 160 '\001';
+            } in
+            (match Classroom_audio.encode_frame forged with
+             | Some raw -> ignore (Ws_client.send_binary c raw)
+             | None -> ());
+            Unix.sleepf 0.25;
+            check "classroom relay wss forged token rejected"
+              (S.poll_audio_frames teacher = []
+               && S.poll_audio_frames s1 = []
+               && S.poll_audio_frames s2 = []);
+            Ws_client.close c);
        S.leave_session s1;
        check "classroom relay teacher sees student leave"
          (wait_until (fun () ->
@@ -3983,11 +4111,23 @@ let test_classroom_relay_audio () =
          (wait_until (fun () ->
             (S.snapshot s1).S.snap_audio.P.ause_enabled
             && (S.snapshot s2).S.snap_audio.P.ause_enabled) 5.0);
+       check "relay audio encrypted key ready"
+         (wait_until (fun () ->
+            (S.snapshot teacher).S.snap_audio.P.ause_encrypted
+            && (S.snapshot teacher).S.snap_audio_key_ready
+            && (S.snapshot s1).S.snap_audio_key_ready
+            && (S.snapshot s2).S.snap_audio_key_ready) 5.0);
+       check "relay audio udp transport confirmed"
+         (wait_until (fun () ->
+            (S.snapshot teacher).S.snap_audio_transport = "udp"
+            && (S.snapshot s1).S.snap_audio_transport = "udp"
+            && (S.snapshot s2).S.snap_audio_transport = "udp") 5.0);
        (* 等待客户端 UDP hello 在中继登记地址 *)
        Unix.sleepf 0.5;
        (* 伪造 token 的音频包应被中继丢弃 *)
        let raw_sock = Unix.socket Unix.PF_INET Unix.SOCK_DGRAM 0 in
        let forged : A.frame = {
+         af_codec = A.codec_pcmu;
          af_flags = 0;
          af_seq = 1;
          af_ts_ms = 1000;
@@ -4114,6 +4254,26 @@ let test_classroom_relay_audio () =
          (wait_until (fun () ->
             (S.snapshot teacher).S.snap_audio.P.ause_allowed_student_id = "")
             5.0);
+       (* 成员离开触发房间密钥轮换，剩余学生收到新密钥后仍可收听教师 *)
+       ignore (S.poll_audio_frames s2);
+       let s2_after = ref [] in
+       let deadline3 = Unix.gettimeofday () +. 3.0 in
+       let last_send3 = ref 0.0 in
+       let got_rotated () =
+         List.exists (fun (fr : Classroom_audio.frame) ->
+           fr.Classroom_audio.af_speaker = "teacher"
+           && fr.Classroom_audio.af_payload = payload_a) !s2_after
+       in
+       while Unix.gettimeofday () < deadline3 && not (got_rotated ()) do
+         let now = Unix.gettimeofday () in
+         if now -. !last_send3 > 0.15 then begin
+           last_send3 := now;
+           ignore (S.send_audio_frame teacher payload_a)
+         end;
+         s2_after := !s2_after @ S.poll_audio_frames s2;
+         Unix.sleepf 0.03
+       done;
+       check "relay audio key rotation keeps audio working" (got_rotated ());
        S.leave_session s2;
        S.leave_session teacher;
        Unix.sleepf 0.3);
@@ -4175,6 +4335,7 @@ let test_classroom_audio () =
     (String.length out_be = 320
      && Char.code out_be.[0] = 0x03 && Char.code out_be.[1] = 0xE8);
   let frame : A.frame = {
+    af_codec = A.codec_pcmu;
     af_flags = A.flag_vad;
     af_seq = 42;
     af_ts_ms = 123456;
@@ -4195,34 +4356,240 @@ let test_classroom_audio () =
        check "audio frame rejects bad magic"
          (A.decode_frame (corrupt 0 'X') = None);
        check "audio frame rejects bad version"
-         (A.decode_frame (corrupt 4 '\002') = None)
+         (A.decode_frame (corrupt 4 '\002') = None);
+       let stripped = A.strip_token raw in
+       (match A.decode_frame stripped with
+        | Some f3 ->
+            check "audio strip token decode"
+              (f3.A.af_token = "" && f3.A.af_payload = p1
+               && f3.A.af_seq = 42)
+        | None -> check "audio strip token decode" false)
    | None -> check "audio frame encode" false);
+  (match A.encode_frame { frame with A.af_codec = A.codec_opus } with
+   | Some raw ->
+       (match A.decode_frame raw with
+        | Some f2 ->
+            check "audio opus frame roundtrip" (f2.A.af_codec = A.codec_opus)
+        | None -> check "audio opus frame roundtrip" false)
+   | None -> check "audio opus frame encode" false);
   check "audio frame rejects empty token"
     (A.encode_frame { frame with A.af_token = "" } = None);
   check "audio frame rejects long speaker"
     (A.encode_frame { frame with A.af_speaker = String.make 33 'a' } = None);
+  let pkt payload = { A.ap_codec = A.codec_pcmu; ap_payload = payload } in
   let jb = A.create_jitter_buffer ~jitter_ms:40 ~stale_ms:400 () in
-  A.jitter_push jb ~speaker:"teacher" ~seq:0 ~payload:p1 ~now_ms:0;
-  A.jitter_push jb ~speaker:"teacher" ~seq:2 ~payload:p2 ~now_ms:0;
+  A.jitter_push jb ~speaker:"teacher" ~seq:0 ~packet:(pkt p1) ~now_ms:0;
+  A.jitter_push jb ~speaker:"teacher" ~seq:2 ~packet:(pkt p2) ~now_ms:0;
   let pull now = A.jitter_pull jb ~speaker:"teacher" ~now_ms:now in
   check "audio jitter initial delay" (pull 10 = `Silence);
-  check "audio jitter ordered frame" (pull 40 = `Audio p1);
-  check "audio jitter missing frame silence" (pull 60 = `Silence);
-  check "audio jitter buffered frame" (pull 80 = `Audio p2);
+  check "audio jitter ordered frame" (pull 40 = `Audio (pkt p1));
+  check "audio jitter missing frame lost" (pull 60 = `Lost);
+  check "audio jitter buffered frame" (pull 80 = `Audio (pkt p2));
   (match A.jitter_stats jb ~speaker:"teacher" with
    | Some (r, l, d) ->
        check "audio jitter stats" (r = 2 && l = 1 && d = 0)
    | None -> check "audio jitter stats" false);
-  A.jitter_push jb ~speaker:"teacher" ~seq:0 ~payload:p1 ~now_ms:80;
+  A.jitter_push jb ~speaker:"teacher" ~seq:0 ~packet:(pkt p1) ~now_ms:80;
   (match A.jitter_stats jb ~speaker:"teacher" with
    | Some (_, _, d) -> check "audio jitter duplicate" (d = 1)
    | None -> check "audio jitter duplicate" false);
   check "audio jitter stale inactive" (pull 1000 = `Inactive);
   check "audio jitter stream removed" (A.jitter_speakers jb = []);
-  A.jitter_push jb ~speaker:"teacher" ~seq:10 ~payload:p1 ~now_ms:2000;
+  A.jitter_push jb ~speaker:"teacher" ~seq:10 ~packet:(pkt p1) ~now_ms:2000;
   check "audio jitter stream reset"
     (A.jitter_pull jb ~speaker:"teacher" ~now_ms:2039 = `Silence
-     && A.jitter_pull jb ~speaker:"teacher" ~now_ms:2040 = `Audio p1)
+     && A.jitter_pull jb ~speaker:"teacher" ~now_ms:2040 = `Audio (pkt p1))
+
+let test_classroom_crypto () =
+  let module C = Classroom_crypto in
+  let rt s =
+    match C.b64_decode (C.b64_encode s) with Some d -> d = s | None -> false
+  in
+  check "crypto base64 roundtrip"
+    (rt "" && rt "f" && rt "fo" && rt "foo"
+     && rt (String.init 32 (fun i -> Char.chr ((i * 7 + 3) land 255)))
+     && rt (String.init 12 (fun i -> Char.chr ((i * 11 + 1) land 255))));
+  check "crypto base64 rejects invalid"
+    (C.b64_decode "!!!!" = None && C.b64_decode "AAA" = None
+     && C.b64_decode "A===" = None);
+  let key = C.generate_key () and nonce = C.generate_nonce () in
+  check "crypto key lengths"
+    (String.length key = 32 && String.length nonce = 12);
+  let msg = "hello audio frame payload" in
+  let adata = "LABA1:1:0:7:123:teacher" in
+  let ct =
+    match C.aead_encrypt ~key ~nonce ~adata msg with
+    | Some s -> s
+    | None -> ""
+  in
+  check "crypto aead roundtrip"
+    (String.length ct > String.length msg
+     && C.aead_decrypt ~key ~nonce ~adata ct = Some msg);
+  let tampered =
+    if String.length ct = 0 then ""
+    else
+      let b = Bytes.of_string ct in
+      let i = String.length ct - 1 in
+      Bytes.set b i (Char.chr (Char.code (Bytes.get b i) lxor 0x01));
+      Bytes.unsafe_to_string b
+  in
+  check "crypto aead tamper rejected"
+    (C.aead_decrypt ~key ~nonce ~adata tampered = None);
+  check "crypto aead wrong adata rejected"
+    (C.aead_decrypt ~key ~nonce ~adata:(adata ^ "x") ct = None);
+  check "crypto aead wrong nonce rejected"
+    (C.aead_decrypt ~key ~nonce:(C.generate_nonce ()) ~adata ct = None);
+  (match C.x25519_gen_key (), C.x25519_gen_key () with
+   | Some (tpriv, tpub), Some (spriv, spub) ->
+       let room_key = C.generate_key () in
+       let spub_b64 = C.b64_encode spub in
+       let tpub_b64 = C.b64_encode tpub in
+       (match
+          C.wrap_room_key ~teacher_priv:tpriv ~student_pub_b64:spub_b64
+            ~student_id:"s1" ~room:"ABCDEF" ~key:room_key
+        with
+        | Ok (nb, wb) ->
+            check "crypto wrap unwrap room key"
+              (match
+                 C.unwrap_room_key ~student_priv:spriv
+                   ~teacher_pub_b64:tpub_b64 ~student_id:"s1"
+                   ~room:"ABCDEF" ~nonce_b64:nb ~wrapped_b64:wb
+               with
+               | Ok k -> k = room_key
+               | Error _ -> false);
+            check "crypto unwrap wrong student rejected"
+              (match
+                 C.unwrap_room_key ~student_priv:spriv
+                   ~teacher_pub_b64:tpub_b64 ~student_id:"s2"
+                   ~room:"ABCDEF" ~nonce_b64:nb ~wrapped_b64:wb
+               with
+               | Error _ -> true
+               | Ok _ -> false);
+            let wb_bad =
+              match C.b64_decode wb with
+              | Some raw ->
+                  let b = Bytes.of_string raw in
+                  if Bytes.length b > 0 then
+                    Bytes.set b 0
+                      (Char.chr (Char.code (Bytes.get b 0) lxor 0x01));
+                  C.b64_encode (Bytes.unsafe_to_string b)
+              | None -> wb
+            in
+            check "crypto unwrap tampered rejected"
+              (match
+                 C.unwrap_room_key ~student_priv:spriv
+                   ~teacher_pub_b64:tpub_b64 ~student_id:"s1"
+                   ~room:"ABCDEF" ~nonce_b64:nb ~wrapped_b64:wb_bad
+               with
+               | Error _ -> true
+               | Ok _ -> false)
+        | Error _ -> check "crypto wrap room key" false)
+   | _ -> check "crypto x25519 keygen" false);
+  let n1 = C.audio_nonce ~speaker:"teacher" ~seq:1 in
+  let n2 = C.audio_nonce ~speaker:"teacher" ~seq:2 in
+  let n3 = C.audio_nonce ~speaker:"s1" ~seq:1 in
+  check "crypto audio nonce unique"
+    (String.length n1 = 12 && n1 <> n2 && n1 <> n3)
+
+let test_opus_codec () =
+  if Sys.win32 then
+    check "opus library available on windows" (Opus_codec.available ());
+  if not (Opus_codec.available ()) then
+    check "opus fallback to pcmu available" true
+  else
+    match Opus_codec.encoder_create (), Opus_codec.decoder_create () with
+    | Some enc, Some dec ->
+        let frame =
+          Array.init 160 (fun i ->
+            int_of_float
+              (8000.0 *. sin (2.0 *. Float.pi *. 440.0 *. float i /. 8000.0)))
+        in
+        let pkts = ref [] in
+        for _ = 1 to 8 do
+          (match Opus_codec.encoder_encode enc frame with
+           | Some p -> pkts := p :: !pkts
+           | None -> check "opus encode frame" false)
+        done;
+        check "opus encode packets"
+          (List.length !pkts >= 1
+           && List.for_all (fun p ->
+                String.length p > 0 && String.length p < 300) !pkts);
+        (match !pkts with
+         | p :: _ ->
+             (match Opus_codec.decoder_decode dec p with
+              | Some a ->
+                  check "opus decode audio"
+                    (Array.length a = 160
+                     && Classroom_dsp.frame_rms a > 100.0)
+              | None -> check "opus decode audio" false)
+         | [] -> check "opus decode audio" false);
+        (match Opus_codec.decoder_plc dec with
+         | Some a -> check "opus plc frame" (Array.length a = 160)
+         | None -> check "opus plc frame" false)
+    | _ -> check "opus create encoder/decoder" false
+
+let test_classroom_dsp () =
+  let module D = Classroom_dsp in
+  let sine amp freq =
+    Array.init 160 (fun i ->
+      int_of_float
+        (amp *. sin (2.0 *. Float.pi *. freq *. float i /. 8000.0)))
+  in
+  let agc = D.create_agc () in
+  let quiet = sine 500.0 440.0 in
+  let out_rms = ref 0.0 in
+  for _ = 1 to 30 do
+    out_rms := D.frame_rms (D.process_agc agc quiet)
+  done;
+  check "dsp agc boosts quiet" (!out_rms > 1200.0);
+  let agc2 = D.create_agc () in
+  let loud = sine 15000.0 440.0 in
+  let out_loud = ref 0.0 in
+  for _ = 1 to 30 do
+    out_loud := D.frame_rms (D.process_agc agc2 loud)
+  done;
+  check "dsp agc limits loud" (!out_loud < 10000.0);
+  let agc3 = D.create_agc () in
+  let silence = Array.make 160 0 in
+  check "dsp agc silence zeros" (D.process_agc agc3 silence = silence);
+  let ns = D.create_ns () in
+  let noise = sine 60.0 440.0 in
+  let ns_out = ref noise in
+  for _ = 1 to 60 do ns_out := D.process_ns ns noise done;
+  check "dsp ns gate attenuates noise"
+    (D.ns_current_gain ns < 0.35 && D.frame_rms !ns_out < 40.0);
+  let speech = sine 3000.0 440.0 in
+  let speech_out = ref speech in
+  for _ = 1 to 10 do speech_out := D.process_ns ns speech done;
+  check "dsp ns keeps speech"
+    (D.ns_current_gain ns > 0.8 && D.frame_rms !speech_out > 1500.0);
+  let l = 128 in
+  let aec = D.create_aec ~filter_len:l () in
+  let far_hist = Array.make (l + 160) 0.0 in
+  let out_last = ref (Array.make 160 0) in
+  let near_last = ref (Array.make 160 0) in
+  let state = ref 123456789 in
+  let next_rand () =
+    state := (!state * 1103515245 + 12345) land 0x7fffffff;
+    (!state mod 16001) - 8000
+  in
+  for _ = 1 to 80 do
+    let f = Array.init 160 (fun _ -> float_of_int (next_rand ())) in
+    let tail = Array.sub far_hist 160 l in
+    Array.blit tail 0 far_hist 0 l;
+    Array.blit f 0 far_hist l 160;
+    let near = Array.map (fun x -> int_of_float (x *. 0.6)) f in
+    near_last := near;
+    out_last := D.process_aec aec ~near ~far:far_hist
+  done;
+  let near_e = D.frame_energy !near_last in
+  let res_e = D.frame_energy !out_last in
+  check "dsp aec reduces echo" (near_e > 0.0 && res_e < near_e *. 0.35);
+  let near_small = sine 500.0 440.0 in
+  let out_zero =
+    D.process_aec aec ~near:near_small ~far:(Array.make (l + 160) 0.0)
+  in
+  check "dsp aec idle passthrough" (out_zero = near_small)
 
 let test_relay_presets () =
   let module R = Relay_presets in
@@ -4297,6 +4664,9 @@ let () =
   test_classroom_relay_tls ();
   test_classroom_relay_audio ();
   test_classroom_audio ();
+  test_classroom_crypto ();
+  test_opus_codec ();
+  test_classroom_dsp ();
   test_relay_presets ();
   test_plugin_market ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;

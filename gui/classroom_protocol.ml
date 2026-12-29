@@ -71,6 +71,8 @@ type audio_state = {
   ause_codec : string;
   ause_udp_port : int;
   ause_muted_ids : string list;
+  ause_encrypted : bool;
+  ause_pubkey : string;
 }
 
 let empty_audio_state = {
@@ -83,6 +85,8 @@ let empty_audio_state = {
   ause_codec = "pcmu";
   ause_udp_port = 0;
   ause_muted_ids = [];
+  ause_encrypted = false;
+  ause_pubkey = "";
 }
 
 type question_kind =
@@ -185,8 +189,14 @@ type message =
   | Audio_hello of {
       ah_codecs : string list;
       ah_udp_port : int;
+      ah_pubkey : string;
     }
   | Audio_state of audio_state
+  | Audio_key of {
+      ak_student_id : string;
+      ak_nonce : string;
+      ak_wrapped : string;
+    }
   | Audio_floor_request
   | Audio_floor_grant of {
       afg_student_id : string;
@@ -992,6 +1002,8 @@ let audio_state_to_json (s : audio_state) : Yojson.Basic.t =
     ("codec", `String s.ause_codec);
     ("udp_port", `Int (max 0 s.ause_udp_port));
     ("muted_ids", json_string_list s.ause_muted_ids);
+    ("encrypted", `Bool s.ause_encrypted);
+    ("pubkey", `String s.ause_pubkey);
   ]
 
 let audio_state_of_json (j : Yojson.Basic.t) : audio_state option =
@@ -1013,6 +1025,8 @@ let audio_state_of_json (j : Yojson.Basic.t) : audio_state option =
             (match List.assoc_opt "muted_ids" f with
              | Some j -> j
              | None -> `List []);
+        ause_encrypted = bool_ "encrypted" f false;
+        ause_pubkey = str "pubkey" f "";
       }
   | _ -> None
 
@@ -1101,8 +1115,14 @@ let message_to_json (m : message) : Yojson.Basic.t =
   | Audio_hello h -> msg_base "audio_hello" [
       ("codecs", json_string_list h.ah_codecs);
       ("udp_port", `Int (max 0 h.ah_udp_port));
+      ("pubkey", `String h.ah_pubkey);
     ]
   | Audio_state s -> msg_base "audio_state" [("state", audio_state_to_json s)]
+  | Audio_key k -> msg_base "audio_key" [
+      ("student_id", `String k.ak_student_id);
+      ("nonce", `String k.ak_nonce);
+      ("wrapped", `String k.ak_wrapped);
+    ]
   | Audio_floor_request -> msg_base "audio_floor_request" []
   | Audio_floor_grant g -> msg_base "audio_floor_grant" [
       ("student_id", `String g.afg_student_id);
@@ -1271,6 +1291,7 @@ let message_of_json (j : Yojson.Basic.t) : (message, string) result =
                     | Some j -> j
                     | None -> `List []);
                ah_udp_port = max 0 (int "udp_port" fields 0);
+               ah_pubkey = str "pubkey" fields "";
              })
          | "audio_state" ->
              (match List.assoc_opt "state" fields with
@@ -1279,6 +1300,12 @@ let message_of_json (j : Yojson.Basic.t) : (message, string) result =
                    | Some s -> Ok (Audio_state s)
                    | None -> Error "invalid audio_state payload")
               | None -> Error "audio_state missing state")
+         | "audio_key" ->
+             Ok (Audio_key {
+               ak_student_id = str "student_id" fields "";
+               ak_nonce = str "nonce" fields "";
+               ak_wrapped = str "wrapped" fields "";
+             })
          | "audio_floor_request" -> Ok Audio_floor_request
          | "audio_floor_grant" ->
              Ok (Audio_floor_grant {
