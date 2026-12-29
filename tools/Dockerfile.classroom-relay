@@ -11,7 +11,7 @@ COPY tools/classroom-relay.py /app/classroom-relay.py
 RUN useradd --system --uid 10001 --no-create-home relay
 USER relay
 
-EXPOSE 8766
+EXPOSE 8766 8767/udp
 
 ENTRYPOINT ["python3", "/app/classroom-relay.py"]
-CMD ["--host", "0.0.0.0", "--port", "8766", "--quiet", "--max-students", "100", "--max-conn-per-ip", "30", "--max-rooms-per-ip", "10", "--room-create-limit", "20", "--room-create-window", "60", "--max-rooms", "1000", "--max-msg-bytes", "1048576", "--idle-timeout", "120"]
+CMD ["--host", "0.0.0.0", "--port", "8766", "--quiet", "--max-students", "100", "--max-conn-per-ip", "30", "--max-rooms-per-ip", "10", "--room-create-limit", "20", "--room-create-window", "60", "--max-rooms", "1000", "--max-msg-bytes", "1048576", "--idle-timeout", "120", "--audio-host", "0.0.0.0", "--audio-port", "8767"]

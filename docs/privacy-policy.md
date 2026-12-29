@@ -4,7 +4,7 @@
 **Operator**: iLifeiTech ("we", "us")
 **App**: Learning A Book desktop application (Microsoft Store distribution)
 
-> The app works offline by default: no account or sign-in is required, and your reading, notes, highlights and local settings are not uploaded. The app connects to a service and processes necessary data only when you actively use an optional online feature (selected-text translation, plugin market, external AI assistant plugin, classroom mode, etc.). This policy describes data handling for the current version and optional online features planned for the future.
+> The app works offline by default: no account or sign-in is required, and your reading, notes, highlights and local settings are not uploaded. The app connects to a service and processes necessary data only when you actively use an optional online feature (selected-text translation, plugin market, external AI assistant plugin, classroom mode and real-time classroom voice, etc.). This policy describes data handling for the current version and optional online features planned for the future.
 
 ---
 
@@ -23,7 +23,7 @@ This data is stored in the local data directory:
 - `%LOCALAPPDATA%\LearningABook` (new Windows installations);
 - `%USERPROFILE%\.local\share\learningabook` (kept for machines with existing data from older versions).
 
-The current version contains no ads, analytics, crash telemetry or third-party tracking SDKs. It does not request contacts, location or camera access; the current version does not use the microphone. If classroom voice is offered in the future, we will ask for your action/consent before enabling it and update this policy. The app does not require administrator privileges.
+The current version contains no ads, analytics, crash telemetry or third-party tracking SDKs. It does not request contacts, location or camera access; the current version uses the microphone only when you actively enable classroom real-time voice, does not record by default, and stops capture and transmission as soon as you turn the microphone off or leave the classroom. The app does not require administrator privileges.
 
 You can delete notes/highlights in the app at any time, or delete the data directory above to erase all local data.
 
@@ -35,6 +35,7 @@ Data is transmitted over the network only when you enable or actively use the fo
 - **Plugin market and external plugins**: the app fetches the plugin index and packages from the market URL you enter. External plugins (for example the sample AI assistant) may send selected text to the endpoint configured for that plugin. Data handling by external plugins is also governed by their provider/configuration; the app shows requested plugin permissions before enabling.
 - **Classroom mode (LAN)**: teacher and student devices connect directly on the local network. Interaction data includes nicknames, roles, room code, textbook fingerprint and title/author, current/total pages, highlight positions/color/style, chat messages, polls, quizzes and raised hands. **Textbook files, covers, full-page images, OCR text and book text are never transmitted.** LAN mode does not pass through our servers.
 - **Classroom mode (public relay)**: if the teacher enters a relay URL, teachers and students connect to that relay server (which may be self-hosted, third-party, or a node we provide). While forwarding, the relay processes: room code, nickname, role, IP address and connection metadata, textbook fingerprint and title/author, current/total pages, highlight positions/color/style (no book text), and chat/poll/quiz/hand messages. In the current design the relay forwards messages in memory and does not write message content to disk; official nodes log only connection/room/error metadata by default. If you use a relay operated by someone else, that operator's privacy practices apply. Use `wss://` encrypted connections where possible.
+- **Classroom real-time voice**: the app captures microphone audio only after you actively enable classroom voice and confirm the microphone prompt. Audio is encoded as G.711 μ-law 8kHz mono frames and sent in real time over UDP (or relayed through the teacher's UDP socket on a LAN) to participants in the same classroom. The relay only forwards audio frames by room and does not store, record or log audio content. Capture stops immediately when you turn the microphone off, leave the classroom or disconnect; no audio files are saved by default. Voice UDP frames are not end-to-end encrypted in the current version (control signaling uses WSS), so avoid sensitive content on untrusted networks.
 - **External links**: clicking buttons such as "Terms of Service", "Privacy Policy" or "Report Copyright" opens external pages in the system browser or mail client; those sites are governed by their own privacy policies.
 
 Classroom records and quiz results are written to the local data directory only when you explicitly save or export them.
@@ -46,7 +47,7 @@ If a future version offers any of the following online features, we will collect
 - **Account registration and sign-in**: email address, phone number, username, verification codes, password stored as an irreversible digest, or third-party sign-in identifiers (if applicable);
 - **Cloud sync**: your reading progress, notes, highlights, bookmarks and settings, to sync across your devices;
 - **Online learning content**: course/material access records, learning progress, quiz records, etc.;
-- **Classroom real-time voice** (not yet available): audio is captured and forwarded in real time only to participants in the same classroom after you enable the microphone; no audio is recorded or stored by default. If recording/playback is offered in the future, we will ask for explicit consent separately and save locally by default;
+- **Classroom recording/playback and captions** (not yet available): if offered in a future version, we will ask for explicit consent separately and save locally by default; current real-time voice does not record or store audio by default;
 - **Purchase records** (if applicable): order ID, purchased items, payment status (payments are processed by the payment provider; we do not store full card numbers);
 - **Device and log information**: device model, OS version, app version, IP address, and interaction logs, used for account security, troubleshooting and abuse prevention.
 

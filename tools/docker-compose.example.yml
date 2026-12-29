@@ -2,9 +2,10 @@
 # 在仓库根目录执行：
 #   docker compose -f tools/docker-compose.example.yml up -d --build
 # 注意：
-#   1. 中继只映射到宿主机 127.0.0.1:8766，由宿主机 Caddy/Nginx 终止 TLS 并反代 443；
-#   2. 生产环境若不使用 TLS 反向代理，请勿把明文 8766 暴露到公网；
-#   3. 如果要进行本地压测，请把 command 中的限流参数改为 0 或使用更大的上限。
+#   1. 中继 TCP 只映射到宿主机 127.0.0.1:8766，由宿主机 Caddy/Nginx 终止 TLS 并反代 443；
+#   2. 语音 UDP 8767 需要客户端直接访问，按需在防火墙/安全组放行 UDP 8767；
+#   3. 生产环境若不使用 TLS 反向代理，请勿把明文 8766 暴露到公网；
+#   4. 如果要进行本地压测，请把 command 中的限流参数改为 0 或使用更大的上限。
 services:
   classroom-relay:
     build:
@@ -13,6 +14,7 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8766:8766"
+      - "8767:8767/udp"
     command:
       - --host
       - 0.0.0.0
@@ -35,6 +37,10 @@ services:
       - "1048576"
       - --idle-timeout
       - "120"
+      - --audio-host
+      - 0.0.0.0
+      - --audio-port
+      - "8767"
     read_only: true
     tmpfs:
       - /tmp

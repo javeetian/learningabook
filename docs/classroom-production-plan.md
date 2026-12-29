@@ -1,6 +1,6 @@
 # 课堂长期公网运营、版权合规与实时语音计划
 
-**状态**：阶段 0（版权与合规）与阶段 1 的代码/运营骨架（节点预设、健康指标、Docker/Compose 示例、压测脚本与部署文档）已实施（2026-12-29）；实际云服务器采购部署、阶段 2–4（实时语音 MVP、音质与规模、公开运营收尾）待实施。本文档记录课堂模式从“局域网 / 单中继演示”升级为“长期多地区公网服务 + 真实课堂语音互动”的目标、风险、技术方案与实施阶段。
+**状态**：阶段 0（版权与合规）、阶段 1 运营骨架与 **阶段 2 实时语音 MVP** 已实施（2026-12-29）；实际云服务器采购部署、阶段 3–4（Opus/AEC/WSS 音频降级、音质与规模、公开运营收尾）待实施。本文档记录课堂模式从“局域网 / 单中继演示”升级为“长期多地区公网服务 + 真实课堂语音互动”的目标、风险、技术方案与实施阶段。
 **相关代码**：`gui/classroom_protocol.ml`、`gui/classroom_session.ml`、`gui/classroom_plugin.ml`、`gui/ws_client.ml`、`gui/tls_support.ml`、`gui/http_client.ml`、`tools/classroom-relay.py`、`docs/classroom-plan.md`、`docs/tls-plan.md`
 
 ## 一、目标与原则
@@ -215,6 +215,17 @@ UDP 音频帧建议二进制固定头（小端/网络序）：
   - 模拟 1%–5% 丢包与 50–200ms 抖动下的听感与延迟；
 - 上线前负载测试：单节点多教室并发语音时的 CPU/带宽/UDP 包转发能力，决定是否加地区节点或改为服务端混音/Opus。
 
+### 4.7 阶段 2 语音 MVP 实施记录（2026-12-29，已完成）
+
+- **协议**：`Classroom_protocol` 新增 `audio_hello`、`audio_state`（enabled/teacher_muted/all_muted/allowed_student_id/allowed_student_name/speaking/codec/udp_port/muted_ids）、`audio_floor_request`、`audio_floor_grant`、`audio_floor_release`、`audio_mute` 消息及编解码；`Welcome` 新增 LAN 音频 token/port 字段（relay 模式为 0，不覆盖中继分配的凭据）；`generate_audio_token` 生成 16 位十六进制 token。
+- **音频纯逻辑**：新增 `gui/classroom_audio.ml`：G.711 μ-law（PCMU）编解码、64 字节固定 UDP 帧头（magic `LABA`、version、codec、flags、seq、ts_ms、16 字节 token、最多 32 字节 speaker、payload 最多 1024 字节）、hello 帧标志、抖动缓冲（80ms 起始延迟、乱序按序播放、重复/过期/跳号处理、缺包插入静音、超时/静音后流重建）与 8k→设备采样率线性插值重采样/双路混音。
+- **会话层 UDP 与状态机**：`Classroom_session` 新增快照 `snap_audio`/`snap_audio_available` 与音频 UDP 线程：教师 LAN 模式下绑定同端口 UDP 作为本机音频中继（按 conn token/学生 id 校验来源、绑定学生 UDP 地址、转发给其他学生并本地入队）；学生 LAN 与 relay 模式使用临时 UDP 套接字向教师/中继发送 hello 与音频帧、校验来源地址；relay `relay_join` 携带 `student_id`，`relay_ok` 返回 `audio_token/audio_port/audio_codec`。实现 `set_audio_enabled`、`set_teacher_muted`、`set_all_audio_muted`、`mute_audio_student`、`grant_audio_floor`、`request_audio_floor`、`release_audio_floor`、`send_audio_frame`、`poll_audio_frames`；学生离开/成员掉线自动清理发言权/静音/排队。
+- **中继（`tools/classroom-relay.py`）**：新增 `--audio-port`（默认 0 关闭）与 `--audio-host`；每个已加入连接分配随机音频 token，校验 token、来源地址绑定与说话者 `classroom_id` 后按房间转发给其他成员；hello 仅登记地址不转发；离开/被踢/房间关闭清理 token 与地址；不记录音频内容。部署示例（systemd/Dockerfile/Compose）已开启 UDP 8767 并更新 [relay-deploy.md](relay-deploy.md)。
+- **设备封装与界面**：新增 `gui/sdl_audio_stub.c` + `gui/sdl_audio.ml`（动态加载 SDL2 音频，非阻塞 `SDL_DequeueAudio`/`SDL_QueueAudio`，自动选择设备频率/声道并重采样）与 `gui/classroom_voice.ml`（播放线程拉取会话音频→抖动缓冲→混音→输出；采集线程降采样到 8k 单声道→μ-law→`send_audio_frame`，含音量幅度估算与权限撤销自动停止）；`gui/classroom_plugin.ml` 右侧课堂页签新增「语音」区：教师开启/关闭语音、麦克风开/关（首次弹窗说明用途并保存 `classroom_mic_notice_ack`）、全体静音、允许/收回发言、静音/取消静音被允许学生、举手申请列表；学生申请/取消申请、麦克风开/关、结束发言、静音/全员静音提示、音量条与耳机提示；离开/关闭/断线时停止采集与播放。新增 27 个 i18n 键（48 种语言，共 475 键）。
+- **隐私/协议更新**：更新 [privacy-policy.md](privacy-policy.md)/[privacy-policy-zh.md](privacy-policy-zh.md) 与 [terms-of-service.md](terms-of-service.md)/[terms-of-service-zh.md](terms-of-service-zh.md)（当前版本已提供实时语音：用户主动开启才采集、默认不录音、UDP 帧当前未加密、中继不存音频）。
+- **测试**：核心测试新增 μ-law 回环/混合/重采样、UDP 帧编解码与异常帧拒绝、抖动缓冲顺序/丢包/重复/超时重置、全部 `audio_*` 协议消息往返、LAN 语音 UDP 回环（教师/学生发言、静音、解除、收回、未授权拒绝）、真实中继 UDP 语音测试（relay 分配 token/端口、教师与学生会话经中继双向转发、伪造 token 丢弃、非允许学生拒绝、跨教室隔离、离开清理发言权），总 **905 checks，0 failures**。
+- **当前限制（后续阶段）**：仅 μ-law 8kHz（~8KB/s/路，未上 Opus）；无 AEC/降噪/AGC（建议耳机）；UDP 音频帧未加密；仅支持一个学生发言权；无 WSS 音频降级；无音频设备选择/增益设置 UI；中继语音未做压测与多地区优化；实际声卡采集/播放需在有麦克风/扬声器的机器上手动验收。
+
 ## 五、实施阶段（建议顺序）
 
 ### 阶段 0：版权与合规先行（P0）
@@ -226,11 +237,8 @@ UDP 音频帧建议二进制固定头（小端/网络序）：
 - 剩余人工：购买 1 个长期节点（建议新加坡/香港/东京 2 核 4G）并部署、替换预设中的 `example.com` 为真实域名、在真实节点上 wss 压测记录容量、按地区增加节点。
 
 ### 阶段 2：语音 MVP（P1）
-- 新增 `audio_*` 控制消息与 UDP 音频转发；
-- μ-law 8kHz 单声道 + 抖动缓冲；
-- 教师广播、学生举手/允许发言、静音/全体静音、说话人提示；
-- 音频采集/播放封装（SDL2 audio 或 C stub）与基本 UI；
-- 核心/回环/UI 测试与 i18n。
+- 已完成（2026-12-29）：WebSocket 控制消息 `audio_*` 与 UDP 音频转发（LAN 教师 UDP 中继 + 公网中继 `--audio-port`）；μ-law 8kHz 单声道帧 + 抖动缓冲/混音/重采样；教师广播、学生申请/允许发言、全体/个人静音、说话人提示；SDL2 音频采集/播放封装与右侧课堂页签语音 UI（首次麦克风提示）；核心/回环/中继测试与隐私协议更新；详见 4.7 节。
+- 仍需手动验收：两台 Windows 实例经本地/公网中继真实听感、静音/收回/断线重连、丢包/抖动听感。
 
 ### 阶段 3：语音质量与规模（P2）
 - Opus、VAD/DTX、PLC、噪声门/AGC/AEC；

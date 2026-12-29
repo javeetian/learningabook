@@ -19,6 +19,7 @@
 用法:
   python tools/classroom-relay.py --port 8766
   python tools/classroom-relay.py --host 0.0.0.0 --port 8766 --cert cert.pem --key key.pem
+  python tools/classroom-relay.py --port 8766 --audio-port 8767   # 开启课堂实时语音 UDP 转发
 """
 
 import argparse
@@ -27,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import socket
 import ssl
 import struct
@@ -39,6 +41,16 @@ ROOM_RE = re.compile(r"^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$")
 MAX_HTTP_HEADER = 16 * 1024
 MAX_FRAME_PAYLOAD = 1024 * 1024
 MAX_NAME_CHARS = 100
+
+# 课堂实时语音 UDP 帧头（与 gui/classroom_audio.ml 保持一致）
+AUDIO_MAGIC = b"LABA"
+AUDIO_VERSION = 1
+AUDIO_CODEC_PCMU = 1
+AUDIO_FLAG_HELLO = 1
+AUDIO_HEADER_SIZE = 64
+AUDIO_MAX_PAYLOAD = 1024
+AUDIO_TOKEN_BYTES = 16
+AUDIO_SPEAKER_BYTES = 32
 
 
 class ProtocolError(Exception):
@@ -258,8 +270,11 @@ class Client:
         self.conn_id = conn_id
         self.role = None
         self.client_id = None
+        self.classroom_id = None
         self.room = None
         self.name = ""
+        self.audio_token = None
+        self.audio_addr = None
 
 
 class Room:
@@ -274,7 +289,7 @@ class Hub:
     def __init__(self, max_students, max_msg_bytes=MAX_FRAME_PAYLOAD,
                  max_conn_per_ip=30, max_rooms_per_ip=10,
                  room_create_limit=20, room_create_window=60,
-                 max_rooms=1000):
+                 max_rooms=1000, audio_port=0):
         self.max_students = max_students
         self.max_msg_bytes = max_msg_bytes
         self.max_conn_per_ip = max_conn_per_ip
@@ -282,11 +297,14 @@ class Hub:
         self.room_create_limit = room_create_limit
         self.room_create_window = max(1, room_create_window)
         self.max_rooms = max_rooms
+        self.audio_port = max(0, audio_port)
+        self.audio_sock = None
         self.lock = threading.RLock()
         self.rooms = {}
         self.ip_conns = {}
         self.ip_rooms = {}
         self.room_create_history = {}
+        self.audio_tokens = {}
 
     def room_count(self):
         with self.lock:
@@ -327,7 +345,42 @@ class Hub:
             self.room_create_history.pop(ip, None)
         return hist
 
-    def join(self, client, role, room_raw, name):
+    def _sanitize_classroom_id(self, raw, fallback):
+        if isinstance(raw, str):
+            s = raw.strip()
+            if 0 < len(s) <= AUDIO_SPEAKER_BYTES and all(0x20 <= ord(ch) < 127 for ch in s):
+                return s
+        return fallback
+
+    def _issue_audio_token(self, client):
+        if self.audio_port <= 0:
+            return None
+        token = secrets.token_hex(8)
+        while token in self.audio_tokens:
+            token = secrets.token_hex(8)
+        client.audio_token = token
+        client.audio_addr = None
+        self.audio_tokens[token] = client
+        return token
+
+    def _unregister_audio(self, client):
+        if client.audio_token:
+            if self.audio_tokens.get(client.audio_token) is client:
+                self.audio_tokens.pop(client.audio_token, None)
+            client.audio_token = None
+        client.audio_addr = None
+
+    def _audio_ok_fields(self, client):
+        token = self._issue_audio_token(client)
+        if not token:
+            return {}
+        return {
+            "audio_token": token,
+            "audio_port": self.audio_port,
+            "audio_codec": "pcmu",
+        }
+
+    def join(self, client, role, room_raw, name, classroom_id_raw=""):
         room_code = str(room_raw or "").strip().upper()
         if not ROOM_RE.match(room_code):
             return None, "invalid room code"
@@ -361,18 +414,21 @@ class Hub:
                                 self._prune_room_history(other, now)
                 client.role = "teacher"
                 client.client_id = "teacher"
+                client.classroom_id = "teacher"
                 client.room = room_code
                 client.name = name
                 room = Room(room_code, client)
                 self.rooms[room_code] = room
                 self.ip_rooms[ip] = self.ip_rooms.get(ip, 0) + 1
                 log("room %s created by %s" % (room_code, ip))
-                return {
+                ok = {
                     "type": "relay_ok",
                     "role": "teacher",
                     "room": room_code,
                     "client_id": "teacher",
-                }, None
+                }
+                ok.update(self._audio_ok_fields(client))
+                return ok, None
         elif role == "student":
             with self.lock:
                 room = self.rooms.get(room_code)
@@ -387,18 +443,22 @@ class Hub:
                     sid = "s%d" % room.next_student
                 client.role = "student"
                 client.client_id = sid
+                client.classroom_id = self._sanitize_classroom_id(classroom_id_raw, sid)
                 client.room = room_code
                 client.name = name
                 room.students[sid] = client
                 teacher = room.teacher
                 log("student %s joined room %s" % (sid, room_code))
             teacher.conn.send_json({"type": "relay_joined", "from": sid})
-            return {
+            ok = {
                 "type": "relay_ok",
                 "role": "student",
                 "room": room_code,
                 "client_id": sid,
-            }, None
+            }
+            with self.lock:
+                ok.update(self._audio_ok_fields(client))
+            return ok, None
         else:
             return None, "invalid role"
 
@@ -450,6 +510,8 @@ class Hub:
             if room is None:
                 return
             target = room.students.pop(target_id, None)
+            if target is not None:
+                self._unregister_audio(target)
             teacher = room.teacher
         if target is not None:
             # 不记录 reason 文本，避免教师端任意文本进入日志
@@ -470,6 +532,9 @@ class Hub:
                 del self.rooms[client.room]
                 students_to_close = list(room.students.values())
                 room.students.clear()
+                self._unregister_audio(client)
+                for s in students_to_close:
+                    self._unregister_audio(s)
                 ip = addr_ip(client.conn.addr)
                 n = self.ip_rooms.get(ip, 0) - 1
                 if n > 0:
@@ -480,12 +545,85 @@ class Hub:
             elif client.role == "student":
                 if room.students.get(client.client_id) is client:
                     del room.students[client.client_id]
+                    self._unregister_audio(client)
                     log("student %s left room %s" % (client.client_id, client.room))
                     teacher = room.teacher
                     teacher.conn.send_json({"type": "relay_left", "from": client.client_id})
         for s in students_to_close:
             s.conn.send_json({"type": "relay_closed", "message": "teacher disconnected"})
             s.conn.send_close(1000, "teacher disconnected")
+
+    def handle_audio_packet(self, data, addr):
+        """校验 UDP 音频帧（token + 说话者 id），并在同一房间内转发给其他成员。"""
+        if self.audio_port <= 0 or len(data) < AUDIO_HEADER_SIZE:
+            return
+        if data[:4] != AUDIO_MAGIC or data[4] != AUDIO_VERSION:
+            return
+        if data[5] != AUDIO_CODEC_PCMU:
+            return
+        flags = data[6]
+        speaker_len = data[7]
+        if speaker_len < 1 or speaker_len > AUDIO_SPEAKER_BYTES:
+            return
+        payload_len = len(data) - AUDIO_HEADER_SIZE
+        if payload_len > AUDIO_MAX_PAYLOAD:
+            return
+        if (flags & AUDIO_FLAG_HELLO) and payload_len != 0:
+            return
+        raw_token = data[16:16 + AUDIO_TOKEN_BYTES].split(b"\x00", 1)[0]
+        try:
+            token = raw_token.decode("ascii")
+        except UnicodeDecodeError:
+            return
+        if not token:
+            return
+        try:
+            speaker = data[32:32 + speaker_len].decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return
+        targets = []
+        with self.lock:
+            client = self.audio_tokens.get(token)
+            if client is None or client.room is None or client.role is None:
+                return
+            if client.conn.closed:
+                return
+            if speaker != client.classroom_id:
+                return
+            if client.audio_addr is None:
+                client.audio_addr = addr
+            elif client.audio_addr != addr:
+                return
+            if flags & AUDIO_FLAG_HELLO:
+                return
+            room = self.rooms.get(client.room)
+            if room is None:
+                return
+            for other in [room.teacher] + list(room.students.values()):
+                if other is client:
+                    continue
+                if other.audio_token and other.audio_addr is not None:
+                    targets.append(other.audio_addr)
+            sock = self.audio_sock
+        if sock is None:
+            return
+        for target in targets:
+            try:
+                sock.sendto(data, target)
+            except OSError:
+                pass
+
+
+def audio_loop(hub, sock):
+    while True:
+        try:
+            data, addr = sock.recvfrom(4096)
+        except OSError:
+            break
+        try:
+            hub.handle_audio_packet(data, addr)
+        except Exception as exc:
+            log("audio error: %s" % exc)
 
 
 def handle_http_non_ws(conn, method, path, hub):
@@ -557,6 +695,7 @@ def handle_connection(raw_sock, addr, hub, ssl_context, idle_timeout):
             str(join_msg.get("role", "")),
             join_msg.get("room", ""),
             join_msg.get("name", ""),
+            join_msg.get("student_id", ""),
         )
         if err is not None:
             conn.send_json({"type": "relay_error", "message": err})
@@ -620,6 +759,10 @@ def main():
     parser.add_argument("--cert", default="", help="TLS certificate PEM (enables wss://)")
     parser.add_argument("--key", default="", help="TLS private key PEM")
     parser.add_argument("--max-students", type=int, default=100)
+    parser.add_argument("--audio-port", type=int, default=0,
+                        help="enable classroom voice UDP relay on this port (0 = disabled, e.g. 8767)")
+    parser.add_argument("--audio-host", default="0.0.0.0",
+                        help="UDP bind address for classroom voice (default 0.0.0.0)")
     parser.add_argument("--max-conn-per-ip", type=int, default=30,
                         help="max concurrent connections per IP address (0 = unlimited)")
     parser.add_argument("--max-rooms-per-ip", type=int, default=10,
@@ -650,6 +793,9 @@ def main():
             parser.error("--cert and --key must be provided together")
         ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ssl_context.load_cert_chain(args.cert, args.key)
+    audio_port = max(0, args.audio_port)
+    if audio_port > 65535:
+        parser.error("--audio-port must be 0..65535")
     hub = Hub(
         max(1, args.max_students),
         max_msg_bytes=max(1024, args.max_msg_bytes),
@@ -658,7 +804,21 @@ def main():
         room_create_limit=max(0, args.room_create_limit),
         room_create_window=max(1, args.room_create_window),
         max_rooms=max(0, args.max_rooms),
+        audio_port=audio_port,
     )
+    audio_sock = None
+    if audio_port > 0:
+        audio_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        audio_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            audio_sock.bind((args.audio_host, audio_port))
+        except OSError as exc:
+            sys.stderr.write("cannot bind audio UDP port %d: %s\n" % (audio_port, exc))
+            audio_sock.close()
+            sys.exit(2)
+        hub.audio_port = audio_sock.getsockname()[1]
+        hub.audio_sock = audio_sock
+        threading.Thread(target=audio_loop, args=(hub, audio_sock), daemon=True).start()
     idle_timeout = max(0, args.idle_timeout)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -667,8 +827,12 @@ def main():
     port = srv.getsockname()[1]
     scheme = "wss" if ssl_context is not None else "ws"
     display_host = args.host if args.host not in ("0.0.0.0", "::") else "127.0.0.1"
-    print("classroom relay listening on %s://%s:%d/ws (health: /health)" % (
-        scheme, display_host, port), flush=True)
+    if audio_sock is not None:
+        print("classroom relay listening on %s://%s:%d/ws (health: /health, audio: udp %s:%d)" % (
+            scheme, display_host, port, args.audio_host, audio_sock.getsockname()[1]), flush=True)
+    else:
+        print("classroom relay listening on %s://%s:%d/ws (health: /health)" % (
+            scheme, display_host, port), flush=True)
     try:
         while True:
             try:
@@ -697,6 +861,11 @@ def main():
             srv.close()
         except OSError:
             pass
+        if audio_sock is not None:
+            try:
+                audio_sock.close()
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

@@ -60,6 +60,31 @@ type poll_stat = {
   pst_multi : bool;
 }
 
+(* 课堂实时语音控制状态（音频本身走 UDP 帧，见 Classroom_audio） *)
+type audio_state = {
+  ause_enabled : bool;
+  ause_teacher_muted : bool;
+  ause_all_muted : bool;
+  ause_allowed_student_id : string;
+  ause_allowed_student_name : string;
+  ause_speaking : string;
+  ause_codec : string;
+  ause_udp_port : int;
+  ause_muted_ids : string list;
+}
+
+let empty_audio_state = {
+  ause_enabled = false;
+  ause_teacher_muted = true;
+  ause_all_muted = false;
+  ause_allowed_student_id = "";
+  ause_allowed_student_name = "";
+  ause_speaking = "";
+  ause_codec = "pcmu";
+  ause_udp_port = 0;
+  ause_muted_ids = [];
+}
+
 type question_kind =
   | Q_single
   | Q_multiple
@@ -119,6 +144,8 @@ type message =
       w_locked : bool;
       w_members : member list;
       w_highlights : highlight list;
+      w_audio_token : string;
+      w_audio_port : int;
     }
   | Participants of member list
   | Beacon of {
@@ -155,6 +182,21 @@ type message =
     }
   | Poll_stats of poll_stat
   | Poll_end of { pe_poll_id : string }
+  | Audio_hello of {
+      ah_codecs : string list;
+      ah_udp_port : int;
+    }
+  | Audio_state of audio_state
+  | Audio_floor_request
+  | Audio_floor_grant of {
+      afg_student_id : string;
+      afg_allowed : bool;
+    }
+  | Audio_floor_release
+  | Audio_mute of {
+      am_target_id : string;
+      am_muted : bool;
+    }
   | Error_msg of string
   | Leave
   | Ping
@@ -179,6 +221,12 @@ let generate_room_code () : string =
   let n = String.length room_code_alphabet in
   String.init room_code_length (fun _ ->
     room_code_alphabet.[Random.State.int st n])
+
+(** 16 个十六进制字符的会话音频 token（LAN 模式教师分配；公网中继由中继生成） *)
+let generate_audio_token () : string =
+  let st = Random.State.make_self_init () in
+  let hex = "0123456789abcdef" in
+  String.init 16 (fun _ -> hex.[Random.State.int st 16])
 
 (* ── 教材指纹 ── *)
 
@@ -931,6 +979,43 @@ let compute_poll_stat ~(total_students : int) (p : poll)
     pst_multi = p.poll_multi;
   }
 
+(* ── 实时语音控制消息 ── *)
+
+let audio_state_to_json (s : audio_state) : Yojson.Basic.t =
+  `Assoc [
+    ("enabled", `Bool s.ause_enabled);
+    ("teacher_muted", `Bool s.ause_teacher_muted);
+    ("all_muted", `Bool s.ause_all_muted);
+    ("allowed_student_id", `String s.ause_allowed_student_id);
+    ("allowed_student_name", `String s.ause_allowed_student_name);
+    ("speaking", `String s.ause_speaking);
+    ("codec", `String s.ause_codec);
+    ("udp_port", `Int (max 0 s.ause_udp_port));
+    ("muted_ids", json_string_list s.ause_muted_ids);
+  ]
+
+let audio_state_of_json (j : Yojson.Basic.t) : audio_state option =
+  match j with
+  | `Assoc f ->
+      let codec = str "codec" f "pcmu" in
+      let codec = if String.trim codec = "" then "pcmu" else codec in
+      Some {
+        ause_enabled = bool_ "enabled" f false;
+        ause_teacher_muted = bool_ "teacher_muted" f true;
+        ause_all_muted = bool_ "all_muted" f false;
+        ause_allowed_student_id = str "allowed_student_id" f "";
+        ause_allowed_student_name = str "allowed_student_name" f "";
+        ause_speaking = str "speaking" f "";
+        ause_codec = codec;
+        ause_udp_port = max 0 (int "udp_port" f 0);
+        ause_muted_ids =
+          string_list_of_json
+            (match List.assoc_opt "muted_ids" f with
+             | Some j -> j
+             | None -> `List []);
+      }
+  | _ -> None
+
 (* ── 消息编解码 ── *)
 
 let msg_base mtype fields =
@@ -955,6 +1040,8 @@ let message_to_json (m : message) : Yojson.Basic.t =
         ("locked", `Bool w.w_locked);
         ("members", members_to_json w.w_members);
         ("highlights", highlights_to_json w.w_highlights);
+        ("audio_token", `String w.w_audio_token);
+        ("audio_port", `Int (max 0 w.w_audio_port));
       ]
   | Participants ms ->
       msg_base "participants" [("members", members_to_json ms)]
@@ -1011,6 +1098,21 @@ let message_to_json (m : message) : Yojson.Basic.t =
       ]
   | Poll_stats s -> msg_base "poll_stats" [("stats", poll_stat_to_json s)]
   | Poll_end e -> msg_base "poll_end" [("poll_id", `String e.pe_poll_id)]
+  | Audio_hello h -> msg_base "audio_hello" [
+      ("codecs", json_string_list h.ah_codecs);
+      ("udp_port", `Int (max 0 h.ah_udp_port));
+    ]
+  | Audio_state s -> msg_base "audio_state" [("state", audio_state_to_json s)]
+  | Audio_floor_request -> msg_base "audio_floor_request" []
+  | Audio_floor_grant g -> msg_base "audio_floor_grant" [
+      ("student_id", `String g.afg_student_id);
+      ("allowed", `Bool g.afg_allowed);
+    ]
+  | Audio_floor_release -> msg_base "audio_floor_release" []
+  | Audio_mute m -> msg_base "audio_mute" [
+      ("target_id", `String m.am_target_id);
+      ("muted", `Bool m.am_muted);
+    ]
   | Error_msg msg -> msg_base "error" [("message", `String msg)]
   | Leave -> msg_base "leave" []
   | Ping -> msg_base "ping" []
@@ -1072,6 +1174,8 @@ let message_of_json (j : Yojson.Basic.t) : (message, string) result =
                w_highlights = highlights_of_json
                    (match List.assoc_opt "highlights" fields with
                     | Some j -> j | None -> `List []);
+               w_audio_token = str "audio_token" fields "";
+               w_audio_port = max 0 (int "audio_port" fields 0);
              })
          | "participants" ->
              Ok (Participants
@@ -1159,6 +1263,34 @@ let message_of_json (j : Yojson.Basic.t) : (message, string) result =
               | None -> Error "poll_stats missing stats")
          | "poll_end" ->
              Ok (Poll_end { pe_poll_id = str "poll_id" fields "" })
+         | "audio_hello" ->
+             Ok (Audio_hello {
+               ah_codecs =
+                 string_list_of_json
+                   (match List.assoc_opt "codecs" fields with
+                    | Some j -> j
+                    | None -> `List []);
+               ah_udp_port = max 0 (int "udp_port" fields 0);
+             })
+         | "audio_state" ->
+             (match List.assoc_opt "state" fields with
+              | Some j ->
+                  (match audio_state_of_json j with
+                   | Some s -> Ok (Audio_state s)
+                   | None -> Error "invalid audio_state payload")
+              | None -> Error "audio_state missing state")
+         | "audio_floor_request" -> Ok Audio_floor_request
+         | "audio_floor_grant" ->
+             Ok (Audio_floor_grant {
+               afg_student_id = str "student_id" fields "";
+               afg_allowed = bool_ "allowed" fields false;
+             })
+         | "audio_floor_release" -> Ok Audio_floor_release
+         | "audio_mute" ->
+             Ok (Audio_mute {
+               am_target_id = str "target_id" fields "";
+               am_muted = bool_ "muted" fields true;
+             })
          | "error" -> Ok (Error_msg (str "message" fields ""))
          | "leave" -> Ok Leave
          | "ping" -> Ok Ping

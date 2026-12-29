@@ -22,6 +22,7 @@ let last_quiz_dialog_id : string option ref = ref None
 let follow_jump_ref = ref false
 let teacher_pub_sig_ref = ref ""
 let last_remote_sig_ref = ref ""
+let last_voice_sig_ref = ref ""
 
 let load_setting (k : string) : string option =
   match !context_ref with
@@ -188,6 +189,7 @@ let refresh_ui () =
   (try Right_sidebar.refresh () with _ -> ())
 
 let close_old_session () =
+  Classroom_voice.stop_all ();
   (match !session_ref with
    | Some old -> Classroom_session.close_session old
    | None -> ());
@@ -199,6 +201,7 @@ let install_session (_ctx : gui_context) (t : Classroom_session.t) : unit =
   chat_draft_ref := "";
   teacher_quiz_ref := None;
   last_version_ref := -1;
+  last_voice_sig_ref := "";
   last_quiz_dialog_id := None;
   teacher_pub_sig_ref := "";
   last_remote_sig_ref := "";
@@ -246,6 +249,7 @@ let start_student_relay_session (ctx : gui_context) ~(name : string)
       Ok ()
 
 let leave_classroom () =
+  Classroom_voice.stop_all ();
   (match !session_ref with
    | Some t -> Classroom_session.leave_session t
    | None -> ());
@@ -256,9 +260,92 @@ let leave_classroom () =
   follow_jump_ref := false;
   teacher_pub_sig_ref := "";
   last_remote_sig_ref := "";
+  last_voice_sig_ref := "";
   clear_classroom_highlights ();
   (try !apply_layout_mode_ref Reading with _ -> ());
   refresh_ui ()
+
+(* ── 实时语音弹窗与麦克风开关 ── *)
+
+let show_mic_notice_dialog (on_confirm : unit -> unit) : unit =
+  let open Bogue in
+  let c = dialog_colors () in
+  let w = 460 in
+  let content_w = w - 40 in
+  let label_w = content_w - 24 in
+  let title =
+    Layout.resident ~w:label_w ~h:26
+      (Widget.label ~size:17 ~align:Draw.Min
+         ~fg:(Draw.opaque c.dc_text) (Locale.tr "classroom.voice"))
+  in
+  let notice_rooms =
+    wrapped_label_rooms ~w:label_w ~size:12 ~line_h:19
+      ~fg:c.dc_text (Locale.tr "classroom.voice_mic_notice")
+  in
+  let cancel_label = Locale.tr "font.cancel" in
+  let cancel_w = dialog_button_width ~min_w:88 cancel_label in
+  let cancel_btn =
+    make_dialog_button ~w:cancel_w ~h:30 ~text:cancel_label ~primary:false
+      ~action:(fun () -> close_modal ())
+  in
+  let confirm_label = Locale.tr "classroom.voice_mic_on" in
+  let confirm_w = dialog_button_width ~min_w:130 confirm_label in
+  let confirm_btn =
+    make_dialog_button ~w:confirm_w ~h:30 ~text:confirm_label ~primary:true
+      ~action:(fun () ->
+        save_setting "classroom_mic_notice_ack" "1";
+        close_modal ();
+        on_confirm ())
+  in
+  let footer =
+    Layout.flat ~name:"classroom_voice_notice_footer" ~sep:8 ~margins:0
+      (Layout.empty
+         ~w:(max 0 (content_w - confirm_w - cancel_w - 8)) ~h:30 ()
+       :: [confirm_btn; cancel_btn])
+  in
+  let popup =
+    Layout.tower ~name:"classroom_voice_notice_popup" ~sep:10 ~hmargin:20
+      ~vmargin:16 ~align:Draw.Min
+      ~background:(dialog_card_background c)
+      ([title; dialog_separator ~w:label_w ~color:c.dc_line]
+       @ notice_rooms @ [footer])
+  in
+  show_modal popup
+
+let confirm_mic_notice (on_confirm : unit -> unit) : unit =
+  match load_setting "classroom_mic_notice_ack" with
+  | Some "1" -> on_confirm ()
+  | _ -> show_mic_notice_dialog on_confirm
+
+let show_voice_error (msg : string) : unit =
+  show_info_dialog (Locale.tr "classroom.voice_device_error" ^ ": " ^ msg)
+
+let toggle_voice_mic (t : Classroom_session.t) ~(teacher : bool)
+    ~(enable : bool) : unit =
+  if not enable then begin
+    ignore (Classroom_voice.set_mic t false);
+    if teacher then ignore (Classroom_session.set_teacher_muted t true);
+    refresh_ui ()
+  end else
+    confirm_mic_notice (fun () ->
+      if teacher then begin
+        if Classroom_session.set_teacher_muted t false then
+          match Classroom_voice.set_mic t true with
+          | Ok () -> refresh_ui ()
+          | Error msg ->
+              ignore (Classroom_session.set_teacher_muted t true);
+              refresh_ui ();
+              show_voice_error msg
+        else begin
+          refresh_ui ();
+          show_voice_error "microphone is not allowed"
+        end
+      end else
+        match Classroom_voice.set_mic t true with
+        | Ok () -> refresh_ui ()
+        | Error msg ->
+            refresh_ui ();
+            show_voice_error msg)
 
 (* ── 输入弹窗（创建 / 加入课堂） ── *)
 
@@ -1672,6 +1759,226 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                ^ snap.snap_book.bi_title)
           else []
         in
+        let voice_rooms =
+          let audio = snap.snap_audio in
+          let heading =
+            text_rooms ~size:12 ~line_h:18 ~color:accent
+              (Locale.tr "classroom.voice")
+          in
+          let err_rooms =
+            match Classroom_voice.mic_error (),
+                  Classroom_voice.playback_error () with
+            | Some _, _ | _, Some _ ->
+                text_rooms ~size:11 ~line_h:16 ~color:accent
+                  (Locale.tr "classroom.voice_device_error")
+            | None, None -> []
+          in
+          if snap.snap_status <> Classroom_session.Connected then
+            heading
+            @ text_rooms ~size:11 ~line_h:16 ~color:muted
+                (Locale.tr "classroom.voice_unavailable")
+          else if not snap.snap_audio_available then
+            heading
+            @ text_rooms ~size:11 ~line_h:16 ~color:muted
+                (Locale.tr "classroom.voice_unavailable")
+          else if not audio.ause_enabled then begin
+            let controls =
+              if snap.snap_role = Classroom_session.Teacher then
+                let _, btn =
+                  make_button ~primary:true (Locale.tr "classroom.voice_enable")
+                    (fun () ->
+                      if Classroom_session.set_audio_enabled t true then
+                        refresh_ui ())
+                in
+                [btn]
+              else []
+            in
+            heading
+            @ text_rooms ~size:11 ~line_h:16 ~color:muted
+                (Locale.tr "classroom.voice_off")
+            @ controls
+          end else begin
+            let speaking_text =
+              if String.trim audio.ause_speaking = "" then
+                Locale.tr "classroom.voice_idle"
+              else
+                Locale.tr "classroom.voice_speaking" ^ ": "
+                ^ audio.ause_speaking
+            in
+            let speaking_rooms =
+              text_rooms ~size:12 ~line_h:18 ~color:accent speaking_text
+            in
+            let hint_rooms =
+              text_rooms ~size:11 ~line_h:16 ~color:muted
+                (Locale.tr "classroom.voice_headset_hint")
+            in
+            let controls =
+              if snap.snap_role = Classroom_session.Teacher then begin
+                let _, off_btn =
+                  make_button ~primary:false (Locale.tr "classroom.voice_disable")
+                    (fun () ->
+                      ignore (Classroom_voice.set_mic t false);
+                      ignore (Classroom_session.set_audio_enabled t false);
+                      refresh_ui ())
+                in
+                let mic_on = Classroom_voice.mic_active () in
+                let mic_label =
+                  if mic_on then Locale.tr "classroom.voice_mic_off"
+                  else Locale.tr "classroom.voice_mic_on"
+                in
+                let _, mic_btn =
+                  make_button ~primary:(not mic_on) mic_label (fun () ->
+                    toggle_voice_mic t ~teacher:true ~enable:(not mic_on))
+                in
+                let _, all_btn =
+                  make_button ~primary:false
+                    (if audio.ause_all_muted then
+                       Locale.tr "classroom.voice_all_unmute"
+                     else Locale.tr "classroom.voice_all_mute")
+                    (fun () ->
+                      ignore
+                        (Classroom_session.set_all_audio_muted t
+                           (not audio.ause_all_muted));
+                      refresh_ui ())
+                in
+                let allowed_rooms =
+                  if audio.ause_allowed_student_id <> "" then begin
+                    let aid = audio.ause_allowed_student_id in
+                    let aname =
+                      if audio.ause_allowed_student_name <> "" then
+                        audio.ause_allowed_student_name
+                      else aid
+                    in
+                    let is_muted = List.mem aid audio.ause_muted_ids in
+                    let _, revoke_btn =
+                      make_button ~primary:false
+                        (Locale.tr "classroom.voice_revoke")
+                        (fun () ->
+                          ignore
+                            (Classroom_session.grant_audio_floor t aid false);
+                          refresh_ui ())
+                    in
+                    let _, mute_btn =
+                      make_button ~primary:false
+                        (if is_muted then Locale.tr "classroom.voice_unmute"
+                         else Locale.tr "classroom.voice_mute")
+                        (fun () ->
+                          ignore
+                            (Classroom_session.mute_audio_student t aid
+                               (not is_muted));
+                          refresh_ui ())
+                    in
+                    text_rooms
+                      (Locale.tr "classroom.voice_allowed" ^ ": " ^ aname)
+                    @ [revoke_btn; mute_btn]
+                  end else []
+                in
+                let request_rooms =
+                  List.concat_map (fun (h : hand) ->
+                    let _, btn =
+                      make_button ~primary:false
+                        (Locale.tr "classroom.voice_grant" ^ ": "
+                         ^ h.hand_student_name)
+                        (fun () ->
+                          ignore
+                            (Classroom_session.grant_audio_floor t
+                               h.hand_student_id true);
+                          refresh_ui ())
+                    in
+                    text_rooms
+                      (Locale.tr "classroom.voice_request" ^ ": "
+                       ^ h.hand_student_name)
+                    @ [btn]) snap.snap_hands
+                in
+                [off_btn; mic_btn; all_btn] @ allowed_rooms @ request_rooms
+              end else begin
+                let my_id = snap.snap_id in
+                let allowed = audio.ause_allowed_student_id = my_id in
+                let muted_by_teacher =
+                  List.mem my_id audio.ause_muted_ids
+                in
+                let end_btn () =
+                  let _, btn =
+                    make_button ~primary:false
+                      (Locale.tr "classroom.voice_end")
+                      (fun () ->
+                        ignore (Classroom_voice.set_mic t false);
+                        ignore (Classroom_session.release_audio_floor t);
+                        refresh_ui ())
+                  in
+                  [btn]
+                in
+                if audio.ause_all_muted then
+                  text_rooms ~size:11 ~line_h:16 ~color:muted
+                    (Locale.tr "classroom.voice_all_muted")
+                  @ (if allowed then end_btn () else [])
+                else if allowed && muted_by_teacher then
+                  text_rooms ~size:11 ~line_h:16 ~color:muted
+                    (Locale.tr "classroom.voice_you_muted")
+                  @ end_btn ()
+                else if allowed then begin
+                  let mic_on = Classroom_voice.mic_active () in
+                  let _, mic_btn =
+                    make_button ~primary:(not mic_on)
+                      (if mic_on then Locale.tr "classroom.voice_mic_off"
+                       else Locale.tr "classroom.voice_mic_on")
+                      (fun () ->
+                        toggle_voice_mic t ~teacher:false
+                          ~enable:(not mic_on))
+                  in
+                  let _, stop_btn =
+                    make_button ~primary:false
+                      (Locale.tr "classroom.voice_end")
+                      (fun () ->
+                        ignore (Classroom_voice.set_mic t false);
+                        ignore (Classroom_session.release_audio_floor t);
+                        refresh_ui ())
+                  in
+                  let level_rooms =
+                    if mic_on then begin
+                      let level = Classroom_voice.mic_level () in
+                      let n = max 0 (min 10 (level / 10)) in
+                      let bar =
+                        String.make n '#' ^ String.make (10 - n) '.'
+                      in
+                      text_rooms ~size:11 ~line_h:16 ~color:muted
+                        (Locale.tr "classroom.voice_level" ^ ": [" ^ bar ^ "]")
+                    end else []
+                  in
+                  text_rooms ~size:11 ~line_h:16 ~color:accent
+                    (Locale.tr "classroom.voice_granted")
+                  @ [mic_btn; stop_btn] @ level_rooms
+                end else begin
+                  let requested =
+                    List.exists (fun (h : hand) ->
+                      h.hand_student_id = my_id) snap.snap_hands
+                  in
+                  if requested then
+                    text_rooms ~size:11 ~line_h:16 ~color:accent
+                      (Locale.tr "classroom.voice_requested")
+                    @ (let _, cancel_btn =
+                         make_button ~primary:false
+                           (Locale.tr "classroom.voice_cancel_request")
+                           (fun () ->
+                             ignore (Classroom_session.set_hand_raised t false);
+                             refresh_ui ())
+                       in
+                       [cancel_btn])
+                  else
+                    let _, req_btn =
+                      make_button ~primary:true
+                        (Locale.tr "classroom.voice_request")
+                        (fun () ->
+                          ignore (Classroom_session.request_audio_floor t);
+                          refresh_ui ())
+                    in
+                    [req_btn]
+                end
+              end
+            in
+            heading @ speaking_rooms @ controls @ hint_rooms @ err_rooms
+          end
+        in
         let student_control_rooms =
           if snap.snap_role = Classroom_session.Student then begin
             let follow_label =
@@ -2007,6 +2314,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
         in
         status_rooms @ room_rooms @ identity_rooms @ book_rooms
         @ members_rooms @ mismatch_rooms
+        @ voice_rooms
         @ student_control_rooms @ teacher_lock_rooms @ teacher_hands_rooms
         @ chat_heading @ chat_rooms @ [chat_row]
         @ quiz_heading @ quiz_rooms
@@ -2035,7 +2343,18 @@ let rec poll_tick () =
   poll_timer_ref := None;
   (match !session_ref, !context_ref with
    | Some t, Some ctx ->
+       Classroom_voice.sync t;
        let snap = Classroom_session.snapshot t in
+       let voice_sig =
+         Printf.sprintf "%b:%d:%b:%s:%s"
+           (Classroom_voice.mic_active ())
+           (Classroom_voice.mic_level () / 20)
+           (Classroom_voice.playback_active ())
+           (match Classroom_voice.mic_error () with Some s -> s | None -> "")
+           (match Classroom_voice.playback_error () with Some s -> s | None -> "")
+       in
+       let voice_changed = voice_sig <> !last_voice_sig_ref in
+       if voice_changed then last_voice_sig_ref := voice_sig;
        let changed = snap.snap_version <> !last_version_ref in
        if changed then begin
          last_version_ref := snap.snap_version;
@@ -2050,9 +2369,9 @@ let rec poll_tick () =
                 last_quiz_dialog_id := Some q.quiz_id;
                 show_quiz_answer_dialog t q
               end
-          | _ -> ());
-         refresh_ui ()
+          | _ -> ())
        end;
+       if changed || voice_changed then refresh_ui ();
        (match snap.snap_role with
         | Classroom_session.Teacher ->
             publish_teacher_now ctx t ~force:false
@@ -2105,6 +2424,7 @@ let on_gui_load (ctx : gui_context) =
 
 let on_gui_unload () =
   stop_polling ();
+  Classroom_voice.stop_all ();
   (match !session_ref with
    | Some t -> Classroom_session.close_session t; session_ref := None
    | None -> ());

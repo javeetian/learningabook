@@ -48,7 +48,8 @@ ExecStart=/usr/bin/python3 /opt/learningabook/classroom-relay.py \
   --room-create-window 60 \
   --max-rooms 1000 \
   --max-msg-bytes 1048576 \
-  --idle-timeout 120
+  --idle-timeout 120 \
+  --audio-host 0.0.0.0 --audio-port 8767
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -102,11 +103,12 @@ docker run -d --name labb-relay -p 127.0.0.1:8766:8766 --restart unless-stopped 
 docker compose -f tools/docker-compose.example.yml up -d --build
 ```
 
-Compose 示例带 `read_only: true`、`tmpfs: /tmp`、非 root 用户和 `/health` healthcheck；容器内监听 `0.0.0.0:8766`，但宿主端口只绑定 `127.0.0.1`。生产仍建议由宿主机 Caddy 或同网络反向代理对外提供 `wss://`，不要把明文 8766 暴露到公网。若在 Docker 中做本地压测，请把 command 中的每 IP/建房限流参数调大或设为 `0`。
+Compose 示例带 `read_only: true`、`tmpfs: /tmp`、非 root 用户和 `/health` healthcheck；容器内监听 `0.0.0.0:8766` 并开启 UDP `8767`，TCP 宿主端口只绑定 `127.0.0.1`，UDP 8767 按需放行。生产仍建议由宿主机 Caddy 或同网络反向代理对外提供 `wss://`，不要把明文 8766 暴露到公网。若在 Docker 中做本地压测，请把 command 中的每 IP/建房限流参数调大或设为 `0`。
 
 ## 5. 防火墙与安全组
 
 - 入站只开放 `22/tcp`（限制来源 IP 更好）、`80/tcp`、`443/tcp`；
+- 开启课堂语音时额外开放 `8767/udp`（`--audio-port` 指定的 UDP 端口；语音帧直接走 UDP，不经过 Caddy）；
 - 不开放 `8766/tcp`；中继只绑定 `127.0.0.1`；
 - 语音阶段再开放对应的 UDP 端口（例如 `8767/udp`），并评估是否需要按来源限速；
 - 启用系统自动安全更新，禁用密码登录（SSH 密钥登录），不要使用 root 直接运行中继。
@@ -125,6 +127,8 @@ Compose 示例带 `read_only: true`、`tmpfs: /tmp`、非 root 用户和 `/healt
 | `--max-rooms` | 1000 | 单节点同时存在的课堂总数 |
 | `--max-msg-bytes` | 1048576 | 单帧/单条消息最大字节数（默认 1 MiB） |
 | `--idle-timeout` | 120 | 空闲连接超时秒数（客户端心跳约每 5 秒一次） |
+| `--audio-port` | 0 | 开启课堂实时语音 UDP 转发端口（如 8767；0 = 关闭，App 显示语音不可用） |
+| `--audio-host` | 0.0.0.0 | UDP 音频监听地址（TCP 由 Caddy 反代时仍可让 UDP 直接对外） |
 | `--quiet` | 关闭 | 关闭运行日志（仅保留启动输出）；生产建议开启或交由 journald 限制保留时间 |
 | `--pid-file` | 空 | 写入进程 pid（测试或自定义进程管理用） |
 
@@ -198,6 +202,14 @@ python tools/relay-loadtest.py --json ... > loadtest.json
 | 1 教室 × 100 学生（高频） | 101 | 3s / 0.1s | 0.049s | 2800/2800 (100%) | 2800/2800 (100%) | ~1527 msg/s | 14.41ms / 14.85ms |
 
 以上场景均 0 错误、0 失败。长期公开节点建议 2 核 4G 起，在目标地区 VPS 上用 `wss://` 重新压测 100/300/500 连接并记录 CPU、内存与延迟；若实际使用中线程数或 CPU 成为瓶颈，再考虑 asyncio/Go 重写或按地区增加节点分片。
+
+### 9.1 实时语音（UDP 音频）说明
+
+- 语音控制（开启语音、发言权、静音、说话人）走现有 WSS/课堂 JSON 协议；音频帧走 `--audio-port` 的 UDP 端口（默认示例 8767）。单路 μ-law 8kHz 约 8KB/s（20ms/160 字节帧）。
+- 中继仅按房间转发 UDP 帧，不混音、不落盘、不记录音频内容；每个连接在 `relay_ok` 中获得随机 token，中继校验 token 与说话者 ID，跨房间/伪造 token 音频包丢弃。
+- 客户端开启语音后先发送空载荷 hello 包建立 UDP 映射，之后每 3 秒刷新 NAT/中继映射；离开/断线时中继清理 token 与地址。
+- 当前版本语音未加密（仅控制通道 WSS 加密），公网部署请知悉；后续阶段评估每房间密钥 AEAD/DTLS 及 WSS 音频降级。建议师生佩戴耳机避免回声。
+- 语音上线后需在防火墙/安全组放行 UDP 音频端口；中继 `--audio-host` 可独立于 TCP 反代绑定 `0.0.0.0`。
 
 ## 10. 升级与备份
 

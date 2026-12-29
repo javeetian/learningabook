@@ -34,6 +34,8 @@ type conn = {
   mutable cn_name : string;
   mutable cn_known : bool;
   mutable cn_closed : bool;
+  mutable cn_audio_token : string;       (* LAN 模式：教师分配给学生的 UDP token *)
+  mutable cn_audio_addr : Unix.sockaddr option;
   cn_kind : conn_kind;
 }
 
@@ -78,6 +80,8 @@ type snapshot = {
   snap_quiz_result : (bool list * int) option;
   snap_quiz_stats : stats_record option;
   snap_quiz_ended : bool;
+  snap_audio : audio_state;
+  snap_audio_available : bool;
   snap_version : int;
 }
 
@@ -116,6 +120,21 @@ type t = {
   mutable quiz_stats : stats_record option;
   mutable quiz_ended : bool;
   mutable submissions : submission list;
+  (* 实时语音控制状态与 UDP 传输 *)
+  mutable audio_enabled : bool;
+  mutable audio_teacher_muted : bool;
+  mutable audio_all_muted : bool;
+  mutable audio_allowed_student_id : string;
+  mutable audio_allowed_student_name : string;
+  mutable audio_muted_ids : string list;
+  mutable audio_udp_port : int;
+  mutable audio_udp_host : string;
+  mutable audio_token : string;
+  mutable audio_dest : Unix.sockaddr option;
+  mutable audio_sock : Unix.file_descr option;
+  mutable audio_seq : int;
+  audio_in : Classroom_audio.frame Queue.t;
+  mutable audio_hello_sent : bool;
   mutable version : int;
   mutable stop : bool;
   mutable server_sock : Unix.file_descr option;
@@ -152,6 +171,31 @@ let status_to_string = function
   | Reconnecting -> "reconnecting"
   | Failed _ -> "failed"
 
+let audio_state_locked (t : t) : audio_state =
+  let speaking =
+    if not t.audio_enabled then ""
+    else if not t.audio_teacher_muted then t.teacher_name
+    else if t.audio_allowed_student_id <> ""
+            && not t.audio_all_muted
+            && not (List.mem t.audio_allowed_student_id t.audio_muted_ids)
+    then t.audio_allowed_student_name
+    else ""
+  in
+  {
+    ause_enabled = t.audio_enabled;
+    ause_teacher_muted = t.audio_teacher_muted;
+    ause_all_muted = t.audio_all_muted;
+    ause_allowed_student_id = t.audio_allowed_student_id;
+    ause_allowed_student_name = t.audio_allowed_student_name;
+    ause_speaking = speaking;
+    ause_codec = "pcmu";
+    ause_udp_port = t.audio_udp_port;
+    ause_muted_ids = t.audio_muted_ids;
+  }
+
+let audio_available_locked (t : t) : bool =
+  t.audio_udp_port > 0 && t.audio_token <> "" && t.audio_sock <> None
+
 let snapshot (t : t) : snapshot =
   with_lock t (fun () ->
     {
@@ -186,6 +230,8 @@ let snapshot (t : t) : snapshot =
       snap_quiz_result = t.quiz_result;
       snap_quiz_stats = t.quiz_stats;
       snap_quiz_ended = t.quiz_ended;
+      snap_audio = audio_state_locked t;
+      snap_audio_available = audio_available_locked t;
       snap_version = t.version;
     })
 
@@ -261,6 +307,266 @@ let close_conn (conn : conn) : unit =
         (try Ws_client.close ws with _ -> ())
   end
 
+(* ── 实时语音 UDP 传输 ── *)
+
+let audio_now_ms () : int = int_of_float (Unix.gettimeofday () *. 1000.0)
+
+let resolve_udp_dest (host : string) (port : int) : Unix.sockaddr option =
+  if String.trim host = "" || port <= 0 || port > 65535 then None
+  else
+    try
+      match
+        Unix.getaddrinfo host (string_of_int port)
+          [Unix.AI_SOCKTYPE Unix.SOCK_DGRAM; Unix.AI_FAMILY Unix.PF_INET]
+      with
+      | [] -> None
+      | ai :: _ ->
+          (match ai.Unix.ai_addr with
+           | Unix.ADDR_INET _ as a -> Some a
+           | _ -> None)
+    with _ -> None
+
+let create_udp_client_socket () : Unix.file_descr option =
+  try
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_DGRAM 0 in
+    (try Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_any, 0)) with _ -> ());
+    Some s
+  with _ -> None
+
+let enqueue_audio_frame (t : t) (fr : Classroom_audio.frame) : unit =
+  with_lock t (fun () ->
+    Queue.push fr t.audio_in;
+    while Queue.length t.audio_in > 200 do
+      ignore (Queue.pop t.audio_in)
+    done)
+
+let audio_frame_audible_locked (t : t) (fr : Classroom_audio.frame) : bool =
+  t.audio_enabled &&
+  if fr.Classroom_audio.af_speaker = "teacher" then
+    not t.audio_teacher_muted
+  else
+    fr.Classroom_audio.af_speaker = t.audio_allowed_student_id
+    && not t.audio_all_muted
+    && not (List.mem fr.Classroom_audio.af_speaker t.audio_muted_ids)
+
+let poll_audio_frames (t : t) : Classroom_audio.frame list =
+  with_lock t (fun () ->
+    let acc = ref [] in
+    while not (Queue.is_empty t.audio_in) do
+      acc := Queue.pop t.audio_in :: !acc
+    done;
+    List.rev !acc)
+
+let send_audio_hello_now (t : t) : unit =
+  let plan =
+    with_lock t (fun () ->
+      match t.audio_sock, t.audio_dest with
+      | Some sock, Some addr
+        when not (t.transport = Lan_tcp && t.role = Teacher)
+             && t.audio_udp_port > 0 && t.audio_token <> "" ->
+          let frame : Classroom_audio.frame = {
+            af_flags = Classroom_audio.flag_hello;
+            af_seq = t.audio_seq;
+            af_ts_ms = audio_now_ms () land 0xFFFFFFFF;
+            af_token = t.audio_token;
+            af_speaker = t.my_id;
+            af_payload = "";
+          } in
+          (match Classroom_audio.encode_frame frame with
+           | Some raw -> Some (sock, raw, addr)
+           | None -> None)
+      | _ -> None)
+  in
+  match plan with
+  | None -> ()
+  | Some (sock, raw, addr) ->
+      (try
+         ignore
+           (Unix.sendto_substring sock raw 0 (String.length raw) [] addr)
+       with _ -> ())
+
+(** 采集线程送来的 20ms μ-law 帧；按教师/学生发言权限决定是否发送。 *)
+let send_audio_frame (t : t) (payload : string) : bool =
+  if String.length payload <> Classroom_audio.frame_samples then false
+  else
+    let plan =
+      with_lock t (fun () ->
+        if t.status <> Connected || not (audio_available_locked t) then None
+        else if not t.audio_enabled then None
+        else
+          let allowed =
+            match t.role with
+            | Teacher -> not t.audio_teacher_muted
+            | Student ->
+                t.audio_allowed_student_id = t.my_id
+                && not t.audio_all_muted
+                && not (List.mem t.my_id t.audio_muted_ids)
+          in
+          if not allowed then None
+          else
+            match t.audio_sock with
+            | None -> None
+            | Some sock ->
+                let seq = t.audio_seq in
+                t.audio_seq <- seq + 1;
+                let frame : Classroom_audio.frame = {
+                  af_flags = 0;
+                  af_seq = seq;
+                  af_ts_ms = audio_now_ms () land 0xFFFFFFFF;
+                  af_token = t.audio_token;
+                  af_speaker = t.my_id;
+                  af_payload = payload;
+                } in
+                (match Classroom_audio.encode_frame frame with
+                 | None -> None
+                 | Some raw ->
+                     if t.transport = Lan_tcp && t.role = Teacher then
+                       let targets =
+                         List.filter_map (fun c ->
+                           if c.cn_closed || not c.cn_known then None
+                           else c.cn_audio_addr) t.teacher_clients
+                       in
+                       Some (`Targets (sock, raw, targets))
+                     else
+                       (match t.audio_dest with
+                        | Some addr -> Some (`Single (sock, raw, addr))
+                        | None -> None)))
+    in
+    match plan with
+    | None -> false
+    | Some (`Targets (sock, raw, targets)) ->
+        List.iter (fun addr ->
+          try
+            ignore
+              (Unix.sendto_substring sock raw 0 (String.length raw) [] addr)
+          with _ -> ()) targets;
+        true
+    | Some (`Single (sock, raw, addr)) ->
+        (try
+           ignore
+             (Unix.sendto_substring sock raw 0 (String.length raw) [] addr);
+           true
+         with _ -> false)
+
+let handle_incoming_audio_datagram (t : t) (peer : Unix.sockaddr)
+    (data : string) : unit =
+  let expected = with_lock t (fun () -> t.audio_dest) in
+  let peer_ok =
+    match expected with Some addr -> addr = peer | None -> false
+  in
+  if peer_ok then
+    match Classroom_audio.decode_frame data with
+    | None -> ()
+    | Some fr ->
+        if fr.Classroom_audio.af_flags land Classroom_audio.flag_hello <> 0 then ()
+        else
+          let accept =
+            with_lock t (fun () ->
+              t.status = Connected && audio_frame_audible_locked t fr)
+          in
+          if accept then enqueue_audio_frame t fr
+
+let audio_udp_client_loop (t : t) : unit =
+  let buf = Bytes.create 4096 in
+  let last_hello = ref 0.0 in
+  let last_token = ref "" in
+  while not (with_lock t (fun () -> t.stop)) do
+    let sock_opt = with_lock t (fun () -> t.audio_sock) in
+    match sock_opt with
+    | None -> (try Unix.sleepf 0.1 with _ -> ())
+    | Some sock ->
+        let now = Unix.gettimeofday () in
+        let has_dest, token =
+          with_lock t (fun () ->
+            (t.audio_udp_port > 0 && t.audio_token <> ""
+             && t.audio_dest <> None,
+             t.audio_token))
+        in
+        if has_dest && (token <> !last_token || now -. !last_hello >= 3.0)
+        then begin
+          last_token := token;
+          last_hello := now;
+          send_audio_hello_now t
+        end;
+        let readable =
+          try
+            let r, _, _ = Unix.select [sock] [] [] 0.15 in
+            r <> []
+          with _ -> false
+        in
+        if readable then begin
+          try
+            let n, peer = Unix.recvfrom sock buf 0 (Bytes.length buf) [] in
+            if n > 0 then
+              handle_incoming_audio_datagram t peer
+                (Bytes.sub_string buf 0 n)
+          with _ -> ()
+        end
+  done
+
+let handle_teacher_lan_audio_packet (t : t) (sock : Unix.file_descr)
+    (peer : Unix.sockaddr) (data : string) : unit =
+  match Classroom_audio.decode_frame data with
+  | None -> ()
+  | Some fr ->
+      let hello =
+        fr.Classroom_audio.af_flags land Classroom_audio.flag_hello <> 0
+      in
+      if hello && fr.Classroom_audio.af_payload <> "" then ()
+      else
+        let sender, targets =
+          with_lock t (fun () ->
+            match
+              List.find_opt (fun c ->
+                c.cn_known && not c.cn_closed
+                && c.cn_audio_token <> ""
+                && c.cn_audio_token = fr.Classroom_audio.af_token
+                && c.cn_id = fr.Classroom_audio.af_speaker) t.teacher_clients
+            with
+            | None -> (None, [])
+            | Some sender ->
+                sender.cn_audio_addr <- Some peer;
+                if hello then (None, [])
+                else
+                  let targets =
+                    List.filter_map (fun c ->
+                      if c == sender || c.cn_closed || not c.cn_known then None
+                      else c.cn_audio_addr) t.teacher_clients
+                  in
+                  (Some sender, targets))
+        in
+        match sender with
+        | None -> ()
+        | Some _ ->
+            let audible =
+              with_lock t (fun () -> audio_frame_audible_locked t fr)
+            in
+            if audible then enqueue_audio_frame t fr;
+            List.iter (fun addr ->
+              try
+                ignore
+                  (Unix.sendto_substring sock data 0 (String.length data) [] addr)
+              with _ -> ()) targets
+
+let teacher_lan_audio_loop (t : t) (sock : Unix.file_descr) : unit =
+  let buf = Bytes.create 4096 in
+  while not (with_lock t (fun () -> t.stop)) do
+    let readable =
+      try
+        let r, _, _ = Unix.select [sock] [] [] 0.2 in
+        r <> []
+      with _ -> false
+    in
+    if readable then begin
+      try
+        let n, peer = Unix.recvfrom sock buf 0 (Bytes.length buf) [] in
+        if n > 0 then
+          handle_teacher_lan_audio_packet t sock peer
+            (Bytes.sub_string buf 0 n)
+      with _ -> ()
+    end
+  done
+
 let read_line_limited (ic : in_channel) (max_len : int) :
     (string option, string) result =
   let buf = Buffer.create 128 in
@@ -311,7 +617,8 @@ let member_of_conn (conn : conn) (book : book_info) : member =
     m_book_title = book.bi_title;
   }
 
-let make_welcome_locked (t : t) : message =
+let make_welcome_locked (t : t) (conn : conn) : message =
+  let lan = t.transport = Lan_tcp in
   Welcome {
     w_teacher = t.teacher_name;
     w_room = t.room_code;
@@ -321,14 +628,167 @@ let make_welcome_locked (t : t) : message =
     w_locked = t.locked;
     w_members = t.members;
     w_highlights = t.remote_highlights;
+    w_audio_token = (if lan then conn.cn_audio_token else "");
+    w_audio_port = (if lan then t.audio_udp_port else 0);
   }
 
+let broadcast_audio_state (t : t) : unit =
+  let st = with_lock t (fun () -> audio_state_locked t) in
+  broadcast_teacher t (Audio_state st)
+
+let find_teacher_conn_by_id (t : t) (sid : string) : conn option =
+  with_lock t (fun () ->
+    List.find_opt (fun c -> c.cn_known && c.cn_id = sid) t.teacher_clients)
+
+let set_audio_credentials (t : t) ~(host : string) ~(port : int)
+    ~(token : string) : unit =
+  let usable = port > 0 && port <= 65535 && token <> "" in
+  let dest = if usable then resolve_udp_dest host port else None in
+  with_lock t (fun () ->
+    t.audio_udp_host <- host;
+    let ok = usable && t.audio_sock <> None && dest <> None in
+    t.audio_udp_port <- (if ok then port else 0);
+    t.audio_token <- (if ok then token else "");
+    t.audio_dest <- (if ok then dest else None);
+    if not ok then begin
+      t.audio_enabled <- false;
+      t.audio_teacher_muted <- true;
+      t.audio_all_muted <- false;
+      t.audio_allowed_student_id <- "";
+      t.audio_allowed_student_name <- "";
+      t.audio_muted_ids <- [];
+      Queue.clear t.audio_in
+    end;
+    bump_locked t)
+
+let set_audio_enabled (t : t) (enabled : bool) : bool =
+  if t.role <> Teacher then false
+  else
+    let ok =
+      with_lock t (fun () ->
+        if enabled && not (audio_available_locked t) then false
+        else begin
+          t.audio_enabled <- enabled;
+          if not enabled then begin
+            t.audio_teacher_muted <- true;
+            t.audio_all_muted <- false;
+            t.audio_allowed_student_id <- "";
+            t.audio_allowed_student_name <- "";
+            t.audio_muted_ids <- [];
+            Queue.clear t.audio_in
+          end;
+          bump_locked t;
+          true
+        end)
+    in
+    if ok then broadcast_audio_state t;
+    ok
+
+let set_teacher_muted (t : t) (muted : bool) : bool =
+  if t.role <> Teacher || not (with_lock t (fun () -> t.audio_enabled)) then
+    false
+  else begin
+    with_lock t (fun () -> t.audio_teacher_muted <- muted; bump_locked t);
+    broadcast_audio_state t;
+    true
+  end
+
+let set_all_audio_muted (t : t) (muted : bool) : bool =
+  if t.role <> Teacher || not (with_lock t (fun () -> t.audio_enabled)) then
+    false
+  else begin
+    with_lock t (fun () ->
+      t.audio_all_muted <- muted;
+      if muted then Queue.clear t.audio_in;
+      bump_locked t);
+    broadcast_teacher t (Audio_mute { am_target_id = ""; am_muted = muted });
+    broadcast_audio_state t;
+    true
+  end
+
+let mute_audio_student (t : t) (student_id : string) (muted : bool) : bool =
+  let sid = String.trim student_id in
+  if t.role <> Teacher || sid = "" then false
+  else
+    let ok =
+      with_lock t (fun () ->
+        if not t.audio_enabled then false
+        else if not (List.exists (fun (m : member) -> m.m_id = sid) t.members)
+        then false
+        else begin
+          t.audio_muted_ids <-
+            if muted then
+              if List.mem sid t.audio_muted_ids then t.audio_muted_ids
+              else t.audio_muted_ids @ [sid]
+            else List.filter (fun x -> x <> sid) t.audio_muted_ids;
+          if muted && t.audio_allowed_student_id = sid then
+            Queue.clear t.audio_in;
+          bump_locked t;
+          true
+        end)
+    in
+    if ok then begin
+      broadcast_teacher t (Audio_mute { am_target_id = sid; am_muted = muted });
+      broadcast_audio_state t
+    end;
+    ok
+
+let grant_audio_floor (t : t) (student_id : string) (allowed : bool) : bool =
+  let sid = String.trim student_id in
+  if t.role <> Teacher || sid = "" then false
+  else
+    let res =
+      with_lock t (fun () ->
+        if not t.audio_enabled then (false, false)
+        else
+          match List.find_opt (fun (m : member) -> m.m_id = sid) t.members with
+          | None -> (false, false)
+          | Some m ->
+              if allowed then begin
+                t.audio_allowed_student_id <- sid;
+                t.audio_allowed_student_name <- m.m_name;
+                t.audio_muted_ids <-
+                  List.filter (fun x -> x <> sid) t.audio_muted_ids;
+                let hands_before = List.length t.hands in
+                t.hands <-
+                  List.filter (fun h -> h.hand_student_id <> sid) t.hands;
+                bump_locked t;
+                (true, List.length t.hands <> hands_before)
+              end else begin
+                if t.audio_allowed_student_id = sid then begin
+                  t.audio_allowed_student_id <- "";
+                  t.audio_allowed_student_name <- "";
+                  Queue.clear t.audio_in
+                end;
+                bump_locked t;
+                (true, false)
+              end)
+    in
+    match res with
+    | (false, _) -> false
+    | (true, hands_changed) ->
+        broadcast_teacher t
+          (Audio_floor_grant { afg_student_id = sid; afg_allowed = allowed });
+        if hands_changed then
+          broadcast_teacher t (Hands (with_lock t (fun () -> t.hands)));
+        broadcast_audio_state t;
+        true
+
+let request_audio_floor (t : t) : bool =
+  if t.role = Student then send_to_student t Audio_floor_request else false
+
+let release_audio_floor (t : t) : bool =
+  if t.role = Student then send_to_student t Audio_floor_release else false
+
 let remove_teacher_client (t : t) (conn : conn) : unit =
+  let audio_changed = ref false in
   let removed, was_known =
     with_lock t (fun () ->
       let was_known = conn.cn_known in
       if List.memq conn t.teacher_clients then begin
         t.teacher_clients <- List.filter (fun c -> c != conn) t.teacher_clients;
+        conn.cn_audio_token <- "";
+        conn.cn_audio_addr <- None;
         if was_known then begin
           (* 同一学生重连时新连接可能已复用成员，避免旧连接退出误删新成员 *)
           let still_present =
@@ -339,7 +799,18 @@ let remove_teacher_client (t : t) (conn : conn) : unit =
           if not still_present then begin
             t.members <- List.filter (fun m -> m.m_id <> conn.cn_id) t.members;
             t.hands <-
-              List.filter (fun h -> h.hand_student_id <> conn.cn_id) t.hands
+              List.filter (fun h -> h.hand_student_id <> conn.cn_id) t.hands;
+            if t.audio_allowed_student_id = conn.cn_id then begin
+              t.audio_allowed_student_id <- "";
+              t.audio_allowed_student_name <- "";
+              Queue.clear t.audio_in;
+              audio_changed := true
+            end;
+            let muted_before = List.length t.audio_muted_ids in
+            t.audio_muted_ids <-
+              List.filter (fun x -> x <> conn.cn_id) t.audio_muted_ids;
+            if List.length t.audio_muted_ids <> muted_before then
+              audio_changed := true
           end;
           (match t.poll with
            | Some p ->
@@ -357,6 +828,7 @@ let remove_teacher_client (t : t) (conn : conn) : unit =
   if removed && was_known then begin
     broadcast_teacher t (Participants (with_lock t (fun () -> t.members)));
     broadcast_teacher t (Hands (with_lock t (fun () -> t.hands)));
+    if !audio_changed then broadcast_audio_state t;
     with_poll_lock t (fun () ->
       match with_lock t (fun () -> (t.poll, t.poll_stats)) with
       | Some _, Some st -> broadcast_teacher t (Poll_stats st)
@@ -388,6 +860,8 @@ let handle_teacher_message (t : t) (conn : conn) (msg : message) : unit =
         in
         conn.cn_known <- true;
         conn.cn_name <- h.h_name;
+        if t.transport = Lan_tcp && conn.cn_audio_token = "" then
+          conn.cn_audio_token <- generate_audio_token ();
         with_lock t (fun () ->
           let existing =
             List.find_opt (fun m -> m.m_id = desired_id) t.members
@@ -410,9 +884,11 @@ let handle_teacher_message (t : t) (conn : conn) (msg : message) : unit =
                  t.members @ [member_of_conn conn h.h_book]
           );
           bump_locked t);
-        ignore (send_json_conn t conn (message_to_json (make_welcome_locked t)));
+        ignore (send_json_conn t conn (message_to_json (make_welcome_locked t conn)));
         ignore (send_json_conn t conn
           (message_to_json (Hands (with_lock t (fun () -> t.hands)))));
+        ignore (send_json_conn t conn
+          (message_to_json (Audio_state (with_lock t (fun () -> audio_state_locked t)))));
         (* 发送当前测验状态与最近讨论 *)
         let quiz, chat_list = with_lock t (fun () -> (t.quiz, t.chat)) in
         (match quiz with
@@ -557,6 +1033,37 @@ let handle_teacher_message (t : t) (conn : conn) (msg : message) : unit =
             ignore (send_json_conn t conn (message_to_json (Poll_stats st)))
         | None -> ())
   | Hands _ -> ()
+  | Audio_hello _ when conn.cn_known ->
+      ignore (send_json_conn t conn
+        (message_to_json (Audio_state (with_lock t (fun () -> audio_state_locked t)))))
+  | Audio_floor_request when conn.cn_known ->
+      let hands =
+        with_lock t (fun () ->
+          let others =
+            List.filter
+              (fun (x : hand) -> x.hand_student_id <> conn.cn_id) t.hands
+          in
+          t.hands <-
+            others @ [{ hand_student_id = conn.cn_id;
+                        hand_student_name = conn.cn_name }];
+          bump_locked t;
+          t.hands)
+      in
+      broadcast_teacher t (Hands hands)
+  | Audio_floor_release when conn.cn_known ->
+      let changed =
+        with_lock t (fun () ->
+          if t.audio_allowed_student_id = conn.cn_id then begin
+            t.audio_allowed_student_id <- "";
+            t.audio_allowed_student_name <- "";
+            Queue.clear t.audio_in;
+            bump_locked t;
+            true
+          end else false)
+      in
+      if changed then broadcast_audio_state t
+  | Audio_mute _ | Audio_state _ | Audio_floor_grant _
+  | Audio_floor_request | Audio_floor_release -> ()
   | Ping ->
       ignore (send_json_conn t conn (message_to_json Pong))
   | Leave ->
@@ -610,6 +1117,8 @@ let rec accept_loop (t : t) (server_sock : Unix.file_descr) : unit =
           cn_name = "";
           cn_known = false;
           cn_closed = false;
+          cn_audio_token = "";
+          cn_audio_addr = None;
           cn_kind = Tcp_conn { tcp_sock = sock; tcp_ic = ic; tcp_oc = oc };
         } in
         (try
@@ -638,6 +1147,18 @@ let create_teacher ~(name : string) ~(port : int) ~(book : book_info) :
       (try Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_any, port))
        with exn -> Unix.close sock; raise exn);
       Unix.listen sock 32;
+      let udp_sock =
+        try
+          let us = Unix.socket Unix.PF_INET Unix.SOCK_DGRAM 0 in
+          (try Unix.setsockopt us Unix.SO_REUSEADDR true with _ -> ());
+          (try
+             Unix.bind us (Unix.ADDR_INET (Unix.inet_addr_any, port));
+             Some us
+           with _ ->
+             (try Unix.close us with _ -> ());
+             None)
+        with _ -> None
+      in
       let t = {
         role = Teacher;
         my_name = name;
@@ -673,6 +1194,21 @@ let create_teacher ~(name : string) ~(port : int) ~(book : book_info) :
         quiz_stats = None;
         quiz_ended = false;
         submissions = [];
+        audio_enabled = false;
+        audio_teacher_muted = true;
+        audio_all_muted = false;
+        audio_allowed_student_id = "";
+        audio_allowed_student_name = "";
+        audio_muted_ids = [];
+        audio_udp_port = (match udp_sock with Some _ -> port | None -> 0);
+        audio_udp_host = "";
+        audio_token =
+          (match udp_sock with Some _ -> generate_audio_token () | None -> "");
+        audio_dest = None;
+        audio_sock = udp_sock;
+        audio_seq = 0;
+        audio_in = Queue.create ();
+        audio_hello_sent = false;
         version = 1;
         stop = false;
         server_sock = Some sock;
@@ -683,6 +1219,10 @@ let create_teacher ~(name : string) ~(port : int) ~(book : book_info) :
         poll_lock = Mutex.create ();
         id_counter = ref 0;
       } in
+      (match udp_sock with
+       | Some us ->
+           ignore (Thread.create (fun () -> teacher_lan_audio_loop t us) ())
+       | None -> ());
       ignore (Thread.create (fun () -> accept_loop t sock) ());
       Ok t
     with
@@ -745,7 +1285,13 @@ let handle_student_message (t : t) (msg : message) : unit =
         t.remote_highlights <- w.w_highlights;
         t.status <- Connected;
         t.error <- None;
-        bump_locked t)
+        t.audio_hello_sent <- false;
+        bump_locked t);
+      if w.w_audio_port > 0 && w.w_audio_token <> "" then begin
+        let host = with_lock t (fun () -> t.host) in
+        set_audio_credentials t ~host ~port:w.w_audio_port
+          ~token:w.w_audio_token
+      end
   | Beacon b ->
       with_lock t (fun () ->
         t.teacher_page <- b.b_page;
@@ -808,10 +1354,59 @@ let handle_student_message (t : t) (msg : message) : unit =
         t.error <- Some msg;
         t.status <- Failed msg;
         bump_locked t)
-  | Leave ->
+  | Audio_state s ->
+      let need_hello =
+        with_lock t (fun () ->
+          t.audio_enabled <- s.ause_enabled;
+          t.audio_teacher_muted <- s.ause_teacher_muted;
+          t.audio_all_muted <- s.ause_all_muted;
+          t.audio_allowed_student_id <- s.ause_allowed_student_id;
+          t.audio_allowed_student_name <- s.ause_allowed_student_name;
+          t.audio_muted_ids <- s.ause_muted_ids;
+          if not s.ause_enabled then Queue.clear t.audio_in;
+          bump_locked t;
+          if s.ause_enabled && not t.audio_hello_sent then begin
+            t.audio_hello_sent <- true;
+            true
+          end else false)
+      in
+      if need_hello then
+        ignore (send_to_student t (Audio_hello {
+          ah_codecs = ["pcmu"];
+          ah_udp_port = with_lock t (fun () -> t.audio_udp_port);
+        }))
+  | Audio_floor_grant g ->
       with_lock t (fun () ->
-        t.status <- Disconnected;
+        if g.afg_allowed && g.afg_student_id = t.my_id then
+          t.audio_allowed_student_id <- t.my_id
+        else if (not g.afg_allowed)
+                && t.audio_allowed_student_id = g.afg_student_id then begin
+          t.audio_allowed_student_id <- "";
+          t.audio_allowed_student_name <- "";
+          Queue.clear t.audio_in
+        end;
         bump_locked t)
+  | Audio_mute m ->
+      with_lock t (fun () ->
+        if m.am_target_id = "" then begin
+          t.audio_all_muted <- m.am_muted;
+          if m.am_muted then Queue.clear t.audio_in
+        end else if m.am_target_id = t.my_id then begin
+          if m.am_muted then begin
+            if not (List.mem t.my_id t.audio_muted_ids) then
+              t.audio_muted_ids <- t.audio_muted_ids @ [t.my_id]
+          end else
+            t.audio_muted_ids <-
+              List.filter (fun x -> x <> t.my_id) t.audio_muted_ids
+        end;
+        bump_locked t)
+  | Audio_floor_request | Audio_floor_release | Audio_hello _ | Leave ->
+      (match msg with
+       | Leave ->
+           with_lock t (fun () ->
+             t.status <- Disconnected;
+             bump_locked t)
+       | _ -> ())
   | Ping ->
       ignore (send_to_student t Pong)
   | _ -> ()
@@ -875,6 +1470,8 @@ let student_connect_loop (t : t) : unit =
             cn_name = name;
             cn_known = true;
             cn_closed = false;
+            cn_audio_token = "";
+            cn_audio_addr = None;
             cn_kind = Tcp_conn { tcp_sock = sock; tcp_ic = ic; tcp_oc = oc };
           } in
           with_lock t (fun () ->
@@ -920,6 +1517,7 @@ let join_student ~(name : string) ~(host : string) ~(port : int)
     let my_id =
       Printf.sprintf "stu-%d-%d" (Unix.getpid ()) (Random.int 1000000)
     in
+    let audio_sock = create_udp_client_socket () in
     let t = {
       role = Student;
       my_name = name;
@@ -955,6 +1553,20 @@ let join_student ~(name : string) ~(host : string) ~(port : int)
       quiz_stats = None;
       quiz_ended = false;
       submissions = [];
+      audio_enabled = false;
+      audio_teacher_muted = true;
+      audio_all_muted = false;
+      audio_allowed_student_id = "";
+      audio_allowed_student_name = "";
+      audio_muted_ids = [];
+      audio_udp_port = 0;
+      audio_udp_host = host;
+      audio_token = "";
+      audio_dest = None;
+      audio_sock;
+      audio_seq = 0;
+      audio_in = Queue.create ();
+      audio_hello_sent = false;
       version = 1;
       stop = false;
       server_sock = None;
@@ -965,6 +1577,9 @@ let join_student ~(name : string) ~(host : string) ~(port : int)
       poll_lock = Mutex.create ();
       id_counter = ref 0;
     } in
+    (match audio_sock with
+     | Some _ -> ignore (Thread.create (fun () -> audio_udp_client_loop t) ())
+     | None -> ());
     ignore (Thread.create (fun () -> student_connect_loop t) ());
     Ok t
   end
@@ -990,8 +1605,13 @@ let send_ws_locked (t : t) (ws : Ws_client.conn) (json : Yojson.Basic.t) : bool 
   Mutex.unlock t.write_lock;
   ok
 
+type relay_ok_info = {
+  rok_audio_token : string;
+  rok_audio_port : int;
+}
+
 let wait_for_relay_ok (ws : Ws_client.conn) (timeout : float) :
-    (unit, string) result =
+    (relay_ok_info, string) result =
   let deadline = Unix.gettimeofday () +. timeout in
   let rec loop () =
     let left = deadline -. Unix.gettimeofday () in
@@ -1003,7 +1623,16 @@ let wait_for_relay_ok (ws : Ws_client.conn) (timeout : float) :
              match Yojson.Basic.from_string text with
              | `Assoc fields ->
                  (match relay_json_type fields with
-                  | "relay_ok" -> Ok ()
+                  | "relay_ok" ->
+                      let token = relay_field_string fields "audio_token" "" in
+                      let port =
+                        match List.assoc_opt "audio_port" fields with
+                        | Some (`Int p) -> p
+                        | Some (`Float f) -> int_of_float f
+                        | _ -> 0
+                      in
+                      Ok { rok_audio_token = token;
+                           rok_audio_port = max 0 port }
                   | "relay_error" ->
                       Error (relay_field_string fields "message"
                                "relay rejected the room")
@@ -1039,6 +1668,8 @@ let find_or_create_relay_student (t : t) (relay_id : string) : conn =
               cn_name = "";
               cn_known = false;
               cn_closed = false;
+              cn_audio_token = "";
+              cn_audio_addr = None;
               cn_kind = Relay_student { relay_id };
             } in
             t.teacher_clients <- t.teacher_clients @ [c];
@@ -1091,6 +1722,13 @@ let cleanup_after_relay_disconnect (t : t) : unit =
       t.teacher_clients <- [];
       t.members <- [];
       t.hands <- [];
+      t.audio_enabled <- false;
+      t.audio_teacher_muted <- true;
+      t.audio_all_muted <- false;
+      t.audio_allowed_student_id <- "";
+      t.audio_allowed_student_name <- "";
+      t.audio_muted_ids <- [];
+      Queue.clear t.audio_in;
       (match t.poll with
        | Some p ->
            let st = compute_poll_stat ~total_students:0 p t.poll_votes in
@@ -1121,6 +1759,7 @@ let teacher_relay_loop (t : t) : unit =
           ("role", `String "teacher");
           ("room", `String room);
           ("name", `String name);
+          ("student_id", `String "teacher");
         ])
       in
       let joined =
@@ -1131,7 +1770,10 @@ let teacher_relay_loop (t : t) : unit =
        | Error msg ->
            (try Ws_client.close ws with _ -> ());
            set_relay_failed t msg
-       | Ok () ->
+       | Ok info ->
+           let host = with_lock t (fun () -> t.host) in
+           set_audio_credentials t ~host ~port:info.rok_audio_port
+             ~token:info.rok_audio_token;
            if with_lock t (fun () -> t.stop) then
              (try Ws_client.close ws with _ -> ())
            else begin
@@ -1171,6 +1813,7 @@ let create_teacher_relay ~(name : string) ~(relay_url : string)
     match Ws_client.parse_url relay_url with
     | Error msg -> Error msg
     | Ok (u : Ws_client.parsed_url) ->
+        let audio_sock = create_udp_client_socket () in
         let t = {
           role = Teacher;
           my_name = name;
@@ -1206,6 +1849,20 @@ let create_teacher_relay ~(name : string) ~(relay_url : string)
           quiz_stats = None;
           quiz_ended = false;
           submissions = [];
+          audio_enabled = false;
+          audio_teacher_muted = true;
+          audio_all_muted = false;
+          audio_allowed_student_id = "";
+          audio_allowed_student_name = "";
+          audio_muted_ids = [];
+          audio_udp_port = 0;
+          audio_udp_host = u.pu_host;
+          audio_token = "";
+          audio_dest = None;
+          audio_sock;
+          audio_seq = 0;
+          audio_in = Queue.create ();
+          audio_hello_sent = false;
           version = 1;
           stop = false;
           server_sock = None;
@@ -1216,6 +1873,10 @@ let create_teacher_relay ~(name : string) ~(relay_url : string)
           poll_lock = Mutex.create ();
           id_counter = ref 0;
         } in
+        (match audio_sock with
+         | Some _ ->
+             ignore (Thread.create (fun () -> audio_udp_client_loop t) ())
+         | None -> ());
         ignore (Thread.create (fun () -> teacher_relay_loop t) ());
         Ok t
 
@@ -1297,6 +1958,7 @@ let student_relay_connect_loop (t : t) : unit =
               ("role", `String "student");
               ("room", `String room);
               ("name", `String name);
+              ("student_id", `String my_id);
             ])
           in
           let joined =
@@ -1313,12 +1975,18 @@ let student_relay_connect_loop (t : t) : unit =
                  (try Unix.sleepf delay with _ -> ());
                  attempt (attempts + 1)
                end
-           | Ok () ->
+           | Ok info ->
+               let host = with_lock t (fun () -> t.host) in
+               set_audio_credentials t ~host ~port:info.rok_audio_port
+                 ~token:info.rok_audio_token;
+               with_lock t (fun () -> t.audio_hello_sent <- false);
                let conn = {
                  cn_id = my_id;
                  cn_name = name;
                  cn_known = true;
                  cn_closed = false;
+                 cn_audio_token = "";
+                 cn_audio_addr = None;
                  cn_kind = Relay_client ws;
                } in
                with_lock t (fun () ->
@@ -1371,6 +2039,7 @@ let join_student_relay ~(name : string) ~(url : string) ~(room : string)
             Printf.sprintf "stu-%d-%d" (Unix.getpid ())
               (Random.int 1000000)
           in
+          let audio_sock = create_udp_client_socket () in
           let t = {
             role = Student;
             my_name = name;
@@ -1406,6 +2075,20 @@ let join_student_relay ~(name : string) ~(url : string) ~(room : string)
             quiz_stats = None;
             quiz_ended = false;
             submissions = [];
+            audio_enabled = false;
+            audio_teacher_muted = true;
+            audio_all_muted = false;
+            audio_allowed_student_id = "";
+            audio_allowed_student_name = "";
+            audio_muted_ids = [];
+            audio_udp_port = 0;
+            audio_udp_host = u.pu_host;
+            audio_token = "";
+            audio_dest = None;
+            audio_sock;
+            audio_seq = 0;
+            audio_in = Queue.create ();
+            audio_hello_sent = false;
             version = 1;
             stop = false;
             server_sock = None;
@@ -1416,6 +2099,10 @@ let join_student_relay ~(name : string) ~(url : string) ~(room : string)
             poll_lock = Mutex.create ();
             id_counter = ref 0;
           } in
+          (match audio_sock with
+           | Some _ ->
+               ignore (Thread.create (fun () -> audio_udp_client_loop t) ())
+           | None -> ());
           ignore (Thread.create (fun () -> student_relay_connect_loop t) ());
           Ok t
         end
@@ -1423,7 +2110,7 @@ let join_student_relay ~(name : string) ~(url : string) ~(room : string)
 (* ── 公共操作 ── *)
 
 let close_session (t : t) : unit =
-  let server_sock, student_conn, teacher_clients, relay_ws =
+  let server_sock, student_conn, teacher_clients, relay_ws, audio_sock =
     with_lock t (fun () ->
       t.stop <- true;
       t.status <- Disconnected;
@@ -1436,7 +2123,13 @@ let close_session (t : t) : unit =
       t.teacher_clients <- [];
       let rw = t.relay_ws in
       t.relay_ws <- None;
-      (ss, sc, tc, rw))
+      let aus = t.audio_sock in
+      t.audio_sock <- None;
+      t.audio_enabled <- false;
+      t.audio_udp_port <- 0;
+      t.audio_token <- "";
+      Queue.clear t.audio_in;
+      (ss, sc, tc, rw, aus))
   in
   (match server_sock with
    | Some s -> (try Unix.shutdown s Unix.SHUTDOWN_ALL with _ -> ());
@@ -1446,6 +2139,9 @@ let close_session (t : t) : unit =
   List.iter close_conn teacher_clients;
   (match relay_ws with
    | Some ws -> (try Ws_client.close ws with _ -> ())
+   | None -> ());
+  (match audio_sock with
+   | Some s -> (try Unix.close s with _ -> ())
    | None -> ())
 
 let leave_session (t : t) : unit =

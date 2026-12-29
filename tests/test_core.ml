@@ -2074,7 +2074,8 @@ let test_classroom () =
   let legacy_welcome =
     P.Welcome { w_teacher = "Teacher"; w_room = rc; w_page = 5;
                 w_total_pages = 10; w_book = book; w_locked = false;
-                w_members = [member]; w_highlights = [hl] }
+                w_members = [member]; w_highlights = [hl];
+                w_audio_token = ""; w_audio_port = 0 }
   in
   let legacy_beacon =
     P.Beacon { b_page = 5; b_total_pages = 10; b_book = book;
@@ -2218,7 +2219,8 @@ let test_classroom () =
                    h_room = rc; h_book = book };
          P.Welcome { w_teacher = "Teacher"; w_room = rc; w_page = 5;
                      w_total_pages = 10; w_book = book; w_locked = false;
-                     w_members = [member]; w_highlights = [hl] };
+                     w_members = [member]; w_highlights = [hl];
+                     w_audio_token = "0123456789abcdef"; w_audio_port = 8767 };
          P.Participants [member];
          P.Beacon { b_page = 5; b_total_pages = 10; b_book = book;
                     b_locked = true; b_highlights = [hl] };
@@ -2242,6 +2244,22 @@ let test_classroom () =
          P.Poll_vote { pv_poll_id = "poll-1"; pv_options = [0; 2] };
          P.Poll_stats poll_stat;
          P.Poll_end { pe_poll_id = "poll-1" };
+         P.Audio_hello { ah_codecs = ["pcmu"]; ah_udp_port = 8767 };
+         P.Audio_state {
+           P.empty_audio_state with
+           ause_enabled = true;
+           ause_teacher_muted = false;
+           ause_all_muted = false;
+           ause_allowed_student_id = "stu-1";
+           ause_allowed_student_name = "Alice";
+           ause_speaking = "Alice";
+           ause_udp_port = 8767;
+           ause_muted_ids = ["stu-2"];
+         };
+         P.Audio_floor_request;
+         P.Audio_floor_grant { afg_student_id = "stu-1"; afg_allowed = true };
+         P.Audio_floor_release;
+         P.Audio_mute { am_target_id = ""; am_muted = true };
          P.Error_msg "oops";
          P.Leave; P.Ping; P.Pong;
        ] in
@@ -2449,6 +2467,103 @@ let test_classroom () =
             check "classroom quiz ended delivered"
               (wait_until (fun () ->
                  (S.snapshot s1).S.snap_quiz_ended) 5.0);
+            (* 实时语音：状态机、发言权与 LAN UDP 音频回环 *)
+            check "classroom voice token format"
+              (let tok = P.generate_audio_token () in
+               String.length tok = 16
+               && String.for_all (fun c ->
+                    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) tok);
+            check "classroom lan voice available"
+              ((S.snapshot teacher).S.snap_audio_available
+               && (S.snapshot s1).S.snap_audio_available
+               && (S.snapshot s2).S.snap_audio_available);
+            check "classroom voice enable"
+              (S.set_audio_enabled teacher true);
+            check "classroom voice state delivered"
+              (wait_until (fun () ->
+                 (S.snapshot s1).S.snap_audio.P.ause_enabled
+                 && (S.snapshot s2).S.snap_audio.P.ause_enabled) 5.0);
+            let s1_id = (S.snapshot s1).S.snap_id in
+            check "classroom voice request floor" (S.request_audio_floor s1);
+            check "classroom voice request visible"
+              (wait_until (fun () ->
+                 List.exists (fun (h : P.hand) ->
+                   h.P.hand_student_id = s1_id)
+                   (S.snapshot teacher).S.snap_hands) 5.0);
+            check "classroom voice grant floor"
+              (S.grant_audio_floor teacher s1_id true);
+            check "classroom voice floor delivered"
+              (wait_until (fun () ->
+                 let s1s = S.snapshot s1 in
+                 let s2s = S.snapshot s2 in
+                 s1s.S.snap_audio.P.ause_allowed_student_id = s1_id
+                 && s2s.S.snap_audio.P.ause_allowed_student_id = s1_id
+                 && s1s.S.snap_audio.P.ause_allowed_student_name = "Alice")
+                 5.0);
+            let payload_a = String.make 160 (Char.chr 0xaa) in
+            let payload_b = String.make 160 (Char.chr 0xbb) in
+            check "classroom voice not allowed student blocked"
+              (not (S.send_audio_frame s2 payload_b));
+            check "classroom voice muted teacher blocked"
+              (not (S.send_audio_frame teacher payload_a));
+            check "classroom voice unmute teacher"
+              (S.set_teacher_muted teacher false);
+            let s1_frames = ref [] in
+            let s2_frames = ref [] in
+            let t_frames = ref [] in
+            let last_send = ref 0.0 in
+            let deadline = Unix.gettimeofday () +. 3.0 in
+            while Unix.gettimeofday () < deadline
+                  && not (!s1_frames <> [] && !s2_frames <> []
+                          && !t_frames <> []) do
+              let now = Unix.gettimeofday () in
+              if now -. !last_send > 0.15 then begin
+                last_send := now;
+                ignore (S.send_audio_frame teacher payload_a);
+                ignore (S.send_audio_frame s1 payload_b)
+              end;
+              s1_frames := !s1_frames @ S.poll_audio_frames s1;
+              s2_frames := !s2_frames @ S.poll_audio_frames s2;
+              t_frames := !t_frames @ S.poll_audio_frames teacher;
+              Unix.sleepf 0.03
+            done;
+            check "classroom voice teacher frame delivered"
+              (List.exists (fun (fr : Classroom_audio.frame) ->
+                 fr.Classroom_audio.af_speaker = "teacher"
+                 && fr.Classroom_audio.af_payload = payload_a) !s1_frames);
+            check "classroom voice student frame delivered to teacher"
+              (List.exists (fun (fr : Classroom_audio.frame) ->
+                 fr.Classroom_audio.af_speaker = s1_id
+                 && fr.Classroom_audio.af_payload = payload_b) !t_frames);
+            check "classroom voice student frame delivered to peer"
+              (List.exists (fun (fr : Classroom_audio.frame) ->
+                 fr.Classroom_audio.af_speaker = s1_id
+                 && fr.Classroom_audio.af_payload = payload_b) !s2_frames);
+            check "classroom voice all mute"
+              (S.set_all_audio_muted teacher true);
+            check "classroom voice all mute delivered"
+              (wait_until (fun () ->
+                 (S.snapshot s1).S.snap_audio.P.ause_all_muted
+                 && not (S.send_audio_frame s1 payload_b)) 5.0);
+            ignore (S.set_all_audio_muted teacher false);
+            check "classroom voice student mute"
+              (S.mute_audio_student teacher s1_id true);
+            check "classroom voice student mute delivered"
+              (wait_until (fun () ->
+                 List.mem s1_id
+                   (S.snapshot s1).S.snap_audio.P.ause_muted_ids) 5.0);
+            ignore (S.mute_audio_student teacher s1_id false);
+            check "classroom voice release floor"
+              (S.release_audio_floor s1);
+            check "classroom voice floor cleared"
+              (wait_until (fun () ->
+                 (S.snapshot teacher).S.snap_audio.P.ause_allowed_student_id
+                 = "") 5.0);
+            check "classroom voice disable"
+              (S.set_audio_enabled teacher false);
+            check "classroom voice disabled delivered"
+              (wait_until (fun () ->
+                 not (S.snapshot s1).S.snap_audio.P.ause_enabled) 5.0);
             S.leave_session s1;
             S.leave_session s2;
             S.leave_session teacher;
@@ -3728,6 +3843,387 @@ let test_plugin_market () =
    | Ok _ -> check "market invalid json rejected" false);
   rm_rf base
 
+let test_classroom_relay_audio () =
+  let module P = Classroom_protocol in
+  let module S = Classroom_session in
+  let module A = Classroom_audio in
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "lab_classroom_relay_audio_test_%d" (Unix.getpid ()))
+  in
+  let rec rm_rf p =
+    if Sys.file_exists p then begin
+      if Sys.is_directory p then begin
+        Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+        (try Unix.rmdir p with _ -> ())
+      end else (try Sys.remove p with _ -> ())
+    end
+  in
+  let read_text p =
+    let ic = open_in_bin p in
+    Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      really_input_string ic (in_channel_length ic))
+  in
+  let wait_until pred timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      if pred () then true
+      else if Unix.gettimeofday () >= deadline then false
+      else (Unix.sleepf 0.05; loop ())
+    in
+    loop ()
+  in
+  let free_tcp_port () =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    let port =
+      match Unix.getsockname s with
+      | Unix.ADDR_INET (_, p) -> p
+      | _ -> 0
+    in
+    Unix.close s;
+    port
+  in
+  let free_udp_port () =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_DGRAM 0 in
+    Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    let port =
+      match Unix.getsockname s with
+      | Unix.ADDR_INET (_, p) -> p
+      | _ -> 0
+    in
+    Unix.close s;
+    port
+  in
+  let wait_tcp port timeout =
+    let deadline = Unix.gettimeofday () +. timeout in
+    let rec loop () =
+      if Unix.gettimeofday () >= deadline then false
+      else
+        let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+        let ok =
+          try
+            Unix.connect s (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+            true
+          with _ -> false
+        in
+        (try Unix.close s with _ -> ());
+        if ok then true else (Unix.sleepf 0.05; loop ())
+    in
+    loop ()
+  in
+  rm_rf base;
+  (try Unix.mkdir base 0o755 with _ -> ());
+  let python_probe = Filename.concat base "python_exe.txt" in
+  ignore (Sys.command
+    (Printf.sprintf
+       "python -c \"import sys; print(sys.executable)\" > \"%s\" 2>nul"
+       python_probe));
+  let python_exe =
+    if Sys.file_exists python_probe then
+      let s = String.trim (read_text python_probe) in
+      if s = "" then "python" else s
+    else "python"
+  in
+  let port = free_tcp_port () in
+  let udp_port = free_udp_port () in
+  let log_path = Filename.concat base "relay.log" in
+  let pid_path = Filename.concat base "relay.pid" in
+  let log_fd =
+    Unix.openfile log_path [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC] 0o644
+  in
+  let argv =
+    [| python_exe; "tools/classroom-relay.py";
+       "--host"; "127.0.0.1"; "--port"; string_of_int port;
+       "--audio-host"; "127.0.0.1"; "--audio-port"; string_of_int udp_port;
+       "--pid-file"; pid_path; "--quiet" |]
+  in
+  let pid =
+    Unix.create_process python_exe argv Unix.stdin log_fd log_fd
+  in
+  Unix.close log_fd;
+  check "relay audio process started" (wait_tcp port 5.0);
+  let relay_pid =
+    if Sys.file_exists pid_path then
+      int_of_string_opt (String.trim (read_text pid_path))
+    else None
+  in
+  let url = Printf.sprintf "ws://127.0.0.1:%d/ws" port in
+  let book =
+    { P.bi_hash = "relayaudiohash"; bi_title = "Voice Book";
+      bi_author = "Author" }
+  in
+  let payload_a = String.make 160 (Char.chr 0xaa) in
+  let payload_b = String.make 160 (Char.chr 0xbb) in
+  (match S.create_teacher_relay ~name:"RelayTeacher" ~relay_url:url ~book with
+   | Error msg -> check ("relay audio teacher create: " ^ msg) false
+   | Ok teacher ->
+       check "relay audio teacher connected"
+         (wait_until (fun () ->
+            let ts = S.snapshot teacher in
+            ts.S.snap_status = S.Connected && ts.S.snap_audio_available)
+            5.0);
+       let room = (S.snapshot teacher).S.snap_room in
+       let join name =
+         match S.join_student_relay ~name ~url ~room ~book with
+         | Ok st -> st
+         | Error msg -> failwith ("relay audio join failed: " ^ msg)
+       in
+       let s1 = join "Alice" in
+       let s2 = join "Bob" in
+       check "relay audio students connected"
+         (wait_until (fun () ->
+            let a = S.snapshot s1 in
+            let b = S.snapshot s2 in
+            a.S.snap_status = S.Connected && a.S.snap_audio_available
+            && b.S.snap_status = S.Connected && b.S.snap_audio_available)
+            8.0);
+       check "relay audio voice enable" (S.set_audio_enabled teacher true);
+       check "relay audio state delivered"
+         (wait_until (fun () ->
+            (S.snapshot s1).S.snap_audio.P.ause_enabled
+            && (S.snapshot s2).S.snap_audio.P.ause_enabled) 5.0);
+       (* 等待客户端 UDP hello 在中继登记地址 *)
+       Unix.sleepf 0.5;
+       (* 伪造 token 的音频包应被中继丢弃 *)
+       let raw_sock = Unix.socket Unix.PF_INET Unix.SOCK_DGRAM 0 in
+       let forged : A.frame = {
+         af_flags = 0;
+         af_seq = 1;
+         af_ts_ms = 1000;
+         af_token = "ffffffffffffffff";
+         af_speaker = "teacher";
+         af_payload = payload_a;
+       } in
+       (match A.encode_frame forged with
+        | Some raw ->
+            (try
+               ignore
+                 (Unix.sendto_substring raw_sock raw 0 (String.length raw) []
+                    (Unix.ADDR_INET (Unix.inet_addr_loopback, udp_port)))
+             with _ -> ())
+        | None -> check "relay audio forged encode" false);
+       Unix.sleepf 0.25;
+       check "relay audio forged token rejected"
+         (S.poll_audio_frames teacher = []
+          && S.poll_audio_frames s1 = []
+          && S.poll_audio_frames s2 = []);
+       Unix.close raw_sock;
+       check "relay audio teacher unmute"
+         (S.set_teacher_muted teacher false);
+       let s1_frames = ref [] in
+       let s2_frames = ref [] in
+       let deadline = Unix.gettimeofday () +. 3.0 in
+       let last_send = ref 0.0 in
+       while Unix.gettimeofday () < deadline
+             && not (!s1_frames <> [] && !s2_frames <> []) do
+         let now = Unix.gettimeofday () in
+         if now -. !last_send > 0.15 then begin
+           last_send := now;
+           ignore (S.send_audio_frame teacher payload_a)
+         end;
+         s1_frames := !s1_frames @ S.poll_audio_frames s1;
+         s2_frames := !s2_frames @ S.poll_audio_frames s2;
+         ignore (S.poll_audio_frames teacher);
+         Unix.sleepf 0.03
+       done;
+       check "relay audio teacher frame delivered to s1"
+         (List.exists (fun (fr : A.frame) ->
+            fr.A.af_speaker = "teacher" && fr.A.af_payload = payload_a)
+            !s1_frames);
+       check "relay audio teacher frame delivered to s2"
+         (List.exists (fun (fr : A.frame) ->
+            fr.A.af_speaker = "teacher" && fr.A.af_payload = payload_a)
+            !s2_frames);
+       let s1_id = (S.snapshot s1).S.snap_id in
+       check "relay audio request floor" (S.request_audio_floor s1);
+       check "relay audio request visible"
+         (wait_until (fun () ->
+            List.exists (fun (h : P.hand) -> h.P.hand_student_id = s1_id)
+              (S.snapshot teacher).S.snap_hands) 5.0);
+       check "relay audio grant floor"
+         (S.grant_audio_floor teacher s1_id true);
+       check "relay audio floor delivered"
+         (wait_until (fun () ->
+            (S.snapshot s1).S.snap_audio.P.ause_allowed_student_id = s1_id
+            && (S.snapshot s2).S.snap_audio.P.ause_allowed_student_id = s1_id)
+            5.0);
+       check "relay audio non-allowed student blocked"
+         (not (S.send_audio_frame s2 payload_b));
+       let t_frames = ref [] in
+       let s2_peer = ref [] in
+       let deadline2 = Unix.gettimeofday () +. 3.0 in
+       let last_send2 = ref 0.0 in
+       while Unix.gettimeofday () < deadline2
+             && not (!t_frames <> [] && !s2_peer <> []) do
+         let now = Unix.gettimeofday () in
+         if now -. !last_send2 > 0.15 then begin
+           last_send2 := now;
+           ignore (S.send_audio_frame s1 payload_b)
+         end;
+         t_frames := !t_frames @ S.poll_audio_frames teacher;
+         s2_peer := !s2_peer @ S.poll_audio_frames s2;
+         ignore (S.poll_audio_frames s1);
+         Unix.sleepf 0.03
+       done;
+       check "relay audio student frame delivered to teacher"
+         (List.exists (fun (fr : A.frame) ->
+            fr.A.af_speaker = s1_id && fr.A.af_payload = payload_b)
+            !t_frames);
+       check "relay audio student frame delivered to peer"
+         (List.exists (fun (fr : A.frame) ->
+            fr.A.af_speaker = s1_id && fr.A.af_payload = payload_b)
+            !s2_peer);
+       (* 另一个教室不应收到本教室的音频帧 *)
+       (match S.create_teacher_relay ~name:"TeacherB" ~relay_url:url ~book with
+        | Error msg -> check ("relay audio room B create: " ^ msg) false
+        | Ok tb ->
+            check "relay audio room B connected"
+              (wait_until (fun () ->
+                 let ts = S.snapshot tb in
+                 ts.S.snap_status = S.Connected && ts.S.snap_audio_available)
+                 5.0);
+            let room_b = (S.snapshot tb).S.snap_room in
+            let sb =
+              match S.join_student_relay ~name:"Carol" ~url ~room:room_b ~book with
+              | Ok st -> st
+              | Error msg -> failwith ("relay audio B join: " ^ msg)
+            in
+            check "relay audio room B student connected"
+              (wait_until (fun () ->
+                 let sn = S.snapshot sb in
+                 sn.S.snap_status = S.Connected && sn.S.snap_audio_available)
+                 5.0);
+            ignore (S.set_audio_enabled tb true);
+            ignore (wait_until (fun () ->
+              (S.snapshot sb).S.snap_audio.P.ause_enabled) 5.0);
+            Unix.sleepf 0.5;
+            let leaked = ref false in
+            for _ = 0 to 4 do
+              ignore (S.send_audio_frame s1 payload_b);
+              Unix.sleepf 0.05;
+              if S.poll_audio_frames tb <> []
+                 || S.poll_audio_frames sb <> []
+              then leaked := true
+            done;
+            check "relay audio cross-room isolated" (not !leaked);
+            S.leave_session sb;
+            S.leave_session tb);
+       S.leave_session s1;
+       check "relay audio allowed cleared on leave"
+         (wait_until (fun () ->
+            (S.snapshot teacher).S.snap_audio.P.ause_allowed_student_id = "")
+            5.0);
+       S.leave_session s2;
+       S.leave_session teacher;
+       Unix.sleepf 0.3);
+  (match relay_pid with
+   | Some rpid when Sys.os_type = "Win32" ->
+       ignore (Sys.command
+         (Printf.sprintf "taskkill /F /PID %d >nul 2>nul" rpid))
+   | Some rpid -> (try Unix.kill rpid Sys.sigterm with _ -> ())
+   | None -> (try Unix.kill pid Sys.sigterm with _ -> ()));
+  let wait_deadline = Unix.gettimeofday () +. 3.0 in
+  let rec wait_child () =
+    try
+      match Unix.waitpid [Unix.WNOHANG] pid with
+      | (0, _) ->
+          if Unix.gettimeofday () < wait_deadline then begin
+            Unix.sleepf 0.05;
+            wait_child ()
+          end
+      | _ -> ()
+    with _ -> ()
+  in
+  wait_child ();
+  rm_rf base
+
+let test_classroom_audio () =
+  let module A = Classroom_audio in
+  let samples =
+    [0; 1; -1; 100; -100; 1000; -1000; 8000; -8000; 30000; -30000]
+  in
+  let sign_ok = ref true and err_ok = ref true in
+  List.iter (fun s ->
+    let d = A.decode_ulaw_sample (A.encode_ulaw_sample s) in
+    if s >= 8 && d <= 0 then sign_ok := false;
+    if s <= -8 && d >= 0 then sign_ok := false;
+    if abs (d - s) > max 8 (abs s / 16) then err_ok := false) samples;
+  check "audio ulaw sign" !sign_ok;
+  check "audio ulaw roundtrip error" !err_ok;
+  eq_int "audio ulaw zero" (A.decode_ulaw_sample (A.encode_ulaw_sample 0)) 0;
+  let p1 =
+    String.make A.frame_samples (Char.chr (A.encode_ulaw_sample 1000))
+  in
+  let p2 =
+    String.make A.frame_samples (Char.chr (A.encode_ulaw_sample (-500)))
+  in
+  let mixed = A.mix_ulaw_payloads [p1; p2] in
+  check "audio mix length" (Array.length mixed = A.frame_samples);
+  check "audio mix sum" (abs (mixed.(0) - 500) <= 120);
+  let out =
+    A.pcm8k_to_output ~out_freq:16000 ~out_channels:2 ~big_endian:false
+      (Array.make A.frame_samples 1000)
+  in
+  check "audio resample output length"
+    (String.length out = (16000 / 50) * 2 * 2);
+  let out_be =
+    A.pcm8k_to_output ~out_freq:8000 ~out_channels:1 ~big_endian:true
+      (Array.make A.frame_samples 1000)
+  in
+  check "audio resample big endian"
+    (String.length out_be = 320
+     && Char.code out_be.[0] = 0x03 && Char.code out_be.[1] = 0xE8);
+  let frame : A.frame = {
+    af_flags = A.flag_vad;
+    af_seq = 42;
+    af_ts_ms = 123456;
+    af_token = "0123456789abcdef";
+    af_speaker = "stu-abc";
+    af_payload = p1;
+  } in
+  (match A.encode_frame frame with
+   | Some raw ->
+       (match A.decode_frame raw with
+        | Some f2 -> check "audio frame roundtrip" (f2 = frame)
+        | None -> check "audio frame roundtrip" false);
+       let corrupt i c =
+         let b = Bytes.of_string raw in
+         Bytes.set b i c;
+         Bytes.unsafe_to_string b
+       in
+       check "audio frame rejects bad magic"
+         (A.decode_frame (corrupt 0 'X') = None);
+       check "audio frame rejects bad version"
+         (A.decode_frame (corrupt 4 '\002') = None)
+   | None -> check "audio frame encode" false);
+  check "audio frame rejects empty token"
+    (A.encode_frame { frame with A.af_token = "" } = None);
+  check "audio frame rejects long speaker"
+    (A.encode_frame { frame with A.af_speaker = String.make 33 'a' } = None);
+  let jb = A.create_jitter_buffer ~jitter_ms:40 ~stale_ms:400 () in
+  A.jitter_push jb ~speaker:"teacher" ~seq:0 ~payload:p1 ~now_ms:0;
+  A.jitter_push jb ~speaker:"teacher" ~seq:2 ~payload:p2 ~now_ms:0;
+  let pull now = A.jitter_pull jb ~speaker:"teacher" ~now_ms:now in
+  check "audio jitter initial delay" (pull 10 = `Silence);
+  check "audio jitter ordered frame" (pull 40 = `Audio p1);
+  check "audio jitter missing frame silence" (pull 60 = `Silence);
+  check "audio jitter buffered frame" (pull 80 = `Audio p2);
+  (match A.jitter_stats jb ~speaker:"teacher" with
+   | Some (r, l, d) ->
+       check "audio jitter stats" (r = 2 && l = 1 && d = 0)
+   | None -> check "audio jitter stats" false);
+  A.jitter_push jb ~speaker:"teacher" ~seq:0 ~payload:p1 ~now_ms:80;
+  (match A.jitter_stats jb ~speaker:"teacher" with
+   | Some (_, _, d) -> check "audio jitter duplicate" (d = 1)
+   | None -> check "audio jitter duplicate" false);
+  check "audio jitter stale inactive" (pull 1000 = `Inactive);
+  check "audio jitter stream removed" (A.jitter_speakers jb = []);
+  A.jitter_push jb ~speaker:"teacher" ~seq:10 ~payload:p1 ~now_ms:2000;
+  check "audio jitter stream reset"
+    (A.jitter_pull jb ~speaker:"teacher" ~now_ms:2039 = `Silence
+     && A.jitter_pull jb ~speaker:"teacher" ~now_ms:2040 = `Audio p1)
+
 let test_relay_presets () =
   let module R = Relay_presets in
   check "relay preset valid url"
@@ -3799,6 +4295,8 @@ let () =
   test_classroom ();
   test_classroom_relay ();
   test_classroom_relay_tls ();
+  test_classroom_relay_audio ();
+  test_classroom_audio ();
   test_relay_presets ();
   test_plugin_market ();
   Printf.printf "core tests: %d checks, %d failures\n%!" !checks !failures;

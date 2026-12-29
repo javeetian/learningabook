@@ -41,7 +41,8 @@ Upon receiving a compliant notice, we may take reasonable measures permitted by 
 ## 5. Privacy and recording
 
 - Data processing in classroom mode is described in the [Privacy Policy](privacy-policy.md). Relays do not store message content, but teacher/student devices and relay operators may still see classroom data in transit.
-- Real-time voice is not yet available in the current version. When voice is offered in the future, audio will be captured and forwarded in real time only after you enable the microphone; no recording is made by default. Do not record, film or distribute classes without the consent of participants.
+- The current version provides real-time classroom voice: audio is captured and forwarded in real time only after you actively enable the microphone; no audio is recorded or stored by default. Do not record, film or distribute classes without the consent of participants.
+- Voice features are for classroom teaching interaction only; do not use them for harassment, impersonation or unlawful content, and you are responsible for what you transmit as required by Section 2.
 
 ## 6. Disclaimer and limitation of liability
 

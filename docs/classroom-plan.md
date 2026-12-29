@@ -1,6 +1,6 @@
 # 课堂模式设计（局域网同步 + 公网中继 + 课堂互动）
 
-**状态**：阶段 1–4 已实现（2026-12-27），包括局域网 TCP 课堂、跟随翻页、教师高亮浮层、课堂讨论、随堂投票、举手、课堂记录导出、连线/排序/数值题型、AI 助手示例插件，以及**纯 OCaml WebSocket 客户端 + 公网中继服务器**（`ws://` 与基于 ocaml-tls 的 `wss://`）；公网中继支持跨网络创建/加入课堂并复用同一课堂消息协议；TLS 客户端支持系统信任库、内置 Mozilla CA bundle 兜底与自定义 CA 文件。**阶段 0 版权与合规改造已实施（2026-12-29）**：高亮正文不再经网络传输、聊天/测验/投票长度限制、应用内合规提示与用户协议/隐私政策/版权投诉入口、中继限流与日志脱敏部署文档（[relay-deploy.md](relay-deploy.md)、[terms-of-service-zh.md](terms-of-service-zh.md)、[privacy-policy-zh.md](privacy-policy-zh.md)）。**阶段 1 运营骨架已实施（2026-12-29）**：`/health` 匿名聚合指标、Docker/Compose 示例、App 创建/加入弹窗中继节点预设（设置/环境变量/内置 `assets/relay_presets.json`，保留手动 URL）与 `tools/relay-loadtest.py` 压测脚本（100/303/505 连接本机回环基线）。后续长期公网运营（实际节点部署）与实时语音升级见 [classroom-production-plan.md](classroom-production-plan.md)。
+**状态**：阶段 1–4 已实现（2026-12-27），包括局域网 TCP 课堂、跟随翻页、教师高亮浮层、课堂讨论、随堂投票、举手、课堂记录导出、连线/排序/数值题型、AI 助手示例插件，以及**纯 OCaml WebSocket 客户端 + 公网中继服务器**（`ws://` 与基于 ocaml-tls 的 `wss://`）；公网中继支持跨网络创建/加入课堂并复用同一课堂消息协议；TLS 客户端支持系统信任库、内置 Mozilla CA bundle 兜底与自定义 CA 文件。**阶段 0 版权与合规改造已实施（2026-12-29）**：高亮正文不再经网络传输、聊天/测验/投票长度限制、应用内合规提示与用户协议/隐私政策/版权投诉入口、中继限流与日志脱敏部署文档（[relay-deploy.md](relay-deploy.md)、[terms-of-service-zh.md](terms-of-service-zh.md)、[privacy-policy-zh.md](privacy-policy-zh.md)）。**阶段 1 运营骨架已实施（2026-12-29）**：`/health` 匿名聚合指标、Docker/Compose 示例、App 创建/加入弹窗中继节点预设（设置/环境变量/内置 `assets/relay_presets.json`，保留手动 URL）与 `tools/relay-loadtest.py` 压测脚本（100/303/505 连接本机回环基线）。**阶段 2 实时语音 MVP 已实施（2026-12-29）**：`audio_*` 控制消息、UDP 单房间音频转发（LAN 教师 UDP 中继 + 公网中继 `--audio-port`）、G.711 μ-law 8kHz、抖动缓冲/混音、SDL2 采集/播放、教师广播/学生申请允许发言/全体与个人静音、语音 UI 与多语言；详见 [classroom-production-plan.md](classroom-production-plan.md) 4.7 节。后续长期公网运营（实际节点部署）与语音质量/规模升级见 [classroom-production-plan.md](classroom-production-plan.md)。
 
 ## 一、目标与原则
 
@@ -40,6 +40,7 @@
 - 随堂测验入口（学生端答题、结果；教师端发起/统计）；
 - 课堂投票：教师端「发起投票...」创建单选/多选投票，实时显示已投人数与各选项计数，可「查看结果」或「结束投票」；学生端在投票进行中显示「投票」按钮，提交后/结束后显示计数与「查看结果」；
 - 举手：学生「举手/放下手」，教师端显示举手名单与「清除」。
+- 实时语音（阶段 2）：教师端「开启/关闭语音」「麦克风开/关」（首次点击麦克风弹窗说明用途）、全体静音/取消、允许/收回某学生发言、静音/取消静音、举手学生「允许发言」按钮与正在发言提示；学生端「申请发言/取消申请」、被允许后「麦克风开/关」「结束发言」、音量条与静音/全员静音提示；统一显示耳机避免回声提示；语音不可用时提示中继需启用 `--audio-port`。
 
 ### 2.3 课堂入口弹窗
 
@@ -65,7 +66,8 @@
 - **公网中继模式**：WebSocket（`ws://` / `wss://`，RFC 6455），教师和学生都主动出站连接中继服务器；
   - 客户端 `gui/ws_client.ml` 为纯 OCaml 实现（`ws://` 纯 TCP；`wss://` 使用 `gui/tls_transport.ml` 的 ocaml-tls 引擎）：握手（SHA-1 + Base64 校验 `Sec-WebSocket-Accept`）、客户端掩码帧、分片重组、Ping/Pong/Close、超时读取；
   - TLS 信任策略（`gui/tls_support.ml`）：优先系统信任库（`ca-certs`：Windows ROOT / macOS Keychain / Linux CA 文件），不可用时回退内置 Mozilla CA bundle（`assets/ca/cacert.pem`），并叠加自定义 CA（设置 `tls_ca_file` 或环境变量 `LABB_CA_FILE` / `OCAML_EXTRA_CA_CERTS`）；
-  - 中继服务器 `tools/classroom-relay.py`（Python 标准库，无第三方依赖）：按房间码隔离并转发课堂 JSON 消息；支持 `--cert/--key` 开启 `wss://`；提供每 IP 连接数/房间数/建房频率、全局房间数、消息大小、空闲超时限制与日志脱敏（部署参数见 [relay-deploy.md](relay-deploy.md)）；`/health` 返回匿名聚合计数 `status/rooms/students/connections`；
+  - 中继服务器 `tools/classroom-relay.py`（Python 标准库，无第三方依赖）：按房间码隔离并转发课堂 JSON 消息；支持 `--cert/--key` 开启 `wss://`；提供每 IP 连接数/房间数/建房频率、全局房间数、消息大小、空闲超时限制与日志脱敏（部署参数见 [relay-deploy.md](relay-deploy.md)）；`/health` 返回匿名聚合计数 `status/rooms/students/connections`；`--audio-port`/`--audio-host` 开启实时语音 UDP 转发（每连接随机 token + `classroom_id` 校验 + 来源地址绑定，hello 登记、按房间转发、离开清理）；
+  - **实时语音传输（阶段 2）**：控制消息走现有 TCP/WSS 课堂协议；音频帧走 UDP（公网经中继 `--audio-port`，默认示例 8767；局域网由教师端同端口 UDP 充当本机中继）。客户端先发空载荷 hello 建立 NAT/中继映射并每 3 秒刷新。音频帧固定头 64 字节：magic `LABA`、version(1)、codec(1=pcmu)、flags(bit0=hello)、seq(uint32 大端)、ts_ms(uint32)、16 字节 token、32 字节 speaker（课堂成员 id/教师 `teacher`），载荷为 8kHz μ-law 160 字节（20ms）；中继不混音，最多教师 + 一名被允许学生两路，客户端抖动缓冲（目标 80ms）本地混音；未授权学生发送被会话层拒绝，中继拒绝未知 token/跨房间/来源地址不匹配帧；当前 UDP 音频未加密；
   - 网络代理：可通过「设置 → 网络代理...」手动输入 HTTP 代理（`http://host:port` 或 `http://user:pass@host:port`），HTTPS/WSS 经 HTTP CONNECT，明文 HTTP 使用绝对 URI；设置保存为 `proxy_url` 或环境变量 `LABB_PROXY_URL`（不自动读取系统代理）；
   - 教师端为每个中继学生维护虚拟连接（`Relay_student`），对会话其余逻辑透明；学生端把中继连接包装为 `Relay_client`，复用全部课堂消息与重连逻辑；
   - 中继只转发消息，不解析教材内容；教师离开时关闭房间并通知所有学生，学生断线时通知教师移除成员；
@@ -89,6 +91,12 @@
 | `poll_vote` | 学生→教师 | `poll_id`、`options`（选项索引数组，单选为单元素） |
 | `poll_stats` | 教师→学生 | 实时投票统计：题目/选项/各选项计数/已投人数/总学生数/是否多选 |
 | `poll_end` | 教师→学生 | 结束投票 |
+| `audio_hello` | 学生→教师 | 语音能力协商：`codecs`、`udp_port`（学生收到第一次 `audio_state` 开启时发送） |
+| `audio_state` | 教师→学生 | 语音状态：`enabled`、`teacher_muted`、`all_muted`、`allowed_student_id/name`、`speaking`、`codec`、`udp_port`、`muted_ids` |
+| `audio_floor_request` | 学生→教师 | 申请发言（同时加入举手列表） |
+| `audio_floor_grant` | 教师→学生/全体 | 允许/收回某学生发言（`student_id`、`allowed`） |
+| `audio_floor_release` | 学生→教师 | 主动结束发言 |
+| `audio_mute` | 教师→学生/全体 | `target_id`（空字符串为全班）、`muted` 静音/取消静音 |
 | `quiz_start` | 教师→学生 | `quiz`（题目、选项、时限、`quiz_id`） |
 | `quiz_answer` | 学生→教师 | `quiz_id`, `student_id`, `answers` |
 | `quiz_stats` | 教师→学生 | 提交人数、每题正确率/选项分布 |
@@ -239,6 +247,8 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
   - 中继教师端通过单一 WebSocket 连接 + 虚拟学生连接（`Relay_student`）复用教师逻辑；学生端 `Relay_client` 复用学生逻辑；
   - 线程安全状态快照与版本号；不直接操作 Bogue 控件；
 - `gui/ws_client.ml`：纯 OCaml RFC 6455 WebSocket 客户端（握手/掩码/分片/Ping-Pong/Close/超时读取/URL 解析，`ws://` 纯 TCP，`wss://` 经 `Tls_transport`）；
+- `gui/classroom_audio.ml`：语音纯逻辑（G.711 μ-law、64 字节 UDP 帧头、hello/帧编解码、抖动缓冲、混音与 8k 重采样）；
+- `gui/sdl_audio_stub.c` / `gui/sdl_audio.ml`：动态加载 SDL2 音频设备（采集/播放队列）；`gui/classroom_voice.ml`：采集/播放线程、抖动缓冲与混音管线、麦克风权限检查；
 - `gui/relay_presets.ml`：中继节点预设解析（设置 `classroom_relay_presets` → 环境变量 `LABB_RELAY_PRESETS` → 内置 `assets/relay_presets.json`，校验 ws/wss、去重、最多 12 项）；
 - `gui/tls_support.ml`：TLS 依赖探测、Mirage_crypto_rng 初始化、系统信任库 + 内置 `assets/ca/cacert.pem` 兜底 + 自定义 CA（`tls_ca_file`/`LABB_CA_FILE`）；
 - `gui/tls_transport.ml`：非阻塞 socket + `Tls.Engine` 状态机 + `select` 超时的 TLS 客户端流；
@@ -286,6 +296,7 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
 - 阶段 4 增强：`Classroom_session` 增加举手状态（学生举手/放下、教师清空并广播成员）、课堂记录 Markdown 导出；`Classroom_plugin` 右侧页签增加举手与导出按钮；新增 5 个课堂 i18n 键（48 种语言，共 438 键）；新增 AI 助手示例外部插件（`examples/plugins/ai_assistant/`，支持 OpenAI/DeepSeek/Ollama 兼容接口、设置表单持久化到插件数据目录、通过 Python 标准库调用网络）；核心测试新增举手广播/清除与记录导出断言（总 802 项通过）。
 - 阶段 4 投票与题型：`Classroom_protocol` 新增 `poll`/`poll_stat` 类型、`poll_start`/`poll_vote`/`poll_stats`/`poll_end` 消息、投票规范化与计数；新增连线 `Q_match`（`A_match`）、排序 `Q_order`（`A_order`）、数值 `Q_numeric`（`A_numeric`，支持 `tolerance`）及对应 JSON 解析/序列化/判分；`Classroom_session` 实现教师发起/结束投票、学生投票、实时统计、重连同步、成员离开更新统计、记录与结果 JSON 导出；`Classroom_plugin` 新增教师投票创建弹窗（问题 + 6 选项 + 允许多选）、学生投票弹窗、投票结果弹窗，以及连线/排序/数值答题控件；新增 15 个 i18n 键（48 种语言，共 438 键）；核心测试扩展投票协议往返/统计、投票回环与三新题型判分（总 802 项通过）；UI 冒烟验证投票投票弹窗/结果面板与连线/排序/数值答题提交；同步更新 `docs/classroom-plan.md`。
 - 阶段 4 WebSocket / 公网中继：新增 `gui/ws_client.ml`（纯 OCaml RFC 6455 客户端：SHA-1/Base64 握手校验、客户端掩码、分片、Ping/Pong/Close、超时读取、URL 解析，`ws://`）；新增 `tools/classroom-relay.py`（纯 Python 标准库 WebSocket 中继：房间创建/加入/人数上限、教师 `relay_to`/`relay_broadcast`/`relay_close`、学生消息包装 `relay_msg`、断线 `relay_left`/`relay_closed`、`/health`、`--pid-file`、可选 TLS `--cert/--key`）；`Classroom_session` 新增 `transport`、`create_teacher_relay`、`join_student_relay`、教师中继线程与虚拟学生连接（`Relay_student`）、学生中继连接/重连（`Relay_client`）、会话关闭清理与重连不误删同 id 新成员；`Classroom_plugin` 创建/加入弹窗支持中继地址、右侧页签显示 `Relay: ws://...`、教师连接就绪后自动发布初始 beacon；新增 5 个 i18n 键（`classroom.relay_url`/`relay_hint`/`address_hint`/`relay`/`relay_invalid`，48 种语言，共 438 键）；核心测试新增 RFC 6455 accept key 向量与 `test_classroom_relay`（启动真实中继进程，回环验证教师创建/两名学生加入、beacon、双向讨论、举手、离开与进程清理，总 802 项通过）；UI 冒烟验证教师通过中继地址创建课堂（`/health` rooms 0→1→0）与学生通过 `ws://` 地址加入并显示 Connected/Relay/成员；同步更新 `docs/classroom-plan.md`。
+- 阶段 2 实时语音 MVP（2026-12-29）：`Classroom_protocol` 新增 `audio_hello`/`audio_state`/`audio_floor_request`/`audio_floor_grant`/`audio_floor_release`/`audio_mute`，`Welcome` 增加 LAN 音频 token/port；新增 `gui/classroom_audio.ml`（G.711 μ-law、64 字节 UDP 帧头、抖动缓冲、混音/重采样）与 `gui/sdl_audio_stub.c`/`gui/sdl_audio.ml`/`gui/classroom_voice.ml`（SDL2 动态加载采集/播放、80ms 抖动缓冲、音量估算、权限撤销自动停止）；`Classroom_session` 增加音频 UDP 传输（LAN 教师端同端口 UDP 中继、学生/中继客户端 hello+音频循环）、教师语音状态机（开启/关闭、教师静音、全体静音、个人静音、允许/收回/释放发言、`send_audio_frame`/`poll_audio_frames`）与成员离开清理；`tools/classroom-relay.py` 新增 `--audio-port`/`--audio-host`、每连接音频 token、来源地址绑定与房间转发；`Classroom_plugin` 右侧课堂页签新增语音区与首次麦克风提示弹窗；新增 27 个 i18n 键（48 种语言，共 475 键）；更新隐私政策/用户协议说明实时语音；systemd/Dockerfile/Compose 示例开启 UDP 8767；核心测试新增音频编解码/帧/抖动缓冲、协议往返、LAN 语音 UDP 回环与真实中继 UDP 语音双向/伪造 token/跨教室隔离测试（总 905 项通过）。
 - 阶段 1 运营骨架（2026-12-29）：新增 `gui/relay_presets.ml` 与内置 `assets/relay_presets.json`（4 个 `relay-*.example.com` 占位节点），创建/加入课堂弹窗增加「预设节点」按钮（仍可手动编辑地址），支持设置 `classroom_relay_presets` / 环境变量 `LABB_RELAY_PRESETS` 覆盖；中继 `/health` 返回 `status/rooms/students/connections` 匿名指标；新增 `tools/Dockerfile.classroom-relay`、`tools/docker-compose.example.yml` 与 `tools/relay-loadtest.py` 压测脚本；MSI/MSIX 打包复制 `assets/relay_presets.json`（MSI 新增 `RelayPresetsComponent`）；i18n 新增 5 个键（48 种语言，共 448 键）；核心测试新增预设解析/去重/文件覆盖/内置配置与 `/health` 字段断言（总 836 项通过）；本机回环压测 100/303/505 连接及高频场景均 100% 投递、0 错误（见 [relay-deploy.md](relay-deploy.md) 第 9 节）。
 - 阶段 0 版权与合规（2026-12-29）：`Classroom_protocol.highlight` 移除 `hl_text`（`highlight_to_json` 不输出 `text`，`highlight_of_json` 忽略旧字段），`Runtime_state.classroom_highlight` 移除 `chl_text`；新增聊天 500 字符、昵称 100 字符、测验题干 1000/选项 500/最多 200 题 20 项、投票问题 500/选项 300/最多 20 项限制并在协议解码与会话发送入口校验；课堂入口弹窗与右侧页签新增「版权与合规」入口（提示与用户协议/隐私政策/版权投诉链接）；中继新增每 IP 连接数/房间数/建房频率、全局房间数、消息大小、空闲超时限制，日志脱敏（不记录聊天/测验内容与关闭原因）；新增 `docs/terms-of-service*.md/html`、`docs/relay-deploy.md`、`tools/classroom-relay.service`、`tools/Caddyfile.example` 并更新隐私政策；i18n 新增 5 个合规键（48 种语言，共 443 键）；核心测试新增高亮正文不序列化、旧 `text` 忽略、长度限制、中继限流/超限/空闲超时与日志脱敏断言（总 824 项通过）。
 - 跨平台 TLS 与 HTTP 栈：新增 `gui/tls_support.ml`（ocaml-tls / x509 / ca-certs 依赖探测、系统信任库 + 内置 `assets/ca/cacert.pem` 兜底 + 自定义 CA 设置/环境变量）与 `gui/tls_transport.ml`（非阻塞 socket + `Tls.Engine` 状态机 + `select` 超时，ClientHello/握手/读写/close_notify，不依赖 Lwt/Async）；`gui/ws_client.ml` 增加 `Plain`/`Secure` transport 支持 `wss://`（默认 443）；`gui/http_client.ml` 重写为纯 OCaml HTTP/1.1 客户端（http/https、GET/POST、请求头、Content-Length/chunked/EOF、重定向、超时、16MB 上限），`gui/translate.ml` 改用 `Http_client.post_raw`，移除 `gui/win_http_stub.c` 与 `winhttp` 链接；课堂创建/加入弹窗新增「CA 证书文件（可选）」并保存 `tls_ca_file`，新增 3 个 i18n 键（48 种语言，共 438 键）；MSI/MSIX 打包复制 `assets/ca`；核心测试新增 `test_tls_deps`、`test_http_client` 与 `test_classroom_relay_tls`（纯 OCaml 生成 CA/服务器证书，真实中继 `wss://` 教师+学生回环、HTTP/HTTPS `/health` 请求，总 802 项通过）；同步更新 `docs/tls-plan.md`、`docs/classroom-plan.md`、`docs/work.md`。
@@ -304,6 +315,7 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
   - 手动代理（`test_proxy`）：代理 URL/认证解析、明文 HTTP 绝对 URI 与 `Proxy-Authorization`、HTTPS 经 CONNECT 隧道；
   - 版权与合规（阶段 0）：高亮正文不序列化/旧 `text` 字段忽略、聊天/测验/投票超长拒绝、中继日志不含聊天内容、每 IP 房间数/建房频率限制、超限消息断开、每 IP 连接数限制与空闲超时；
   - 阶段 1 运营骨架：中继预设解析（URL 校验/label_key/字符串数组/去重/上限/文件覆盖/内置配置）与 `/health` 匿名字段；
+  - 阶段 2 实时语音：μ-law 符号/误差/混音/重采样、UDP 帧往返与坏帧拒绝、抖动缓冲顺序/丢包/重复/超时重建、`audio_*` 消息往返、LAN 教师/学生 UDP 讲话与静音/撤回/未授权拒绝、中继 UDP 语音双向投递/伪造 token 拒绝/跨教室隔离/离开清理；
   - TLS 回环与 HTTP 栈：`test_tls_deps`（TLS 引擎/CA 信任策略/无效自定义 CA 拒绝）、`test_http_client`（纯 OCaml HTTP POST/请求头/Content-Length/chunked/重定向/404/URL 解析）、`test_classroom_relay_tls`（纯 OCaml 生成测试 CA 与服务器证书，真实中继 `wss://` 教师+学生回环与 HTTP/HTTPS `/health` 请求，验证自定义 CA 设置）。
 - UI 冒烟：
   - 插件菜单「课堂模式」创建/加入课堂、左右栏与右侧页签自动切换/恢复；
