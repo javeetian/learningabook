@@ -1804,7 +1804,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
           if snap.snap_status <> Classroom_session.Connected then
             heading
             @ text_rooms ~size:11 ~line_h:16 ~color:muted
-                (Locale.tr "classroom.voice_unavailable")
+                (Locale.tr "classroom.voice_disconnected")
           else if not snap.snap_audio_available then
             heading
             @ text_rooms ~size:11 ~line_h:16 ~color:muted
@@ -2234,10 +2234,17 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                   in
                   let actions =
                     Layout.flat ~name:"classroom_teacher_quiz_actions"
-                      ~sep:6 ~margins:0 ~align:Draw.Min [stats_btn; end_btn]
+                      ~sep:6 ~margins:0 ~align:Draw.Min
+                      (if snap.snap_quiz_ended then [stats_btn]
+                       else [stats_btn; end_btn])
+                  in
+                  let ended_rooms =
+                    if snap.snap_quiz_ended then
+                      text_rooms ~color:muted (Locale.tr "classroom.quiz_ended")
+                    else []
                   in
                   text_rooms ~color:accent q.quiz_title
-                  @ stats_rooms @ [actions]
+                  @ stats_rooms @ ended_rooms @ [actions]
             in
             [import_btn] @ loaded_rooms @ active_rooms
           end else begin
@@ -2254,7 +2261,8 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                   | None ->
                       if snap.snap_quiz_submitted then
                         text_rooms (Locale.tr "classroom.quiz")
-                      else if snap.snap_quiz_ended then []
+                      else if snap.snap_quiz_ended then
+                        text_rooms ~color:muted (Locale.tr "classroom.quiz_ended")
                       else
                         [snd (make_button
                            (Locale.tr "classroom.answer_quiz") (fun () ->

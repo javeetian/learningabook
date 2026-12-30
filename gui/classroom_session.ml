@@ -1193,10 +1193,16 @@ let handle_teacher_message (t : t) (conn : conn) (msg : message) : unit =
           (message_to_json (Hands (with_lock t (fun () -> t.hands)))));
         ignore (send_json_conn t conn
           (message_to_json (Audio_state (with_lock t (fun () -> audio_state_locked t)))));
-        (* 发送当前测验状态与最近讨论 *)
-        let quiz, chat_list = with_lock t (fun () -> (t.quiz, t.chat)) in
+        (* 发送当前测验状态与最近讨论；已结束的测验需补发 Quiz_end，避免重连学生被重新打开答题框 *)
+        let quiz, quiz_ended, chat_list =
+          with_lock t (fun () -> (t.quiz, t.quiz_ended, t.chat))
+        in
         (match quiz with
-         | Some q -> ignore (send_json_conn t conn (message_to_json (Quiz_start q)))
+         | Some q ->
+             ignore (send_json_conn t conn (message_to_json (Quiz_start q)));
+             if quiz_ended then
+               ignore (send_json_conn t conn
+                 (message_to_json (Quiz_end { qe_quiz_id = q.quiz_id })))
          | None -> ());
         List.iter (fun c ->
           ignore (send_json_conn t conn (message_to_json (Chat c)))) chat_list;

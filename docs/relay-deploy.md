@@ -324,6 +324,9 @@ python tools/classroom-relay.py --host 127.0.0.1 --port 8766 \
 # 核心测试（含课堂回环、真实中继进程、语音/加密/Opus/DSP、TLS wss 等）
 ./tools/run-tests.sh
 
+# 课堂双窗口 UI 冒烟（需 pywin32 + Pillow、Windows 桌面；自动启动随机端口本地中继与两个临时实例）
+python tests/classroom_ui_smoke.py
+
 # 文本压测（先按 12.2 启动关闭限流的中继）
 python tools/relay-loadtest.py --url ws://127.0.0.1:8766/ws \
   --rooms 3 --students 100 --duration 5 --interval 1.0

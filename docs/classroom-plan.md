@@ -331,3 +331,4 @@ python tools/classroom-relay.py --port 8766 --cert cert.pem --key key.pem
   - 超大消息/非法 JSON 断开单连接；错误房间码拒绝；断线重连提示；关闭窗口清理线程/socket。
 - 本地手动测试（开发机快速验证）：
   - 启动本地中继、同机两实例通过 `ws://127.0.0.1:8766/ws` 测试文字课堂与实时语音（含 UDP/WSS 降级、端到端加密状态）、本地 `wss://` 自签证书测试及压测命令，详见 [relay-deploy.md](relay-deploy.md) 第 12 节。
+  - 双窗口自动化冒烟：`python tests/classroom_ui_smoke.py`（需 pywin32 + Pillow，自动启动随机端口本地中继与两个实例，覆盖创建/加入、语音申请/允许/收回/关闭、聊天、举手、投票、测验导入/答题/结果落盘、心跳保活、错误房间码与重连）。
