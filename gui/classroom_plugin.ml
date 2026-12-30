@@ -23,6 +23,7 @@ let follow_jump_ref = ref false
 let teacher_pub_sig_ref = ref ""
 let last_remote_sig_ref = ref ""
 let last_voice_sig_ref = ref ""
+let chat_input_ref : Input_field.t option ref = ref None
 
 let load_setting (k : string) : string option =
   match !context_ref with
@@ -195,7 +196,23 @@ let sync_student_follow (ctx : gui_context) (snap : Classroom_session.snapshot) 
   end
 
 let refresh_ui () =
-  (try Right_sidebar.refresh () with _ -> ())
+  (* 刷新右侧栏会重建布局与聊天输入框；若聊天框正在输入，先无提交地注销旧输入框，
+     重建后把焦点还给新输入框，避免刷新打断输入或误把草稿当作已发送消息。 *)
+  let keep_chat_focus =
+    match !chat_input_ref with
+    | Some inp -> Input_field.is_active inp && Input_field.any_active ()
+    | None -> false
+  in
+  if keep_chat_focus then Input_field.clear_active ~submit:false ();
+  chat_input_ref := None;
+  (try Right_sidebar.refresh () with _ -> ());
+  if keep_chat_focus then
+    match !chat_input_ref with
+    | Some inp ->
+        (try
+           Bogue.Sync.push (fun () -> (try Input_field.focus inp with _ -> ()))
+         with _ -> ())
+    | None -> ()
 
 let close_old_session () =
   Classroom_voice.stop_all ();
@@ -1640,6 +1657,8 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
   let bg, fg, accent, muted = theme_panel_colors ctx in
   let panel_w = max 200 (!notes_width_ref - 20) in
   let clip_h = max 240 (!notes_panel_height - 8) in
+  (* 聊天区独立固定在面板底部，按面板高度取约三分之一（130–260 逻辑像素） *)
+  let chat_area_h = max 130 (min 260 (clip_h / 3)) in
   let btn_bg = Ui_colors.rgb_mix accent bg 0.16 in
   let btn_hover = Ui_colors.rgb_mix accent bg 0.28 in
   let btn_press = Ui_colors.rgb_mix accent bg 0.38 in
@@ -1692,7 +1711,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
             (Locale.tr "classroom.compliance")
             (fun () -> show_compliance_dialog ())
         in
-        [create_btn; join_btn; compliance_btn]
+        ([create_btn; join_btn; compliance_btn], None)
     | Some t ->
         let snap = Classroom_session.snapshot t in
         let status_text =
@@ -2137,6 +2156,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
             ~on_submit:(fun _ -> send_chat ())
             !chat_draft_ref
         in
+        chat_input_ref := Some chat_input;
         let chat_input_room =
           match Input_field.layout chat_input with
           | Some r -> r
@@ -2342,30 +2362,74 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
           make_button ~primary:false (Locale.tr "classroom.compliance")
             (fun () -> show_compliance_dialog ())
         in
-        status_rooms @ room_rooms @ identity_rooms @ book_rooms
-        @ members_rooms @ mismatch_rooms
-        @ voice_rooms
-        @ student_control_rooms @ teacher_lock_rooms @ teacher_hands_rooms
-        @ chat_heading @ chat_rooms @ [chat_row]
-        @ quiz_heading @ quiz_rooms
-        @ poll_heading @ poll_rooms
-        @ [export_btn; leave_btn; compliance_btn]
+        let top_rooms =
+          status_rooms @ room_rooms @ identity_rooms @ book_rooms
+          @ members_rooms @ mismatch_rooms
+          @ voice_rooms
+          @ student_control_rooms @ teacher_lock_rooms @ teacher_hands_rooms
+          @ quiz_heading @ quiz_rooms
+          @ poll_heading @ poll_rooms
+          @ [export_btn; leave_btn; compliance_btn]
+        in
+        (* 聊天单独固定在面板底部区域，消息增减不会推动上方课堂控制按钮 *)
+        let chat_bg = Ui_colors.rgb_mix fg bg 0.03 in
+        let chat_list_h = max 30 (chat_area_h - 62) in
+        let chat_messages =
+          if chat_rooms = [] then
+            Layout.empty ~w:panel_w ~h:chat_list_h
+              ~background:(Layout.opaque_bg chat_bg) ()
+          else
+            let list_content =
+              Layout.tower ~name:"classroom_chat_messages" ~sep:2 ~margins:0
+                ~align:Draw.Min ~background:(Layout.opaque_bg chat_bg) chat_rooms
+            in
+            Layout.make_clip ~w:panel_w ~h:chat_list_h ~scrollbar:true
+              list_content
+        in
+        let chat_area =
+          Layout.tower ~name:"classroom_chat_area" ~sep:4 ~margins:4
+            ~align:Draw.Min ~background:(Layout.opaque_bg chat_bg)
+            (chat_heading @ [chat_messages; chat_row])
+        in
+        (top_rooms, Some chat_area)
   in
-  let content =
-    Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4
-      ~align:Draw.Min (heading_rooms @ content_rooms)
-  in
+  let top_content, chat_opt = content_rooms in
+  let all_top_rooms = heading_rooms @ top_content in
   let est_h =
     List.fold_left (fun acc r ->
-      acc + (try Layout.height r with _ -> 20) + 5) 0 content_rooms
+      acc + (try Layout.height r with _ -> 20) + 5) 0 all_top_rooms
   in
-  let clipped =
-    if est_h > clip_h then
-      Layout.make_clip ~w:panel_w ~h:clip_h ~scrollbar:true content
-    else content
-  in
-  Layout.tower ~name:"classroom_panel" ~sep:0 ~hmargin:4 ~vmargin:4
-    ~align:Draw.Min ~background:(Layout.opaque_bg bg) [clipped]
+  match chat_opt with
+  | None ->
+      let content =
+        Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4
+          ~align:Draw.Min all_top_rooms
+      in
+      let clipped =
+        if est_h > clip_h then
+          Layout.make_clip ~w:panel_w ~h:clip_h ~scrollbar:true content
+        else content
+      in
+      Layout.tower ~name:"classroom_panel" ~sep:0 ~hmargin:4 ~vmargin:4
+        ~align:Draw.Min ~background:(Layout.opaque_bg bg) [clipped]
+  | Some chat_area ->
+      let top_h = max 100 (clip_h - chat_area_h - 10) in
+      let content =
+        Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4
+          ~align:Draw.Min all_top_rooms
+      in
+      let top_clipped =
+        if est_h > top_h then
+          Layout.make_clip ~w:panel_w ~h:top_h ~scrollbar:true content
+        else content
+      in
+      let sep =
+        dialog_separator ~w:panel_w
+          ~color:(Ui_colors.rgb_mix bg accent 0.35)
+      in
+      Layout.tower ~name:"classroom_panel" ~sep:2 ~hmargin:4 ~vmargin:4
+        ~align:Draw.Min ~background:(Layout.opaque_bg bg)
+        [top_clipped; sep; chat_area]
 
 (* ── 轮询 ── *)
 

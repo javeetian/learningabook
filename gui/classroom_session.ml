@@ -635,9 +635,11 @@ let handle_incoming_audio_datagram (t : t) (peer : Unix.sockaddr)
             if fr.Classroom_audio.af_token = t.audio_token
                && fr.Classroom_audio.af_speaker = t.my_id
             then begin
+              let became = not t.audio_udp_confirmed in
               t.audio_udp_confirmed <- true;
               t.audio_last_udp_ms <- now_ms;
-              bump_locked t
+              (* 周期 hello 回显只刷新时间，不递增版本，避免界面反复重建输入框 *)
+              if became then bump_locked t
             end)
         end else begin
           with_lock t (fun () ->
@@ -2155,6 +2157,17 @@ let set_relay_failed (t : t) (msg : string) : unit =
       t.error <- Some msg;
       bump_locked t)
 
+(* 中继连接保活：服务端默认 120 秒空闲断开，客户端每 10 秒发送 WebSocket Ping，
+   避免纯文字课堂长时间无人发言时被中继按空闲连接关闭。 *)
+let relay_ws_ping_interval = 10.0
+
+let maybe_send_relay_ping (ws : Ws_client.conn) (last_ping : float ref) : unit =
+  let now = Unix.gettimeofday () in
+  if now -. !last_ping >= relay_ws_ping_interval then begin
+    last_ping := now;
+    ignore (Ws_client.send_ping ws)
+  end
+
 let teacher_relay_loop (t : t) : unit =
   let url, room, name =
     with_lock t (fun () -> (t.relay_url, t.room_code, t.my_name))
@@ -2191,9 +2204,11 @@ let teacher_relay_loop (t : t) : unit =
                t.status <- Connected;
                t.error <- None;
                bump_locked t);
+             let last_ping = ref (Unix.gettimeofday ()) in
              let rec read_loop () =
                if with_lock t (fun () -> t.stop) then ()
-               else
+               else begin
+                 maybe_send_relay_ping ws last_ping;
                  match Ws_client.recv_packet ~timeout:0.5 ws with
                  | Ws_client.Packet (Ws_client.Text text) ->
                      (try
@@ -2207,6 +2222,7 @@ let teacher_relay_loop (t : t) : unit =
                  | Ws_client.P_timeout -> read_loop ()
                  | Ws_client.P_closed -> ()
                  | Ws_client.P_error _ -> ()
+               end
              in
              read_loop ();
              (try Ws_client.close ws with _ -> ());
@@ -2303,9 +2319,11 @@ let create_teacher_relay ~(name : string) ~(relay_url : string)
         Ok t
 
 let student_relay_read_loop (t : t) (conn : conn) (ws : Ws_client.conn) : unit =
+  let last_ping = ref (Unix.gettimeofday ()) in
   let rec loop () =
     if with_lock t (fun () -> t.stop) || conn.cn_closed then ()
-    else
+    else begin
+      maybe_send_relay_ping ws last_ping;
       match Ws_client.recv_packet ~timeout:0.5 ws with
       | Ws_client.Packet (Ws_client.Binary data) ->
           handle_relay_ws_audio t data;
@@ -2342,6 +2360,7 @@ let student_relay_read_loop (t : t) (conn : conn) (ws : Ws_client.conn) : unit =
       | Ws_client.P_timeout -> loop ()
       | Ws_client.P_closed -> ()
       | Ws_client.P_error _ -> ()
+    end
   in
   loop ()
 

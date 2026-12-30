@@ -126,7 +126,7 @@ Compose 示例带 `read_only: true`、`tmpfs: /tmp`、非 root 用户和 `/healt
 | `--room-create-window` | 60 | 建房频率窗口（秒） |
 | `--max-rooms` | 1000 | 单节点同时存在的课堂总数 |
 | `--max-msg-bytes` | 1048576 | 单帧/单条消息最大字节数（默认 1 MiB） |
-| `--idle-timeout` | 120 | 空闲连接超时秒数（客户端心跳约每 5 秒一次） |
+| `--idle-timeout` | 120 | 空闲连接超时秒数（客户端每 10 秒发送 WebSocket Ping 保活，超时无任何帧则断开） |
 | `--audio-port` | 0 | 开启课堂实时语音 UDP 转发端口（如 8767；0 = 关闭，App 显示语音不可用） |
 | `--audio-host` | 0.0.0.0 | UDP 音频监听地址（TCP 由 Caddy 反代时仍可让 UDP 直接对外） |
 | `--quiet` | 关闭 | 关闭运行日志（仅保留启动输出）；生产建议开启或交由 journald 限制保留时间 |

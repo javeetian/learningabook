@@ -452,6 +452,10 @@ let send_text (conn : conn) (text : string) : bool =
 let send_binary (conn : conn) (data : string) : bool =
   send_frame conn 0x2 data
 
+(** 发送 RFC 6455 Ping 帧；中继/服务端会回复 Pong，用于保持连接活跃。 *)
+let send_ping ?(payload = "") (conn : conn) : bool =
+  send_frame conn 0x9 payload
+
 (* ── 帧读取 ── *)
 
 let parse_frame (conn : conn) (deadline : float option) :

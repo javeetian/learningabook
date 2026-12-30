@@ -278,7 +278,7 @@ let any_active () : bool =
   | Some t -> is_active t && has_keyboard_focus t
   | None -> false
 
-let clear_active () : unit =
+let clear_active ?(submit = true) () : unit =
   (match !active_input with
    | Some t ->
        active_input := None;
@@ -287,7 +287,7 @@ let clear_active () : unit =
        cancel_blink t;
        t.caret_visible <- true;
        render t;
-       t.on_submit t
+       if submit then t.on_submit t
    | None -> ());
   (try Tsdl.Sdl.stop_text_input () with _ -> ())
 
