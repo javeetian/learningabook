@@ -402,6 +402,8 @@
   "classroom.start_quiz": "شروع آزمون",
   "classroom.end_quiz": "پایان آزمون",
   "classroom.quiz_ended": "آزمون پایان یافت",
+  "classroom.interaction": "تعامل کلاسی",
+  "classroom.actions": "سایر اقدامات",
   "classroom.view_stats": "مشاهده نتایج",
   "classroom.answer_quiz": "پاسخ به آزمون",
   "classroom.submit": "ارسال",

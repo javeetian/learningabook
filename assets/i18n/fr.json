@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Démarrer le quiz",
   "classroom.end_quiz": "Terminer le quiz",
   "classroom.quiz_ended": "Le quiz est terminé",
+  "classroom.interaction": "Interaction en classe",
+  "classroom.actions": "Autres actions",
   "classroom.view_stats": "Voir les résultats",
   "classroom.answer_quiz": "Répondre au quiz",
   "classroom.submit": "Valider",

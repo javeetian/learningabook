@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Byrja spurningakeppni",
   "classroom.end_quiz": "Ljúka spurningakeppni",
   "classroom.quiz_ended": "Spurningakeppni lokið",
+  "classroom.interaction": "Samskipti í bekk",
+  "classroom.actions": "Aðrar aðgerðir",
   "classroom.view_stats": "Skoða niðurstöður",
   "classroom.answer_quiz": "Svara spurningakeppni",
   "classroom.submit": "Senda",

@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Alusta viktoriini",
   "classroom.end_quiz": "Lõpeta viktoriin",
   "classroom.quiz_ended": "Viktoriin on lõppenud",
+  "classroom.interaction": "Klassi suhtlus",
+  "classroom.actions": "Muud toimingud",
   "classroom.view_stats": "Vaata tulemusi",
   "classroom.answer_quiz": "Vasta viktoriinile",
   "classroom.submit": "Esita",

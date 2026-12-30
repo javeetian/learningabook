@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Start Quiz",
   "classroom.end_quiz": "End Quiz",
   "classroom.quiz_ended": "Quiz ended",
+  "classroom.interaction": "Interaction",
+  "classroom.actions": "Other actions",
   "classroom.view_stats": "View Results",
   "classroom.answer_quiz": "Answer Quiz",
   "classroom.submit": "Submit",

@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Aloita tietovisa",
   "classroom.end_quiz": "Lopeta tietovisa",
   "classroom.quiz_ended": "Tietovisa päättyi",
+  "classroom.interaction": "Luokkahuoneen vuorovaikutus",
+  "classroom.actions": "Muut toiminnot",
   "classroom.view_stats": "Näytä tulokset",
   "classroom.answer_quiz": "Vastaa tietovisaan",
   "classroom.submit": "Lähetä",

@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Fillo kuizin",
   "classroom.end_quiz": "Përfundo kuizin",
   "classroom.quiz_ended": "Kuizi përfundoi",
+  "classroom.interaction": "Ndërveprimi në klasë",
+  "classroom.actions": "Veprime të tjera",
   "classroom.view_stats": "Shiko rezultatet",
   "classroom.answer_quiz": "Përgjigju kuizit",
   "classroom.submit": "Dërgo",

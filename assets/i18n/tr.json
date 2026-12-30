@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Testi başlat",
   "classroom.end_quiz": "Testi bitir",
   "classroom.quiz_ended": "Test sona erdi",
+  "classroom.interaction": "Sınıf etkileşimi",
+  "classroom.actions": "Diğer işlemler",
   "classroom.view_stats": "Sonuçları görüntüle",
   "classroom.answer_quiz": "Testi yanıtla",
   "classroom.submit": "Gönder",

@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Start quiz",
   "classroom.end_quiz": "Avslutt quiz",
   "classroom.quiz_ended": "Quizzen er avsluttet",
+  "classroom.interaction": "Klasseromsinteraksjon",
+  "classroom.actions": "Andre handlinger",
   "classroom.view_stats": "Vis resultater",
   "classroom.answer_quiz": "Svar på quiz",
   "classroom.submit": "Send inn",

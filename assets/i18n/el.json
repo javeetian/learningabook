@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Έναρξη κουίζ",
   "classroom.end_quiz": "Τερματισμός κουίζ",
   "classroom.quiz_ended": "Το κουίζ ολοκληρώθηκε",
+  "classroom.interaction": "Αλληλεπίδραση τάξης",
+  "classroom.actions": "Άλλες ενέργειες",
   "classroom.view_stats": "Προβολή αποτελεσμάτων",
   "classroom.answer_quiz": "Απάντηση κουίζ",
   "classroom.submit": "Υποβολή",

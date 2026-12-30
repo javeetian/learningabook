@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Zaženi kviz",
   "classroom.end_quiz": "Končaj kviz",
   "classroom.quiz_ended": "Kviz se je končal",
+  "classroom.interaction": "Interakcija v razredu",
+  "classroom.actions": "Druga dejanja",
   "classroom.view_stats": "Prikaži rezultate",
   "classroom.answer_quiz": "Odgovori na kviz",
   "classroom.submit": "Pošlji",

@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Sākt viktorīnu",
   "classroom.end_quiz": "Beigt viktorīnu",
   "classroom.quiz_ended": "Viktorīna ir beigusies",
+  "classroom.interaction": "Klases mijiedarbība",
+  "classroom.actions": "Citas darbības",
   "classroom.view_stats": "Skatīt rezultātus",
   "classroom.answer_quiz": "Atbildēt uz viktorīnu",
   "classroom.submit": "Iesniegt",

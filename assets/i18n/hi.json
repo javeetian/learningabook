@@ -402,6 +402,8 @@
   "classroom.start_quiz": "क्विज़ शुरू करें",
   "classroom.end_quiz": "क्विज़ समाप्त करें",
   "classroom.quiz_ended": "क्विज़ समाप्त हो गई",
+  "classroom.interaction": "कक्षा इंटरैक्शन",
+  "classroom.actions": "अन्य क्रियाएँ",
   "classroom.view_stats": "परिणाम देखें",
   "classroom.answer_quiz": "क्विज़ का उत्तर दें",
   "classroom.submit": "सबमिट करें",

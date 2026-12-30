@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Quiz starten",
   "classroom.end_quiz": "Quiz beëindigen",
   "classroom.quiz_ended": "Quiz beëindigd",
+  "classroom.interaction": "Klasinteractie",
+  "classroom.actions": "Overige acties",
   "classroom.view_stats": "Resultaten bekijken",
   "classroom.answer_quiz": "Quiz beantwoorden",
   "classroom.submit": "Verzenden",

@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Inicia el qüestionari",
   "classroom.end_quiz": "Acaba el qüestionari",
   "classroom.quiz_ended": "El qüestionari ha finalitzat",
+  "classroom.interaction": "Interacció a l'aula",
+  "classroom.actions": "Altres accions",
   "classroom.view_stats": "Mostra els resultats",
   "classroom.answer_quiz": "Respon el qüestionari",
   "classroom.submit": "Envia",

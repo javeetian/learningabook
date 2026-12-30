@@ -180,7 +180,7 @@ def panel_components(im, y_limit=None):
     px = im.load()
     w, h = im.size
     if y_limit is None:
-        y_limit = min(h, 1060)
+        y_limit = min(h, int(h * 0.78))
     mask = set()
     for y in range(150, y_limit):
         for x in range(int(w * 0.76), w):
@@ -233,6 +233,58 @@ def primary_centers(im, x_max=None, y_max=None):
             comps.append(((x0 + x1) // 2, (y0 + y1) // 2))
     comps.sort(key=lambda c: (c[1], c[0]))
     return comps
+
+def panel_buttons(w):
+    im = shot(w)
+    return im, panel_components(im)
+
+def click_panel_btn(w, idx, desc, wait=0.8):
+    im, comps = panel_buttons(w)
+    check(idx < len(comps), f"{desc} button not found (have {len(comps)})")
+    click_px(w, comps[idx][0], comps[idx][1])
+    time.sleep(wait)
+
+def teacher_primary_button(w):
+    im = shot(w)
+    prims = [c for c in primary_centers(im, x_max=im.size[0], y_max=int(im.size[1] * 0.78))
+             if c[0] > im.size[0] * 0.76]
+    check(prims, "teacher primary button not found")
+    return prims[0]
+
+def student_primary_buttons(w):
+    im = shot(w)
+    return [c for c in primary_centers(im, x_max=im.size[0], y_max=int(im.size[1] * 0.78))
+            if c[0] > im.size[0] * 0.76]
+
+def student_hand_button(w):
+    im, comps = panel_buttons(w)
+    for i in range(len(comps) - 1):
+        if abs(comps[i][1] - comps[i + 1][1]) <= 8 and comps[i + 1][0] > comps[i][0]:
+            return comps[i + 1][0], comps[i + 1][1]
+    fail("student hand button not found")
+
+def click_student_hand(w):
+    x, y = student_hand_button(w)
+    click_px(w, x, y)
+    time.sleep(0.8)
+
+def click_bottom_leave_button(w):
+    im, comps = panel_buttons(w)
+    check(comps, "leave button not found")
+    b = max(comps, key=lambda c: c[1])
+    click_px(w, b[0], b[1])
+    time.sleep(1.0)
+
+def scroll_student_panel_bottom(w):
+    focus(w)
+    r = rect(w)
+    rr = rect(w)
+    ww, hh = rr[2] - rr[0], rr[3] - rr[1]
+    win32api.SetCursorPos((r[0] + int(ww * 0.9), r[1] + int(hh * 0.45)))
+    for _ in range(12):
+        win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, -120, 0)
+        time.sleep(0.1)
+    time.sleep(0.4)
 
 def find_chat_input(im):
     """在右侧栏底部寻找聊天输入框（返回 x0,y0,x1,y1）。"""
@@ -398,20 +450,18 @@ def main():
         place_side_by_side()
 
         # ── 语音：开启 → 学生申请 → 教师允许 → 收回 → 关闭 ──
-        click_l(wt, 998.3, 328.6); time.sleep(1.2)     # 开启语音
-        im_s = shot(ws)
-        s_prims = primary_centers(im_s, x_max=int(im_s.size[0] * 0.99), y_max=1060)
-        # 过滤左侧页面蓝色元素：只保留右侧面板区域（x > 0.76W）
-        s_panel_prims = [c for c in s_prims if c[0] > im_s.size[0] * 0.76]
+        # 右侧课堂面板为卡片分区：教师语音卡片按钮顺序为
+        # [麦克风开关(主按钮), 关闭语音(左), 全班静音(右), 允许/收回发言...]
+        tp = teacher_primary_button(wt)
+        click_px(wt, tp[0], tp[1]); time.sleep(1.2)    # 开启语音
+        s_panel_prims = student_primary_buttons(ws)
         check(len(s_panel_prims) >= 1, "student voice request button missing")
         click_px(ws, s_panel_prims[0][0], s_panel_prims[0][1]); time.sleep(0.9)
-        click_l(wt, 1024.0, 442.9); time.sleep(0.9)    # 允许发言
-        click_l(wt, 998.3, 442.9); time.sleep(0.9)     # 收回发言
-        click_l(wt, 998.3, 330.9); time.sleep(0.9)     # 关闭语音
-        im_s = shot(ws)
-        s_prims = [c for c in primary_centers(im_s, x_max=im_s.size[0], y_max=1060)
-                   if c[0] > im_s.size[0] * 0.76]
-        check(len(s_prims) == 0, "student voice request button should disappear when voice off")
+        click_panel_btn(wt, 3, "teacher grant voice", wait=0.9)
+        click_panel_btn(wt, 3, "teacher revoke voice", wait=0.9)
+        click_panel_btn(wt, 1, "teacher disable voice", wait=0.9)
+        check(len(student_primary_buttons(ws)) == 0,
+              "student voice request button should disappear when voice off")
 
         # ── 聊天：教师发送，双端聊天区应出现文字；再校验学生消息送达教师 ──
         im_t = shot(wt)
@@ -437,53 +487,41 @@ def main():
         check(dark_pixels_in_chat(im_t) > base_student_teacher + 20, "student chat not visible on teacher")
 
         # ── 举手 / 放下手 ──
-        def teacher_has_hand():
-            im_t = shot(wt)
-            for (cx, cy, *_rest) in panel_components(im_t):
-                lx, ly = cx / scale, cy / scale
-                if abs(lx - 998) < 30 and 425 < ly < 445:
-                    return True
-            return False
-        # 先确保没有残留举手（例如语音申请会被服务端记成举手）
-        for _ in range(3):
-            if not teacher_has_hand():
-                break
-            click_l(ws, 997.1, 380.6); time.sleep(0.8)
-        check(not teacher_has_hand(), "failed to clear initial hand state")
-        raised_ok = False
-        for _ in range(3):
-            click_l(ws, 997.1, 380.6); time.sleep(0.8)
-            if teacher_has_hand():
-                raised_ok = True; break
-        check(raised_ok, "student hand raise did not reach teacher")
-        lowered_ok = False
-        for _ in range(3):
-            click_l(ws, 997.1, 380.6); time.sleep(0.8)
-            if not teacher_has_hand():
-                lowered_ok = True; break
-        check(lowered_ok, "student hand lower did not reach teacher")
+        # 学生互动卡片第一行并排为「跟随老师」「举手」；教师举手后互动卡片多出
+        # 「清除」按钮，使下方「导入测验 JSON」按钮下移，以此校验双端联动。
+        im_t, comps = panel_buttons(wt)
+        check(len(comps) >= 3, f"teacher buttons missing before hand test: {comps}")
+        base_import_y = comps[2][1]
+        click_student_hand(ws)
+        im_t, comps = panel_buttons(wt)
+        check(len(comps) >= 4 and comps[3][1] > base_import_y + 10,
+              f"student hand raise did not reach teacher: before={base_import_y}, comps={comps}")
+        click_student_hand(ws)
+        im_t, comps = panel_buttons(wt)
+        check(len(comps) >= 3 and abs(comps[2][1] - base_import_y) < 10,
+              f"student hand lower did not reach teacher: before={base_import_y}, comps={comps}")
 
         # ── 投票：发起 → 学生投票 → 教师结束投票 ──
-        click_l(wt, 1002.9, 462.9); time.sleep(0.8)    # 发起投票
+        # 教师初始按钮序：0 开启语音 1 跟随老师 2 导入测验 3 发起投票
+        click_panel_btn(wt, 3, "teacher start poll", wait=0.8)
         click_l(wt, 606.9, 314.3); time.sleep(0.12); type_text("Favorite color?")
         click_l(wt, 606.9, 374.3); time.sleep(0.12); type_text("Red")
         click_l(wt, 606.9, 410.3); time.sleep(0.12); type_text("Blue")
         click_l(wt, 669.7, 646.3); time.sleep(1.0)     # 提交投票
-        im_s = shot(ws)
-        s_prims = [c for c in primary_centers(im_s, x_max=im_s.size[0], y_max=1060)
-                   if c[0] > im_s.size[0] * 0.76]
+        s_prims = student_primary_buttons(ws)
         check(len(s_prims) >= 1, "student vote button missing after poll start")
         click_px(ws, s_prims[0][0], s_prims[0][1]); time.sleep(0.8)
         click_l(ws, 463.4, 453.1); time.sleep(0.2)     # 选项 B
         click_l(ws, 706.3, 514.3); time.sleep(1.0)     # 提交投票
-        im_s = shot(ws)
-        s_prims = [c for c in primary_centers(im_s, x_max=im_s.size[0], y_max=1060)
-                   if c[0] > im_s.size[0] * 0.76]
-        check(len(s_prims) == 0, "student vote button should be gone after voting")
-        click_l(wt, 998.3, 588.6); time.sleep(0.9)     # 结束投票
+        check(len(student_primary_buttons(ws)) == 0,
+              "student vote button should be gone after voting")
+        # 投票进行中教师按钮序：0 开启语音 1 跟随老师 2 导入测验 3 发起投票
+        # 4 查看结果 5 结束投票
+        click_panel_btn(wt, 5, "teacher end poll", wait=0.9)
 
         # ── 测验：导入 JSON → 开始 → 学生答题 → 提交 → 教师查看/结束 ──
-        click_l(wt, 1016.6, 410.9); time.sleep(1.0)    # 导入测验 JSON
+        # 投票结束后教师按钮序：0 开启语音 1 跟随老师 2 导入测验 ...
+        click_panel_btn(wt, 2, "teacher import quiz", wait=1.0)
         dlg = None
         for _ in range(30):
             other = [h for h in find_windows(pt.pid) if h != wt]
@@ -496,24 +534,29 @@ def main():
         dscale = (dr[2] - dr[0]) / 976.0
         click_px(dlg, int(round(171.4 * dscale)), int(round(243.4 * dscale))); time.sleep(1.0)
         check(not [h for h in find_windows(pt.pid) if h != wt], "quiz file dialog did not close")
-        click_l(wt, 998.3, 462.9); time.sleep(1.5)     # 开始测验
+        # 导入测验后按钮序：0 开启语音 1 跟随老师 2 导入测验 3 开始测验
+        click_panel_btn(wt, 3, "teacher start quiz", wait=1.5)
         # 学生答题弹窗（自动打开）：选 B，选 Yes，提交
         click_l(ws, 445.1, 437.7); time.sleep(0.2)
         click_l(ws, 385.1, 483.4); time.sleep(0.2)
         click_l(ws, 722.3, 523.4); time.sleep(1.2)     # 提交
         im_s = shot(ws)
         # 关闭结果弹窗（弹窗主按钮在中央区域）
-        close_c = primary_centers(im_s, x_max=int(im_s.size[0] * 0.76), y_max=1060)
+        close_c = primary_centers(im_s, x_max=int(im_s.size[0] * 0.76),
+                                  y_max=int(im_s.size[1] * 0.78))
         if close_c:
             click_px(ws, close_c[-1][0], close_c[-1][1]); time.sleep(0.7)
-        click_l(wt, 998.3, 536.6); time.sleep(0.8)     # 教师查看结果
+        # 测验进行中教师按钮序：0 开启语音 1 跟随老师 2 导入测验 3 开始测验
+        # 4 查看结果 5 结束测验
+        click_panel_btn(wt, 4, "teacher view quiz stats", wait=0.8)
         im_t = shot(wt)
-        dlg_btn = primary_centers(im_t, x_max=int(im_t.size[0] * 0.76), y_max=1100)
+        dlg_btn = primary_centers(im_t, x_max=int(im_t.size[0] * 0.76),
+                                  y_max=int(im_t.size[1] * 0.78))
         if dlg_btn:
             click_px(wt, dlg_btn[-1][0], dlg_btn[-1][1]); time.sleep(0.7)
         else:
             click_l(wt, 1002.0, 300.0); time.sleep(0.5)  # 兜底关闭弹窗
-        click_l(wt, 1070.3, 536.6); time.sleep(1.2)    # 结束测验
+        click_panel_btn(wt, 5, "teacher end quiz", wait=1.2)
         files = glob.glob(os.path.join(teacher_data, "classroom", room, "*.json"))
         check(files, "quiz results file not saved")
         data = json.load(open(files[0], encoding="utf-8"))
@@ -529,24 +572,13 @@ def main():
         check(h["rooms"] == 1 and h["students"] == 1, f"relay dropped idle classroom: {h}")
 
         # ── 离开课堂 → 错误房间码 → 正确重连 ──
-        im_s = shot(ws)
-        # 滚动学生课堂面板到底部
-        focus(ws)
-        r = rect(ws)
-        win32api.SetCursorPos((r[0] + int(im_s.size[0] * 0.9), r[1] + int(im_s.size[1] * 0.45)))
-        for _ in range(8):
-            win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, -120, 0); time.sleep(0.1)
-        time.sleep(0.4)
-        im_s = shot(ws)
-        btns = panel_components(im_s)
-        # 离开课堂为倒数第二个按钮（最后一个是版权与合规）
-        check(len(btns) >= 2, f"leave button not found: {btns}")
-        lx, ly = btns[-2][0], btns[-2][1]
-        click_px(ws, lx, ly); time.sleep(1.2)
+        # 滚动学生课堂面板到底部（卡片分区较长，离开按钮在「其他操作」卡片底部）
+        scroll_student_panel_bottom(ws)
+        click_bottom_leave_button(ws)
         check(wait_until(lambda: health(tcp)["students"] == 0, 4.0), "student did not leave")
-        # 重新打开课堂页签并尝试错误房间码
+        # 重新打开课堂页签并尝试错误房间码（无会话卡片按钮序：创建、加入、版权）
         click_l(ws, 927.4, 112.0); time.sleep(0.6)     # 课堂模式页签
-        click_l(ws, 827.4, 208.6); time.sleep(0.6)     # 加入课堂（面板）
+        click_panel_btn(ws, 1, "join classroom (panel)", wait=0.6)
         click_l(ws, 550.9, 491.4); time.sleep(0.6)     # 加入课堂（入口弹窗）
         click_l(ws, 457.1, 336.6); time.sleep(0.15)
         key_vk(ord('A'), ctrl=True); time.sleep(0.15)
@@ -556,14 +588,12 @@ def main():
         click_l(ws, 552.6, 694.3); time.sleep(1.5)
         check(health(tcp)["students"] == 0, "wrong room code should not join")
         place_side_by_side()
-        # 失败会话：离开按钮在未连接面板中（第 4 个按钮）
-        im_s = shot(ws)
-        btns = panel_components(im_s)
-        check(len(btns) >= 4, f"leave button missing in failed session: {btns}")
-        click_px(ws, btns[3][0], btns[3][1]); time.sleep(1.0)
+        # 失败会话：离开按钮同样位于「其他操作」卡片最底部
+        scroll_student_panel_bottom(ws)
+        click_bottom_leave_button(ws)
         # 正确房间码重新加入
         click_l(ws, 927.4, 112.0); time.sleep(0.6)
-        click_l(ws, 827.4, 208.6); time.sleep(0.6)
+        click_panel_btn(ws, 1, "join classroom (panel)", wait=0.6)
         click_l(ws, 550.9, 491.4); time.sleep(0.6)
         click_l(ws, 457.1, 336.6); time.sleep(0.15)
         key_vk(ord('A'), ctrl=True); time.sleep(0.15)

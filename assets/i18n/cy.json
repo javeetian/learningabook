@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Dechrau'r cwis",
   "classroom.end_quiz": "Diwedd y cwis",
   "classroom.quiz_ended": "Mae'r cwis wedi dod i ben",
+  "classroom.interaction": "Rhyngweithio'r dosbarth",
+  "classroom.actions": "Gweithredoedd eraill",
   "classroom.view_stats": "Gweld canlyniadau",
   "classroom.answer_quiz": "Ateb y cwis",
   "classroom.submit": "Cyflwyno",

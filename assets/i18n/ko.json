@@ -402,6 +402,8 @@
   "classroom.start_quiz": "퀴즈 시작",
   "classroom.end_quiz": "퀴즈 종료",
   "classroom.quiz_ended": "퀴즈가 종료되었습니다",
+  "classroom.interaction": "교실 상호작용",
+  "classroom.actions": "기타 작업",
   "classroom.view_stats": "결과 보기",
   "classroom.answer_quiz": "퀴즈 풀기",
   "classroom.submit": "제출",

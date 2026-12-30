@@ -402,6 +402,8 @@
   "classroom.start_quiz": "بدء الاختبار",
   "classroom.end_quiz": "إنهاء الاختبار",
   "classroom.quiz_ended": "انتهى الاختبار",
+  "classroom.interaction": "تفاعل الصف",
+  "classroom.actions": "إجراءات أخرى",
   "classroom.view_stats": "عرض النتائج",
   "classroom.answer_quiz": "الإجابة على الاختبار",
   "classroom.submit": "إرسال",

@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Започване на теста",
   "classroom.end_quiz": "Край на теста",
   "classroom.quiz_ended": "Тестът приключи",
+  "classroom.interaction": "Взаимодействие в класа",
+  "classroom.actions": "Други действия",
   "classroom.view_stats": "Преглед на резултатите",
   "classroom.answer_quiz": "Отговаряне на теста",
   "classroom.submit": "Изпращане",

@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Iniciar cuestionario",
   "classroom.end_quiz": "Finalizar cuestionario",
   "classroom.quiz_ended": "El cuestionario ha terminado",
+  "classroom.interaction": "Interacción en clase",
+  "classroom.actions": "Otras acciones",
   "classroom.view_stats": "Ver resultados",
   "classroom.answer_quiz": "Responder cuestionario",
   "classroom.submit": "Enviar",

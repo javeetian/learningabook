@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Spustiť kvíz",
   "classroom.end_quiz": "Ukončiť kvíz",
   "classroom.quiz_ended": "Kvíz sa skončil",
+  "classroom.interaction": "Interakcia v triede",
+  "classroom.actions": "Ďalšie akcie",
   "classroom.view_stats": "Zobraziť výsledky",
   "classroom.answer_quiz": "Odpovedať na kvíz",
   "classroom.submit": "Odoslať",

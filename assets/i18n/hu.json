@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Kvíz indítása",
   "classroom.end_quiz": "Kvíz befejezése",
   "classroom.quiz_ended": "A kvíz véget ért",
+  "classroom.interaction": "Osztályinterakció",
+  "classroom.actions": "Egyéb műveletek",
   "classroom.view_stats": "Eredmények megtekintése",
   "classroom.answer_quiz": "Válasz a kvízre",
   "classroom.submit": "Beküldés",

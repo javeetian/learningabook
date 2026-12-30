@@ -402,6 +402,8 @@
   "classroom.start_quiz": "เริ่มแบบทดสอบ",
   "classroom.end_quiz": "จบแบบทดสอบ",
   "classroom.quiz_ended": "แบบทดสอบสิ้นสุดแล้ว",
+  "classroom.interaction": "การโต้ตอบในชั้นเรียน",
+  "classroom.actions": "การกระทำอื่นๆ",
   "classroom.view_stats": "ดูผลลัพธ์",
   "classroom.answer_quiz": "ตอบแบบทดสอบ",
   "classroom.submit": "ส่ง",

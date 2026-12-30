@@ -402,6 +402,8 @@
   "classroom.start_quiz": "开始测验",
   "classroom.end_quiz": "结束测验",
   "classroom.quiz_ended": "测验已结束",
+  "classroom.interaction": "课堂互动",
+  "classroom.actions": "其他操作",
   "classroom.view_stats": "查看结果",
   "classroom.answer_quiz": "开始答题",
   "classroom.submit": "提交",

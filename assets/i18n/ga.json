@@ -402,6 +402,8 @@
   "classroom.start_quiz": "Tosaigh an tráth na gceist",
   "classroom.end_quiz": "Críochnaigh an tráth na gceist",
   "classroom.quiz_ended": "Tá an tráth na gceist críochnaithe",
+  "classroom.interaction": "Idirghníomhú ranga",
+  "classroom.actions": "Gníomhartha eile",
   "classroom.view_stats": "Féach ar thorthaí",
   "classroom.answer_quiz": "Freagair an tráth na gceist",
   "classroom.submit": "Seol isteach",

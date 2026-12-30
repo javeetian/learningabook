@@ -402,6 +402,8 @@
   "classroom.start_quiz": "開始測驗",
   "classroom.end_quiz": "結束測驗",
   "classroom.quiz_ended": "測驗已結束",
+  "classroom.interaction": "課堂互動",
+  "classroom.actions": "其他操作",
   "classroom.view_stats": "檢視結果",
   "classroom.answer_quiz": "開始作答",
   "classroom.submit": "送出",

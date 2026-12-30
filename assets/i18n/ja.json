@@ -402,6 +402,8 @@
   "classroom.start_quiz": "クイズ開始",
   "classroom.end_quiz": "クイズ終了",
   "classroom.quiz_ended": "小テストは終了しました",
+  "classroom.interaction": "クラス操作",
+  "classroom.actions": "その他の操作",
   "classroom.view_stats": "結果を表示",
   "classroom.answer_quiz": "クイズに回答",
   "classroom.submit": "提出",

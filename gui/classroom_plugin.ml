@@ -1657,8 +1657,23 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
   let bg, fg, accent, muted = theme_panel_colors ctx in
   let panel_w = max 200 (!notes_width_ref - 20) in
   let clip_h = max 240 (!notes_panel_height - 8) in
-  (* 聊天区独立固定在面板底部，按面板高度取约三分之一（130–260 逻辑像素） *)
-  let chat_area_h = max 130 (min 260 (clip_h / 3)) in
+  (* 聊天区独立固定在面板底部，占约四分之一高度（120–190 逻辑像素） *)
+  let chat_area_h = max 120 (min 190 (clip_h / 4)) in
+  (* 分区卡片：外边距 4 + 卡片内边距 6，内容宽度与按钮宽度统一 *)
+  let outer_pad = 4 in
+  let card_pad = 6 in
+  let content_w = max 160 (panel_w - 2 * outer_pad - 2 * card_pad) in
+  let half_w = max 60 ((content_w - 6) / 2) in
+  let card_bg = Ui_colors.rgb_mix (255, 255, 255) bg 0.35 in
+  let card_line = Ui_colors.rgb_mix accent bg 0.28 in
+  let card_style =
+    Layout.style_bg
+      (Style.create
+         ~background:(Style.Solid (Draw.opaque card_bg))
+         ~border:(Style.mk_border
+                    (Style.mk_line ~color:(Draw.opaque card_line) ~width:1 ()))
+         ())
+  in
   let btn_bg = Ui_colors.rgb_mix accent bg 0.16 in
   let btn_hover = Ui_colors.rgb_mix accent bg 0.28 in
   let btn_press = Ui_colors.rgb_mix accent bg 0.38 in
@@ -1669,10 +1684,9 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
       Label.create ~size:12 ~align:Draw.Center
         ~fg:(Draw.opaque fg_color) label_text
     in
-    let tw, _ = Label.size lbl in
     let bw =
-      if w_override > 0 then min panel_w w_override
-      else min panel_w (max 70 (tw + 24))
+      if w_override > 0 then min content_w w_override
+      else content_w
     in
     let off_bg = if primary then accent else btn_bg in
     let btn =
@@ -1686,12 +1700,22 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
     in
     (bw, Layout.resident ~w:bw ~h:26 btn)
   in
-  let text_rooms ?(size = 12) ?(line_h = 18) ?(color = fg) text =
-    if String.trim text = "" then []
-    else wrapped_label_rooms ~w:panel_w ~size ~line_h ~fg:color text
+  let pair_row (a : Layout.t) (b : Layout.t) : Layout.t =
+    Layout.flat ~name:"classroom_btn_pair" ~sep:6 ~margins:0
+      ~align:Draw.Min [a; b]
   in
-  let heading_rooms =
-    text_rooms ~size:13 ~line_h:20 ~color:accent (Locale.tr "classroom.title")
+  let text_rooms ?(size = 12) ?(line_h = 18) ?(color = fg) ?(w = content_w) text =
+    if String.trim text = "" then []
+    else wrapped_label_rooms ~w ~size ~line_h ~fg:color text
+  in
+  let card title children =
+    let title_rooms =
+      wrapped_label_rooms ~w:content_w ~size:12 ~line_h:18 ~fg:accent title
+    in
+    let sep = dialog_separator ~w:content_w ~color:card_line in
+    Layout.tower ~name:"classroom_card" ~sep:4 ~hmargin:card_pad ~vmargin:4
+      ~align:Draw.Min ~background:card_style
+      (title_rooms @ [sep] @ children)
   in
   let content_rooms =
     match !session_ref with
@@ -1699,19 +1723,17 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
         let create_label = Locale.tr "classroom.create" in
         let join_label = Locale.tr "classroom.join" in
         let _, create_btn =
-          make_button ~primary:true ~w_override:(min panel_w 160)
-            create_label (fun () -> show_entry_dialog ())
+          make_button ~primary:true create_label (fun () -> show_entry_dialog ())
         in
         let _, join_btn =
-          make_button ~primary:false ~w_override:(min panel_w 160)
-            join_label (fun () -> show_entry_dialog ())
+          make_button ~primary:false join_label (fun () -> show_entry_dialog ())
         in
         let _, compliance_btn =
-          make_button ~primary:false ~w_override:(min panel_w 160)
-            (Locale.tr "classroom.compliance")
+          make_button ~primary:false (Locale.tr "classroom.compliance")
             (fun () -> show_compliance_dialog ())
         in
-        ([create_btn; join_btn; compliance_btn], None)
+        ([card (Locale.tr "classroom.title")
+            [create_btn; join_btn; compliance_btn]], None)
     | Some t ->
         let snap = Classroom_session.snapshot t in
         let status_text =
@@ -1789,10 +1811,6 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
         in
         let voice_rooms =
           let audio = snap.snap_audio in
-          let heading =
-            text_rooms ~size:12 ~line_h:18 ~color:accent
-              (Locale.tr "classroom.voice")
-          in
           let err_rooms =
             match Classroom_voice.mic_error (),
                   Classroom_voice.playback_error () with
@@ -1802,13 +1820,11 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
             | None, None -> []
           in
           if snap.snap_status <> Classroom_session.Connected then
-            heading
-            @ text_rooms ~size:11 ~line_h:16 ~color:muted
-                (Locale.tr "classroom.voice_disconnected")
+            text_rooms ~size:11 ~line_h:16 ~color:muted
+              (Locale.tr "classroom.voice_disconnected")
           else if not snap.snap_audio_available then
-            heading
-            @ text_rooms ~size:11 ~line_h:16 ~color:muted
-                (Locale.tr "classroom.voice_unavailable")
+            text_rooms ~size:11 ~line_h:16 ~color:muted
+              (Locale.tr "classroom.voice_unavailable")
           else if not audio.ause_enabled then begin
             let controls =
               if snap.snap_role = Classroom_session.Teacher then
@@ -1821,9 +1837,8 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                 [btn]
               else []
             in
-            heading
-            @ text_rooms ~size:11 ~line_h:16 ~color:muted
-                (Locale.tr "classroom.voice_off")
+            text_rooms ~size:11 ~line_h:16 ~color:muted
+              (Locale.tr "classroom.voice_off")
             @ controls
           end else begin
             let speaking_text =
@@ -1863,7 +1878,8 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
             let controls =
               if snap.snap_role = Classroom_session.Teacher then begin
                 let _, off_btn =
-                  make_button ~primary:false (Locale.tr "classroom.voice_disable")
+                  make_button ~primary:false ~w_override:half_w
+                    (Locale.tr "classroom.voice_disable")
                     (fun () ->
                       ignore (Classroom_voice.set_mic t false);
                       ignore (Classroom_session.set_audio_enabled t false);
@@ -1879,7 +1895,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                     toggle_voice_mic t ~teacher:true ~enable:(not mic_on))
                 in
                 let _, all_btn =
-                  make_button ~primary:false
+                  make_button ~primary:false ~w_override:half_w
                     (if audio.ause_all_muted then
                        Locale.tr "classroom.voice_all_unmute"
                      else Locale.tr "classroom.voice_all_mute")
@@ -1899,7 +1915,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                     in
                     let is_muted = List.mem aid audio.ause_muted_ids in
                     let _, revoke_btn =
-                      make_button ~primary:false
+                      make_button ~primary:false ~w_override:half_w
                         (Locale.tr "classroom.voice_revoke")
                         (fun () ->
                           ignore
@@ -1907,7 +1923,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                           refresh_ui ())
                     in
                     let _, mute_btn =
-                      make_button ~primary:false
+                      make_button ~primary:false ~w_override:half_w
                         (if is_muted then Locale.tr "classroom.voice_unmute"
                          else Locale.tr "classroom.voice_mute")
                         (fun () ->
@@ -1918,7 +1934,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                     in
                     text_rooms
                       (Locale.tr "classroom.voice_allowed" ^ ": " ^ aname)
-                    @ [revoke_btn; mute_btn]
+                    @ [pair_row revoke_btn mute_btn]
                   end else []
                 in
                 let request_rooms =
@@ -1938,7 +1954,8 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                        ^ h.hand_student_name)
                     @ [btn]) snap.snap_hands
                 in
-                [off_btn; mic_btn; all_btn] @ allowed_rooms @ request_rooms
+                [mic_btn; pair_row off_btn all_btn]
+                @ allowed_rooms @ request_rooms
               end else begin
                 let my_id = snap.snap_id in
                 let allowed = audio.ause_allowed_student_id = my_id in
@@ -1967,7 +1984,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                 else if allowed then begin
                   let mic_on = Classroom_voice.mic_active () in
                   let _, mic_btn =
-                    make_button ~primary:(not mic_on)
+                    make_button ~primary:(not mic_on) ~w_override:half_w
                       (if mic_on then Locale.tr "classroom.voice_mic_off"
                        else Locale.tr "classroom.voice_mic_on")
                       (fun () ->
@@ -1975,7 +1992,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                           ~enable:(not mic_on))
                   in
                   let _, stop_btn =
-                    make_button ~primary:false
+                    make_button ~primary:false ~w_override:half_w
                       (Locale.tr "classroom.voice_end")
                       (fun () ->
                         ignore (Classroom_voice.set_mic t false);
@@ -1995,7 +2012,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                   in
                   text_rooms ~size:11 ~line_h:16 ~color:accent
                     (Locale.tr "classroom.voice_granted")
-                  @ [mic_btn; stop_btn] @ level_rooms
+                  @ [pair_row mic_btn stop_btn] @ level_rooms
                 end else begin
                   let requested =
                     List.exists (fun (h : hand) ->
@@ -2024,7 +2041,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                 end
               end
             in
-            heading @ speaking_rooms @ controls @ secure_rooms
+            speaking_rooms @ controls @ secure_rooms
             @ transport_rooms @ hint_rooms @ err_rooms
           end
         in
@@ -2037,11 +2054,12 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
               ^ Locale.tr "classroom.follow"
             in
             let _, follow_btn =
-              make_button ~primary:false follow_label (fun () ->
-                if not snap.snap_locked then begin
-                  Classroom_session.set_follow t (not snap.snap_follow);
-                  refresh_ui ()
-                end)
+              make_button ~primary:false ~w_override:half_w follow_label
+                (fun () ->
+                  if not snap.snap_locked then begin
+                    Classroom_session.set_follow t (not snap.snap_follow);
+                    refresh_ui ()
+                  end)
             in
             let go_rooms =
               if matches && snap.snap_page >= 1
@@ -2051,7 +2069,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                   ^ " #" ^ string_of_int snap.snap_page
                 in
                 let _, btn =
-                  make_button ~primary:false label (fun () ->
+                  make_button ~primary:true label (fun () ->
                     follow_jump_ref := true;
                     (try !go_page_abs_ref snap.snap_page with _ -> ());
                     follow_jump_ref := false)
@@ -2069,11 +2087,12 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
               else Locale.tr "classroom.raise_hand"
             in
             let _, hand_btn =
-              make_button ~primary:false hand_label (fun () ->
-                ignore (Classroom_session.set_hand_raised t (not raised));
-                refresh_ui ())
+              make_button ~primary:false ~w_override:half_w hand_label
+                (fun () ->
+                  ignore (Classroom_session.set_hand_raised t (not raised));
+                  refresh_ui ())
             in
-            follow_btn :: (go_rooms @ [hand_btn])
+            go_rooms @ [pair_row follow_btn hand_btn]
           end else []
         in
         let teacher_hands_rooms =
@@ -2128,7 +2147,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
               in
               who ^ ": " ^ m.c_text
             in
-            wrapped_label_rooms ~w:panel_w ~size:11 ~line_h:16
+            wrapped_label_rooms ~w:content_w ~size:11 ~line_h:16
               ~fg:(if m.c_role = "teacher" then accent else fg) text
           ) recent
         in
@@ -2143,7 +2162,7 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
         in
         let send_label = Locale.tr "classroom.send" in
         let send_w = min 74 (max 56 (dialog_button_width ~min_w:56 send_label)) in
-        let input_w = max 60 (panel_w - send_w - 6) in
+        let input_w = max 60 (content_w - send_w - 6) in
         let chat_input =
           Input_field.create ~font_size:12 ~width:input_w ~height:28
             ~prompt:(Locale.tr "classroom.chat_placeholder")
@@ -2169,10 +2188,6 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
         let chat_row =
           Layout.flat ~name:"classroom_chat_row" ~sep:6 ~margins:0
             ~align:Draw.Min [chat_input_room; send_btn]
-        in
-        let quiz_heading =
-          text_rooms ~size:12 ~line_h:18 ~color:accent
-            (Locale.tr "classroom.quiz")
         in
         let quiz_rooms =
           if snap.snap_role = Classroom_session.Teacher then begin
@@ -2219,32 +2234,36 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                            ^ "  ·  Ø "
                            ^ Printf.sprintf "%.1f" st.st_average)
                   in
+                  let ended = snap.snap_quiz_ended in
                   let _, stats_btn =
-                    make_button (Locale.tr "classroom.view_stats") (fun () ->
-                      match snap.snap_quiz_stats with
-                      | Some st -> show_quiz_stats_dialog q.quiz_title st
-                      | None -> ())
+                    make_button
+                      ~w_override:(if ended then 0 else half_w)
+                      (Locale.tr "classroom.view_stats") (fun () ->
+                        match snap.snap_quiz_stats with
+                        | Some st -> show_quiz_stats_dialog q.quiz_title st
+                        | None -> ())
                   in
-                  let _, end_btn =
-                    make_button (Locale.tr "classroom.end_quiz") (fun () ->
-                      Classroom_session.teacher_end_quiz t;
-                      ignore (Classroom_session.save_teacher_results t
-                                ~data_dir:(Engine.get_data_dir ()));
-                      refresh_ui ())
-                  in
-                  let actions =
-                    Layout.flat ~name:"classroom_teacher_quiz_actions"
-                      ~sep:6 ~margins:0 ~align:Draw.Min
-                      (if snap.snap_quiz_ended then [stats_btn]
-                       else [stats_btn; end_btn])
+                  let action_rooms =
+                    if ended then [stats_btn]
+                    else begin
+                      let _, end_btn =
+                        make_button ~w_override:half_w
+                          (Locale.tr "classroom.end_quiz") (fun () ->
+                            Classroom_session.teacher_end_quiz t;
+                            ignore (Classroom_session.save_teacher_results t
+                                      ~data_dir:(Engine.get_data_dir ()));
+                            refresh_ui ())
+                      in
+                      [pair_row stats_btn end_btn]
+                    end
                   in
                   let ended_rooms =
-                    if snap.snap_quiz_ended then
+                    if ended then
                       text_rooms ~color:muted (Locale.tr "classroom.quiz_ended")
                     else []
                   in
                   text_rooms ~color:accent q.quiz_title
-                  @ stats_rooms @ ended_rooms @ [actions]
+                  @ stats_rooms @ ended_rooms @ action_rooms
             in
             [import_btn] @ loaded_rooms @ active_rooms
           end else begin
@@ -2271,15 +2290,11 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                 title_rooms @ result_rooms
           end
         in
-        let poll_heading =
-          text_rooms ~size:12 ~line_h:18 ~color:accent
-            (Locale.tr "classroom.poll")
-        in
         let poll_rooms =
           if snap.snap_role = Classroom_session.Teacher then begin
             let _, start_btn =
-              make_button (Locale.tr "classroom.start_poll") (fun () ->
-                show_poll_dialog t)
+              make_button ~primary:false (Locale.tr "classroom.start_poll")
+                (fun () -> show_poll_dialog t)
             in
             let active =
               match snap.snap_poll with
@@ -2296,28 +2311,33 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
                            ^ string_of_int st.pst_total_students)
                         @ text_rooms (poll_counts_text p st)
                   in
+                  let ended = snap.snap_poll_ended in
                   let ended_rooms =
-                    if snap.snap_poll_ended then
+                    if ended then
                       text_rooms ~color:muted (Locale.tr "classroom.poll_ended")
                     else []
                   in
-                  let result_btn =
-                    match snap.snap_poll_stats with
-                    | Some st ->
-                        [snd (make_button (Locale.tr "classroom.view_stats")
-                                  (fun () ->
-                                    show_poll_results_dialog p st))]
-                    | None -> []
+                  let _, result_btn =
+                    make_button
+                      ~w_override:(if ended then 0 else half_w)
+                      (Locale.tr "classroom.view_stats") (fun () ->
+                        match snap.snap_poll_stats with
+                        | Some st -> show_poll_results_dialog p st
+                        | None -> ())
                   in
-                  let end_btn =
-                    if snap.snap_poll_ended then []
-                    else
-                      [snd (make_button (Locale.tr "classroom.end_poll")
-                                (fun () ->
-                                  Classroom_session.teacher_end_poll t;
-                                  refresh_ui ()))]
+                  let action_rooms =
+                    if ended then [result_btn]
+                    else begin
+                      let _, end_btn =
+                        make_button ~w_override:half_w
+                          (Locale.tr "classroom.end_poll") (fun () ->
+                            Classroom_session.teacher_end_poll t;
+                            refresh_ui ())
+                      in
+                      [pair_row result_btn end_btn]
+                    end
                   in
-                  title @ stats_rooms @ ended_rooms @ result_btn @ end_btn
+                  title @ stats_rooms @ ended_rooms @ action_rooms
             in
             start_btn :: active
           end else begin
@@ -2354,88 +2374,108 @@ let build_panel (ctx : gui_context) : Bogue.Layout.t =
           end
         in
         let _, export_btn =
-          make_button (Locale.tr "classroom.export_record") (fun () ->
-            match Classroom_session.export_classroom_record t
-                    ~data_dir:(Engine.get_data_dir ()) with
-            | Ok path ->
-                show_info_dialog
-                  (Locale.tr "classroom.export_record" ^ ": " ^ path)
-            | Error msg -> show_info_dialog msg)
+          make_button ~w_override:half_w (Locale.tr "classroom.export_record")
+            (fun () ->
+              match Classroom_session.export_classroom_record t
+                      ~data_dir:(Engine.get_data_dir ()) with
+              | Ok path ->
+                  show_info_dialog
+                    (Locale.tr "classroom.export_record" ^ ": " ^ path)
+              | Error msg -> show_info_dialog msg)
         in
         let leave_label = Locale.tr "classroom.leave" in
         let _, leave_btn =
           make_button ~primary:false leave_label (fun () -> leave_classroom ())
         in
         let _, compliance_btn =
-          make_button ~primary:false (Locale.tr "classroom.compliance")
+          make_button ~primary:false ~w_override:half_w
+            (Locale.tr "classroom.compliance")
             (fun () -> show_compliance_dialog ())
         in
-        let top_rooms =
-          status_rooms @ room_rooms @ identity_rooms @ book_rooms
-          @ members_rooms @ mismatch_rooms
-          @ voice_rooms
-          @ student_control_rooms @ teacher_lock_rooms @ teacher_hands_rooms
-          @ quiz_heading @ quiz_rooms
-          @ poll_heading @ poll_rooms
-          @ [export_btn; leave_btn; compliance_btn]
+        let info_card =
+          card (Locale.tr "classroom.title")
+            (status_rooms @ room_rooms @ identity_rooms @ book_rooms
+             @ members_rooms @ mismatch_rooms)
         in
-        (* 聊天单独固定在面板底部区域，消息增减不会推动上方课堂控制按钮 *)
+        let voice_card = card (Locale.tr "classroom.voice") voice_rooms in
+        let interaction_children =
+          student_control_rooms @ teacher_lock_rooms @ teacher_hands_rooms
+        in
+        let interaction_cards =
+          if interaction_children = [] then []
+          else
+            [card (Locale.tr "classroom.interaction") interaction_children]
+        in
+        let quiz_card = card (Locale.tr "classroom.quiz") quiz_rooms in
+        let poll_card = card (Locale.tr "classroom.poll") poll_rooms in
+        let actions_card =
+          card (Locale.tr "classroom.actions")
+            [pair_row export_btn compliance_btn; leave_btn]
+        in
+        let top_rooms =
+          [info_card; voice_card] @ interaction_cards
+          @ [quiz_card; poll_card; actions_card]
+        in
+        (* 聊天固定在底部独立卡片区域，消息增减不会推动上方课堂功能分区 *)
         let chat_bg = Ui_colors.rgb_mix fg bg 0.03 in
-        let chat_list_h = max 30 (chat_area_h - 62) in
+        let chat_list_h = max 30 (chat_area_h - 72) in
         let chat_messages =
           if chat_rooms = [] then
-            Layout.empty ~w:panel_w ~h:chat_list_h
+            Layout.empty ~w:content_w ~h:chat_list_h
               ~background:(Layout.opaque_bg chat_bg) ()
           else
             let list_content =
               Layout.tower ~name:"classroom_chat_messages" ~sep:2 ~margins:0
                 ~align:Draw.Min ~background:(Layout.opaque_bg chat_bg) chat_rooms
             in
-            Layout.make_clip ~w:panel_w ~h:chat_list_h ~scrollbar:true
+            Layout.make_clip ~w:content_w ~h:chat_list_h ~scrollbar:true
               list_content
         in
+        let chat_card =
+          Layout.tower ~name:"classroom_chat_card" ~sep:4 ~hmargin:card_pad
+            ~vmargin:4 ~align:Draw.Min ~background:card_style
+            (chat_heading
+             @ [dialog_separator ~w:content_w ~color:card_line;
+                chat_messages; chat_row])
+        in
         let chat_area =
-          Layout.tower ~name:"classroom_chat_area" ~sep:4 ~margins:4
-            ~align:Draw.Min ~background:(Layout.opaque_bg chat_bg)
-            (chat_heading @ [chat_messages; chat_row])
+          Layout.tower ~name:"classroom_chat_area" ~sep:0 ~hmargin:outer_pad
+            ~vmargin:0 ~align:Draw.Min [chat_card]
         in
         (top_rooms, Some chat_area)
   in
   let top_content, chat_opt = content_rooms in
-  let all_top_rooms = heading_rooms @ top_content in
   let est_h =
     List.fold_left (fun acc r ->
-      acc + (try Layout.height r with _ -> 20) + 5) 0 all_top_rooms
+      acc + (try Layout.height r with _ -> 20) + 5) 0 top_content
+  in
+  let top_content_layout =
+    Layout.tower ~name:"classroom_panel_content" ~sep:5
+      ~hmargin:outer_pad ~vmargin:outer_pad ~align:Draw.Min top_content
   in
   match chat_opt with
   | None ->
-      let content =
-        Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4
-          ~align:Draw.Min all_top_rooms
-      in
       let clipped =
         if est_h > clip_h then
-          Layout.make_clip ~w:panel_w ~h:clip_h ~scrollbar:true content
-        else content
+          Layout.make_clip ~w:panel_w ~h:clip_h ~scrollbar:true
+            top_content_layout
+        else top_content_layout
       in
-      Layout.tower ~name:"classroom_panel" ~sep:0 ~hmargin:4 ~vmargin:4
+      Layout.tower ~name:"classroom_panel" ~sep:0 ~hmargin:0 ~vmargin:0
         ~align:Draw.Min ~background:(Layout.opaque_bg bg) [clipped]
   | Some chat_area ->
-      let top_h = max 100 (clip_h - chat_area_h - 10) in
-      let content =
-        Layout.tower ~name:"classroom_panel_content" ~sep:5 ~margins:4
-          ~align:Draw.Min all_top_rooms
-      in
+      let top_h = max 100 (clip_h - chat_area_h - 22) in
       let top_clipped =
         if est_h > top_h then
-          Layout.make_clip ~w:panel_w ~h:top_h ~scrollbar:true content
-        else content
+          Layout.make_clip ~w:panel_w ~h:top_h ~scrollbar:true
+            top_content_layout
+        else top_content_layout
       in
       let sep =
         dialog_separator ~w:panel_w
           ~color:(Ui_colors.rgb_mix bg accent 0.35)
       in
-      Layout.tower ~name:"classroom_panel" ~sep:2 ~hmargin:4 ~vmargin:4
+      Layout.tower ~name:"classroom_panel" ~sep:2 ~hmargin:0 ~vmargin:2
         ~align:Draw.Min ~background:(Layout.opaque_bg bg)
         [top_clipped; sep; chat_area]
 

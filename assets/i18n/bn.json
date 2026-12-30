@@ -402,6 +402,8 @@
   "classroom.start_quiz": "কুইজ শুরু করুন",
   "classroom.end_quiz": "কুইজ শেষ করুন",
   "classroom.quiz_ended": "কুইজ শেষ হয়েছে",
+  "classroom.interaction": "শ্রেণিকক্ষ মিথস্ক্রিয়া",
+  "classroom.actions": "অন্যান্য কাজ",
   "classroom.view_stats": "ফলাফল দেখুন",
   "classroom.answer_quiz": "কুইজের উত্তর দিন",
   "classroom.submit": "জমা দিন",
